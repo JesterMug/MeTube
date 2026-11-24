@@ -1,0 +1,190 @@
+import AVFoundation
+import VideoToolbox
+
+/// Turns YouTube's separate fragmented-MP4 video and audio streams into an HLS presentation that
+/// AVPlayer can play natively (seeking, quality switching, PiP, AirPlay).
+///
+/// Each stream's segment index (`sidx` box) is fetched once and turned into a byte-range media
+/// playlist that points straight at googlevideo.com. The playlists themselves are served through
+/// a custom `ntube://` URL scheme via AVAssetResourceLoader, so nothing is written to disk.
+final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
+    static let scheme = "ntube"
+
+    enum SourceError: LocalizedError {
+        case noPlayableStreams, badIndex
+        var errorDescription: String? {
+            switch self {
+            case .noPlayableStreams: "No streams this Mac can play were found for this video."
+            case .badIndex: "Could not read the stream's segment index."
+            }
+        }
+    }
+
+    let details: VideoDetails
+    let videoFormats: [StreamFormat]
+    let audioFormat: StreamFormat
+
+    private let queue = DispatchQueue(label: "nativetube.hls")
+    private var playlistCache: [Int: Data] = [:]  // itag → media playlist
+
+    init(details: VideoDetails, maxHeight: Int = 2160) throws {
+        self.details = details
+        let mp4 = details.formats.filter { $0.isMP4 && $0.initRange != nil && $0.indexRange != nil }
+
+        let av1Supported = VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1)
+        func isUsable(_ f: StreamFormat) -> Bool {
+            guard f.hasVideo, !f.hasAudio, (f.height ?? 0) <= maxHeight else { return false }
+            return f.codecs.hasPrefix("avc1") || (av1Supported && f.codecs.hasPrefix("av01"))
+        }
+        // One variant per resolution: prefer AV1 where the hardware decodes it, else H.264.
+        var byHeight: [Int: StreamFormat] = [:]
+        for f in mp4 where isUsable(f) {
+            let h = f.height ?? 0
+            if let existing = byHeight[h], existing.codecs.hasPrefix("av01") || !f.codecs.hasPrefix("av01") { continue }
+            byHeight[h] = f
+        }
+        videoFormats = byHeight.values.sorted { ($0.height ?? 0) > ($1.height ?? 0) }
+
+        let audio = mp4.filter { $0.hasAudio && !$0.hasVideo && $0.codecs.hasPrefix("mp4a") && !$0.isDrc }
+        let preferred = audio.filter(\.isDefaultAudio)
+        guard let bestAudio = (preferred.isEmpty ? audio : preferred).max(by: { $0.bitrate < $1.bitrate }),
+              !videoFormats.isEmpty else { throw SourceError.noPlayableStreams }
+        audioFormat = bestAudio
+        super.init()
+    }
+
+    func makePlayerItem() -> AVPlayerItem {
+        let asset = AVURLAsset(url: URL(string: "\(Self.scheme)://\(details.id)/master.m3u8")!)
+        asset.resourceLoader.setDelegate(self, queue: queue)
+        let item = AVPlayerItem(asset: asset)
+        item.preferredForwardBufferDuration = 30
+        return item
+    }
+
+    // MARK: Playlists
+
+    private func masterPlaylist() -> Data {
+        var lines = [
+            "#EXTM3U",
+            "#EXT-X-VERSION:7",
+            "#EXT-X-INDEPENDENT-SEGMENTS",
+            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",NAME=\"Audio\",DEFAULT=YES,AUTOSELECT=YES,URI=\"\(mediaURL(audioFormat))\"",
+        ]
+        for f in videoFormats {
+            var attributes = [
+                "BANDWIDTH=\(f.bitrate + audioFormat.bitrate)",
+                "CODECS=\"\(f.codecs),\(audioFormat.codecs)\"",
+                "AUDIO=\"audio\"",
+            ]
+            if let w = f.width, let h = f.height { attributes.append("RESOLUTION=\(w)x\(h)") }
+            if let fps = f.fps { attributes.append("FRAME-RATE=\(fps)") }
+            lines.append("#EXT-X-STREAM-INF:" + attributes.joined(separator: ","))
+            lines.append(mediaURL(f))
+        }
+        return Data((lines.joined(separator: "\n") + "\n").utf8)
+    }
+
+    private func mediaURL(_ f: StreamFormat) -> String { "\(Self.scheme)://\(details.id)/media/\(f.itag).m3u8" }
+
+    private func mediaPlaylist(for format: StreamFormat) async throws -> Data {
+        if let cached = queue.sync(execute: { playlistCache[format.itag] }) { return cached }
+        guard let initRange = format.initRange, let indexRange = format.indexRange else { throw SourceError.badIndex }
+
+        var request = URLRequest(url: URL(string: format.url)!)
+        request.setValue("bytes=\(indexRange.start)-\(indexRange.end)", forHTTPHeaderField: "Range")
+        let (data, _) = try await URLSession.shared.data(for: request)
+        let index = try SegmentIndex(sidx: data, boxStart: indexRange.start)
+
+        let target = Int((index.segments.map(\.duration).max() ?? 10).rounded(.up))
+        var lines = [
+            "#EXTM3U",
+            "#EXT-X-VERSION:7",
+            "#EXT-X-TARGETDURATION:\(target)",
+            "#EXT-X-PLAYLIST-TYPE:VOD",
+            "#EXT-X-INDEPENDENT-SEGMENTS",
+            "#EXT-X-MAP:URI=\"\(format.url)\",BYTERANGE=\"\(initRange.length)@\(initRange.start)\"",
+        ]
+        for segment in index.segments {
+            lines.append(String(format: "#EXTINF:%.3f,", segment.duration))
+            lines.append("#EXT-X-BYTERANGE:\(segment.size)@\(segment.offset)")
+            lines.append(format.url)
+        }
+        lines.append("#EXT-X-ENDLIST")
+        let playlist = Data((lines.joined(separator: "\n") + "\n").utf8)
+        queue.sync { playlistCache[format.itag] = playlist }
+        return playlist
+    }
+
+    // MARK: AVAssetResourceLoaderDelegate
+
+    func resourceLoader(_ resourceLoader: AVAssetResourceLoader,
+                        shouldWaitForLoadingOfRequestedResource loadingRequest: AVAssetResourceLoadingRequest) -> Bool {
+        guard let url = loadingRequest.request.url, url.scheme == Self.scheme else { return false }
+        Task {
+            do {
+                let data: Data
+                if url.lastPathComponent == "master.m3u8" {
+                    data = masterPlaylist()
+                } else {
+                    let itag = Int(url.deletingPathExtension().lastPathComponent)
+                    guard let format = (videoFormats + [audioFormat]).first(where: { $0.itag == itag }) else {
+                        throw URLError(.fileDoesNotExist)
+                    }
+                    data = try await mediaPlaylist(for: format)
+                }
+                loadingRequest.contentInformationRequest?.contentType = "public.m3u-playlist"
+                loadingRequest.contentInformationRequest?.contentLength = Int64(data.count)
+                loadingRequest.contentInformationRequest?.isByteRangeAccessSupported = false
+                loadingRequest.dataRequest?.respond(with: data)
+                loadingRequest.finishLoading()
+            } catch {
+                loadingRequest.finishLoading(with: error)
+            }
+        }
+        return true
+    }
+}
+
+/// Parses an ISO-BMFF `sidx` box into absolute byte ranges and durations.
+struct SegmentIndex {
+    struct Segment { let offset: Int; let size: Int; let duration: Double }
+    let segments: [Segment]
+
+    /// - Parameters:
+    ///   - sidx: The bytes of the `sidx` box.
+    ///   - boxStart: The box's absolute offset in the file (segment offsets are relative to its end).
+    init(sidx data: Data, boxStart: Int) throws {
+        let bytes = [UInt8](data)
+        var pos = 0
+        func read(_ n: Int) throws -> UInt64 {
+            guard pos + n <= bytes.count else { throw HLSSource.SourceError.badIndex }
+            var value: UInt64 = 0
+            for i in 0..<n { value = value << 8 | UInt64(bytes[pos + i]) }
+            pos += n
+            return value
+        }
+        let boxSize = Int(try read(4))
+        guard try read(4) == 0x7369_6478 else { throw HLSSource.SourceError.badIndex }  // "sidx"
+        let version = try read(1)
+        _ = try read(3)  // flags
+        _ = try read(4)  // reference_ID
+        let timescale = Double(try read(4))
+        _ = try read(version == 0 ? 4 : 8)  // earliest_presentation_time
+        let firstOffset = Int(try read(version == 0 ? 4 : 8))
+        _ = try read(2)  // reserved
+        let count = Int(try read(2))
+        guard timescale > 0 else { throw HLSSource.SourceError.badIndex }
+
+        var offset = boxStart + boxSize + firstOffset
+        var result: [Segment] = []
+        result.reserveCapacity(count)
+        for _ in 0..<count {
+            let size = Int(try read(4) & 0x7FFF_FFFF)
+            let duration = Double(try read(4)) / timescale
+            _ = try read(4)  // SAP info
+            result.append(Segment(offset: offset, size: size, duration: duration))
+            offset += size
+        }
+        segments = result
+    }
+}

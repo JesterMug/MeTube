@@ -1,0 +1,14 @@
+{
+  "name": "nativetube-engine",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild src/engine.js --bundle --format=iife --platform=browser --target=safari17 --minify --legal-comments=none --outfile=../Sources/NativeTube/Resources/engine.js"
+  },
+  "dependencies": {
+    "youtubei.js": "^18.3.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}

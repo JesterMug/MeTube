@@ -1,4 +1,5 @@
 #if DEBUG
+import AVFoundation
 import Foundation
 import SwiftData
 
@@ -7,6 +8,7 @@ import SwiftData
 ///   --demo-tab <name>      feed | history | channels | search
 ///   --demo-search <query>  open Search and run the query
 ///   --demo-video <id>      open the watch page for a video
+///   --demo-seek <fraction> after a few seconds, seek to that fraction of the video and log progress
 enum DemoLaunch {
     static func value(_ key: String) -> String? {
         let args = CommandLine.arguments
@@ -15,6 +17,31 @@ enum DemoLaunch {
     }
 
     static var wantsSeed: Bool { CommandLine.arguments.contains("--demo-seed") }
+
+    /// Seeks (twice, far apart) and prints the playhead every 2s, so a stall shows up in the log.
+    @MainActor
+    static func exerciseSeeking(_ player: AVPlayer) {
+        guard let fraction = value("--demo-seek").flatMap(Double.init) else { return }
+        Task { @MainActor in
+            func log(_ label: String) {
+                let item = player.currentItem
+                let size = item?.presentationSize ?? .zero
+                print("[seek] \(label) t=\(Int(player.currentTime().seconds)) rate=\(player.rate) status=\(item?.status.rawValue ?? -1) " +
+                      "stalled=\(player.timeControlStatus == .waitingToPlayAtSpecifiedRate) size=\(Int(size.width))x\(Int(size.height)) " +
+                      "err=\(item?.error?.localizedDescription ?? "-")")
+                fflush(stdout)
+            }
+            try? await Task.sleep(for: .seconds(6))
+            log("start")
+            for target in [fraction, fraction / 3] {
+                let duration = player.currentItem?.duration.seconds ?? 0
+                guard duration.isFinite, duration > 0 else { log("no duration"); return }
+                await player.seek(to: CMTime(seconds: duration * target, preferredTimescale: 600))
+                log("seeked to \(Int(duration * target))")
+                for i in 1...5 { try? await Task.sleep(for: .seconds(2)); log("+\(i * 2)s") }
+            }
+        }
+    }
 
     @MainActor
     static func seedIfNeeded(_ context: ModelContext) {

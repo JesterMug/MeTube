@@ -1,12 +1,18 @@
 import AVFoundation
 import VideoToolbox
 
-/// Turns YouTube's separate fragmented-MP4 video and audio streams into an HLS presentation that
-/// AVPlayer can play natively (seeking, quality switching, PiP, AirPlay).
+/// Gives AVPlayer an HLS presentation for a video (seeking, quality switching, PiP, AirPlay).
 ///
-/// Each stream's segment index (`sidx` box) is fetched once and turned into a byte-range media
-/// playlist that points straight at googlevideo.com. The playlists themselves are served through
-/// a custom `metube://` URL scheme via AVAssetResourceLoader, so nothing is written to disk.
+/// Preferred: YouTube's own HLS manifest (from the visionOS client). Its master playlist is fetched
+/// once and adjusted so the original audio is the default rather than an auto-dubbed track picked
+/// by system language; the media playlists and segments then load straight from googlevideo.com.
+///
+/// Fallback: YouTube's separate fragmented-MP4 streams, turned into byte-range media playlists from
+/// each stream's segment index (`sidx`). These only play the first minute or so now, because
+/// googlevideo rejects later ranges without a proof-of-origin token.
+///
+/// The master (and fallback media) playlists are served through a custom `metube://` URL scheme via
+/// AVAssetResourceLoader, so nothing is written to disk.
 final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
     static let scheme = "metube"
 
@@ -22,7 +28,9 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
 
     let details: VideoDetails
     let videoFormats: [StreamFormat]
-    let audioFormat: StreamFormat
+    let audioFormat: StreamFormat?
+    /// YouTube's HLS master playlist, when the video has one.
+    let manifestURL: URL?
 
     private let queue = DispatchQueue(label: "metube.hls")
     private var playlistCache: [Int: Data] = [:]  // itag → media playlist
@@ -47,9 +55,9 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
 
         let audio = mp4.filter { $0.hasAudio && !$0.hasVideo && $0.codecs.hasPrefix("mp4a") && !$0.isDrc }
         let preferred = audio.filter(\.isDefaultAudio)
-        guard let bestAudio = (preferred.isEmpty ? audio : preferred).max(by: { $0.bitrate < $1.bitrate }),
-              !videoFormats.isEmpty else { throw SourceError.noPlayableStreams }
-        audioFormat = bestAudio
+        audioFormat = (preferred.isEmpty ? audio : preferred).max(by: { $0.bitrate < $1.bitrate })
+        manifestURL = details.hlsManifestUrl.flatMap(URL.init(string:))
+        guard manifestURL != nil || (audioFormat != nil && !videoFormats.isEmpty) else { throw SourceError.noPlayableStreams }
         super.init()
     }
 
@@ -63,7 +71,39 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
 
     // MARK: Playlists
 
-    private func masterPlaylist() -> Data {
+    private func masterPlaylist() async throws -> Data {
+        guard let manifestURL else { return try fallbackMasterPlaylist() }
+        let (data, response) = try await URLSession.shared.data(from: manifestURL)
+        if let http = response as? HTTPURLResponse, http.statusCode != 200 { throw URLError(.badServerResponse) }
+        return Data(Self.preferOriginalAudio(String(decoding: data, as: UTF8.self)).utf8)
+    }
+
+    /// YouTube lists auto-dubbed audio tracks with AUTOSELECT=YES, so AVPlayer may pick one that matches
+    /// the system language. Make the original track the default; the others stay in the audio menu.
+    static func preferOriginalAudio(_ master: String) -> String {
+        let lines = master.components(separatedBy: "\n")
+        func isAudio(_ line: String) -> Bool { line.hasPrefix("#EXT-X-MEDIA:") && line.contains("TYPE=AUDIO") }
+        func isOriginal(_ line: String) -> Bool {
+            guard let range = line.range(of: #"NAME="[^"]*""#, options: .regularExpression) else { return false }
+            return line[range].localizedCaseInsensitiveContains("original")
+        }
+        guard lines.contains(where: { isAudio($0) && isOriginal($0) }) else { return master }
+        func set(_ key: String, _ value: String, in line: String) -> String {
+            let pattern = "\(key)=(YES|NO)"
+            if line.range(of: pattern, options: .regularExpression) != nil {
+                return line.replacingOccurrences(of: pattern, with: "\(key)=\(value)", options: .regularExpression)
+            }
+            return line + ",\(key)=\(value)"
+        }
+        return lines.map { line in
+            guard isAudio(line) else { return line }
+            let value = isOriginal(line) ? "YES" : "NO"
+            return set("AUTOSELECT", value, in: set("DEFAULT", value, in: line))
+        }.joined(separator: "\n")
+    }
+
+    private func fallbackMasterPlaylist() throws -> Data {
+        guard let audioFormat else { throw SourceError.noPlayableStreams }
         var lines = [
             "#EXTM3U",
             "#EXT-X-VERSION:7",
@@ -129,10 +169,10 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
             do {
                 let data: Data
                 if url.lastPathComponent == "master.m3u8" {
-                    data = masterPlaylist()
+                    data = try await masterPlaylist()
                 } else {
                     let itag = Int(url.deletingPathExtension().lastPathComponent)
-                    guard let format = (videoFormats + [audioFormat]).first(where: { $0.itag == itag }) else {
+                    guard let format = (videoFormats + [audioFormat].compactMap { $0 }).first(where: { $0.itag == itag }) else {
                         throw URLError(.fileDoesNotExist)
                     }
                     data = try await mediaPlaylist(for: format)

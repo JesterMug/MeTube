@@ -421,6 +421,9 @@ final class PlaybackSession {
         setInfo(description: details.description)
         if autoplay && !followsGroup { player.play() }
         SharePlayModel.shared.register(player: player, videoId: details.id)
+        #if DEBUG
+        DemoLaunch.exerciseSeeking(player)
+        #endif
     }
 
     var currentPosition: Double {

@@ -30,12 +30,24 @@ enum EngineCheck {
                 return "\(results.count) videos"
             }
             guard let video = first else { done.signal(); return }
-            await check("video + HLS index") {
+            await check("video + HLS (late segment)") {
                 let details = try await engine.video(video.id)
                 let source = try HLSSource(details: details)
-                let playlist = try await source.debugMediaPlaylist(for: source.videoFormats[0])
-                let segments = playlist.components(separatedBy: "#EXTINF").count - 1
-                return "\(source.videoFormats.count) video variants, top \(source.videoFormats[0].height ?? 0)p, \(segments) segments"
+                guard let manifest = source.manifestURL else { throw URLError(.resourceUnavailable) }
+                let master = String(decoding: try await URLSession.shared.data(from: manifest).0, as: UTF8.self)
+                let adjusted = HLSSource.preferOriginalAudio(master)
+                let variants = master.components(separatedBy: "\n").filter { $0.hasPrefix("#EXT-X-STREAM-INF") }
+                // Seeking used to fail: googlevideo rejected anything past the first minute.
+                guard let media = master.components(separatedBy: "\n").last(where: { $0.hasPrefix("https://") }),
+                      let mediaURL = URL(string: media) else { throw URLError(.badURL) }
+                let playlist = String(decoding: try await URLSession.shared.data(from: mediaURL).0, as: UTF8.self)
+                let segments = playlist.components(separatedBy: "\n").filter { $0.hasPrefix("https://") }
+                let late = segments[segments.count * 9 / 10]
+                let (_, response) = try await URLSession.shared.data(from: URL(string: late)!)
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                guard status == 200 else { throw URLError(.badServerResponse, userInfo: [NSLocalizedDescriptionKey: "segment at 90% returned \(status)"]) }
+                let defaults = adjusted.components(separatedBy: "\n").filter { $0.contains("TYPE=AUDIO") && $0.contains("DEFAULT=YES") }.count
+                return "\(variants.count) variants, \(segments.count) segments, 90% segment 200, default audio tracks \(defaults)"
             }
             await check("watch extras") {
                 let extras = try await engine.watchExtras(video.id)

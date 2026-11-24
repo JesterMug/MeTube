@@ -11,8 +11,16 @@
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
-		7E0000000000000000000002 /* MeTube */ = {isa = PBXFileSystemSynchronizedRootGroup; path = MeTube; sourceTree = "<group>"; };
-		7E0000000000000000000003 /* Config */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Config; sourceTree = "<group>"; };
+		7E0000000000000000000002 /* MeTube */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = MeTube;
+			sourceTree = "<group>";
+		};
+		7E0000000000000000000003 /* Config */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Config;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -174,7 +182,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = Config/MeTube.entitlements;
-				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Config/MeTube-macOS.entitlements;
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "Config/MeTube-macOS.entitlements";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = U9WPST4RF7;
@@ -207,7 +215,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = Config/MeTube.entitlements;
-				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Config/MeTube-macOS.entitlements;
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "Config/MeTube-macOS.entitlements";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = U9WPST4RF7;

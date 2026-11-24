@@ -48,14 +48,15 @@ await check('search', async () => {
   assert(videoId && channelId && r.videos[0].thumbnail && r.videos[0].title, 'missing fields');
   return `${r.videos.length} videos`;
 });
-await check('video streams', async () => {
+await check('video HLS plays past the first minute', async () => {
   const v = await engine.video({ id: videoId });
-  const avc = v.formats.filter((f) => f.mimeType.includes('avc1') && f.indexRange);
-  const aac = v.formats.filter((f) => f.mimeType.includes('mp4a') && f.indexRange);
-  assert(avc.length && aac.length, 'no H.264/AAC streams with segment index');
-  const probe = await fetch(avc[0].url, { headers: { Range: 'bytes=0-999' } });
-  assert(probe.status === 206, `stream probe returned ${probe.status}`);
-  return `${avc.length} H.264 + ${aac.length} AAC, probe 206`;
+  assert(v.hlsManifestUrl, 'no HLS manifest (visionOS client)');
+  const master = await (await fetch(v.hlsManifestUrl)).text();
+  const media = master.split('\n').filter((l) => l.startsWith('https://')).pop();
+  const segs = (await (await fetch(media)).text()).split('\n').filter((l) => l.startsWith('https://'));
+  const late = await fetch(segs[Math.floor(segs.length * 0.9)]);
+  assert(late.status === 200, `segment at 90% returned ${late.status}`);
+  return `${segs.length} segments, 90% segment 200`;
 });
 await check('watch extras', async () => {
   const x = await engine.watchExtras({ id: videoId });

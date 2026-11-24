@@ -158,8 +158,19 @@ async function search({ query }) {
   return { videos: videos(res.videos) };
 }
 
+// Stream URLs from every client now stop working about a minute in unless the request carries a
+// proof-of-origin token, so seeking or watching on fails with 403. The visionOS client also returns
+// YouTube's own HLS manifest, whose segments play end to end without one, so it's tried first;
+// the iOS client is the fallback for videos where that fails.
 async function video({ id }) {
-  const info = await (await yt()).getBasicInfo(id, { client: 'IOS' });
+  const tube = await yt();
+  let info;
+  try {
+    info = await tube.getBasicInfo(id, { client: 'VISIONOS' });
+    if (!info.streaming_data?.hls_manifest_url) throw new Error('no HLS manifest');
+  } catch {
+    info = await tube.getBasicInfo(id, { client: 'IOS' });
+  }
   const b = info.basic_info;
   const status = info.playability_status;
   if (status?.status && status.status !== 'OK') {

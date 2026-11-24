@@ -87,9 +87,9 @@ cd engine && npm i youtubei.js@latest && npm run build && npm test
      - Apple TV keeps its store in caches; if tvOS purges it, iCloud restores it.
      - App icon: Liquid Glass `MeTube/Resources/AppIcon.icon` (Mac, iPhone) and a layered
        `AppIcon-TV.brandassets` stack plus Top Shelf images (Apple TV).
-     - **Still to do:** install on your real iPhone and Apple TV. Connect the iPhone by cable (or pair
-       the Apple TV in Xcode › Devices) once, so Xcode can register them; then
-       `-destination "platform=iOS,name=<your iPhone>"` with `-allowProvisioningDeviceRegistration`.
+     - Installed on an iPhone and an Apple TV (Release, development-signed; profiles last a year):
+       `xcodebuild … -configuration Release -destination "id=<UDID>" -allowProvisioningUpdates
+       -allowProvisioningDeviceRegistration build`, then `xcrun devicectl device install app --device <UDID> <app>`.
 2. ~~**M3 — SharePlay watch parties**~~ built (2026-11-24), needs a real call to confirm:
    - `MeTube/SharePlay/SharePlay.swift`: `WatchTogether` activity (video ID, title, channel), with a
      YouTube fallback URL for friends without MeTube and hand-off to Apple TV from an iPhone call.
@@ -132,6 +132,17 @@ cd engine && npm i youtubei.js@latest && npm run build && npm test
 | SharePlay (Group Activities entitlement) | — | ✅ confirmed: granted in the Mac development profile |
 | Friends install the app | ❌ | ✅ **Ad Hoc**: register friends' device IDs (up to 100 per device type/year), no review. TestFlight external testers also work but need Beta App Review, which may reject a third-party YouTube client |
 | iCloud sync between your devices | ❌ | ✅ |
+
+## Playback source (changed 2026-11-24)
+googlevideo now rejects stream byte ranges past roughly the first minute unless the request carries a
+proof-of-origin (PO) token. That affected every innertube client and made seeking freeze. The visionOS
+client still returns YouTube's own HLS manifest (H.264 up to 1080p, VP9 up to 4K, all audio tracks),
+whose segments play end to end, so `engine.video` asks it first and AVPlayer plays that manifest. The master playlist is adjusted so the original
+audio is the default, not an auto-dub. The iOS-client byte-range path remains as a fallback. If the visionOS
+route closes too, the next step is generating PO tokens with BotGuard (bgutils-js), as FreeTube does.
+That's straightforward in a hidden WKWebView on Mac/iPhone, but tvOS has no web view.
+Checks: `npm test` and `--engine-check` both fetch a segment at 90% of a video. Debug builds take
+`--demo-video <id> --demo-seek 0.8` to seek and log the playhead.
 
 ## Risks
 | Risk | Mitigation |

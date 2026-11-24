@@ -1,5 +1,6 @@
 import SwiftData
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Mac: the Settings window (⌘,). iPhone and Apple TV: the Settings tab.
 struct SettingsView: View {
@@ -8,6 +9,8 @@ struct SettingsView: View {
     @AppStorage(PlaybackPreferences.sponsorBlockKey) private var sponsorBlock = true
     @Query private var channelSettings: [ChannelSettings]
     @Environment(\.modelContext) private var context
+    @Environment(AppState.self) private var appState
+    @State private var choosingTakeout = false
 
     var body: some View {
         Form {
@@ -47,6 +50,19 @@ struct SettingsView: View {
                 Text("Segments are submitted by the SponsorBlock community (sponsor.ajay.app). Lookups send only a 4-character hash prefix, never the video ID. After a skip, choose Undo to watch the segment.")
             }
 
+            #if !os(tvOS)
+            Section {
+                Button("Import from YouTube…", systemImage: "square.and.arrow.down") { choosingTakeout = true }
+            } header: {
+                Text("Import")
+            } footer: {
+                Text("Bring in subscriptions, playlists (with Watch Later and Liked videos) and watch history from a Google Takeout export: takeout.google.com → YouTube and YouTube Music, with history as JSON. Choose the unzipped Takeout folder.")
+            }
+            .fileImporter(isPresented: $choosingTakeout, allowedContentTypes: takeoutTypes) { result in
+                if case .success(let url) = result { appState.importFromTakeout(at: url, into: context) }
+            }
+            #endif
+
             EngineSection()
 
             #if os(macOS)
@@ -66,6 +82,16 @@ struct SettingsView: View {
         .frame(minHeight: 560)
         #endif
     }
+
+    #if !os(tvOS)
+    private var takeoutTypes: [UTType] {
+        #if os(macOS)
+        [.folder, .zip]
+        #else
+        [.folder]
+        #endif
+    }
+    #endif
 
     private func shortcut(_ title: String, _ keys: String) -> some View {
         LabeledContent(title) { Text(keys).monospaced().foregroundStyle(.secondary) }

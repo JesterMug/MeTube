@@ -1,4 +1,5 @@
 import AVFoundation
+import UniformTypeIdentifiers
 import CoreData
 import SwiftData
 import SwiftUI
@@ -52,6 +53,7 @@ struct MeTubeApp: App {
                     .keyboardShortcut("r")
                 Divider()
                 Button("Import from FreeTube…") { appState.importFromFreeTube(into: container.mainContext) }
+                Button("Import from YouTube (Google Takeout)…") { appState.chooseTakeout(into: container.mainContext) }
             }
             // Single-key shortcuts (Space, J/K/L, arrows) work on the watch page itself; menu items use
             // modifiers so they never steal keys from the search field.
@@ -146,7 +148,40 @@ final class AppState {
         newPlaylistPrompt = true
     }
 
+    #if !os(tvOS)
+    /// Imports a Google Takeout export (folder, or a .zip on the Mac), then fills in missing titles and
+    /// channel pictures in the background.
+    func importFromTakeout(at url: URL, into context: ModelContext) {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        do {
+            #if os(macOS)
+            let folder = try TakeoutImporter.unzipIfNeeded(url)
+            #else
+            let folder = url
+            #endif
+            let result = try TakeoutImporter.run(from: folder, into: context)
+            alert = AlertMessage(title: "YouTube Import Complete", message: result.summary)
+            TakeoutBackfill.run(in: context)
+        } catch {
+            alert = AlertMessage(title: "Import Failed", message: error.localizedDescription)
+        }
+    }
+    #endif
+
     #if os(macOS)
+    /// Library › Import from YouTube (Google Takeout)…
+    func chooseTakeout(into context: ModelContext) {
+        let panel = NSOpenPanel()
+        panel.title = "Choose your Google Takeout export"
+        panel.message = "Choose the Takeout .zip or the unzipped Takeout folder."
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = true
+        panel.allowedContentTypes = [.zip, .folder]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        importFromTakeout(at: url, into: context)
+    }
+
     func importFromFreeTube(into context: ModelContext) {
         do {
             let result = try FreeTubeImporter.run(into: context)

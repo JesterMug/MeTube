@@ -5,12 +5,15 @@ import SwiftData
 /// HLS index, related, comments, channel) and exits. Used after engine updates and in CI-style runs.
 enum EngineCheck {
     static var isRequested: Bool {
-        ["--engine-check", "--feed-check", "--engine-update"].contains { CommandLine.arguments.contains($0) }
+        ["--engine-check", "--feed-check", "--engine-update", "--takeout-check"].contains { CommandLine.arguments.contains($0) }
     }
 
     static func runAndExit() -> Never {
         if CommandLine.arguments.contains("--feed-check") { feedCheckAndExit() }
         if CommandLine.arguments.contains("--engine-update") { updateAndExit() }
+        #if !os(tvOS)
+        if CommandLine.arguments.contains("--takeout-check") { takeoutCheckAndExit() }
+        #endif
         let done = DispatchSemaphore(value: 0)
         var failures = 0
         Task.detached {
@@ -121,4 +124,40 @@ enum EngineCheck {
         while !finished { RunLoop.main.run(until: .now + 0.1) }
         exit(0)
     }
+
+    #if !os(tvOS)
+    /// `MeTube --takeout-check <folder>`: imports a Takeout export into a throwaway in-memory library
+    /// (never the real one), prints what came in, and exits.
+    static func takeoutCheckAndExit() -> Never {
+        let args = CommandLine.arguments
+        guard let index = args.firstIndex(of: "--takeout-check"), index + 1 < args.count else {
+            print("usage: --takeout-check <folder>"); exit(2)
+        }
+        let folder = URL(fileURLWithPath: args[index + 1])
+        var finished = false
+        Task { @MainActor in
+            do {
+                let container = try ModelContainer(for: Schema(LibraryStore.models),
+                                                   configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+                let context = container.mainContext
+                let result = try TakeoutImporter.run(from: folder, into: context)
+                print(result.summary)
+                let subs = try context.fetch(FetchDescriptor<Subscription>())
+                let lists = try context.fetch(FetchDescriptor<Playlist>())
+                let items = try context.fetch(FetchDescriptor<PlaylistItem>())
+                let history = try context.fetch(FetchDescriptor<WatchRecord>(sortBy: [SortDescriptor(\.lastWatched, order: .reverse)]))
+                print("subscriptions: \(subs.map(\.name).sorted())")
+                print("playlists: \(lists.map { list in "\(list.name) (\(items.filter { $0.playlistId == list.playlistId }.count))" }.sorted())")
+                print("history: \(history.prefix(3).map { "\($0.title) — \($0.author ?? "?")" })")
+                let again = try TakeoutImporter.run(from: folder, into: context)
+                print("second import (should add nothing): \(again.summary)")
+            } catch {
+                print("error: \(error.localizedDescription)")
+            }
+            finished = true
+        }
+        while !finished { RunLoop.main.run(until: .now + 0.1) }
+        exit(0)
+    }
+    #endif
 }

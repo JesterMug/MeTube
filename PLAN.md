@@ -168,7 +168,13 @@ cd engine && npm i youtubei.js@latest && npm run build && npm test
      bar (Home, Library, Channels) with Search detached, channel avatar strip, Library tiles; the bar
      hides on the watch page. Apple TV: top tab bar, Continue Watching hero, avatar strip, roomy tiles.
    - Zero warnings in clean builds on all three platforms.
-7. **Later**
+7. ~~**YouTube import (Google Takeout)**~~ done (2026-11-25): `Library/TakeoutImporter.swift` reads an
+   unzipped Takeout folder (a .zip too on the Mac): subscriptions.csv, playlist CSVs (Watch later → Watch
+   Later, Liked videos and others as playlists), watch-history.json (ads and YouTube Music skipped).
+   Merges without duplicates, then fills in video titles (YouTube oEmbed) and channel avatars in the
+   background. Mac: Library › Import from YouTube (Google Takeout)…; Mac and iPhone: Settings › Import.
+   Test without touching the library: `MeTube --takeout-check <folder>`.
+8. **Later**
    - Downloads for offline viewing
    - PO-token generation (BotGuard in a hidden WKWebView) if the visionOS HLS route closes; Apple TV
      would need another route because tvOS has no web view

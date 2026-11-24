@@ -113,6 +113,12 @@ struct GlassPlayer: View {
         #endif
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Video player")
+        // Escape from VoiceOver, Switch Control or the Exit command leaves full screen first (it would
+        // otherwise go back a page).
+        .accessibilityAction(.escape) { if isFullScreen { onExitFullScreen?() } }
+        #if os(macOS)
+        .onExitCommand { if isFullScreen { onExitFullScreen?() } }
+        #endif
     }
 
     private var showControls: Bool { controlsVisible || !session.isPlaying || showingSettings }

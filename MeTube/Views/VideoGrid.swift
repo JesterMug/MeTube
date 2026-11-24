@@ -189,6 +189,12 @@ struct VideoContextMenu: View {
     let video: VideoSummary
 
     var body: some View {
+        Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { PlayQueue.shared.playNext(video) }
+        Button(PlayQueue.shared.contains(video.id) ? "In Queue" : "Add to Queue", systemImage: "text.badge.plus.ltr") {
+            PlayQueue.shared.add(video)
+        }
+        .disabled(PlayQueue.shared.contains(video.id))
+        Divider()
         SaveMenuItems(video: video)
         Divider()
         if let channelId = video.channelId {
@@ -244,7 +250,16 @@ struct SubscribeButton: View {
                 .contentTransition(.symbolEffect(.replace))
         }
         .buttonStyle(SubscribeStyle(isSubscribed: isSubscribed))
+        .animation(.smooth, value: isSubscribed)
+        .sensoryFeedback(.success, trigger: isSubscribed) { _, now in now }
+        .fontWeight(.semibold)
+        #if os(iOS)
+        // Same height and type size as the action pills beside it on iPhone.
+        .controlSize(.regular)
+        .font(.system(size: 14.5, weight: .semibold))
+        #elseif os(macOS)
         .controlSize(.large)
+        #endif
     }
 }
 
@@ -257,7 +272,7 @@ private struct SubscribeStyle: PrimitiveButtonStyle {
         } else {
             Button(role: configuration.role, action: configuration.trigger) { configuration.label }
                 .buttonStyle(.glassProminent)
-                .tint(.red)
+                .tint(.metubeRed)
         }
     }
 }

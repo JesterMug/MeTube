@@ -299,7 +299,7 @@ function chapters(info) {
   return ordered ? parsed : [];
 }
 
-function mapComment(c) {
+function mapComment(c, thread) {
   return {
     id: c.comment_id,
     author: c.author?.name ?? '',
@@ -311,15 +311,43 @@ function mapComment(c) {
     replies: c.reply_count || null,
     isPinned: !!c.is_pinned,
     isOwner: !!c.author_is_channel_owner,
+    repliesToken: thread?.has_replies ? stashReplies({ thread }) : null,
   };
 }
+
+// Reply threads: a token either names a comment thread whose first page of replies hasn't been
+// fetched yet, or the next page after one that has. First-page tokens stay valid so a collapsed
+// thread can be opened again; next-page tokens are used once, like `more`.
+const replySources = new Map();
+let nextReplyToken = 1;
+function stashReplies(source) {
+  const token = `r${nextReplyToken++}`;
+  replySources.set(token, source);
+  return token;
+}
+
+const threadComments = (threads) => (threads || []).map((t) => t.comment).filter((c) => c?.comment_id).map((c) => mapComment(c));
 
 async function comments({ id, token }) {
   const feed = token ? await more(token) : await (await yt()).getComments(id);
   return {
-    comments: (feed.contents || []).map((t) => t.comment).filter((c) => c?.comment_id).map(mapComment),
+    comments: (feed.contents || []).filter((t) => t.comment?.comment_id).map((t) => mapComment(t.comment, t)),
+    count: token ? null : (text(feed.header?.comments_count) || text(feed.header?.count)?.replace(/\s*comments?$/i, '') || null),
     next: stash(feed),
   };
+}
+
+async function replies({ token }) {
+  const source = replySources.get(token);
+  if (!source) throw new Error('These replies have expired. Reload the page.');
+  if (source.thread) {
+    const thread = await source.thread.getReplies();
+    const hasMore = thread.replies && thread.has_continuation;
+    return { comments: threadComments(thread.replies), next: hasMore ? stashReplies({ page: thread }) : null };
+  }
+  replySources.delete(token);
+  const page = await source.page.getContinuation();
+  return { comments: threadComments(page.replies), next: page.has_continuation ? stashReplies({ page }) : null };
 }
 
 async function channel({ id }) {
@@ -347,7 +375,7 @@ async function channelVideos({ token }) {
 }
 
 const info = async () => ({ youtubei: globalThis.__youtubei?.version ?? null });
-const engine = { info, search, video, duration, watchExtras, comments, channel, channelVideos };
+const engine = { info, search, video, duration, watchExtras, comments, replies, channel, channelVideos };
 globalThis.engine = engine;
 
 globalThis.__engineCall = (callId, fn, jsonArgs) => {

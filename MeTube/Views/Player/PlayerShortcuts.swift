@@ -5,7 +5,7 @@ import SwiftUI
 /// help sheet, so they can't drift apart.
 enum PlayerShortcut: CaseIterable {
     case playPause, back10, forward10, back5, forward5, slower, faster, previousChapter, nextChapter
-    case mute, captions, theatre, fullScreen, pictureInPicture, help
+    case volumeUp, volumeDown, mute, captions, loop, theatre, fullScreen, pictureInPicture, help
 
     var keys: String {
         switch self {
@@ -18,7 +18,10 @@ enum PlayerShortcut: CaseIterable {
         case .faster: ">"
         case .previousChapter: "["
         case .nextChapter: "]"
+        case .volumeUp: "↑"
+        case .volumeDown: "↓"
         case .mute: "M"
+        case .loop: "R"
         case .captions: "C"
         case .theatre: "T"
         case .fullScreen: "F"
@@ -38,7 +41,10 @@ enum PlayerShortcut: CaseIterable {
         case .faster: "Faster"
         case .previousChapter: "Previous chapter"
         case .nextChapter: "Next chapter"
+        case .volumeUp: "Volume up"
+        case .volumeDown: "Volume down"
         case .mute: "Mute"
+        case .loop: "Loop this video"
         case .captions: "Captions on or off"
         case .theatre: "Theatre mode"
         case .fullScreen: "Full screen"
@@ -53,6 +59,8 @@ enum PlayerShortcut: CaseIterable {
         case .space: self = .playPause
         case .leftArrow: self = .back5
         case .rightArrow: self = .forward5
+        case .upArrow: self = .volumeUp
+        case .downArrow: self = .volumeDown
         default:
             switch press.characters.lowercased() {
             case "k": self = .playPause
@@ -63,6 +71,7 @@ enum PlayerShortcut: CaseIterable {
             case "[": self = .previousChapter
             case "]": self = .nextChapter
             case "m": self = .mute
+            case "r": self = .loop
             case "c": self = .captions
             case "t": self = .theatre
             case "f": self = .fullScreen
@@ -95,7 +104,10 @@ extension PlaybackSession {
         case .faster: changeSpeed(by: 1)
         case .previousChapter: previousChapter()
         case .nextChapter: nextChapter()
+        case .volumeUp: changeVolume(by: 0.1)
+        case .volumeDown: changeVolume(by: -0.1)
         case .mute: toggleMute()
+        case .loop: loops.toggle()
         case .captions: toggleCaptions()
         case .theatre: commands.toggleTheatre()
         case .fullScreen: commands.toggleFullScreen()

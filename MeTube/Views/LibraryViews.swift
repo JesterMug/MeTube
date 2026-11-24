@@ -16,21 +16,41 @@ struct VideoSection: View {
     }
 }
 
+/// Watch history grouped by day. Mac and iPhone add search, a Select mode for removing several
+/// videos at once, and a menu to clear today or everything; every card can be removed on its own.
 struct HistoryView: View {
     @Environment(\.modelContext) private var context
-    @Query(sort: \WatchRecord.lastWatched, order: .reverse) private var records: [WatchRecord]
+    @Query(sort: \WatchRecord.lastWatched, order: .reverse, animation: .smooth) private var records: [WatchRecord]
     @State private var confirmClear = false
+    #if !os(tvOS)
+    @State private var query = ""
+    @State private var isSelecting = false
+    @State private var selection: Set<PersistentIdentifier> = []
+    #endif
+    /// Bumped on every removal, to play a light haptic on iPhone.
+    @State private var removals = 0
 
     var body: some View {
         Group {
             if records.isEmpty {
                 ContentUnavailableView("No History Yet", systemImage: "clock.arrow.circlepath",
                                        description: Text("Videos you watch show up here, and pick up where you left off."))
+            } else if visibleRecords.isEmpty {
+                #if os(tvOS)
+                ContentUnavailableView.search
+                #else
+                ContentUnavailableView.search(text: query)
+                #endif
             } else {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 44) {
+                    LazyVStack(alignment: .leading, spacing: Layout.sectionSpacing) {
                         ForEach(groupedByDay, id: \.day) { group in
-                            VideoSection(title: dayTitle(group.day), videos: group.records.map(\.summary))
+                            VStack(alignment: .leading, spacing: 18) {
+                                Text(dayTitle(group.day))
+                                    .font(.title2.weight(.bold))
+                                    .accessibilityAddTraits(.isHeader)
+                                grid(group.records)
+                            }
                         }
                     }
                     .padding(Layout.pagePadding)
@@ -38,25 +58,70 @@ struct HistoryView: View {
             }
         }
         .navigationTitle("History")
+        #if os(tvOS)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button(role: .destructive) { confirmClear = true } label: { Label("Clear History", systemImage: "trash") }
                     .disabled(records.isEmpty)
             }
         }
+        #else
+        .searchable(text: $query, prompt: "Search History")
+        .toolbar { toolbarContent }
+        .safeAreaInset(edge: .bottom) {
+            if isSelecting { selectionBar.transition(.move(edge: .bottom).combined(with: .opacity)) }
+        }
+        .animation(.smooth, value: isSelecting)
+        .onChange(of: records.isEmpty) { _, empty in if empty { endSelecting() } }
+        .onChange(of: query) { selection = selection.intersection(visibleRecords.map(\.persistentModelID)) }
+        #endif
+        #if os(iOS)
+        .sensoryFeedback(.impact(weight: .light), trigger: removals)
+        #endif
         .confirmationDialog("Clear all watch history?", isPresented: $confirmClear) {
             Button("Clear History", role: .destructive) {
-                try? context.delete(model: WatchRecord.self)
-                try? context.save()
+                withAnimation(.smooth) {
+                    try? context.delete(model: WatchRecord.self)
+                    try? context.save()
+                }
+                removals += 1
             }
         } message: {
             Text("Resume positions are cleared too. This can't be undone.")
         }
     }
 
+    private func grid(_ records: [WatchRecord]) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: Layout.gridMinimum), spacing: Layout.gridSpacing, alignment: .top)],
+                  alignment: .leading, spacing: Layout.gridSpacing * 1.4) {
+            ForEach(records) { record in
+                #if os(tvOS)
+                HistoryCard(record: record) { remove([record]) }
+                #else
+                HistoryCard(record: record, isSelecting: isSelecting,
+                            isSelected: selection.contains(record.persistentModelID),
+                            toggle: { toggle(record) }) { remove([record]) }
+                    .transition(.scale(scale: 0.9).combined(with: .opacity))
+                #endif
+            }
+        }
+    }
+
+    // MARK: Filtering and grouping
+
+    private var visibleRecords: [WatchRecord] {
+        #if os(tvOS)
+        return records
+        #else
+        let text = query.trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty else { return records }
+        return records.filter { $0.title.localizedStandardContains(text) || ($0.author ?? "").localizedStandardContains(text) }
+        #endif
+    }
+
     private var groupedByDay: [(day: Date, records: [WatchRecord])] {
         let calendar = Calendar.current
-        let groups = Dictionary(grouping: records) { calendar.startOfDay(for: $0.lastWatched) }
+        let groups = Dictionary(grouping: visibleRecords) { calendar.startOfDay(for: $0.lastWatched) }
         return groups.keys.sorted(by: >).map { ($0, groups[$0]!) }
     }
 
@@ -65,6 +130,213 @@ struct HistoryView: View {
         if calendar.isDateInToday(day) { return "Today" }
         if calendar.isDateInYesterday(day) { return "Yesterday" }
         return day.formatted(.dateTime.weekday(.wide).day().month(.wide))
+    }
+
+    // MARK: Removing
+
+    private func remove(_ items: [WatchRecord]) {
+        guard !items.isEmpty else { return }
+        withAnimation(.smooth) {
+            items.forEach(context.delete)
+            try? context.save()
+        }
+        removals += 1
+    }
+
+    #if !os(tvOS)
+    private var todayRecords: [WatchRecord] { records.filter { Calendar.current.isDateInToday($0.lastWatched) } }
+    private var selectedRecords: [WatchRecord] { visibleRecords.filter { selection.contains($0.persistentModelID) } }
+    private var allSelected: Bool { !visibleRecords.isEmpty && selectedRecords.count == visibleRecords.count }
+
+    private func toggle(_ record: WatchRecord) {
+        withAnimation(.smooth(duration: 0.25)) {
+            if selection.remove(record.persistentModelID) == nil { selection.insert(record.persistentModelID) }
+        }
+    }
+
+    private func endSelecting() {
+        isSelecting = false
+        selection = []
+    }
+
+    @ToolbarContentBuilder
+    private var toolbarContent: some ToolbarContent {
+        if isSelecting {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Done") { withAnimation(.smooth) { endSelecting() } }
+                    .keyboardShortcut(.cancelAction)
+            }
+        } else {
+            ToolbarItem(placement: .primaryAction) {
+                Button("Select") { withAnimation(.smooth) { isSelecting = true } }
+                    .disabled(records.isEmpty)
+            }
+            ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    Button("Clear Today", systemImage: "calendar.badge.minus") { remove(todayRecords) }
+                        .disabled(todayRecords.isEmpty)
+                    Button("Clear All History…", systemImage: "trash", role: .destructive) { confirmClear = true }
+                        .disabled(records.isEmpty)
+                } label: {
+                    Label("More", systemImage: "ellipsis")
+                }
+                .menuIndicator(.hidden)
+            }
+        }
+    }
+
+    /// Floating glass bar while selecting: Select All / Deselect All and the destructive Remove.
+    private var selectionBar: some View {
+        GlassEffectContainer {
+            HStack(spacing: 12) {
+                Button(allSelected ? "Deselect All" : "Select All") {
+                    withAnimation(.smooth(duration: 0.25)) {
+                        selection = allSelected ? [] : Set(visibleRecords.map(\.persistentModelID))
+                    }
+                }
+                .buttonStyle(.glass)
+                Button(role: .destructive) {
+                    let items = selectedRecords
+                    selection = []
+                    remove(items)
+                } label: {
+                    Label(selectedRecords.isEmpty ? "Remove" : "Remove \(selectedRecords.count)", systemImage: "trash")
+                        .contentTransition(.numericText())
+                }
+                .buttonStyle(.glassProminent)
+                .tint(.red)
+                .disabled(selectedRecords.isEmpty)
+            }
+            .controlSize(.large)
+        }
+        .padding(.bottom, 16)
+        .frame(maxWidth: .infinity)
+    }
+    #endif
+}
+
+/// A history entry: like `VideoCard`, with the watch time in its metadata, "Remove from History"
+/// in its context menu, and (Mac/iPhone) a checkmark while History is in Select mode.
+private struct HistoryCard: View {
+    let record: WatchRecord
+    var isSelecting = false
+    var isSelected = false
+    var toggle: () -> Void = {}
+    let remove: () -> Void
+    @Environment(\.channelAvatars) private var avatars
+    #if os(iOS)
+    @Environment(\.videoTransition) private var transition
+    #endif
+
+    private var video: VideoSummary { record.summary }
+
+    var body: some View {
+        #if os(tvOS)
+        VStack(alignment: .leading, spacing: 14) {
+            NavigationLink(value: Route.video(video)) { VideoThumbnail(video: video, progress: record.progress) }
+                .buttonStyle(.card)
+                .contextMenu { menu }
+            captions
+        }
+        #else
+        Group {
+            if isSelecting {
+                Button(action: toggle) { card }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+            } else {
+                NavigationLink(value: Route.video(video)) { card }
+                    .buttonStyle(.plain)
+                    .contextMenu { menu }
+            }
+        }
+        #endif
+    }
+
+    @ViewBuilder private var menu: some View {
+        Button("Remove from History", systemImage: "minus.circle", role: .destructive, action: remove)
+        Divider()
+        VideoContextMenu(video: video)
+    }
+
+    #if !os(tvOS)
+    private var card: some View {
+        VStack(alignment: .leading, spacing: Self.captionSpacing) {
+            thumbnail
+            HStack(alignment: .top, spacing: 12) {
+                AvatarView(url: video.channelId.flatMap { avatars[$0] }, name: video.author ?? "", size: 36)
+                captions
+                Spacer(minLength: 0)
+            }
+        }
+        .contentShape(Rectangle())
+    }
+
+    private var thumbnail: some View {
+        VideoThumbnail(video: video, progress: record.progress)
+            #if os(iOS)
+            .zoomSource(id: video.id, in: transition)
+            #endif
+            .overlay {
+                // Dim what's picked, so the checkmarks read at a glance.
+                Color.black.opacity(isSelecting && isSelected ? 0.4 : 0)
+                    .clipShape(.rect(cornerRadius: Layout.thumbnailRadius, style: .continuous))
+            }
+            .overlay(alignment: .topTrailing) {
+                if isSelecting {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 26, weight: .semibold))
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(.white, isSelected ? Color.accentColor : .clear)
+                        .background(Circle().fill(.black.opacity(isSelected ? 0 : 0.35)).padding(2))
+                        .shadow(color: .black.opacity(0.4), radius: 4, y: 1)
+                        .contentTransition(.symbolEffect(.replace))
+                        .padding(10)
+                        .transition(.scale.combined(with: .opacity))
+                }
+            }
+            .scaleEffect(isSelecting && isSelected ? 0.95 : 1)
+            .shadow(color: .black.opacity(0.35), radius: 16, y: 8)
+            .hoverLift()
+            .animation(.smooth(duration: 0.25), value: isSelected)
+            .animation(.smooth(duration: 0.25), value: isSelecting)
+    }
+
+    #if os(iOS)
+    private static let captionSpacing: CGFloat = 12
+    #else
+    private static let captionSpacing: CGFloat = 14
+    #endif
+    #endif
+
+    private var captions: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(video.title)
+                #if os(iOS)
+                .font(.system(size: 15.5, weight: .semibold))
+                .lineSpacing(2.5)
+                #else
+                .font(.headline)
+                #endif
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(metadata)
+                #if os(iOS)
+                .font(.system(size: 13))
+                #else
+                .font(.subheadline)
+                #endif
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+    }
+
+    /// Channel and when it was watched; "Watched" once it's (nearly) finished.
+    private var metadata: String {
+        let time = record.lastWatched.formatted(date: .omitted, time: .shortened)
+        let watched = (record.progress ?? 0) >= 0.9 ? "Watched \(time)" : time
+        return [record.author, watched].compactMap { $0 }.joined(separator: " · ")
     }
 }
 

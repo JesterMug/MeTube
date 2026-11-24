@@ -27,6 +27,8 @@ struct GlassPlayer: View {
     @State private var showingSettings = false
     @State private var showingShortcuts = false
     @State private var fullScreenRequested = false
+    /// The big play/pause (or ±10) symbol that pops in the middle after a click, like YouTube.
+    @State private var flash: Flash?
     @FocusState private var focused: Bool
     @Environment(\.horizontalSizeClass) private var sizeClass
 
@@ -50,6 +52,13 @@ struct GlassPlayer: View {
                     .animation(.easeInOut(duration: 0.25), value: showControls)
                     .allowsHitTesting(false)
             }
+            if let flash {
+                FlashBadge(flash: flash)
+                    .id(flash.id)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: flash.alignment)
+                    .padding(.horizontal, 60)
+                    .allowsHitTesting(false)
+            }
             controls
                 .opacity(showControls ? 1 : 0)
                 .animation(.easeInOut(duration: 0.25), value: showControls)
@@ -59,6 +68,10 @@ struct GlassPlayer: View {
                 .animation(.smooth, value: session.lastSkip)
         }
         .clipShape(.rect(cornerRadius: isFullScreen ? 0 : cornerRadius, style: .continuous))
+        #if os(iOS)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { playerWidth = $0 }
+        .sensoryFeedback(.impact(weight: .light), trigger: flash?.id)
+        #endif
         .contentShape(Rectangle())
         .focusable()
         .focusEffectDisabled()
@@ -69,9 +82,16 @@ struct GlassPlayer: View {
             if result == .handled { revealControls() }
             return result
         }
-        .onTapGesture { controlsVisible ? hideNow() : revealControls() }
         #if os(macOS)
+        // Click anywhere on the picture to play or pause; double-click for full screen (YouTube's keys).
+        .onTapGesture(count: 2) { toggleFullScreen() }
+        .onTapGesture { togglePlayback() }
         .onContinuousHover { phase in if case .active = phase { revealControls() } }
+        #else
+        // iPhone: a tap shows or hides the controls (their big button plays and pauses); a double tap on
+        // either side skips 10 seconds, like YouTube.
+        .gesture(SpatialTapGesture(count: 2).onEnded { value in doubleTap(at: value.location) })
+        .onTapGesture { controlsVisible ? hideNow() : revealControls() }
         #endif
         .onAppear {
             focused = true
@@ -133,9 +153,7 @@ struct GlassPlayer: View {
                     }
                     iconButton("gobackward.10", "Back 10 seconds") { session.skip(by: -10) }
                     iconButton("goforward.10", "Forward 10 seconds") { session.skip(by: 10) }
-                    iconButton(session.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill", session.isMuted ? "Unmute" : "Mute") {
-                        session.toggleMute()
-                    }
+                    VolumeControl(session: session, onChange: revealControls)
                     timeLabel.padding(.leading, 8)
                     Spacer(minLength: 12)
                     if !session.captionTracks.isEmpty {
@@ -278,6 +296,31 @@ struct GlassPlayer: View {
 
     // MARK: Behaviour
 
+    private func togglePlayback() {
+        session.togglePlayPause()
+        showFlash(session.player.rate == 0 ? "pause.fill" : "play.fill", .center)
+        revealControls()
+    }
+
+    #if os(iOS)
+    @State private var playerWidth: CGFloat = 0
+
+    private func doubleTap(at point: CGPoint) {
+        let forward = point.x > (playerWidth > 0 ? playerWidth : 400) / 2
+        session.skip(by: forward ? 10 : -10)
+        showFlash(forward ? "goforward.10" : "gobackward.10", forward ? .trailing : .leading)
+    }
+    #endif
+
+    private func showFlash(_ symbol: String, _ alignment: Alignment) {
+        flash = Flash(symbol: symbol, alignment: alignment)
+        let id = flash?.id
+        Task {
+            try? await Task.sleep(for: .seconds(0.6))
+            if flash?.id == id { flash = nil }
+        }
+    }
+
     private func revealControls() {
         controlsVisible = true
         hideTask?.cancel()
@@ -318,6 +361,103 @@ struct GlassPlayer: View {
         scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
     }
     #endif
+}
+
+private struct Flash: Equatable {
+    let id = UUID()
+    let symbol: String
+    let alignment: Alignment
+}
+
+/// The symbol that pops up and fades after a click or double tap.
+private struct FlashBadge: View {
+    let flash: Flash
+    @State private var shown = false
+
+    var body: some View {
+        Image(systemName: flash.symbol)
+            .font(.system(size: 28, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: 72, height: 72)
+            .glassEffect(.regular, in: .circle)
+            .scaleEffect(shown ? 1.15 : 0.7)
+            .opacity(shown ? 0 : 1)
+            .onAppear { withAnimation(.easeOut(duration: 0.55)) { shown = true } }
+    }
+}
+
+// MARK: - Volume
+
+/// Mute button whose slider slides out while the pointer is over it (YouTube). Dragging to zero
+/// mutes; dragging up unmutes. Scrolling over it changes the volume too.
+struct VolumeControl: View {
+    let session: PlaybackSession
+    var onChange: () -> Void = {}
+    @State private var hovering = false
+    @State private var dragging = false
+
+    private var level: Float { session.isMuted ? 0 : session.volume }
+
+    private var symbol: String {
+        switch level {
+        case 0: "speaker.slash.fill"
+        case ..<0.34: "speaker.wave.1.fill"
+        case ..<0.67: "speaker.wave.2.fill"
+        default: "speaker.wave.3.fill"
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Button { session.toggleMute(); onChange() } label: {
+                Image(systemName: symbol)
+                    .font(.system(size: 17, weight: .semibold))
+                    .contentTransition(.symbolEffect(.replace))
+                    .frame(width: 40, height: 40)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(level == 0 ? "Unmute" : "Mute")
+            .help(level == 0 ? "Unmute (M)" : "Mute (M)")
+            if hovering || dragging {
+                slider
+                    .transition(.move(edge: .leading).combined(with: .opacity))
+            }
+        }
+        .contentShape(Rectangle())
+        .onHover { inside in withAnimation(.smooth(duration: 0.25)) { hovering = inside } }
+        .accessibilityElement(children: .contain)
+    }
+
+    private var slider: some View {
+        GeometryReader { geo in
+            let width = geo.size.width
+            ZStack(alignment: .leading) {
+                Capsule().fill(.white.opacity(0.3)).frame(height: 4)
+                Capsule().fill(.white).frame(width: width * CGFloat(level), height: 4)
+                Circle().fill(.white).frame(width: 12, height: 12)
+                    .shadow(color: .black.opacity(0.35), radius: 3, y: 1)
+                    .offset(x: width * CGFloat(level) - 6)
+            }
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { value in
+                    dragging = true
+                    session.setVolume(Float(value.location.x / width))
+                    onChange()
+                }
+                .onEnded { _ in withAnimation(.smooth(duration: 0.25)) { dragging = false } })
+        }
+        .frame(width: 76, height: 40)
+        .padding(.trailing, 6)
+        .accessibilityElement()
+        .accessibilityLabel("Volume")
+        .accessibilityValue("\(Int(level * 100)) percent")
+        .accessibilityAdjustableAction { direction in
+            session.changeVolume(by: direction == .increment ? 0.1 : -0.1)
+        }
+    }
 }
 
 // MARK: - Scrubber
@@ -476,6 +616,8 @@ struct PlaybackSettingsPanel: View {
                     }
                     .padding(.horizontal, 10)
                 }
+                Toggle("Loop this video", isOn: Binding(get: { session.loops }, set: { session.loops = $0 }))
+                    .padding(.horizontal, 10)
                 Toggle("Skip sponsors", isOn: $skipSponsors)
                     .padding(.horizontal, 10)
                     .tint(.green)

@@ -1,4 +1,5 @@
 import AVKit
+import SwiftData
 import SwiftUI
 
 // Small adapters so shared views read the same on macOS, iOS and tvOS.
@@ -33,15 +34,43 @@ extension View {
                 case .history: HistoryView()
                 case .settings: SettingsView()
                 case .search(let query): SearchView(initialQuery: query)
+                case .playAll(let id, let shuffled): PlayAllView(playlistId: id, shuffled: shuffled)
                 }
             }
             #if os(iOS)
             .hidesSystemTabBarOnPhone()
+            .clearsPhoneTabBar()
             #endif
         }
         #if os(iOS)
         .hidesSystemTabBarOnPhone()
+        .clearsPhoneTabBar()
         #endif
+    }
+}
+
+/// Play All / Shuffle: fills the queue once from the playlist, then shows the first video's watch page.
+private struct PlayAllView: View {
+    let playlistId: String
+    let shuffled: Bool
+    @Environment(\.modelContext) private var context
+    @State private var first: VideoSummary?
+
+    var body: some View {
+        Group {
+            if let first {
+                WatchView(summary: first)
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .task {
+            guard first == nil else { return }
+            let items = context.items(in: playlistId).sorted { $0.addedAt > $1.addedAt }.map(\.summary)
+            let order = shuffled ? items.shuffled() : items
+            PlayQueue.shared.replace(with: Array(order.dropFirst()))
+            first = order.first
+        }
     }
 }
 

@@ -93,7 +93,20 @@ await check('comments + continuation', async () => {
   const c = await engine.comments({ id: videoId });
   assert(c.comments.length > 3 && c.comments[0].text, 'no comments');
   const more = c.next ? await engine.comments({ id: videoId, token: c.next }) : { comments: [] };
-  return `${c.comments.length} + ${more.comments.length} comments`;
+  return `${c.comments.length} + ${more.comments.length} comments, count ${c.count}`;
+});
+await check('replies + continuation', async () => {
+  // A popular video, so some threads have more than one page of replies.
+  const c = await engine.comments({ id: 'dQw4w9WgXcQ' });
+  const withReplies = c.comments.filter((x) => x.repliesToken);
+  assert(withReplies.length > 0, 'no comment with a repliesToken');
+  const top = withReplies[0];
+  const r = await engine.replies({ token: top.repliesToken });
+  assert(r.comments.length > 0 && r.comments[0].text, 'no replies');
+  const again = await engine.replies({ token: top.repliesToken });
+  assert(again.comments.length === r.comments.length, 'first-page token not reusable');
+  const more = r.next ? await engine.replies({ token: r.next }) : { comments: [] };
+  return `${top.replies} replies: ${r.comments.length} + ${more.comments.length} loaded`;
 });
 await check('channel + continuation', async () => {
   const ch = await engine.channel({ id: channelId });

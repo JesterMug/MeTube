@@ -52,6 +52,7 @@ struct PlaylistView: View {
     @State private var newName = ""
     @State private var confirmDelete = false
     @State private var confirmRemoveWatched = false
+    @State private var confirmClear = false
 
     init(playlistId: String) {
         self.playlistId = playlistId
@@ -73,7 +74,21 @@ struct PlaylistView: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
-                        Text(summaryLine).foregroundStyle(.secondary)
+                        HStack(spacing: 12) {
+                            Text(summaryLine).foregroundStyle(.secondary)
+                            Spacer()
+                            NavigationLink(value: Route.playAll(playlistId: playlistId, shuffled: false)) {
+                                Label("Play All", systemImage: "play.fill")
+                            }
+                            .buttonStyle(.glassProminent)
+                            NavigationLink(value: Route.playAll(playlistId: playlistId, shuffled: true)) {
+                                Label("Shuffle", systemImage: "shuffle")
+                            }
+                            .buttonStyle(.glass)
+                        }
+                        #if !os(tvOS)
+                        .controlSize(.large)
+                        #endif
                         VideoGrid(videos: items.map(\.summary))
                     }
                     .padding(Layout.pagePadding)
@@ -85,8 +100,16 @@ struct PlaylistView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
-                    if !watchedIds.isDisjoint(with: items.map(\.videoId)) {
-                        Button("Remove Watched Videos", systemImage: "checkmark.circle") { confirmRemoveWatched = true }
+                    Button("Add All to Queue", systemImage: "text.badge.plus.ltr") {
+                        for item in items.reversed() { PlayQueue.shared.add(item.summary) }
+                    }
+                    .disabled(items.isEmpty)
+                    Divider()
+                    Button("Remove Watched Videos", systemImage: "checkmark.circle") { confirmRemoveWatched = true }
+                        .disabled(watchedIds.isDisjoint(with: items.map(\.videoId)))
+                    if isWatchLater {
+                        Button("Clear Watch Later…", systemImage: "trash", role: .destructive) { confirmClear = true }
+                            .disabled(items.isEmpty)
                     }
                     if !isWatchLater, let playlist {
                         Button("Rename…", systemImage: "pencil") { newName = playlist.name; renaming = true }
@@ -112,6 +135,14 @@ struct PlaylistView: View {
             Button("Delete Playlist", role: .destructive) { if let playlist { context.deletePlaylist(playlist) } }
         } message: {
             Text("The videos stay on YouTube; only this list is removed, on all your devices.")
+        }
+        .confirmationDialog("Clear Watch Later?", isPresented: $confirmClear) {
+            Button("Remove All \(items.count) Videos", role: .destructive) {
+                withAnimation(.smooth) { for item in items { context.delete(item) } }
+                try? context.save()
+            }
+        } message: {
+            Text("This removes them on all your devices.")
         }
         .confirmationDialog("Remove videos you've finished?", isPresented: $confirmRemoveWatched) {
             Button("Remove Watched Videos", role: .destructive) {

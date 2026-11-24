@@ -137,10 +137,14 @@ struct Comment: Codable, Identifiable, Hashable {
     let replies: String?
     let isPinned: Bool
     let isOwner: Bool
+    /// Pass to `YouTubeEngine.replies(continuation:)` for the first page of replies. Absent when there are none.
+    var repliesToken: String? = nil
 }
 
 struct CommentPage: Codable {
     let comments: [Comment]
+    /// The total ("1.2K"), on a video's first page only.
+    var count: String? = nil
     let next: String?
 }
 
@@ -234,6 +238,11 @@ extension YouTubeEngine {
         var args: [String: Any] = ["id": id]
         if let continuation { args["token"] = continuation }
         return try await call("comments", args)
+    }
+
+    /// Replies to a comment: `continuation` is a comment's `repliesToken`, then each page's `next`.
+    func replies(continuation: String) async throws -> CommentPage {
+        try await call("replies", ["token": continuation])
     }
 
     func channel(_ id: String) async throws -> ChannelPage {

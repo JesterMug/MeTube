@@ -95,23 +95,27 @@ struct MacSplitView: View {
 
     // MARK: Detail
 
-    @ViewBuilder private var detail: some View {
+    /// One navigation stack for the whole detail column; the sidebar swaps its root. (Swapping whole
+    /// stacks while one has pages pushed trips SwiftUI's path bookkeeping.)
+    private var detail: some View {
+        NavigationStack(path: $feedPath) {
+            root.withRoutes()
+        }
+        .onChange(of: selection) { feedPath = [] }
+    }
+
+    @ViewBuilder private var root: some View {
         switch selection {
-        case .feed:
-            NavigationStack(path: $feedPath) { FeedView().withRoutes() }
         case .watchLater:
-            NavigationStack { PlaylistView(playlistId: Playlist.watchLaterId).withRoutes() }.id(selection)
+            PlaylistView(playlistId: Playlist.watchLaterId).id(selection)
         case .history:
-            NavigationStack { HistoryView().withRoutes() }.id(selection)
+            HistoryView().id(selection)
         case .playlist(let id):
-            NavigationStack { PlaylistView(playlistId: id).withRoutes() }.id(selection)
+            PlaylistView(playlistId: id).id(selection)
         case .channel(let id):
-            NavigationStack {
-                ChannelView(channelId: id, fallbackName: subscriptions.first { $0.channelId == id }?.name).withRoutes()
-            }
-            .id(selection)
+            ChannelView(channelId: id, fallbackName: subscriptions.first { $0.channelId == id }?.name).id(selection)
         default:
-            NavigationStack(path: $feedPath) { FeedView().withRoutes() }
+            FeedView()
         }
     }
 }

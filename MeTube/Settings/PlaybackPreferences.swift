@@ -55,6 +55,12 @@ enum PlaybackPreferences {
 
     static var defaults: UserDefaults { .standard }
 
+    /// Player volume, 0...1, kept between videos.
+    static var volume: Float {
+        get { defaults.object(forKey: "playback.volume") as? Float ?? 1 }
+        set { defaults.set(newValue, forKey: "playback.volume") }
+    }
+
     static var quality: VideoQuality {
         VideoQuality(rawValue: defaults.integer(forKey: qualityKey)) ?? .auto
     }

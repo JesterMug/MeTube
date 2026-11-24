@@ -10,8 +10,27 @@ final class WatchModel {
     private(set) var extras: WatchExtras?
     private(set) var playback: PlaybackSession?
     private(set) var errorMessage: String?
+    /// False once the page is covered or gone: a video that finishes loading then must not start.
+    var isVisible = true
+    /// Playing when the page was covered, so coming back picks it up again.
+    var wasPlayingWhenHidden = false
 
     init(summary: VideoSummary) { self.summary = summary }
+
+    func hide() {
+        isVisible = false
+        wasPlayingWhenHidden = (playback?.player.rate ?? 0) != 0
+        playback?.leave()
+    }
+
+    func show() {
+        isVisible = true
+        if wasPlayingWhenHidden { playback?.resume() } else { playback?.activate() }
+        wasPlayingWhenHidden = false
+    }
+
+    /// The video to follow this one: the queue, then (with Autoplay) the first of Up Next.
+    var upNext: VideoSummary? { PlayQueue.shared.next(after: summary.id, related: extras?.related ?? []) }
 
     var title: String { details?.title ?? summary.title }
     var author: String { details?.author ?? summary.author ?? "" }
@@ -33,7 +52,8 @@ final class WatchModel {
             let quality = PlaybackPreferences.quality
             let source = try HLSSource(details: details, startHeight: quality == .auto ? 1080 : quality.rawValue)
             self.details = details
-            playback = PlaybackSession(source: source, details: details, context: context, autoplay: autoplay)
+            playback = PlaybackSession(source: source, details: details, context: context, autoplay: autoplay && isVisible)
+            PlayQueue.shared.started(summary.id)
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -65,7 +85,12 @@ struct WatchView: View {
 
     @Environment(\.modelContext) private var context
     @State private var model: WatchModel
+    #if DEBUG
+    /// `--demo-detail` opens the detail page without the player (for checking the page itself).
+    @State private var showPlayer = !CommandLine.arguments.contains("--demo-detail")
+    #else
     @State private var showPlayer = true
+    #endif
 
     init(summary: VideoSummary) {
         self.summary = summary
@@ -84,12 +109,13 @@ struct WatchView: View {
                 HStack(spacing: 28) {
                     Button { play(fromStart: false) } label: { Label(resumeTitle, systemImage: "play.fill") }
                         .buttonStyle(.glassProminent)
-                    Button { play(fromStart: true) } label: { Label("Play from Beginning", systemImage: "backward.end.fill") }
-                        .buttonStyle(.glass)
-                    WatchLaterButton(video: model.shareSummary)
-                        .buttonStyle(.glass)
-                    SharePlayButton(video: model.shareSummary)
-                        .buttonStyle(.glass)
+                    Group {
+                        Button { play(fromStart: true) } label: { Label("Play from Beginning", systemImage: "backward.end.fill") }
+                        WatchLaterButton(video: model.shareSummary)
+                        SharePlayButton(video: model.shareSummary)
+                    }
+                    .buttonStyle(.glass)
+                    .tint(.white)
                     if let channelId = model.channelId {
                         SubscribeButton(channelId: channelId, name: model.author, avatarURL: model.channelAvatar)
                     }
@@ -97,6 +123,7 @@ struct WatchView: View {
                 if let description = model.extras?.description, !description.isEmpty {
                     Text(description).lineLimit(3).foregroundStyle(.secondary).frame(maxWidth: 1200, alignment: .leading)
                 }
+                TVCommentsShelf(videoId: model.summary.id).id(model.summary.id)
                 if let related = model.extras?.related, !related.isEmpty {
                     VStack(alignment: .leading, spacing: 20) {
                         Text("Up Next").font(.title3.weight(.semibold))
@@ -115,9 +142,12 @@ struct WatchView: View {
         }
         .background {
             // Content-layer backdrop: the video's artwork, softened so text stays legible.
-            AsyncImage(url: URL(string: "https://i.ytimg.com/vi/\(summary.id)/maxresdefault.jpg")) { $0.resizable().aspectRatio(contentMode: .fill) }
+            AsyncImage(url: URL(string: "https://i.ytimg.com/vi/\(model.summary.id)/maxresdefault.jpg")) { $0.resizable().aspectRatio(contentMode: .fill) }
                 placeholder: { Color.black }
                 .overlay(LinearGradient(colors: [.black.opacity(0.2), .black.opacity(0.85)], startPoint: .top, endPoint: .bottom))
+                // Darker behind the text column, so artwork with its own lettering never competes.
+                .overlay(LinearGradient(colors: [.black.opacity(0.75), .black.opacity(0.1)], startPoint: .leading, endPoint: .trailing))
+                .blur(radius: 6)
                 .ignoresSafeArea()
         }
         .fullScreenCover(isPresented: $showPlayer, onDismiss: { model.playback?.pause() }) {
@@ -132,7 +162,13 @@ struct WatchView: View {
                 }
             }
         }
-        .task { await model.load(context: context, autoplay: true) }
+        .task(id: model.summary.id) { await model.load(context: context, autoplay: true) }
+        .onChange(of: model.playback?.finishedCount) { _, count in
+            // Straight on to the queue (or Up Next with Autoplay), as the system player expects.
+            guard (count ?? 0) > 0, let next = model.upNext else { return }
+            model.playback?.stop()
+            model = WatchModel(summary: next)
+        }
         .onDisappear { model.playback?.leave() }
     }
 
@@ -156,6 +192,8 @@ struct WatchView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(AppState.self) private var appState
     @State private var model: WatchModel
+    @State private var showUpNext = false
+    private let queue = PlayQueue.shared
     #if os(macOS)
     @State private var isOnScreen = false
     #endif
@@ -176,6 +214,7 @@ struct WatchView: View {
                 // Full screen: the window itself goes full screen (native animation) showing only the player.
                 GlassPlayer(session: playback, channelName: model.author, isFullScreen: true,
                             onExitFullScreen: { setFullScreen(false) }, onToggleFullScreen: { setFullScreen(false) })
+                    .overlay { upNextOverlay }
                     .ignoresSafeArea()
                     .transition(.opacity)
             } else {
@@ -217,17 +256,30 @@ struct WatchView: View {
             ToolbarItemGroup(placement: .primaryAction) {
                 Menu { SaveMenuItems(video: model.shareSummary) } label: { Label("Save", systemImage: "bookmark") }
                 SharePlayButton(video: model.shareSummary)
-                ShareLink(item: summary.watchURL) { Label("Share", systemImage: "square.and.arrow.up") }
+                ShareLink(item: model.summary.watchURL) { Label("Share", systemImage: "square.and.arrow.up") }
             }
         }
         .labelStyle(.titleAndIcon)
         #endif
         // Player keys also work while focus is elsewhere on the page (but not while typing).
         .onKeyPress(phases: .down) { press in model.playback?.handle(press) ?? .ignored }
-        .onAppear { model.playback?.activate() }
+        .onAppear { model.show() }
         .background(alignment: .top) { ambientGlow }
-        .task { await model.load(context: context, autoplay: true) }
-        .onDisappear { model.playback?.leave() }
+        .task(id: model.summary.id) { await model.load(context: context, autoplay: true) }
+        .onDisappear { model.hide() }
+        .onChange(of: model.playback?.finishedCount) { _, count in
+            guard (count ?? 0) > 0, model.upNext != nil else { return }
+            withAnimation(.smooth) { showUpNext = true }
+        }
+        .sensoryFeedback(.impact(weight: .light), trigger: model.summary.id)
+        .sensoryFeedback(.success, trigger: queue.revision)
+    }
+
+    /// Plays `video` on this same page (queue, autoplay, Play Now), like YouTube: no pile of pages.
+    private func play(_ video: VideoSummary) {
+        showUpNext = false
+        model.playback?.stop()
+        withAnimation(.smooth(duration: 0.35)) { model = WatchModel(summary: video) }
     }
 
     private var page: some View {
@@ -317,7 +369,11 @@ struct WatchView: View {
                 #endif
                 if let playback = model.playback { ChaptersRow(session: playback) }
                 DescriptionBox(stats: model.stats, text: model.extras?.description ?? model.details?.description)
-                CommentsSection(videoId: summary.id)
+                if isCompact {
+                    CommentsPreview(videoId: model.summary.id).id(model.summary.id)
+                } else {
+                    CommentsSection(videoId: model.summary.id).id(model.summary.id)
+                }
             }
             .frame(maxWidth: Layout.readableWidth + 200, alignment: .leading)
             .padding(.horizontal, isCompact ? Layout.pagePadding : 0)
@@ -344,6 +400,7 @@ struct WatchView: View {
                 }
             }
         }
+        .overlay { upNextOverlay }
         .aspectRatio(16 / 9, contentMode: .fit)
         .clipShape(.rect(cornerRadius: isCompact || isTheatre ? 0 : 26, style: .continuous))
         .shadow(color: .black.opacity(isCompact || isTheatre ? 0 : 0.5), radius: 40, y: 20)
@@ -352,7 +409,7 @@ struct WatchView: View {
     /// The video's artwork, heavily blurred, glowing behind the player (content layer, not glass).
     /// It fades out downward so there's never an edge, and runs up under the title bar.
     private var ambientGlow: some View {
-        AsyncImage(url: URL(string: "https://i.ytimg.com/vi/\(summary.id)/hqdefault.jpg")) { image in
+        AsyncImage(url: URL(string: "https://i.ytimg.com/vi/\(model.summary.id)/hqdefault.jpg")) { image in
             image.resizable().aspectRatio(contentMode: .fill)
         } placeholder: {
             Color.clear
@@ -398,7 +455,7 @@ struct WatchView: View {
                 Menu { SaveMenuItems(video: model.shareSummary) } label: { Label("Save", systemImage: "bookmark") }
                     .modifier(ActionPill())
                 SharePlayButton(video: model.shareSummary).modifier(ActionPill())
-                ShareLink(item: summary.watchURL) { Label("Share", systemImage: "square.and.arrow.up") }
+                ShareLink(item: model.summary.watchURL) { Label("Share", systemImage: "square.and.arrow.up") }
                     .modifier(ActionPill())
             }
         }
@@ -434,15 +491,54 @@ struct WatchView: View {
     }
     #endif
 
+    @ViewBuilder private var upNextOverlay: some View {
+        if showUpNext, let next = model.upNext {
+            UpNextOverlay(video: next, compact: isCompact, onPlay: { play(next) },
+                          onCancel: { withAnimation(.smooth) { showUpNext = false } })
+        }
+    }
+
     private var relatedColumn: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Text("Up Next").font(.system(size: 19, weight: .semibold)).accessibilityAddTraits(.isHeader)
+        @Bindable var queue = queue
+        return VStack(alignment: .leading, spacing: 18) {
+            if !queue.isEmpty {
+                QueueSection(onPlay: play)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+            HStack {
+                Text("Up Next").font(.system(size: 19, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                Spacer()
+                #if os(macOS)
+                Toggle("Autoplay", isOn: $queue.autoplay)
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
+                #else
+                // A small capsule on iPhone: a full-size switch would outweigh the heading.
+                Button { queue.autoplay.toggle() } label: {
+                    Label("Autoplay", systemImage: queue.autoplay ? "play.circle.fill" : "play.circle")
+                        .contentTransition(.symbolEffect(.replace))
+                }
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(queue.autoplay ? Color.white : .secondary)
+                .padding(.horizontal, 12)
+                .frame(height: 30)
+                .background(queue.autoplay ? AnyShapeStyle(Color.metubeRed.opacity(0.85)) : AnyShapeStyle(.white.opacity(0.1)),
+                            in: .capsule)
+                .buttonStyle(.plain)
+                .sensoryFeedback(.selection, trigger: queue.autoplay)
+                .accessibilityAddTraits(queue.autoplay ? .isSelected : [])
+                #endif
+            }
             if let related = model.extras?.related {
                 ForEach(related) { RelatedRow(video: $0) }
             } else {
                 ProgressView().frame(maxWidth: .infinity)
             }
         }
+        .animation(.smooth, value: queue.revision)
     }
 }
 
@@ -454,7 +550,7 @@ struct DescriptionBox: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if !stats.isEmpty { Text(stats).font(.subheadline.weight(.semibold)) }
-            if let text, !text.isEmpty {
+            if let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
                 Text(text)
                     .lineLimit(expanded ? nil : 3)
                     .selectableText()
@@ -488,78 +584,6 @@ struct RelatedRow: View {
         .buttonStyle(.plain)
         .hoverLift()
         .contextMenu { VideoContextMenu(video: video) }
-    }
-}
-
-struct CommentsSection: View {
-    let videoId: String
-    @State private var comments: [Comment] = []
-    @State private var next: String?
-    @State private var isLoading = false
-    @State private var loaded = false
-    @State private var failed = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Text("Comments").font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
-            ForEach(comments) { CommentRow(comment: $0) }
-            if isLoading {
-                ProgressView().frame(maxWidth: .infinity)
-            } else if failed {
-                Text("Comments couldn't be loaded.").foregroundStyle(.secondary)
-            } else if loaded && comments.isEmpty {
-                Text("No comments.").foregroundStyle(.secondary)
-            } else if next != nil {
-                Button("Show More Comments") { Task { await load() } }
-                    .buttonStyle(.glass)
-            }
-        }
-        .padding(.top, 8)
-        .task(id: videoId) { if !loaded { await load() } }
-    }
-
-    private func load() async {
-        isLoading = true
-        defer { isLoading = false; loaded = true }
-        do {
-            let page = try await YouTubeEngine.shared.comments(videoId, continuation: next)
-            comments += page.comments
-            next = page.next
-        } catch {
-            failed = comments.isEmpty
-        }
-    }
-}
-
-struct CommentRow: View {
-    let comment: Comment
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            AvatarView(url: comment.avatar, size: 34)
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 6) {
-                    Text(comment.author)
-                        .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, comment.isOwner ? 8 : 0)
-                        .padding(.vertical, comment.isOwner ? 2 : 0)
-                        .background(comment.isOwner ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear), in: .capsule)
-                    if let published = comment.published {
-                        Text(published).font(.caption).foregroundStyle(.secondary)
-                    }
-                    if comment.isPinned {
-                        Image(systemName: "pin.fill").font(.caption).foregroundStyle(.secondary).accessibilityLabel("Pinned")
-                    }
-                }
-                Text(comment.text).selectableText()
-                HStack(spacing: 16) {
-                    if let likes = comment.likes { Label(likes, systemImage: "hand.thumbsup") }
-                    if let replies = comment.replies { Label("\(replies) replies", systemImage: "bubble.left") }
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            }
-        }
     }
 }
 

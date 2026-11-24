@@ -8,6 +8,8 @@ enum FeedFilter {
 }
 
 /// Feed filters as a row of glass chips: All, each group, Unwatched, and Edit Groups.
+/// "All" only means something next to groups, so it's left out until there's at least one; the
+/// compact Mac header (group chips only) then shows nothing at all.
 struct FeedFilterBar: View {
     @Binding var groupId: String
     @Binding var hideWatched: Bool
@@ -17,29 +19,34 @@ struct FeedFilterBar: View {
     @Query(sort: \ChannelGroup.name) private var groups: [ChannelGroup]
 
     var body: some View {
-        ScrollView(.horizontal) {
-            GlassEffectContainer {
-                HStack(spacing: 8) {
-                    chip("All", selected: groupId.isEmpty) { groupId = "" }
-                    ForEach(groups) { group in
-                        chip(group.name, selected: groupId == group.groupId) { groupId = group.groupId }
-                    }
-                    if !compact {
-                        chip("Unwatched", symbol: "eye.slash", selected: hideWatched) { hideWatched.toggle() }
-                        Button(action: onEditGroups) {
-                            ChipLabel(title: groups.isEmpty ? "New Group" : "Edit Groups", symbol: "folder.badge.plus", selected: false)
+        if !compact || !groups.isEmpty {
+            ScrollView(.horizontal) {
+                GlassEffectContainer {
+                    HStack(spacing: 8) {
+                        if !groups.isEmpty {
+                            // A stale group ID (group deleted on another device) reads as All.
+                            chip("All", selected: !groups.contains { $0.groupId == groupId }) { groupId = "" }
+                            ForEach(groups) { group in
+                                chip(group.name, selected: groupId == group.groupId) { groupId = group.groupId }
+                            }
                         }
-                        .buttonStyle(.plain)
+                        if !compact {
+                            chip("Unwatched", symbol: "eye.slash", selected: hideWatched) { hideWatched.toggle() }
+                            Button(action: onEditGroups) {
+                                ChipLabel(title: groups.isEmpty ? "New Group" : "Edit Groups", symbol: "folder.badge.plus", selected: false)
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
+                    .padding(.vertical, 4)
                 }
-                .padding(.vertical, 4)
             }
+            .scrollIndicators(.hidden)
+            .scrollClipDisabled()
+            #if os(tvOS)
+            .focusSection()
+            #endif
         }
-        .scrollIndicators(.hidden)
-        .scrollClipDisabled()
-        #if os(tvOS)
-        .focusSection()
-        #endif
     }
 
     private func chip(_ title: String, symbol: String? = nil, selected: Bool, action: @escaping () -> Void) -> some View {

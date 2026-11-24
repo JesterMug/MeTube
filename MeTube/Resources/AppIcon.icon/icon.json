@@ -1,47 +1,47 @@
 {
-  "fill" : {
-    "automatic-gradient" : "extended-srgb:0.94118,0.19608,0.16863,1.00000"
+  "fill": {
+    "automatic-gradient": "extended-srgb:0.96078,0.25098,0.29804,1.00000"
   },
-  "groups" : [
+  "groups": [
     {
-      "layers" : [
+      "layers": [
         {
-          "glass" : true,
-          "image-name" : "play.svg",
-          "name" : "play"
+          "glass": true,
+          "image-name": "play.svg",
+          "name": "play"
         }
       ],
-      "shadow" : {
-        "kind" : "neutral",
-        "opacity" : 0.5
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
       },
-      "translucency" : {
-        "enabled" : true,
-        "value" : 0.4
+      "translucency": {
+        "enabled": true,
+        "value": 0.2
       }
     },
     {
-      "layers" : [
+      "layers": [
         {
-          "glass" : true,
-          "image-name" : "screen.svg",
-          "name" : "screen"
+          "glass": true,
+          "image-name": "arch.svg",
+          "name": "arch"
         }
       ],
-      "shadow" : {
-        "kind" : "neutral",
-        "opacity" : 0.5
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
       },
-      "translucency" : {
-        "enabled" : true,
-        "value" : 0.25
+      "translucency": {
+        "enabled": true,
+        "value": 0.4
       }
     }
   ],
-  "supported-platforms" : {
-    "circles" : [
+  "supported-platforms": {
+    "circles": [
       "watchOS"
     ],
-    "squares" : "shared"
+    "squares": "shared"
   }
 }

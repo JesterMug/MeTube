@@ -28,6 +28,12 @@ final class PlaybackSession {
     private(set) var playingHeight: Int = 0
     private(set) var speed: Double
     private(set) var isMuted = false
+    /// 0...1, remembered across videos.
+    private(set) var volume: Float = PlaybackPreferences.volume
+    /// Bumped when the video reaches its end (and isn't looping), so the page can move on.
+    private(set) var finishedCount = 0
+    /// Play this video again from the start when it ends.
+    var loops = false
     private(set) var audioOptions: [AVMediaSelectionOption] = []
     /// YouTube's caption tracks for this video.
     let captionTracks: [CaptionTrack]
@@ -47,6 +53,7 @@ final class PlaybackSession {
     @ObservationIgnored private let details: VideoDetails
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var rateObservation: NSKeyValueObservation?
+    @ObservationIgnored private var endObserver: NSObjectProtocol?
     @ObservationIgnored private var lastSaved: Double = 0
     @ObservationIgnored private var skipped: Set<String> = []
     @ObservationIgnored private var clearSkipTask: Task<Void, Never>?
@@ -77,6 +84,7 @@ final class PlaybackSession {
         item.preferredMaximumResolution = Self.resolution(forCap: cap)
         let player = AVPlayer(playerItem: item)
         player.defaultRate = Float(speed)
+        player.volume = PlaybackPreferences.volume
         self.player = player
 
         let record = context.watchRecord(for: details.id) ?? {
@@ -108,9 +116,17 @@ final class PlaybackSession {
             Task { @MainActor in self?.rateChanged(rate) }
         }
         setInfo(description: details.description)
-        if autoplay && !followsGroup { player.play() }
+        if autoplay {
+            // Whatever was playing (the page this one was opened from, say) stops first: one video at a time.
+            PlaybackSession.current?.pause()
+            PlaybackSession.current = self
+            if !followsGroup { player.play() }
+        }
+        endObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: item,
+                                                             queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reachedEnd() }
+        }
         SharePlayModel.shared.register(player: player, videoId: details.id)
-        PlaybackSession.current = self
         source.onQualitiesLoaded = { [weak self] options in
             self?.qualityOptions = options
             self?.refreshTVControls()
@@ -184,6 +200,8 @@ final class PlaybackSession {
         player.pause()
         if let timeObserver { player.removeTimeObserver(timeObserver) }
         timeObserver = nil
+        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        endObserver = nil
         rateObservation = nil
         if PlaybackSession.current === self { PlaybackSession.current = nil }
     }
@@ -294,6 +312,28 @@ final class PlaybackSession {
     func toggleMute() {
         player.isMuted.toggle()
         isMuted = player.isMuted
+        if !isMuted && volume < 0.02 { setVolume(0.5) }
+    }
+
+    /// Dragging the volume slider also unmutes (and dragging to zero mutes), like YouTube.
+    func setVolume(_ value: Float) {
+        let clamped = min(max(value, 0), 1)
+        volume = clamped
+        player.volume = clamped
+        if player.isMuted != (clamped == 0) { player.isMuted = clamped == 0; isMuted = player.isMuted }
+        PlaybackPreferences.volume = clamped
+    }
+
+    func changeVolume(by delta: Float) { setVolume((isMuted ? 0 : volume) + delta) }
+
+    private func reachedEnd() {
+        savePosition(duration ?? currentPosition, force: true)
+        if loops {
+            player.seek(to: .zero)
+            player.play()
+        } else {
+            finishedCount += 1
+        }
     }
 
     func setSpeed(_ speed: Double) {

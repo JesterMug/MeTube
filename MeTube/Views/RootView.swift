@@ -14,6 +14,8 @@ enum Route: Hashable {
     case history
     case settings
     case search(String)
+    /// A playlist from the top: the first video plays and the rest wait in the queue.
+    case playAll(playlistId: String, shuffled: Bool)
 }
 
 /// One adaptive TabView for every platform (HIG: "Consider adapting your tab bar into a sidebar"):
@@ -36,9 +38,8 @@ struct RootView: View {
         .onChange(of: SharePlayModel.shared.openRequests) {
             // Someone in the SharePlay session picked a video: open it here too.
             guard let video = SharePlayModel.shared.sharedVideo else { return }
-            if case .video(let current) = feedPath.last, current.id == video.id, selection == .feed { return }
-            selection = .feed
-            feedPath.append(.video(video))
+            if case .video(let current) = feedPath.last, current.id == video.id { return }
+            show(.video(video))
         }
         #if !os(tvOS)
         .sheet(isPresented: $appState.showPalette) { CommandPalette(perform: perform) }
@@ -125,12 +126,10 @@ struct RootView: View {
             feedPath = []
             selection = .feed
         case .route(let route):
-            selection = .feed
-            feedPath.append(route)
+            show(route)
         case .search(let query):
             #if os(macOS)
-            selection = .feed
-            feedPath.append(.search(query))
+            show(.search(query))
             #else
             selection = .search
             appState.requestSearch(query)
@@ -138,6 +137,15 @@ struct RootView: View {
         }
     }
     #endif
+
+    /// Opens a page. The Mac's detail column is one stack, so it pushes onto whatever is showing;
+    /// elsewhere it goes on the Home tab.
+    private func show(_ route: Route) {
+        #if !os(macOS)
+        selection = .feed
+        #endif
+        feedPath.append(route)
+    }
 
     private func createPlaylist() {
         let name = newPlaylistName.trimmingCharacters(in: .whitespaces)
@@ -238,7 +246,7 @@ struct PhoneTabBar: View {
                 Button { selection = .search } label: {
                     Image(systemName: "magnifyingglass")
                         .font(.title3.weight(.semibold))
-                        .foregroundStyle(selection == .search ? Color.accentColor : .primary)
+                        .foregroundStyle(selection == .search ? Color.metubeRed : .primary)
                         .frame(width: 62, height: 62)
                         .contentShape(Circle())
                 }
@@ -251,6 +259,8 @@ struct PhoneTabBar: View {
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 4)
+        .sensoryFeedback(.selection, trigger: selection)
+        .animation(.smooth(duration: 0.3), value: selection)
     }
 
     private func item(_ tab: AppTab, _ title: String, _ symbol: String) -> some View {
@@ -258,9 +268,11 @@ struct PhoneTabBar: View {
         return Button { selection = tab } label: {
             VStack(spacing: 3) {
                 Image(systemName: symbol).font(.title3.weight(.semibold))
+                    .frame(height: 26)
+                    .symbolEffect(.bounce, value: selected)
                 Text(title).font(.caption2.weight(.semibold))
             }
-            .foregroundStyle(selected ? Color.accentColor : .primary)
+            .foregroundStyle(selected ? Color.metubeRed : .primary)
             .frame(maxWidth: .infinity, minHeight: 54)
             .background(selected ? AnyShapeStyle(.white.opacity(0.14)) : AnyShapeStyle(.clear), in: .capsule)
             .contentShape(Capsule())
@@ -271,9 +283,22 @@ struct PhoneTabBar: View {
 }
 
 extension View {
+    /// Room at the bottom of every scrolling page for `PhoneTabBar`, which floats over the content, so
+    /// the last row can scroll clear of it. Not on pages that hide the bar (the watch page).
+    func clearsPhoneTabBar() -> some View { modifier(PhoneTabBarInset()) }
+
     /// Hides the system tab bar on iPhone, where `PhoneTabBar` replaces it.
     @ViewBuilder func hidesSystemTabBarOnPhone() -> some View {
         if UIDevice.current.userInterfaceIdiom == .phone { toolbar(.hidden, for: .tabBar) } else { self }
+    }
+}
+
+private struct PhoneTabBarInset: ViewModifier {
+    @Environment(AppState.self) private var appState
+
+    func body(content: Content) -> some View {
+        let isPhone = UIDevice.current.userInterfaceIdiom == .phone
+        content.safeAreaPadding(.bottom, isPhone && !appState.hidesTabBar ? 66 : 0)
     }
 }
 
@@ -287,5 +312,12 @@ private struct AdaptiveTabStyle: ViewModifier {
             content.tabViewStyle(.automatic)
         }
     }
+}
+#endif
+
+#if os(tvOS)
+extension View {
+    /// Apple TV's tab bar sits at the top; nothing to clear.
+    func clearsPhoneTabBar() -> some View { self }
 }
 #endif

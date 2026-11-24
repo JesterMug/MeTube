@@ -43,7 +43,7 @@ struct ChaptersRow: View {
                 .accessibilityAddTraits(.isHeader)
                 ScrollViewReader { proxy in
                     ScrollView(.horizontal) {
-                        LazyHStack(alignment: .top, spacing: 12) {
+                        HStack(alignment: .top, spacing: 12) {
                             ForEach(session.chapters) { chapter in
                                 ChapterCard(chapter: chapter, isCurrent: chapter == session.currentChapter) {
                                     session.seek(to: chapter.start)
@@ -54,6 +54,7 @@ struct ChaptersRow: View {
                         .scrollTargetLayout()
                     }
                     .scrollIndicators(.hidden)
+                    .fixedSize(horizontal: false, vertical: true)
                     .onChange(of: session.currentChapter?.start) { _, start in
                         guard let start else { return }
                         withAnimation(.smooth) { proxy.scrollTo(start, anchor: .center) }
@@ -73,7 +74,7 @@ private struct ChapterCard: View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 6) {
                 Color.clear
-                    .aspectRatio(16 / 9, contentMode: .fit)
+                    .frame(width: 150, height: 84)
                     .overlay {
                         if let thumb = chapter.thumbnail, let url = URL(string: thumb) {
                             AsyncImage(url: url) { $0.resizable().aspectRatio(contentMode: .fill) } placeholder: { Rectangle().fill(.quaternary) }
@@ -96,12 +97,147 @@ private struct ChapterCard: View {
                     .multilineTextAlignment(.leading)
             }
             .frame(width: 150, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .hoverLift()
         .accessibilityLabel("\(chapter.title), \(formatDuration(Int(chapter.start)))")
         .accessibilityAddTraits(isCurrent ? .isSelected : [])
+    }
+}
+
+// MARK: - Up next
+
+/// When a video ends: the next one with a five-second countdown ring, Play Now and Cancel
+/// (YouTube's autoplay card). Glass, because it's a control floating over the video.
+struct UpNextOverlay: View {
+    let video: VideoSummary
+    var compact = false
+    let onPlay: () -> Void
+    let onCancel: () -> Void
+
+    @State private var progress: CGFloat = 0
+    private let seconds = 5.0
+
+    var body: some View {
+        ZStack {
+            Rectangle().fill(.black.opacity(0.86)).ignoresSafeArea()
+            VStack(spacing: compact ? 10 : 18) {
+                Text("Up Next").font(compact ? .caption.weight(.bold) : .callout.weight(.bold))
+                    .foregroundStyle(.white.opacity(0.7)).textCase(.uppercase)
+                if !compact {
+                    VideoThumbnail(video: video, cornerRadius: 14, showsDuration: true)
+                        .frame(width: 240)
+                }
+                Text(video.title).font(compact ? .subheadline.weight(.semibold) : .title3.weight(.semibold))
+                    .lineLimit(2).multilineTextAlignment(.center)
+                    .frame(maxWidth: 420)
+                if let author = video.author, !compact {
+                    Text(author).font(.callout).foregroundStyle(.white.opacity(0.7))
+                }
+                HStack(spacing: 12) {
+                    Button("Cancel", action: onCancel)
+                        .buttonStyle(.glass)
+                    Button(action: onPlay) {
+                        HStack(spacing: 8) {
+                            ZStack {
+                                Circle().stroke(.white.opacity(0.3), lineWidth: 2.5)
+                                Circle().trim(from: 0, to: progress)
+                                    .stroke(.white, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                                    .rotationEffect(.degrees(-90))
+                                Image(systemName: "play.fill").font(.system(size: 8, weight: .bold))
+                            }
+                            .frame(width: 20, height: 20)
+                            Text("Play Now")
+                        }
+                    }
+                    .buttonStyle(.glassProminent)
+                }
+                .controlSize(compact ? .regular : .large)
+            }
+            .foregroundStyle(.white)
+            .padding()
+        }
+        .transition(.opacity.combined(with: .scale(scale: 1.04)))
+        .task {
+            withAnimation(.linear(duration: seconds)) { progress = 1 }
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled else { return }
+            onPlay()
+        }
+    }
+}
+
+// MARK: - Queue
+
+/// The queue above Up Next on the watch page: reorderable, removable, with Clear.
+struct QueueSection: View {
+    let onPlay: (VideoSummary) -> Void
+    private let queue = PlayQueue.shared
+    @State private var showsAll = false
+    private var shown: ArraySlice<VideoSummary> { showsAll ? queue.items.prefix(200) : queue.items.prefix(10) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("Queue", systemImage: "list.bullet.rectangle.portrait")
+                    .font(.system(size: 17, weight: .semibold))
+                Text("\(queue.items.count)").font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                Spacer()
+                Button("Clear") { withAnimation(.smooth) { queue.clear() } }
+                    .buttonStyle(.borderless)
+                    .font(.callout.weight(.semibold))
+            }
+            .accessibilityAddTraits(.isHeader)
+            ForEach(Array(shown.enumerated()), id: \.element.id) { index, video in
+                HStack(spacing: 12) {
+                    Text("\(index + 1)").font(.caption.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(.secondary).frame(width: 16)
+                    Button { onPlay(video) } label: {
+                        HStack(spacing: 12) {
+                            VideoThumbnail(video: video, cornerRadius: 10, showsDuration: false).frame(width: 96)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(video.title).font(.system(size: 13.5, weight: .semibold)).lineLimit(2)
+                                if let author = video.author {
+                                    Text(author).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    Button { withAnimation(.smooth) { queue.remove(video.id) } } label: {
+                        Image(systemName: "xmark").font(.caption.weight(.bold)).frame(width: 28, height: 28)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("Remove from Queue")
+                }
+                .transition(.asymmetric(insertion: .move(edge: .top).combined(with: .opacity), removal: .opacity))
+                .contextMenu {
+                    if index > 0 {
+                        Button("Move to Top", systemImage: "arrow.up.to.line") {
+                            withAnimation(.smooth) { queue.playNext(video) }
+                        }
+                    }
+                    Button("Remove from Queue", systemImage: "minus.circle", role: .destructive) {
+                        withAnimation(.smooth) { queue.remove(video.id) }
+                    }
+                }
+            }
+            if queue.items.count > shown.count {
+                Button(showsAll ? "\(queue.items.count - shown.count) more" : "Show all \(queue.items.count)") {
+                    withAnimation(.smooth) { showsAll = true }
+                }
+                .buttonStyle(.borderless)
+                .font(.callout.weight(.semibold))
+                .disabled(showsAll)
+            }
+        }
+        .padding(14)
+        .background(.quaternary.opacity(0.55), in: .rect(cornerRadius: 18, style: .continuous))
     }
 }
 

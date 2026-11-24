@@ -1,0 +1,664 @@
+import SwiftUI
+
+// Comments on the watch page, in three shapes:
+// - `CommentsSection`: Mac and iPad, an inline list under the description.
+// - `CommentsPreview`: iPhone, one quiet card that opens the full list in a sheet over the playing video.
+// - `TVCommentsShelf`: Apple TV, a shelf of focusable cards; selecting one opens it with its replies.
+// All three read from a `CommentsFeed`, and replies expand in place from a `ReplyThread`.
+
+// MARK: - Data
+
+/// A video's comments, loaded page by page, plus one `ReplyThread` per comment that has replies
+/// (kept here so expanded threads survive scrolling and reopening the sheet).
+@MainActor @Observable
+final class CommentsFeed {
+    let videoId: String
+    private(set) var comments: [Comment] = []
+    /// The total, e.g. "1.2K", when YouTube gives one.
+    private(set) var count: String?
+    private(set) var next: String?
+    private(set) var isLoading = false
+    private(set) var loaded = false
+    private(set) var failed = false
+    private(set) var threads: [String: ReplyThread] = [:]
+
+    init(videoId: String) {
+        self.videoId = videoId
+    }
+
+    var canLoadMore: Bool { next != nil && !isLoading && !failed }
+
+    func loadFirst() async {
+        guard !loaded, !isLoading else { return }
+        await load()
+    }
+
+    func loadMore() async {
+        guard canLoadMore else { return }
+        await load()
+    }
+
+    private func load() async {
+        isLoading = true
+        defer { isLoading = false; loaded = true }
+        do {
+            let page = try await YouTubeEngine.shared.comments(videoId, continuation: next)
+            let known = Set(comments.map(\.id))
+            let fresh = page.comments.filter { !known.contains($0.id) }
+            for comment in fresh {
+                if let token = comment.repliesToken { threads[comment.id] = ReplyThread(token: token) }
+            }
+            comments += fresh
+            if count == nil { count = page.count }
+            next = page.next
+            failed = false
+        } catch {
+            failed = comments.isEmpty
+            if !comments.isEmpty { next = nil }
+        }
+    }
+}
+
+/// The replies under one comment: collapsed until asked for, then paged with "Show more replies".
+@MainActor @Observable
+final class ReplyThread {
+    private let token: String
+    private(set) var replies: [Comment] = []
+    private(set) var next: String?
+    private(set) var isLoading = false
+    private(set) var loaded = false
+    private(set) var failed = false
+    var isExpanded = false
+
+    init(token: String) {
+        self.token = token
+    }
+
+    /// First page, once. Safe to call again.
+    func loadFirst() async {
+        guard !loaded, !isLoading else { return }
+        await load(token)
+    }
+
+    func loadMore() async {
+        guard let next, !isLoading else { return }
+        await load(next)
+    }
+
+    /// After a failure: the first page if it never arrived, else the next one.
+    func retry() async {
+        if loaded { await loadMore() } else { await loadFirst() }
+    }
+
+    private func load(_ continuation: String) async {
+        isLoading = true
+        failed = false
+        defer { isLoading = false }
+        do {
+            let page = try await YouTubeEngine.shared.replies(continuation: continuation)
+            let known = Set(replies.map(\.id))
+            replies += page.comments.filter { !known.contains($0.id) }
+            next = page.next
+            loaded = true
+        } catch {
+            failed = true
+        }
+    }
+}
+
+extension Comment {
+    /// "1 reply", "12 replies", "1.2K replies".
+    var repliesLabel: String? {
+        guard let replies, !replies.isEmpty else { return nil }
+        return replies == "1" ? "1 reply" : "\(replies) replies"
+    }
+}
+
+/// Keeps one `CommentsFeed` per video id for a view, starting the first page when the id changes.
+private struct FeedLoader: ViewModifier {
+    let videoId: String
+    @Binding var feed: CommentsFeed?
+
+    func body(content: Content) -> some View {
+        content.task(id: videoId) {
+            if feed?.videoId != videoId { feed = CommentsFeed(videoId: videoId) }
+            await feed?.loadFirst()
+        }
+    }
+}
+
+// MARK: - Shared pieces
+
+/// Author line: name (in a capsule when it's the channel owner), age, pin.
+private struct CommentHeader: View {
+    let comment: Comment
+    var font: Font = .subheadline
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(comment.author)
+                .font(font.weight(.semibold))
+                .lineLimit(1)
+                .padding(.horizontal, comment.isOwner ? 8 : 0)
+                .padding(.vertical, comment.isOwner ? 2 : 0)
+                .background(comment.isOwner ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear), in: .capsule)
+                .accessibilityLabel(comment.isOwner ? "\(comment.author), creator" : comment.author)
+            if let published = comment.published {
+                Text(published).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            if comment.isPinned {
+                Image(systemName: "pin.fill")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("Pinned")
+            }
+        }
+    }
+}
+
+#if !os(tvOS)
+
+/// Text that stops at `lineLimit` lines and offers "Read more" only when it actually overflows.
+private struct ExpandableText: View {
+    let text: String
+    var lineLimit = 5
+    var font: Font = .body
+    @State private var expanded = false
+    @State private var fullHeight: CGFloat = 0
+    @State private var shownHeight: CGFloat = 0
+
+    private var isTruncated: Bool { fullHeight > shownHeight + 1 }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(text)
+                .font(font)
+                .lineLimit(expanded ? nil : lineLimit)
+                .selectableText()
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shownHeight = $0 }
+                // The same text unlimited, measured but never shown, tells whether anything was cut.
+                .background(alignment: .topLeading) {
+                    Text(text)
+                        .font(font)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .hidden()
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
+                }
+            if expanded || isTruncated {
+                Button(expanded ? "Show less" : "Read more") {
+                    withAnimation(.smooth) { expanded.toggle() }
+                }
+                .buttonStyle(.borderless)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+/// One comment: avatar, author line, text, likes.
+private struct CommentRow: View {
+    let comment: Comment
+    var avatarSize: CGFloat = 34
+
+    private var isReply: Bool { avatarSize < 30 }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: isReply ? 10 : 12) {
+            AvatarView(url: comment.avatar, name: comment.author, size: avatarSize)
+            VStack(alignment: .leading, spacing: 5) {
+                CommentHeader(comment: comment, font: isReply ? .footnote : .subheadline)
+                ExpandableText(text: comment.text, font: isReply ? .subheadline : .body)
+                if let likes = comment.likes {
+                    Label(likes, systemImage: "hand.thumbsup")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel("\(likes) likes")
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// A comment and, below it, its "▸ 12 replies" toggle and the replies themselves, indented.
+private struct CommentThreadView: View {
+    let comment: Comment
+    let thread: ReplyThread?
+
+    private static let avatarSize: CGFloat = 34
+    private static let indent: CGFloat = avatarSize + 12
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            CommentRow(comment: comment, avatarSize: Self.avatarSize)
+            if let thread {
+                VStack(alignment: .leading, spacing: 12) {
+                    toggle(thread)
+                    if thread.isExpanded {
+                        replies(thread)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
+                }
+                .padding(.leading, Self.indent)
+            }
+        }
+    }
+
+    private func toggle(_ thread: ReplyThread) -> some View {
+        Button {
+            withAnimation(.smooth) { thread.isExpanded.toggle() }
+            if thread.isExpanded { Task { await thread.loadFirst() } }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.bold))
+                    .rotationEffect(.degrees(thread.isExpanded ? 90 : 0))
+                Text(thread.isExpanded ? "Hide replies" : (comment.repliesLabel ?? "Replies"))
+                    .font(.subheadline.weight(.semibold))
+                    .contentTransition(.interpolate)
+            }
+            .foregroundStyle(.tint)
+            .padding(.vertical, 6)
+            .padding(.horizontal, 12)
+            .contentShape(.capsule)
+        }
+        .buttonStyle(.borderless)
+        .hoverLift()
+        .padding(.leading, -12)
+        .accessibilityHint(thread.isExpanded ? "Collapses the replies" : "Shows the replies")
+    }
+
+    @ViewBuilder
+    private func replies(_ thread: ReplyThread) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ForEach(thread.replies) { reply in
+                CommentRow(comment: reply, avatarSize: 24)
+                    .transition(.opacity)
+            }
+            if thread.isLoading {
+                ProgressView().controlSize(.small).frame(maxWidth: .infinity, alignment: .leading)
+            } else if thread.failed {
+                Button("Replies couldn't be loaded. Try Again") { Task { await thread.retry() } }
+                    .buttonStyle(.borderless)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            } else if thread.next != nil {
+                Button {
+                    Task {
+                        await thread.loadMore()
+                    }
+                } label: {
+                    Label("Show more replies", systemImage: "arrow.turn.down.right")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.tint)
+                }
+                .buttonStyle(.borderless)
+            }
+        }
+        .animation(.smooth, value: thread.replies.count)
+    }
+}
+
+/// The comment threads with a footer for loading, errors and more. Used inline and in the iPhone sheet.
+private struct CommentsList: View {
+    let feed: CommentsFeed
+    /// In the sheet the list pages itself as it scrolls; inline it asks first.
+    var loadsMoreOnScroll = false
+
+    var body: some View {
+        LazyVStack(alignment: .leading, spacing: 22) {
+            ForEach(feed.comments) { comment in
+                CommentThreadView(comment: comment, thread: feed.threads[comment.id])
+            }
+            footer
+        }
+    }
+
+    @ViewBuilder
+    private var footer: some View {
+        if feed.isLoading || !feed.loaded {
+            ProgressView().frame(maxWidth: .infinity).padding(.vertical, 8)
+        } else if feed.failed {
+            ContentUnavailableView {
+                Label("Comments Couldn't Be Loaded", systemImage: "bubble.left.and.exclamationmark.bubble.right")
+            } actions: {
+                Button("Try Again") { Task { await feed.loadMore(retry: true) } }
+                    .buttonStyle(.glass)
+            }
+        } else if feed.comments.isEmpty {
+            Text("No comments yet.").foregroundStyle(.secondary)
+        } else if feed.next != nil {
+            if loadsMoreOnScroll {
+                ProgressView()
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .onAppear { Task { await feed.loadMore() } }
+            } else {
+                Button("Show More Comments") { Task { await feed.loadMore() } }
+                    .buttonStyle(.glass)
+            }
+        }
+    }
+}
+
+extension CommentsFeed {
+    /// "Try Again" after the first page failed.
+    fileprivate func loadMore(retry: Bool) async {
+        if comments.isEmpty {
+            loaded = false
+            failed = false
+            await loadFirst()
+        } else {
+            await loadMore()
+        }
+    }
+}
+
+/// "Comments" with the total beside it.
+private struct CommentsTitle: View {
+    let count: String?
+    var font: Font = .title3
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text("Comments").font(font.weight(.semibold))
+            if let count {
+                Text(count).font(font).foregroundStyle(.secondary)
+                    .contentTransition(.numericText())
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+// MARK: - Mac and iPad
+
+/// Inline comments for regular-width layouts.
+struct CommentsSection: View {
+    let videoId: String
+    @State private var feed: CommentsFeed?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            CommentsTitle(count: feed?.count)
+                .animation(.smooth, value: feed?.count)
+            if let feed {
+                CommentsList(feed: feed)
+            } else {
+                ProgressView().frame(maxWidth: .infinity)
+            }
+        }
+        .padding(.top, 8)
+        .modifier(FeedLoader(videoId: videoId, feed: $feed))
+    }
+}
+
+// MARK: - iPhone
+
+/// A single card under the description: the total and the top comment. Tap for the full list in a
+/// sheet, so the video keeps playing above it.
+struct CommentsPreview: View {
+    let videoId: String
+    @State private var feed: CommentsFeed?
+    @State private var showsAll = false
+
+    private var first: Comment? { feed?.comments.first }
+
+    var body: some View {
+        Button { showsAll = true } label: { card }
+            .buttonStyle(.plain)
+            .disabled(first == nil)
+            .accessibilityHint("Opens all comments")
+            .sensoryFeedback(.impact(weight: .light), trigger: showsAll) { _, isShowing in isShowing }
+            .sheet(isPresented: $showsAll) {
+                if let feed { CommentsSheet(feed: feed) }
+            }
+            .modifier(FeedLoader(videoId: videoId, feed: $feed))
+    }
+
+    private var card: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                CommentsTitle(count: feed?.count, font: .subheadline)
+                Spacer(minLength: 0)
+                if first != nil {
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
+            }
+            if let first {
+                HStack(alignment: .top, spacing: 10) {
+                    AvatarView(url: first.avatar, name: first.author, size: 24)
+                    Text(first.text)
+                        .font(.subheadline)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .transition(.opacity)
+            } else if feed?.failed == true {
+                Text("Comments couldn't be loaded.").font(.subheadline).foregroundStyle(.secondary)
+            } else if feed?.loaded == true && feed?.isLoading == false {
+                Text("No comments yet.").font(.subheadline).foregroundStyle(.secondary)
+            } else {
+                // Placeholder lines while the first page loads.
+                HStack(alignment: .top, spacing: 10) {
+                    Circle().fill(.quaternary).frame(width: 24, height: 24)
+                    Text("Loading the top comment for this video")
+                        .font(.subheadline)
+                        .lineLimit(2)
+                        .redacted(reason: .placeholder)
+                }
+                .accessibilityHidden(true)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        // Content layer: a quiet fill, not glass (HIG: Materials), matching DescriptionBox.
+        .background(.quaternary.opacity(0.55), in: .rect(cornerRadius: 18, style: .continuous))
+        .contentShape(.rect(cornerRadius: 18, style: .continuous))
+        .animation(.smooth, value: first?.id)
+    }
+}
+
+/// The full list with replies, in a resizable sheet.
+private struct CommentsSheet: View {
+    let feed: CommentsFeed
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                CommentsList(feed: feed, loadsMoreOnScroll: true)
+                    .padding(.horizontal, Layout.pagePadding)
+                    .padding(.vertical, 12)
+            }
+            .navigationTitle("Comments")
+            .navigationSubtitle(feed.count ?? "")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(role: .close) { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .presentationContentInteraction(.scrolls)
+        #if os(macOS)
+        .frame(minWidth: 480, idealWidth: 560, minHeight: 520, idealHeight: 700)
+        #endif
+    }
+}
+
+#endif
+
+// MARK: - Apple TV
+
+#if os(tvOS)
+
+/// A shelf of focusable comment cards. Selecting one opens it in full with its replies.
+struct TVCommentsShelf: View {
+    let videoId: String
+    @State private var feed: CommentsFeed?
+    @State private var selected: Comment?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 24) {
+            HStack(alignment: .firstTextBaseline, spacing: 14) {
+                Text("Comments").font(.title3.weight(.semibold))
+                if let count = feed?.count { Text(count).font(.title3).foregroundStyle(.secondary) }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+
+            if let feed, !feed.comments.isEmpty {
+                ScrollView(.horizontal) {
+                    LazyHStack(alignment: .top, spacing: 40) {
+                        ForEach(feed.comments) { comment in
+                            Button { selected = comment } label: { TVCommentCard(comment: comment) }
+                                .buttonStyle(.card)
+                                .onAppear {
+                                    if comment.id == feed.comments.last?.id { Task { await feed.loadMore() } }
+                                }
+                        }
+                        if feed.isLoading {
+                            ProgressView().frame(width: 200, height: 260)
+                        }
+                    }
+                    .padding(.vertical, 30)
+                }
+                .scrollClipDisabled()
+            } else if feed?.failed == true {
+                Text("Comments couldn't be loaded.").foregroundStyle(.secondary)
+            } else if feed?.loaded == true && feed?.isLoading == false {
+                Text("No comments yet.").foregroundStyle(.secondary)
+            } else {
+                ProgressView().frame(maxWidth: .infinity, minHeight: 260)
+            }
+        }
+        .modifier(FeedLoader(videoId: videoId, feed: $feed))
+        .sheet(item: $selected) { comment in
+            TVCommentDetail(comment: comment, thread: feed?.threads[comment.id])
+        }
+    }
+}
+
+private struct TVCommentCard: View {
+    let comment: Comment
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 16) {
+                AvatarView(url: comment.avatar, name: comment.author, size: 48)
+                CommentHeader(comment: comment, font: .callout)
+            }
+            Text(comment.text)
+                .font(.callout)
+                .lineLimit(4)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+            Spacer(minLength: 0)
+            HStack(spacing: 28) {
+                if let likes = comment.likes {
+                    Label(likes, systemImage: "hand.thumbsup").accessibilityLabel("\(likes) likes")
+                }
+                if let replies = comment.repliesLabel {
+                    Label(replies, systemImage: "bubble.left.and.bubble.right")
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+        .padding(28)
+        .frame(width: 560, height: 300, alignment: .topLeading)
+    }
+}
+
+/// The selected comment in full, then its replies. Every row takes focus so the list scrolls with the remote.
+private struct TVCommentDetail: View {
+    let comment: Comment
+    let thread: ReplyThread?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 30) {
+                TVFocusRow { TVCommentBody(comment: comment, avatarSize: 72, font: .body) }
+                if let thread {
+                    Text(comment.repliesLabel ?? "Replies")
+                        .font(.headline)
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 10)
+                    ForEach(thread.replies) { reply in
+                        TVFocusRow { TVCommentBody(comment: reply, avatarSize: 48, font: .callout) }
+                            .padding(.leading, 96)
+                    }
+                    if thread.isLoading {
+                        ProgressView().frame(maxWidth: .infinity)
+                    } else if thread.failed {
+                        Button("Try Again") { Task { await thread.retry() } }
+                            .padding(.leading, 96)
+                    } else if thread.next != nil {
+                        Button("Show More Replies") { Task { await thread.loadMore() } }
+                            .padding(.leading, 96)
+                    }
+                }
+            }
+            .padding(.horizontal, 120)
+            .padding(.vertical, 80)
+            .frame(maxWidth: 1400, alignment: .leading)
+            .frame(maxWidth: .infinity)
+        }
+        .task { await thread?.loadFirst() }
+    }
+}
+
+private struct TVCommentBody: View {
+    let comment: Comment
+    let avatarSize: CGFloat
+    let font: Font
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 24) {
+            AvatarView(url: comment.avatar, name: comment.author, size: avatarSize)
+            VStack(alignment: .leading, spacing: 10) {
+                CommentHeader(comment: comment, font: font)
+                Text(comment.text).font(font)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let likes = comment.likes {
+                    Label(likes, systemImage: "hand.thumbsup")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel("\(likes) likes")
+                }
+            }
+        }
+    }
+}
+
+/// A read-only row that can hold focus, lifting onto a quiet fill when focused.
+private struct TVFocusRow<Content: View>: View {
+    @ViewBuilder let content: Content
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        content
+            .padding(24)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.quaternary.opacity(focused ? 0.9 : 0), in: .rect(cornerRadius: 24, style: .continuous))
+            .scaleEffect(focused ? 1.02 : 1)
+            .focusable()
+            .focused($focused)
+            .animation(.smooth(duration: 0.2), value: focused)
+            .accessibilityElement(children: .combine)
+    }
+}
+
+#endif

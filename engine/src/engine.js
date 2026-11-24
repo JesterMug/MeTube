@@ -1,4 +1,4 @@
-// NativeTube engine: runs youtubei.js inside JavaScriptCore (macOS, iOS, tvOS).
+// MeTube engine: runs youtubei.js inside JavaScriptCore (macOS, iOS, tvOS).
 // All network traffic is handed to the host (Swift URLSession, or Node in tests) through
 // __hostPost, so there are no CORS limits and headers like User-Agent are sent as-is.
 // Every exported function returns plain JSON-safe objects for Swift's Codable models.
@@ -72,7 +72,10 @@ async function nativeFetch(input, init = {}) {
 let ytPromise;
 const yt = () => (ytPromise ??= Innertube.create({ fetch: nativeFetch, retrieve_player: false }));
 
-const text = (t) => (t == null ? null : typeof t === 'string' ? t : t.toString?.() || null);
+const text = (t) => {
+  const s = t == null ? null : typeof t === 'string' ? t : t.toString?.() || null;
+  return s && s.trim() !== 'N/A' ? s : null;  // YouTube uses "N/A" for hidden values (e.g. collab videos)
+};
 const thumb = (list) => {
   if (!Array.isArray(list) || !list.length) return null;
   const best = [...list].sort((a, b) => (b.width || 0) - (a.width || 0))[0];

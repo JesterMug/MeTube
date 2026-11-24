@@ -6,9 +6,9 @@ import VideoToolbox
 ///
 /// Each stream's segment index (`sidx` box) is fetched once and turned into a byte-range media
 /// playlist that points straight at googlevideo.com. The playlists themselves are served through
-/// a custom `ntube://` URL scheme via AVAssetResourceLoader, so nothing is written to disk.
+/// a custom `metube://` URL scheme via AVAssetResourceLoader, so nothing is written to disk.
 final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
-    static let scheme = "ntube"
+    static let scheme = "metube"
 
     enum SourceError: LocalizedError {
         case noPlayableStreams, badIndex
@@ -24,7 +24,7 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
     let videoFormats: [StreamFormat]
     let audioFormat: StreamFormat
 
-    private let queue = DispatchQueue(label: "nativetube.hls")
+    private let queue = DispatchQueue(label: "metube.hls")
     private var playlistCache: [Int: Data] = [:]  // itag → media playlist
 
     init(details: VideoDetails, maxHeight: Int = 2160) throws {

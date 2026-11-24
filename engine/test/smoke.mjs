@@ -2,7 +2,7 @@
 // API still returns sensible data. Use after bumping youtubei.js: `npm test`.
 import { readFile } from 'node:fs/promises';
 
-const bundle = await readFile(new URL('../../Sources/NativeTube/Resources/engine.js', import.meta.url), 'utf8');
+const bundle = await readFile(new URL('../../MeTube/Resources/engine.js', import.meta.url), 'utf8');
 
 async function bridge(msg) {
   const r = await fetch(msg.url, {

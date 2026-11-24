@@ -3,3 +3,5 @@ build/
 engine/node_modules/
 .swiftpm/
 .DS_Store
+xcuserdata/
+*.xcuserstate

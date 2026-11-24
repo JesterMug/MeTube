@@ -55,7 +55,20 @@ final class WatchRecord {
 
 enum LibraryStore {
     static func makeContainer() -> ModelContainer {
-        let directory = URL.applicationSupportDirectory.appending(path: "NativeTube", directoryHint: .isDirectory)
+        #if os(tvOS)
+        // tvOS only allows caches for local storage; iCloud sync (planned) makes this durable.
+        let base = URL.cachesDirectory
+        #else
+        let base = URL.applicationSupportDirectory
+        #endif
+        let directory = base.appending(path: "MeTube", directoryHint: .isDirectory)
+        #if os(macOS)
+        // One-time move from the app's earlier name.
+        let legacy = base.appending(path: "NativeTube", directoryHint: .isDirectory)
+        if !FileManager.default.fileExists(atPath: directory.path), FileManager.default.fileExists(atPath: legacy.path) {
+            try? FileManager.default.moveItem(at: legacy, to: directory)
+        }
+        #endif
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let configuration = ModelConfiguration(url: directory.appending(path: "Library.store"))
         do {
@@ -95,6 +108,7 @@ func formatDuration(_ seconds: Int) -> String {
 }
 
 func relativeDate(_ date: Date) -> String {
+    if abs(date.timeIntervalSinceNow) < 60 { return "just now" }
     let formatter = RelativeDateTimeFormatter()
     formatter.unitsStyle = .short
     return formatter.localizedString(for: date, relativeTo: .now)

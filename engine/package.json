@@ -1,9 +1,9 @@
 {
-  "name": "nativetube-engine",
+  "name": "metube-engine",
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "esbuild src/engine.js --bundle --format=iife --platform=browser --target=safari17 --minify --legal-comments=none --outfile=../Sources/NativeTube/Resources/engine.js",
+    "build": "esbuild src/engine.js --bundle --format=iife --platform=browser --target=safari17 --minify --legal-comments=none --outfile=../MeTube/Resources/engine.js",
     "test": "node test/smoke.mjs"
   },
   "dependencies": {

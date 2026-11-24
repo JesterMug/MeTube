@@ -17,10 +17,30 @@ final class FeedModel {
         await refresh(channels: channels)
     }
 
+    private var refreshTask: Task<Void, Never>?
+
+    /// Runs in its own unstructured task so SwiftUI cancelling a view's `.task` (which happens as
+    /// queries settle) can't cancel the network requests halfway. Concurrent callers share one run.
     func refresh(channels: [(id: String, name: String)]) async {
-        guard !isLoading else { return }
+        if let refreshTask { return await refreshTask.value }
+        let task = Task { await performRefresh(channels: channels) }
+        refreshTask = task
+        await task.value
+        refreshTask = nil
+    }
+
+    private func performRefresh(channels: [(id: String, name: String)]) async {
         isLoading = true
         defer { isLoading = false }
+        // Right at launch the network can still be coming up; if every channel fails, try once more.
+        for attempt in 0..<2 {
+            await load(channels: channels)
+            guard attempt == 0, !channels.isEmpty, failedChannels.count == channels.count else { break }
+            try? await Task.sleep(for: .seconds(2))
+        }
+    }
+
+    private func load(channels: [(id: String, name: String)]) async {
 
         var collected: [VideoSummary] = []
         var failed: [String] = []
@@ -43,11 +63,25 @@ final class FeedModel {
 }
 
 enum RSSFeed {
-    static func fetch(channelId: String) async throws -> [VideoSummary] {
+    /// YouTube's feed endpoint fails intermittently (404/5xx), so each channel gets a few tries.
+    static func fetch(channelId: String, attempts: Int = 3) async throws -> [VideoSummary] {
         let url = URL(string: "https://www.youtube.com/feeds/videos.xml?channel_id=\(channelId)")!
-        let (data, response) = try await URLSession.shared.data(from: url)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
-        return RSSParser(channelId: channelId).parse(data)
+        var lastError: Error = URLError(.unknown)
+        for attempt in 0..<attempts {
+            if attempt > 0 { try? await Task.sleep(for: .milliseconds(400 * attempt * attempt)) }
+            do {
+                var request = URLRequest(url: url)
+                request.cachePolicy = .reloadIgnoringLocalCacheData
+                let (data, response) = try await URLSession.shared.data(for: request)
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                guard status == 200 else { throw URLError(.badServerResponse, userInfo: ["status": status]) }
+                return RSSParser(channelId: channelId).parse(data)
+            } catch {
+                lastError = error
+            }
+        }
+        print("[feed] \(channelId) failed after \(attempts) attempts: \(lastError)")
+        throw lastError
     }
 }
 

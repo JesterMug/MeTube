@@ -27,7 +27,7 @@ final class YouTubeEngine: @unchecked Sendable {
         }
     }
 
-    private let queue = DispatchQueue(label: "nativetube.engine", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "metube.engine", qos: .userInitiated)
     private var context: JSContext?
     private var calls: [Int: CheckedContinuation<String, Error>] = [:]
     private var nextCallId = 1

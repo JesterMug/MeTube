@@ -1,11 +1,13 @@
 import Foundation
+import SwiftData
 
-/// `NativeTube --engine-check`: exercises the JavaScriptCore engine end to end (search, streams,
+/// `MeTube --engine-check`: exercises the JavaScriptCore engine end to end (search, streams,
 /// HLS index, related, comments, channel) and exits. Used after engine updates and in CI-style runs.
 enum EngineCheck {
-    static var isRequested: Bool { CommandLine.arguments.contains("--engine-check") }
+    static var isRequested: Bool { CommandLine.arguments.contains("--engine-check") || CommandLine.arguments.contains("--feed-check") }
 
     static func runAndExit() -> Never {
+        if CommandLine.arguments.contains("--feed-check") { feedCheckAndExit() }
         let done = DispatchSemaphore(value: 0)
         var failures = 0
         Task.detached {
@@ -49,9 +51,34 @@ enum EngineCheck {
                 if let token = page.next { moreCount = try await engine.channelVideos(continuation: token).videos.count }
                 return "\(page.name): \(page.videos.count) + \(moreCount) videos"
             }
+            await check("subscription RSS feed") {
+                do {
+                    let videos = try await RSSFeed.fetch(channelId: video.channelId!)
+                    guard !videos.isEmpty else { throw URLError(.zeroByteResource) }
+                    return "\(videos.count) uploads (Shorts removed), newest \(videos.first?.published ?? "?")"
+                } catch {
+                    throw NSError(domain: "RSS", code: 1, userInfo: [NSLocalizedDescriptionKey: "\(error)"])
+                }
+            }
             done.signal()
         }
         done.wait()
         exit(failures == 0 ? 0 : 1)
+    }
+
+    /// `MeTube --feed-check`: runs the real subscription feed against the local library.
+    static func feedCheckAndExit() -> Never {
+        Task { @MainActor in
+            let container = LibraryStore.makeContainer()
+            let subs = (try? container.mainContext.fetch(FetchDescriptor<Subscription>())) ?? []
+            let feed = FeedModel()
+            let start = Date()
+            await feed.refresh(channels: subs.map { ($0.channelId, $0.name) })
+            let calendar = Calendar.current
+            let today = feed.videos.filter { $0.publishedDate.map(calendar.isDateInToday) ?? false }.count
+            print("channels: \(subs.count), videos: \(feed.videos.count), today: \(today), failed: \(feed.failedChannels.count) \(feed.failedChannels.prefix(5)), \(Int(Date().timeIntervalSince(start) * 1000)) ms")
+            exit(feed.failedChannels.isEmpty ? 0 : 1)
+        }
+        dispatchMain()
     }
 }

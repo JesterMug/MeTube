@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 import SwiftData
 
@@ -82,3 +83,4 @@ enum FreeTubeImporter {
         return order.compactMap { byId[$0] }
     }
 }
+#endif

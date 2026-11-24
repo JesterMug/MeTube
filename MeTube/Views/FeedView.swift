@@ -349,9 +349,7 @@ struct TVHomeHero: View {
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
-            AsyncImage(url: URL(string: "https://i.ytimg.com/vi/\(record.videoId)/maxresdefault.jpg")) { image in
-                image.resizable().aspectRatio(contentMode: .fill)
-            } placeholder: {
+            RemoteImage(url: URL(string: "https://i.ytimg.com/vi/\(record.videoId)/maxresdefault.jpg"), maxPixels: 1920) {
                 Color.black
             }
             .frame(height: 760)

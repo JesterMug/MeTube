@@ -7,10 +7,9 @@ struct VideoGrid: View {
     /// Called when the last card appears, to load another page.
     var onReachEnd: (() -> Void)? = nil
 
-    @Query private var records: [WatchRecord]
+    @Environment(\.watchProgress) private var progress
 
     var body: some View {
-        let progress = Dictionary(records.map { ($0.videoId, $0.progress ?? 0) }, uniquingKeysWith: max)
         LazyVGrid(columns: [GridItem(.adaptive(minimum: Layout.gridMinimum), spacing: Layout.gridSpacing, alignment: .top)],
                   alignment: .leading, spacing: Layout.gridSpacing * 1.4) {
             ForEach(videos) { video in
@@ -139,16 +138,18 @@ struct VideoThumbnail: View {
     var cornerRadius: CGFloat = Layout.thumbnailRadius
     var showsDuration = true
 
+    #if os(tvOS)
+    private static let maxPixels = 1000
+    #else
+    private static let maxPixels = 720
+    #endif
+
     var body: some View {
         Color.clear
             .aspectRatio(16 / 9, contentMode: .fit)
             .overlay {
-                AsyncImage(url: video.thumbnail.flatMap(URL.init(string:)), transaction: Transaction(animation: .easeOut(duration: 0.2))) { phase in
-                    if let image = phase.image {
-                        image.resizable().aspectRatio(contentMode: .fill)
-                    } else {
-                        Rectangle().fill(.quaternary)
-                    }
+                RemoteImage(url: video.thumbnail.flatMap(URL.init(string:)), maxPixels: Self.maxPixels) {
+                    Rectangle().fill(.quaternary)
                 }
             }
             .overlay(alignment: .bottomTrailing) {

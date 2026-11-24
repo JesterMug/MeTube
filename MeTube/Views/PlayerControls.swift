@@ -82,7 +82,7 @@ private struct ChapterCard: View {
                     .frame(width: ChapterCard.width, height: ChapterCard.width * 9 / 16)
                     .overlay {
                         if let thumb = chapter.thumbnail, let url = URL(string: thumb) {
-                            AsyncImage(url: url) { $0.resizable().aspectRatio(contentMode: .fill) } placeholder: { Rectangle().fill(.quaternary) }
+                            RemoteImage(url: url, maxPixels: 400) { Rectangle().fill(.quaternary) }
                         } else {
                             Rectangle().fill(.quaternary)
                                 .overlay { Image(systemName: "list.bullet.rectangle").foregroundStyle(.tertiary) }

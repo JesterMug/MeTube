@@ -386,7 +386,7 @@ struct ChannelView: View {
                 .frame(height: bannerHeight)
                 .overlay {
                     if let banner = page.banner, let url = URL(string: banner) {
-                        AsyncImage(url: url) { $0.resizable().aspectRatio(contentMode: .fill) } placeholder: { Rectangle().fill(.quaternary) }
+                        RemoteImage(url: url, maxPixels: 2560) { Rectangle().fill(.quaternary) }
                     } else {
                         LinearGradient(colors: [.red.opacity(0.35), .clear], startPoint: .topLeading, endPoint: .bottomTrailing)
                     }

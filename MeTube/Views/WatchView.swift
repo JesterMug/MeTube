@@ -142,8 +142,7 @@ struct WatchView: View {
         }
         .background {
             // Content-layer backdrop: the video's artwork, softened so text stays legible.
-            AsyncImage(url: URL(string: "https://i.ytimg.com/vi/\(model.summary.id)/maxresdefault.jpg")) { $0.resizable().aspectRatio(contentMode: .fill) }
-                placeholder: { Color.black }
+            RemoteImage(url: URL(string: "https://i.ytimg.com/vi/\(model.summary.id)/maxresdefault.jpg"), maxPixels: 1280) { Color.black }
                 .overlay(LinearGradient(colors: [.black.opacity(0.2), .black.opacity(0.85)], startPoint: .top, endPoint: .bottom))
                 // Darker behind the text column, so artwork with its own lettering never competes.
                 .overlay(LinearGradient(colors: [.black.opacity(0.75), .black.opacity(0.1)], startPoint: .leading, endPoint: .trailing))
@@ -409,9 +408,8 @@ struct WatchView: View {
     /// The video's artwork, heavily blurred, glowing behind the player (content layer, not glass).
     /// It fades out downward so there's never an edge, and runs up under the title bar.
     private var ambientGlow: some View {
-        AsyncImage(url: URL(string: "https://i.ytimg.com/vi/\(model.summary.id)/hqdefault.jpg")) { image in
-            image.resizable().aspectRatio(contentMode: .fill)
-        } placeholder: {
+        // Small is plenty: it's blurred by 120 points.
+        RemoteImage(url: URL(string: "https://i.ytimg.com/vi/\(model.summary.id)/hqdefault.jpg"), maxPixels: 160) {
             Color.clear
         }
         .frame(height: 640)

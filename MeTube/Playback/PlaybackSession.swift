@@ -180,6 +180,7 @@ final class PlaybackSession {
     func seek(to seconds: Double) {
         let clamped = max(0, min(seconds, (duration ?? seconds) - 1))
         time = clamped
+        updateCurrentChapter()
         // A little tolerance lets AVPlayer start from a nearby keyframe instead of decoding up to the
         // exact frame: seeks land almost instantly and are still within a fraction of a second.
         let tolerance = CMTime(seconds: 0.4, preferredTimescale: 600)
@@ -212,14 +213,20 @@ final class PlaybackSession {
     private func tick(_ seconds: Double) {
         guard seconds.isFinite else { return }
         time = seconds
+        updateCurrentChapter()
         updateCaption(at: seconds)
-        isPlaying = player.rate != 0
-        isBuffering = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+        // Only touch what changed: every assignment redraws whatever reads it.
+        let playing = player.rate != 0
+        if isPlaying != playing { isPlaying = playing }
+        let buffering = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+        if isBuffering != buffering { isBuffering = buffering }
         if isMuted != player.isMuted { isMuted = player.isMuted }
         if let item = player.currentItem {
-            playingHeight = Int(item.presentationSize.height.rounded())
+            let height = Int(item.presentationSize.height.rounded())
+            if playingHeight != height { playingHeight = height }
             if let range = item.loadedTimeRanges.last?.timeRangeValue {
-                loadedUntil = (range.start + range.duration).seconds
+                let until = (range.start + range.duration).seconds.rounded()
+                if loadedUntil != until { loadedUntil = until }
             }
         }
         savePosition(seconds, force: false)
@@ -234,7 +241,9 @@ final class PlaybackSession {
     }
 
     private func savePosition(_ seconds: Double, force: Bool) {
-        guard seconds.isFinite, seconds > 0, force || abs(seconds - lastSaved) >= 5 else { return }
+        // Every 15 s while playing (and always on pause/leave): each save refreshes every view showing
+        // history, so saving more often costs smoothness for nothing.
+        guard seconds.isFinite, seconds > 0, force || abs(seconds - lastSaved) >= 15 else { return }
         lastSaved = seconds
         record.position = seconds
         record.lastWatched = .now
@@ -366,10 +375,17 @@ final class PlaybackSession {
 
     func setChapters(_ chapters: [Chapter]) {
         self.chapters = chapters
+        updateCurrentChapter()
         refreshTVControls()
     }
 
-    var currentChapter: Chapter? { chapters.last { $0.start <= time + 0.5 } }
+    /// Stored, not computed from `time`, so views showing it redraw only when the chapter changes.
+    private(set) var currentChapter: Chapter?
+
+    private func updateCurrentChapter() {
+        let chapter = chapters.last { $0.start <= time + 0.5 }
+        if chapter != currentChapter { currentChapter = chapter }
+    }
 
     func nextChapter() {
         if let next = chapters.first(where: { $0.start > time + 1 }) { seek(to: next.start) }

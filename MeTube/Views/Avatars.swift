@@ -3,6 +3,9 @@ import SwiftUI
 extension EnvironmentValues {
     /// Subscribed channels' avatar URLs by channel ID, so cards can show the channel's picture.
     @Entry var channelAvatars: [String: String] = [:]
+    /// How far through each watched video you are (0...1), from one history query at the root, so
+    /// grids don't each fetch the whole history.
+    @Entry var watchProgress: [String: Double] = [:]
     /// Shared namespace for the iPhone zoom transition from a video's thumbnail to its watch page.
     @Entry var videoTransition: Namespace.ID?
 }
@@ -15,9 +18,7 @@ struct AvatarView: View {
     var size: CGFloat = 36
 
     var body: some View {
-        AsyncImage(url: Self.normalized(url)) { image in
-            image.resizable().aspectRatio(contentMode: .fill)
-        } placeholder: {
+        RemoteImage(url: Self.normalized(url), maxPixels: size > 60 ? 400 : 160) {
             InitialCircle(name: name)
         }
         .frame(width: size, height: size)

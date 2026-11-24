@@ -24,6 +24,7 @@ struct RootView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.modelContext) private var context
     @Query(sort: \Subscription.name) private var subscriptions: [Subscription]
+    @Query private var records: [WatchRecord]
     @State private var selection: AppTab = .feed
     @Namespace private var videoTransition
     @State private var newPlaylistName = ""
@@ -36,6 +37,7 @@ struct RootView: View {
         @Bindable var appState = appState
         navigationRoot
         .environment(\.channelAvatars, avatarsByChannel)
+        .environment(\.watchProgress, progressByVideo)
         .environment(\.videoTransition, videoTransition)
         .tint(.metubeRed)
         .onChange(of: SharePlayModel.shared.openRequests) {
@@ -118,6 +120,10 @@ struct RootView: View {
     private var isPhone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
     #endif
 
+
+    private var progressByVideo: [String: Double] {
+        Dictionary(records.compactMap { record in record.progress.map { (record.videoId, $0) } }, uniquingKeysWith: max)
+    }
 
     private var avatarsByChannel: [String: String] {
         Dictionary(subscriptions.compactMap { sub in sub.avatarURL.map { (sub.channelId, $0) } }, uniquingKeysWith: { first, _ in first })
@@ -279,9 +285,10 @@ struct PhoneTabBar: View {
                     .symbolEffect(.bounce, value: selected)
                 Text(title).font(.caption2.weight(.semibold))
             }
-            .foregroundStyle(selected ? Color.metubeRed : .primary)
+            // White on a solid red pill: readable over any thumbnail scrolling underneath.
+            .foregroundStyle(selected ? Color.white : .primary)
             .frame(maxWidth: .infinity, minHeight: 54)
-            .background(selected ? AnyShapeStyle(.white.opacity(0.14)) : AnyShapeStyle(.clear), in: .capsule)
+            .background(selected ? AnyShapeStyle(Color.metubeRed.gradient) : AnyShapeStyle(.clear), in: .capsule)
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)

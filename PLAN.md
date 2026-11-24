@@ -94,7 +94,7 @@ cd engine && npm i youtubei.js@latest && npm run build   # pull YouTube fixes th
 | Mac app for yourself | ✅ | ✅ |
 | iPhone / Apple TV on your own devices | ✅ but re-install every 7 days | ✅ 1-year profiles |
 | SharePlay (Group Activities entitlement) | Unconfirmed; test early in M2 | ✅ |
-| Friends install the app | ❌ | ✅ via TestFlight (up to 100 people, no App Review for internal testers) |
+| Friends install the app | ❌ | ✅ via TestFlight external testers (invite link; first build needs a light Beta App Review) |
 | iCloud sync between your devices | ❌ | ✅ |
 
 ## Risks

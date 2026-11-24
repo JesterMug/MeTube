@@ -39,6 +39,9 @@ struct MacSplitView: View {
             }
             .listStyle(.sidebar)
             .scrollContentBackground(.hidden)
+            .contentMargins(.bottom, 12, for: .scrollContent)
+            // Rows scroll inside the panel and never past its rounded bottom edge.
+            .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: 24, bottomTrailingRadius: 24, style: .continuous))
             // The concept's floating panel: inset from the window edges, 24 pt corners, glass.
             .background {
                 // Runs up under the title bar so the window buttons sit inside the panel, as in the concept.
@@ -56,6 +59,8 @@ struct MacSplitView: View {
         } detail: {
             detail
                 .background(Color.pageBackground.ignoresSafeArea())
+                // One continuous page under the title bar; toolbar items float on their own glass.
+                .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         }
     }
 

@@ -53,7 +53,9 @@ struct VideoCard: View {
             HStack(alignment: .top, spacing: 12) {
                 NavigationLink(value: Route.video(video)) {
                     HStack(alignment: .top, spacing: 12) {
-                        AvatarView(url: video.channelId.flatMap { avatars[$0] }, name: video.author ?? "", size: 36)
+                        if hasChannel {
+                            AvatarView(url: video.channelId.flatMap { avatars[$0] }, name: video.author ?? "", size: 36)
+                        }
                         captions
                         Spacer(minLength: 0)
                     }
@@ -83,7 +85,9 @@ struct VideoCard: View {
                     .shadow(color: .black.opacity(0.35), radius: 16, y: 8)
                     .hoverLift()
                 HStack(alignment: .top, spacing: 12) {
-                    AvatarView(url: video.channelId.flatMap { avatars[$0] }, name: video.author ?? "", size: 36)
+                    if hasChannel {
+                            AvatarView(url: video.channelId.flatMap { avatars[$0] }, name: video.author ?? "", size: 36)
+                        }
                     captions
                 }
             }
@@ -92,6 +96,11 @@ struct VideoCard: View {
         .buttonStyle(.plain)
         .contextMenu { VideoContextMenu(video: video) }
         #endif
+    }
+
+    /// Videos listed on their own channel's page carry no channel; skip the avatar there.
+    private var hasChannel: Bool {
+        video.channelId.flatMap { avatars[$0] } != nil || !(video.author ?? "").isEmpty
     }
 
     private var captions: some View {

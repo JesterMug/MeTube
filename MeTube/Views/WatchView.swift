@@ -350,16 +350,19 @@ struct WatchView: View {
     }
 
     /// The video's artwork, heavily blurred, glowing behind the player (content layer, not glass).
+    /// It fades out downward so there's never an edge, and runs up under the title bar.
     private var ambientGlow: some View {
         AsyncImage(url: URL(string: "https://i.ytimg.com/vi/\(summary.id)/hqdefault.jpg")) { image in
             image.resizable().aspectRatio(contentMode: .fill)
         } placeholder: {
             Color.clear
         }
-        .frame(height: 520)
-        .blur(radius: 90)
-        .opacity(0.45)
-        .clipped()
+        .frame(height: 640)
+        .blur(radius: 120)
+        .opacity(0.35)
+        .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.35),
+                                     .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+        .ignoresSafeArea(edges: .top)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }

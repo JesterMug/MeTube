@@ -1,0 +1,36 @@
+#if os(iOS)
+import UIKit
+
+/// iPhone orientation, like YouTube: the app is portrait, and the full-screen player turns it to
+/// landscape (and back when it closes). iPad rotates freely.
+@MainActor
+enum Orientation {
+    private(set) static var mask: UIInterfaceOrientationMask = defaultMask
+
+    private static var defaultMask: UIInterfaceOrientationMask {
+        UIDevice.current.userInterfaceIdiom == .pad ? .all : .portrait
+    }
+
+    /// Full screen on: landscape. Off: back to the app's normal orientation.
+    static func setFullScreen(_ on: Bool) {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { return }
+        mask = on ? .landscape : defaultMask
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
+        // Every controller in the chain re-reads what it supports, then the scene turns.
+        for window in scene.windows {
+            var controller = window.rootViewController
+            while let current = controller {
+                current.setNeedsUpdateOfSupportedInterfaceOrientations()
+                controller = current.presentedViewController
+            }
+        }
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
+    }
+}
+
+final class OrientationDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        MainActor.assumeIsolated { Orientation.mask }
+    }
+}
+#endif

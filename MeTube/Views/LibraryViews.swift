@@ -433,6 +433,8 @@ struct ChannelView: View {
     #endif
 
     private func load() async {
+        // Coming back from a video re-runs this task; keep the pages (and scroll position) already loaded.
+        guard page == nil else { return }
         do {
             let page = try await YouTubeEngine.shared.channel(channelId)
             self.page = page

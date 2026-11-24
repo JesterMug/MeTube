@@ -34,6 +34,12 @@ final class PlaybackSession {
     private(set) var finishedCount = 0
     /// Play this video again from the start when it ends.
     var loops = false
+    /// `stop()` detached the player for good (SharePlay hand-off): a page coming back needs a new session.
+    private(set) var isStopped = false
+    /// Playing in a Picture in Picture window, which outlives the page.
+    private(set) var isInPictureInPicture = false
+    /// Holds the session (and its PiP layer) while PiP runs after its page has closed.
+    @ObservationIgnored private static var pictureInPicture: (PlaybackSession, AnyObject)?
     private(set) var audioOptions: [AVMediaSelectionOption] = []
     /// YouTube's caption tracks for this video.
     let captionTracks: [CaptionTrack]
@@ -48,12 +54,13 @@ final class PlaybackSession {
     private(set) var lastSkip: SponsorBlock.Segment?
 
     @ObservationIgnored private let source: HLSSource  // keeps the resource-loader delegate alive
-    @ObservationIgnored private let record: WatchRecord
+    @ObservationIgnored private var record: WatchRecord
     @ObservationIgnored private let context: ModelContext
     @ObservationIgnored private let details: VideoDetails
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var rateObservation: NSKeyValueObservation?
     @ObservationIgnored private var endObserver: NSObjectProtocol?
+    @ObservationIgnored private var backgroundObserver: NSObjectProtocol?
     @ObservationIgnored private var lastSaved: Double = 0
     @ObservationIgnored private var skipped: Set<String> = []
     @ObservationIgnored private var clearSkipTask: Task<Void, Never>?
@@ -64,6 +71,12 @@ final class PlaybackSession {
     #if os(tvOS)
     @ObservationIgnored private weak var controller: AVPlayerViewController?
     @ObservationIgnored private var shownChapterStart: Double?
+    #endif
+
+    #if os(macOS)
+    private static let backgroundNotification = NSApplication.willTerminateNotification
+    #else
+    private static let backgroundNotification = UIApplication.didEnterBackgroundNotification
     #endif
 
     static let speeds = PlaybackPreferences.speeds.map { AVPlaybackSpeed(rate: Float($0), localizedName: formatSpeed($0)) }
@@ -121,6 +134,12 @@ final class PlaybackSession {
             PlaybackSession.current?.pause()
             PlaybackSession.current = self
             if !followsGroup { player.play() }
+        }
+        // Positions save every 15 s while playing; also save the moment the app is backgrounded or quit,
+        // so a swipe-away or ⌘Q never loses where you were.
+        backgroundObserver = NotificationCenter.default.addObserver(forName: Self.backgroundNotification, object: nil,
+                                                                    queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { guard let self else { return }; self.savePosition(self.currentPosition, force: true) }
         }
         endObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: item,
                                                              queue: .main) { [weak self] _ in
@@ -194,9 +213,22 @@ final class PlaybackSession {
     func leave() {
         if SharePlayModel.shared.isWatching(details.id) { stop(); return }
         pause()
+        // Menu commands and keys shouldn't reach a page that isn't on screen; `activate()` brings it back.
+        if PlaybackSession.current === self { PlaybackSession.current = nil }
+    }
+
+    /// PiP started or ended. While it runs the session (and the layer it draws in) is kept alive.
+    func setPictureInPicture(_ active: Bool, keeping host: AnyObject) {
+        isInPictureInPicture = active
+        if active {
+            PlaybackSession.pictureInPicture = (self, host)
+        } else if PlaybackSession.pictureInPicture?.0 === self {
+            PlaybackSession.pictureInPicture = nil
+        }
     }
 
     func stop() {
+        isStopped = true
         savePosition(currentPosition, force: true)
         SharePlayModel.shared.unregister(player: player)
         // Leaving the page shouldn't pause everyone in SharePlay: detach the item before stopping.
@@ -206,6 +238,8 @@ final class PlaybackSession {
         timeObserver = nil
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         endObserver = nil
+        if let backgroundObserver { NotificationCenter.default.removeObserver(backgroundObserver) }
+        backgroundObserver = nil
         rateObservation = nil
         if PlaybackSession.current === self { PlaybackSession.current = nil }
     }
@@ -245,6 +279,15 @@ final class PlaybackSession {
         // history, so saving more often costs smoothness for nothing.
         guard seconds.isFinite, seconds > 0, force || abs(seconds - lastSaved) >= 15 else { return }
         lastSaved = seconds
+        // History can be cleared (or CloudKit can merge this record away) while the video plays.
+        if record.isDeleted || record.modelContext == nil {
+            record = context.watchRecord(for: details.id) ?? {
+                let new = WatchRecord(videoId: details.id, title: details.title, author: details.author,
+                                      channelId: details.channelId, lengthSeconds: details.lengthSeconds)
+                context.insert(new)
+                return new
+            }()
+        }
         record.position = seconds
         record.lastWatched = .now
         try? context.save()

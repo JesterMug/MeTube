@@ -296,6 +296,7 @@ struct SearchView: View {
         let filters = filters
         searchTask?.cancel()
         isLoading = true
+        isLoadingMore = false  // a page still loading for the old search must not block paging
         errorMessage = nil
         next = nil
         searchTask = Task {
@@ -320,7 +321,11 @@ struct SearchView: View {
         next = nil
         Task {
             defer { if mine == generation { isLoadingMore = false } }
-            guard let page = try? await YouTubeEngine.shared.searchMore(token), mine == generation else { return }
+            guard let page = try? await YouTubeEngine.shared.searchMore(token) else {
+                if mine == generation { next = token }  // let the next scroll try again
+                return
+            }
+            guard mine == generation else { return }
             let known = Set(results.map(\.id))
             results += page.videos.filter { !known.contains($0.id) }
             next = page.next

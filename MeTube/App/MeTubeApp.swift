@@ -6,6 +6,9 @@ import SwiftUI
 
 @main
 struct MeTubeApp: App {
+    #if os(iOS)
+    @UIApplicationDelegateAdaptor(OrientationDelegate.self) private var orientationDelegate
+    #endif
     private let container = LibraryStore.makeContainer()
     @State private var feed = FeedModel()
     @State private var appState = AppState()
@@ -136,6 +139,8 @@ final class AppState {
     /// Mac: the window is full screen showing only the player.
     var playerFullScreen = false
     var hidesTabBar: Bool { immersiveScreens > 0 }
+    /// Mac: the player has the window to itself (full screen, or theatre while a video is showing).
+    var hidesSidebar: Bool { playerFullScreen || (theatreMode && immersiveScreens > 0) }
     /// A query for the Search tab to run (set by the palette).
     private(set) var searchRequest: (query: String, serial: Int)?
     func requestSearch(_ query: String) { searchRequest = (query, (searchRequest?.serial ?? 0) + 1) }

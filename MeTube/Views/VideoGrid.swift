@@ -270,6 +270,7 @@ private struct SubscribeStyle: PrimitiveButtonStyle {
         if isSubscribed {
             Button(role: configuration.role, action: configuration.trigger) { configuration.label }
                 .buttonStyle(.glass)
+                .tint(.primary)  // a neutral pill once subscribed; red is for the call to action
         } else {
             Button(role: configuration.role, action: configuration.trigger) { configuration.label }
                 .buttonStyle(.glassProminent)

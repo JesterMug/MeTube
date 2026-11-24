@@ -5,9 +5,11 @@ import SwiftUI
 /// Owns the `AVPlayerLayer` that draws the video and its Picture in Picture controller.
 /// MeTube draws its own controls on top (`GlassPlayer`); Apple TV keeps the system player.
 @MainActor
-final class PlayerLayerHost: NSObject {
+final class PlayerLayerHost: NSObject, AVPictureInPictureControllerDelegate {
     let layer = AVPlayerLayer()
     private var pip: AVPictureInPictureController?
+    /// Told when Picture in Picture starts (true) and ends (false).
+    var onPictureInPictureChange: ((Bool) -> Void)?
 
     func attach(_ player: AVPlayer) {
         guard layer.player !== player else { return }
@@ -15,6 +17,7 @@ final class PlayerLayerHost: NSObject {
         layer.videoGravity = .resizeAspect
         if pip == nil, AVPictureInPictureController.isPictureInPictureSupported() {
             pip = AVPictureInPictureController(playerLayer: layer)
+            pip?.delegate = self
             #if os(iOS)
             pip?.canStartPictureInPictureAutomaticallyFromInline = true
             #endif
@@ -22,6 +25,14 @@ final class PlayerLayerHost: NSObject {
     }
 
     func detach() { layer.player = nil }
+
+    nonisolated func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
+        MainActor.assumeIsolated { onPictureInPictureChange?(true) }
+    }
+
+    nonisolated func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
+        MainActor.assumeIsolated { onPictureInPictureChange?(false) }
+    }
 
     var canTogglePictureInPicture: Bool { pip?.isPictureInPicturePossible ?? false }
 

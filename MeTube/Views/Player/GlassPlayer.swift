@@ -26,7 +26,6 @@ struct GlassPlayer: View {
     @State private var hideTask: Task<Void, Never>?
     @State private var showingSettings = false
     @State private var showingShortcuts = false
-    @State private var fullScreenRequested = false
     /// The control bar is too short for everything (small window): drop the total time and PiP.
     @State private var narrowBar = false
     /// The big play/pause (or ±10) symbol that pops in the middle after a click, like YouTube.
@@ -38,6 +37,11 @@ struct GlassPlayer: View {
         ZStack {
             Color.black
             VideoSurface(host: host, player: session.player)
+            // Taps on the picture land on this layer, *under* the controls, so buttons always get
+            // their own taps first (a gesture on the whole player could take them from the buttons).
+            Color.clear
+                .contentShape(Rectangle())
+                .gesture(SpatialTapGesture().onEnded { value in tapped(at: value.location) })
             if session.isBuffering {
                 ProgressView().controlSize(.large).tint(.white)
             }
@@ -63,6 +67,8 @@ struct GlassPlayer: View {
             }
             controls
                 .opacity(showControls ? 1 : 0)
+                // Faded-out buttons mustn't catch taps meant for the picture.
+                .allowsHitTesting(showControls)
                 .animation(.easeInOut(duration: 0.25), value: showControls)
             SkipNotice(session: session)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
@@ -84,9 +90,6 @@ struct GlassPlayer: View {
             if result == .handled { revealControls() }
             return result
         }
-        // One tap gesture that answers at once. (A separate double-tap gesture would make every single
-        // tap wait ~0.3 s to rule out a double tap; instead a quick second tap is treated as the double.)
-        .gesture(SpatialTapGesture().onEnded { value in tapped(at: value.location) })
         #if os(macOS)
         .onContinuousHover { phase in if case .active = phase { revealControls() } }
         #endif
@@ -94,6 +97,11 @@ struct GlassPlayer: View {
             focused = true
             revealControls()
             registerCommands()
+            // Picture in Picture keeps the session alive after its page closes.
+            let layerHost = host
+            layerHost.onPictureInPictureChange = { [session, weak layerHost] active in
+                if let layerHost { session.setPictureInPicture(active, keeping: layerHost) }
+            }
         }
         .onDisappear { hideTask?.cancel() }
         .sheet(isPresented: $showingShortcuts) { ShortcutsSheet() }
@@ -101,13 +109,6 @@ struct GlassPlayer: View {
         .sheet(isPresented: $showingSettings) {
             PlaybackSettingsPanel(session: session, channelName: channelName)
                 .presentationDetents([.medium, .large])
-        }
-        .fullScreenCover(isPresented: $fullScreenRequested) {
-            GlassPlayer(session: session, channelName: channelName, isFullScreen: true,
-                        onExitFullScreen: { fullScreenRequested = false })
-                .ignoresSafeArea()
-                .onAppear { setOrientation(.landscape) }
-                .onDisappear { setOrientation(.portrait) }
         }
         #endif
         .accessibilityElement(children: .contain)
@@ -215,8 +216,11 @@ struct GlassPlayer: View {
                         Spacer()
                         Button { toggleFullScreen() } label: {
                             Image(systemName: "arrow.up.left.and.arrow.down.right").font(.footnote.weight(.semibold))
+                                .frame(width: 44, height: 44)  // a full-size touch target
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .padding(-12)  // keep the visible layout where it was
                         .accessibilityLabel("Full Screen")
                     }
                 }
@@ -377,20 +381,11 @@ struct GlassPlayer: View {
         )
     }
 
+    /// The watch page owns full screen (it keeps the player, Up Next and the queue across videos).
     private func toggleFullScreen() {
-        if let onToggleFullScreen { onToggleFullScreen(); return }
-        if isFullScreen { onExitFullScreen?(); return }
-        #if os(iOS)
-        fullScreenRequested = true
-        #endif
+        if let onToggleFullScreen { onToggleFullScreen() } else if isFullScreen { onExitFullScreen?() }
     }
 
-    #if os(iOS)
-    private func setOrientation(_ mask: UIInterfaceOrientationMask) {
-        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
-        scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
-    }
-    #endif
 }
 
 private struct Flash: Equatable {

@@ -9,13 +9,15 @@ struct MacSplitView: View {
     @Binding var feedPath: [Route]
 
     @Environment(FeedModel.self) private var feed
+    @Environment(AppState.self) private var appState
+    @State private var columns: NavigationSplitViewVisibility = .all
     @Query(sort: \Subscription.name) private var subscriptions: [Subscription]
     @Query(sort: \Playlist.name) private var playlists: [Playlist]
     @Query private var playlistItems: [PlaylistItem]
     @Query private var watchRecords: [WatchRecord]
 
     var body: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columns) {
             List(selection: Binding<AppTab?>(get: { selection }, set: { if let new = $0 { selection = new } })) {
                 Section {
                     row(.feed, "Subscriptions", "play.rectangle")
@@ -42,6 +44,10 @@ struct MacSplitView: View {
             detail
                 // One continuous page under the title bar; toolbar items float on their own glass.
                 .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        }
+        // Full screen and theatre give the player the whole window; the sidebar returns after.
+        .onChange(of: appState.hidesSidebar) { _, hide in
+            withAnimation(.smooth(duration: 0.3)) { columns = hide ? .detailOnly : .all }
         }
     }
 

@@ -37,6 +37,12 @@ final class WatchModel {
         if let channelId, let saved = context.subscription(for: channelId) { fallbackAvatar = saved.avatarURL }
     }
 
+    /// The summary with the loaded title filled in (deep links and SharePlay joins start without one).
+    var shareSummary: VideoSummary {
+        VideoSummary(id: summary.id, title: title, author: author.isEmpty ? nil : author, channelId: channelId,
+                     duration: summary.duration, thumbnail: summary.thumbnail, views: summary.views, published: summary.published)
+    }
+
     private(set) var fallbackAvatar: String?
     var channelAvatar: String? { extras?.channelAvatar ?? fallbackAvatar }
 }
@@ -70,6 +76,8 @@ struct WatchView: View {
                     Button { play(fromStart: false) } label: { Label(resumeTitle, systemImage: "play.fill") }
                         .buttonStyle(.glassProminent)
                     Button { play(fromStart: true) } label: { Label("Play from Beginning", systemImage: "backward.end.fill") }
+                        .buttonStyle(.glass)
+                    SharePlayButton(video: model.shareSummary)
                         .buttonStyle(.glass)
                     if let channelId = model.channelId {
                         SubscribeButton(channelId: channelId, name: model.author, avatarURL: model.channelAvatar)
@@ -167,6 +175,9 @@ struct WatchView: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                SharePlayButton(video: model.shareSummary)
+            }
             ToolbarItem(placement: .primaryAction) {
                 ShareLink(item: summary.watchURL) { Label("Share", systemImage: "square.and.arrow.up") }
             }
@@ -397,15 +408,19 @@ final class PlaybackSession {
         self.record = record
         try? context.save()
 
+        // In a SharePlay session for this video the group decides position and play state.
+        let followsGroup = SharePlayModel.shared.isWatching(details.id)
+
         // Resume automatically, without asking (HIG: Playing video), unless it was nearly finished.
-        if let length = details.lengthSeconds, record.position > 5, record.position < Double(length) - 15 {
+        if !followsGroup, let length = details.lengthSeconds, record.position > 5, record.position < Double(length) - 15 {
             player.seek(to: CMTime(seconds: record.position, preferredTimescale: 600))
         }
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 5, preferredTimescale: 1), queue: .main) { [weak self] time in
             MainActor.assumeIsolated { self?.savePosition(time.seconds) }
         }
         setInfo(description: details.description)
-        if autoplay { player.play() }
+        if autoplay && !followsGroup { player.play() }
+        SharePlayModel.shared.register(player: player, videoId: details.id)
     }
 
     var currentPosition: Double {
@@ -449,7 +464,11 @@ final class PlaybackSession {
     }
 
     func stop() {
-        pause()
+        savePosition(player.currentTime().seconds)
+        SharePlayModel.shared.unregister(player: player)
+        // Leaving the page shouldn't pause everyone in SharePlay: detach the item before stopping.
+        if SharePlayModel.shared.isWatching(details.id) { player.replaceCurrentItem(with: nil) }
+        player.pause()
         if let timeObserver { player.removeTimeObserver(timeObserver) }
         timeObserver = nil
     }

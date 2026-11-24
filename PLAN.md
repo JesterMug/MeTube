@@ -90,11 +90,21 @@ cd engine && npm i youtubei.js@latest && npm run build && npm test
      - **Still to do:** install on your real iPhone and Apple TV. Connect the iPhone by cable (or pair
        the Apple TV in Xcode › Devices) once, so Xcode can register them; then
        `-destination "platform=iOS,name=<your iPhone>"` with `-allowProvisioningDeviceRegistration`.
-2. **M3 — SharePlay watch parties**
-   - GroupActivities `WatchTogether` activity carrying the video ID.
-   - `AVPlayerPlaybackCoordinator` keeps play/pause/seek in sync; each device streams on its own.
-   - Start from FaceTime or Messages on Mac, iPhone and Apple TV.
-   - Everyone in the call needs the app installed: friends get it via Ad Hoc builds (no review).
+2. ~~**M3 — SharePlay watch parties**~~ built (2026-11-24), needs a real call to confirm:
+   - `MeTube/SharePlay/SharePlay.swift`: `WatchTogether` activity (video ID, title, channel), with a
+     YouTube fallback URL for friends without MeTube and hand-off to Apple TV from an iPhone call.
+   - `SharePlayModel` joins sessions, opens the group's video on every device, and attaches the
+     watch page's player to `AVPlayerPlaybackCoordinator` (items identified by video ID), so play,
+     pause and seek stay in step while each device streams on its own.
+   - Watch page toolbar: SharePlay button. In a FaceTime call it starts at once; otherwise the share
+     sheet offers SharePlay and starts the call. During a session it shows who's watching,
+     "Watch This Together" for a different video, and "Leave SharePlay". Apple TV has the button on
+     its detail page (it starts from a call or joins sessions).
+   - Joining follows the group's position instead of your saved resume point; leaving the page detaches
+     your player so it doesn't pause everyone.
+   - Verified: builds on all three platforms; on the Mac the share sheet offers SharePlay.
+     Not yet verified: an actual session (needs a FaceTime call with a second Apple ID).
+   - Friends need the app: Ad Hoc builds once their devices are registered (UDIDs).
 3. **M4 — Player polish**
    - Quality picker and default quality
    - Per-channel speed

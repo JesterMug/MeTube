@@ -27,6 +27,7 @@ struct MeTubeApp: App {
                 .environment(feed)
                 .environment(appState)
                 .task { await watchForSyncedChanges() }
+                .task { await SharePlayModel.shared.observeSessions() }
         }
         .modelContainer(container)
         #if os(macOS)

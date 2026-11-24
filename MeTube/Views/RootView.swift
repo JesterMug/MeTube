@@ -52,6 +52,13 @@ struct RootView: View {
         #if os(iOS)
         .tabBarMinimizeBehavior(.onScrollDown)
         #endif
+        .onChange(of: SharePlayModel.shared.openRequests) {
+            // Someone in the SharePlay session picked a video: open it here too.
+            guard let video = SharePlayModel.shared.sharedVideo else { return }
+            if case .video(let current) = feedPath.last, current.id == video.id, selection == .feed { return }
+            selection = .feed
+            feedPath.append(.video(video))
+        }
         .alert(item: $appState.alert) { alert in
             Alert(title: Text(alert.title), message: Text(alert.message))
         }

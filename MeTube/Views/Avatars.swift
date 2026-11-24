@@ -51,34 +51,3 @@ private struct InitialCircle: View {
         return Color(hue: Double(hash % 360) / 360, saturation: 0.5, brightness: 0.62)
     }
 }
-
-#if os(macOS)
-/// Sidebar rows only take a plain image, so channel avatars are downloaded once and drawn into small
-/// circular images at Retina scale.
-@MainActor @Observable
-final class SidebarAvatars {
-    static let shared = SidebarAvatars()
-    private(set) var images: [String: NSImage] = [:]
-    @ObservationIgnored private var requested: Set<String> = []
-
-    func image(for url: String?) -> NSImage? {
-        guard let url else { return nil }
-        if let image = images[url] { return image }
-        if requested.insert(url).inserted, let remote = AvatarView.normalized(url) {
-            Task {
-                guard let (data, _) = try? await URLSession.shared.data(from: remote), let source = NSImage(data: data) else { return }
-                images[url] = Self.circular(source, side: 20)
-            }
-        }
-        return nil
-    }
-
-    private static func circular(_ image: NSImage, side: CGFloat) -> NSImage {
-        NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
-            NSBezierPath(ovalIn: rect).addClip()
-            image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
-            return true
-        }
-    }
-}
-#endif

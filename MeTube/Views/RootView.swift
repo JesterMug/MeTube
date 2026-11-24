@@ -22,10 +22,6 @@ struct RootView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.modelContext) private var context
     @Query(sort: \Subscription.name) private var subscriptions: [Subscription]
-    @Query(sort: \Playlist.name) private var playlists: [Playlist]
-    @Query private var playlistItems: [PlaylistItem]
-    @Query private var watchRecords: [WatchRecord]
-    @Environment(FeedModel.self) private var feed
     @State private var selection: AppTab = .feed
     @Namespace private var videoTransition
     @State private var newPlaylistName = ""
@@ -33,81 +29,7 @@ struct RootView: View {
 
     var body: some View {
         @Bindable var appState = appState
-        TabView(selection: $selection) {
-            Tab(homeTitle, systemImage: "play.rectangle", value: AppTab.feed) {
-                NavigationStack(path: $feedPath) { FeedView().withRoutes() }
-            }
-            #if os(macOS)
-            Tab("Watch Later", systemImage: "clock", value: AppTab.watchLater) {
-                NavigationStack { PlaylistView(playlistId: Playlist.watchLaterId).withRoutes() }
-            }
-            .badge(itemCounts[Playlist.watchLaterId] ?? 0)
-            Tab("History", systemImage: "clock.arrow.circlepath", value: AppTab.history) {
-                NavigationStack { HistoryView().withRoutes() }
-            }
-            TabSection("Playlists") {
-                ForEach(playlists.filter { !$0.isWatchLater }) { list in
-                    Tab(list.name, systemImage: "text.line.first.and.arrowtriangle.forward", value: AppTab.playlist(list.playlistId)) {
-                        NavigationStack { PlaylistView(playlistId: list.playlistId).withRoutes() }
-                    }
-                    .badge(itemCounts[list.playlistId] ?? 0)
-                }
-            }
-            #else
-            Tab("Library", systemImage: "books.vertical", value: AppTab.library) {
-                NavigationStack { LibraryView().withRoutes() }
-            }
-            #endif
-            #if os(macOS)
-            // On the Mac every subscribed channel gets its own sidebar row.
-            TabSection("Channels") {
-                ForEach(subscriptions) { sub in
-                    Tab(value: AppTab.channel(sub.channelId)) {
-                        NavigationStack { ChannelView(channelId: sub.channelId, fallbackName: sub.name).withRoutes() }
-                    } label: {
-                        Label {
-                            Text(sub.name)
-                        } icon: {
-                            if let avatar = SidebarAvatars.shared.image(for: sub.avatarURL) {
-                                Image(nsImage: avatar)
-                            } else {
-                                Image(systemName: "person.crop.circle.fill")
-                            }
-                        }
-                    }
-                    .badge(newUploads[sub.channelId] ?? 0)
-                }
-            }
-            #else
-            Tab("Channels", systemImage: "person.2", value: AppTab.channels) {
-                NavigationStack { ChannelListView().withRoutes() }
-            }
-            #endif
-            #if os(tvOS)
-            Tab("Settings", systemImage: "gearshape", value: AppTab.settings) {
-                NavigationStack { SettingsView() }
-            }
-            #endif
-            #if !os(macOS)
-            // The Mac searches from the field in the Subscriptions header (and ⌘K) instead of a sidebar row.
-            Tab(value: AppTab.search, role: .search) {
-                NavigationStack { SearchView(initialQuery: demoSearch).withRoutes() }
-            }
-            #endif
-        }
-        #if os(macOS)
-        .tabViewStyle(.sidebarAdaptable)
-        #elseif os(iOS)
-        .modifier(AdaptiveTabStyle())
-        .tabBarMinimizeBehavior(.onScrollDown)
-        .overlay(alignment: .bottom) {
-            if isPhone && !appState.hidesTabBar {
-                PhoneTabBar(selection: $selection)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-        }
-        .animation(.smooth, value: appState.hidesTabBar)
-        #endif
+        navigationRoot
         .environment(\.channelAvatars, avatarsByChannel)
         .environment(\.videoTransition, videoTransition)
         .tint(.metubeRed)
@@ -140,30 +62,54 @@ struct RootView: View {
         #endif
     }
 
+    /// Mac: a split view with a floating glass sidebar. iPhone, iPad and Apple TV: a tab view.
+    @ViewBuilder private var navigationRoot: some View {
+        #if os(macOS)
+        MacSplitView(selection: $selection, feedPath: $feedPath)
+        #else
+        tabView
+        #endif
+    }
+
+    #if !os(macOS)
+    private var tabView: some View {
+        TabView(selection: $selection) {
+            Tab("Home", systemImage: "play.rectangle", value: AppTab.feed) {
+                NavigationStack(path: $feedPath) { FeedView().withRoutes() }
+            }
+            Tab("Library", systemImage: "books.vertical", value: AppTab.library) {
+                NavigationStack { LibraryView().withRoutes() }
+            }
+            Tab("Channels", systemImage: "person.2", value: AppTab.channels) {
+                NavigationStack { ChannelListView().withRoutes() }
+            }
+            #if os(tvOS)
+            Tab("Settings", systemImage: "gearshape", value: AppTab.settings) {
+                NavigationStack { SettingsView() }
+            }
+            #endif
+            Tab(value: AppTab.search, role: .search) {
+                NavigationStack { SearchView(initialQuery: demoSearch).withRoutes() }
+            }
+        }
+        #if os(iOS)
+        .modifier(AdaptiveTabStyle())
+        .tabBarMinimizeBehavior(.onScrollDown)
+        .overlay(alignment: .bottom) {
+            if isPhone && !appState.hidesTabBar {
+                PhoneTabBar(selection: $selection)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.smooth, value: appState.hidesTabBar)
+        #endif
+    }
+    #endif
+
     #if os(iOS)
     private var isPhone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
     #endif
 
-    private var homeTitle: String {
-        #if os(macOS)
-        "Subscriptions"
-        #else
-        "Home"
-        #endif
-    }
-
-    /// Videos per playlist, for the sidebar counts.
-    private var itemCounts: [String: Int] {
-        Dictionary(playlistItems.map { ($0.playlistId, 1) }, uniquingKeysWith: +)
-    }
-
-    /// Unwatched uploads from the last day, per channel (the sidebar's new-video counts).
-    private var newUploads: [String: Int] {
-        let cutoff = Date.now.addingTimeInterval(-86_400)
-        let watched = Set(watchRecords.map(\.videoId))
-        let fresh = feed.videos.filter { ($0.publishedDate ?? .distantPast) > cutoff && !watched.contains($0.id) }
-        return Dictionary(fresh.compactMap { $0.channelId.map { ($0, 1) } }, uniquingKeysWith: +)
-    }
 
     private var avatarsByChannel: [String: String] {
         Dictionary(subscriptions.compactMap { sub in sub.avatarURL.map { (sub.channelId, $0) } }, uniquingKeysWith: { first, _ in first })

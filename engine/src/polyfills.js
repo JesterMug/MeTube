@@ -172,7 +172,34 @@ if (!g.Blob) {
 g.File ??= class File extends g.Blob { constructor(parts, name, options) { super(parts, options); this.name = name; } };
 g.FormData ??= class FormData { constructor() { throw new Error('FormData is not supported'); } };
 g.ReadableStream ??= class ReadableStream { constructor() { throw new Error('ReadableStream is not supported'); } };
-g.CustomEvent ??= class CustomEvent { constructor(type, init = {}) { this.type = type; this.detail = init.detail; } };
+// Some youtubei.js releases extend EventTarget (e.g. session and player event emitters).
+g.Event ??= class Event {
+  constructor(type, init = {}) { this.type = type; this.bubbles = !!init.bubbles; this.cancelable = !!init.cancelable; this.defaultPrevented = false; }
+  preventDefault() { if (this.cancelable) this.defaultPrevented = true; }
+  stopPropagation() {}
+  stopImmediatePropagation() {}
+};
+g.EventTarget ??= class EventTarget {
+  #listeners = new Map();
+  addEventListener(type, fn, options) {
+    if (!fn) return;
+    const list = this.#listeners.get(type) ?? [];
+    if (!list.some((l) => l.fn === fn)) list.push({ fn, once: typeof options === 'object' && !!options?.once });
+    this.#listeners.set(type, list);
+  }
+  removeEventListener(type, fn) {
+    const list = this.#listeners.get(type);
+    if (list) this.#listeners.set(type, list.filter((l) => l.fn !== fn));
+  }
+  dispatchEvent(event) {
+    for (const l of [...(this.#listeners.get(event.type) ?? [])]) {
+      if (l.once) this.removeEventListener(event.type, l.fn);
+      typeof l.fn === 'function' ? l.fn.call(this, event) : l.fn.handleEvent?.(event);
+    }
+    return !event.defaultPrevented;
+  }
+};
+g.CustomEvent ??= class CustomEvent extends g.Event { constructor(type, init = {}) { super(type, init); this.detail = init.detail; } };
 
 if (!g.AbortController) {
   class AbortSignal {

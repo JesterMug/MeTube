@@ -3,6 +3,10 @@
 import { readFile } from 'node:fs/promises';
 
 const bundle = await readFile(new URL('../../MeTube/Resources/engine.js', import.meta.url), 'utf8');
+// youtubei.js is a separate script; METUBE_LIBRARY can point at another build of it (the app's updater
+// tests downloaded releases the same way).
+const libraryPath = process.env.METUBE_LIBRARY || new URL('../../MeTube/Resources/youtubei.js', import.meta.url);
+const library = await readFile(libraryPath, 'utf8');
 
 async function bridge(msg) {
   const r = await fetch(msg.url, {
@@ -25,6 +29,7 @@ globalThis.__hostPost = (id, json) => {
 const report = console.log.bind(console);
 for (const level of ['log', 'info', 'warn', 'error', 'debug']) console[level] = () => {};  // silence youtubei.js
 (0, eval)(bundle);
+(0, eval)(library);
 const engine = globalThis.engine;
 
 let failed = 0;

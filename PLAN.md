@@ -136,17 +136,23 @@ cd engine && npm i youtubei.js@latest && npm run build && npm test
      YouTube search. Debug: `--demo-palette <query>`.
    - Not exercised by hand: the Filter and Groups menus and the Groups editor (toolbar menus can't be
      driven in the background); everything else above was checked in the running app.
-5. ~~**M6 — Never wait for fixes**~~ done (2026-11-24):
-   - `scripts/update-engine.sh`: if a newer youtubei.js exists, it installs it, rebuilds engine.js, runs the
-     Node smoke tests against live YouTube, builds the signed Mac app, runs `--engine-check` inside it
-     (JavaScriptCore), installs to /Applications and any reachable iPhone/Apple TV, then commits and pushes.
-     Any failure restores the last working engine and posts a notification. With nothing new, it just
-     runs the smoke tests as a health check. Options: `--check`, `--force`, `--version X`,
-     `--no-install`, `--no-push`. Log: `~/Library/Logs/MeTube/update-engine.log`.
-   - `scripts/schedule-daily.sh install [HH:MM]` runs it daily via a launch agent (`remove`, `status`,
-     `run-now`). Not installed unless you choose to.
-   - Verified: the health check (7/7), rollback after a youtubei.js that didn't bundle, and a forced
-     full run that installed on Mac, Apple TV and iPhone.
+5. ~~**M6 — Never wait for fixes**~~ done (2026-11-24), inside the app:
+   - youtubei.js is no longer compiled into engine.js. `engine.js` holds MeTube's glue and polyfills, and
+     youtubei.js is a separate script made from its published browser bundle
+     (`engine/scripts/make-lib.mjs` → `MeTube/Resources/youtubei.js`).
+   - `EngineUpdater` (every device, no rebuild): at launch and every 12 hours it asks npm for the latest
+     youtubei.js. A newer one is downloaded and checked against npm's SHA-512. Then it's converted the same way and
+     tested in a separate engine against live YouTube (search, a stream segment at 90%, watch page,
+     channel). Only then does the app switch, live, without a restart. A release that fails is kept out for a
+     day; a downloaded library that won't load falls back to the built-in copy. Files are in
+     Application Support/MeTube/Engine (Caches on Apple TV).
+   - Settings › YouTube Engine shows the running version, last check, Check for Update, and Use Built-In
+     Version. Debug: `MeTube --engine-update [version]`.
+   - Verified: 18.2.0 downloaded, verified, tested and switched live; 16.0.1 loaded but failed playback and
+     channel checks and was rejected; 1.4.5 (no browser bundle) rejected; latest reported up to date.
+     Added an EventTarget polyfill that older and possibly future releases need.
+   - `scripts/update-engine.sh` remains as a developer tool to move the built-in copy forward. The daily
+     launch agent was removed: updating is the app's job.
 6. **Later**
    - Downloads for offline viewing
    - PO-token generation (BotGuard in a hidden WKWebView) if the visionOS HLS route closes; Apple TV

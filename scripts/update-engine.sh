@@ -1,5 +1,9 @@
 #!/bin/zsh
-# MeTube: keep the YouTube engine working without waiting for anyone.
+# MeTube: refresh the youtubei.js copy built into the app.
+#
+# The app updates youtubei.js by itself (EngineUpdater: checks npm twice a day, tests a new release
+# against YouTube, then switches). This script is the developer-side companion: it moves the
+# built-in fallback copy forward so fresh installs start current.
 #
 #   scripts/update-engine.sh            update youtubei.js if a newer release exists, then verify
 #   scripts/update-engine.sh --check    only verify the current engine against YouTube (no changes)
@@ -47,7 +51,7 @@ notify() {  # title, message
 }
 step() { echo "→ $*"; }
 
-ENGINE_FILES=(engine/package.json engine/package-lock.json MeTube/Resources/engine.js)
+ENGINE_FILES=(engine/package.json engine/package-lock.json MeTube/Resources/engine.js MeTube/Resources/youtubei.js)
 restore_engine() {
   step "Restoring the last working engine"
   git -C "$ROOT" checkout -- "${ENGINE_FILES[@]}"

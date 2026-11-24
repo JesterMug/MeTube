@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "esbuild src/engine.js --bundle --format=iife --platform=browser --target=safari17 --minify --legal-comments=none --outfile=../MeTube/Resources/engine.js",
+    "build": "esbuild src/engine.js --bundle --format=iife --platform=browser --target=safari17 --minify --legal-comments=none --outfile=../MeTube/Resources/engine.js && node scripts/make-lib.mjs",
     "test": "node test/smoke.mjs"
   },
   "dependencies": {

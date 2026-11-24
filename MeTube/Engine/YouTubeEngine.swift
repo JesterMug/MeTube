@@ -2,7 +2,8 @@ import Foundation
 import JavaScriptCore
 import Security
 
-/// Hosts youtubei.js (bundled as `engine.js`) in a JavaScriptCore context.
+/// Hosts youtubei.js in a JavaScriptCore context: `engine.js` (MeTube's glue and polyfills) plus a
+/// youtubei.js library script, either built in or a newer release the app downloaded (`EngineUpdater`).
 ///
 /// JavaScriptCore is available on macOS, iOS and tvOS (Apple TV has no WebKit), so one engine
 /// serves every platform. The bundle's polyfills cover the web APIs youtubei.js expects; the
@@ -12,8 +13,8 @@ import Security
 /// - JS → Swift: `__hostPost` carries fetch requests, answered with `__hostReply` / `__hostFail`.
 ///
 /// All JSContext access happens on one serial queue.
-/// Updating YouTube support = bumping youtubei.js in `engine/` and running `npm run build`.
 final class YouTubeEngine: @unchecked Sendable {
+    /// The app's engine. Uses the preferred library (newest verified download, else built in).
     static let shared = YouTubeEngine()
 
     enum EngineError: LocalizedError {
@@ -29,6 +30,13 @@ final class YouTubeEngine: @unchecked Sendable {
 
     private let queue = DispatchQueue(label: "metube.engine", qos: .userInitiated)
     private var context: JSContext?
+    /// Contexts replaced by `reload`, kept until their in-flight calls have had time to finish.
+    private var retired: [JSContext] = []
+    /// nil = choose `EngineLibrary.preferred` at load time.
+    private var requestedLibrary: EngineLibrary?
+    private var loaded: EngineLibrary?
+    /// A test engine must run exactly the library it was given; only the app's engine falls back.
+    private let fallbackAllowed: Bool
     private var calls: [Int: CheckedContinuation<String, Error>] = [:]
     private var nextCallId = 1
     private let session: URLSession = {
@@ -37,11 +45,36 @@ final class YouTubeEngine: @unchecked Sendable {
         return URLSession(configuration: config)
     }()
 
-    private init() {}
+    /// - Parameter library: a specific youtubei.js to run (used to test a download before switching to it).
+    init(library: EngineLibrary? = nil) {
+        requestedLibrary = library
+        fallbackAllowed = library == nil
+    }
 
     /// Loads the engine ahead of the first call. Safe to call more than once.
     func start() {
         queue.async { _ = try? self.loadContext() }
+    }
+
+    /// The youtubei.js this engine is running (loads the engine if needed).
+    func library() async -> EngineLibrary? {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                _ = try? self.loadContext()
+                continuation.resume(returning: self.loaded)
+            }
+        }
+    }
+
+    /// Switch to another youtubei.js. Calls already running finish on the old context; new calls use the new one.
+    func reload(with library: EngineLibrary) {
+        queue.async {
+            if let old = self.context { self.retired.append(old) }
+            self.context = nil
+            self.requestedLibrary = library
+            self.queue.asyncAfter(deadline: .now() + 120) { if !self.retired.isEmpty { self.retired.removeFirst() } }
+            _ = try? self.loadContext()
+        }
     }
 
     /// Calls `engine[function](args)` and decodes the JSON it returns.
@@ -71,19 +104,37 @@ final class YouTubeEngine: @unchecked Sendable {
 
     private func loadContext() throws -> JSContext {
         if let context { return context }
+        let preferred = requestedLibrary ?? EngineLibrary.preferred(state: EngineUpdater.State.load())
+        do {
+            guard let preferred else { throw EngineError.missingScript }
+            return try makeContext(with: preferred)
+        } catch {
+            // A downloaded library that won't load is set aside; the built-in copy always works.
+            guard fallbackAllowed, let fallback = EngineLibrary.builtIn, preferred != fallback else { throw error }
+            print("[engine] youtubei.js \(preferred?.version ?? "?") failed to load (\(error.localizedDescription)); using built-in \(fallback.version)")
+            if let bad = preferred, !bad.isBuiltIn { EngineUpdater.State.reject(bad.version, reason: error.localizedDescription) }
+            return try makeContext(with: fallback)
+        }
+    }
+
+    private func makeContext(with library: EngineLibrary) throws -> JSContext {
         guard let url = Self.scriptURL(), let source = try? String(contentsOf: url, encoding: .utf8),
+              let librarySource = try? String(contentsOf: library.url, encoding: .utf8),
               let context = JSContext() else { throw EngineError.missingScript }
 
+        var exceptions: [String] = []
         context.exceptionHandler = { _, exception in
-            print("[engine exception] \(exception?.toString() ?? "unknown")")
+            let message = exception?.toString() ?? "unknown"
+            exceptions.append(message)
+            print("[engine exception] \(message)")
         }
         let log: @convention(block) (String, String) -> Void = { level, message in
             guard level == "warn" || level == "error" else { return }
             print("[engine \(level)] \(message.prefix(2000))")
         }
-        let setTimer: @convention(block) (Int, Double) -> Void = { [unowned self] id, ms in
+        let setTimer: @convention(block) (Int, Double) -> Void = { [unowned self, weak context] id, ms in
             queue.asyncAfter(deadline: .now() + .milliseconds(Int(ms))) {
-                self.context?.objectForKeyedSubscript("__timerFire").call(withArguments: [id])
+                context?.objectForKeyedSubscript("__timerFire").call(withArguments: [id])
             }
         }
         let randomBytes: @convention(block) (Int) -> [NSNumber] = { count in
@@ -91,8 +142,8 @@ final class YouTubeEngine: @unchecked Sendable {
             _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
             return bytes.map { NSNumber(value: $0) }
         }
-        let post: @convention(block) (Int, String) -> Void = { [unowned self] id, json in
-            handlePost(id: id, json: json)
+        let post: @convention(block) (Int, String) -> Void = { [unowned self, weak context] id, json in
+            handlePost(id: id, json: json, context: context)
         }
         let done: @convention(block) (Int, String) -> Void = { [unowned self] id, json in
             calls.removeValue(forKey: id)?.resume(returning: json)
@@ -111,7 +162,12 @@ final class YouTubeEngine: @unchecked Sendable {
         guard context.objectForKeyedSubscript("__engineCall")?.isObject == true else {
             throw EngineError.js("engine.js failed to load")
         }
+        context.evaluateScript(librarySource, withSourceURL: library.url)
+        guard context.evaluateScript("typeof globalThis.__youtubei?.Innertube?.create === 'function'")?.toBool() == true else {
+            throw EngineError.js("youtubei.js \(library.version) failed to load: \(exceptions.last ?? "no Innertube")")
+        }
         self.context = context
+        loaded = library
         return context
     }
 
@@ -130,7 +186,7 @@ final class YouTubeEngine: @unchecked Sendable {
     private static let droppedRequestHeaders: Set<String> = ["accept-encoding", "content-length", "host", "connection"]
     private static let droppedResponseHeaders: Set<String> = ["content-encoding", "content-length", "transfer-encoding"]
 
-    private func handlePost(id: Int, json: String) {
+    private func handlePost(id: Int, json: String, context: JSContext?) {
         Task {
             let reply: (String, String)
             do {
@@ -141,7 +197,7 @@ final class YouTubeEngine: @unchecked Sendable {
                 reply = ("__hostFail", error.localizedDescription)
             }
             queue.async {
-                self.context?.objectForKeyedSubscript(reply.0).call(withArguments: [id, reply.1])
+                context?.objectForKeyedSubscript(reply.0).call(withArguments: [id, reply.1])
             }
         }
     }

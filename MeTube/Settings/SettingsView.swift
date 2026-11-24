@@ -47,6 +47,8 @@ struct SettingsView: View {
                 Text("Segments are submitted by the SponsorBlock community (sponsor.ajay.app). Lookups send only a 4-character hash prefix, never the video ID. After a skip, choose Undo to watch the segment.")
             }
 
+            EngineSection()
+
             #if os(macOS)
             Section("Keyboard Shortcuts") {
                 shortcut("Play or Pause", "Space or K")
@@ -86,5 +88,41 @@ private struct CategoryToggle: View {
             Text(category.detail)
             #endif
         }
+    }
+}
+
+/// Which youtubei.js is running, when it was last checked, and a manual check.
+private struct EngineSection: View {
+    @State private var updater = EngineUpdater.shared
+
+    var body: some View {
+        Section {
+            LabeledContent("youtubei.js") {
+                Text(updater.running.map { "\($0.version) · \($0.isBuiltIn ? "built in" : "downloaded")" } ?? "Loading…")
+                    .monospacedDigit()
+            }
+            LabeledContent("Last Checked") {
+                Text(updater.lastChecked.map { relativeDate($0) } ?? "Never")
+            }
+            if let message = updater.message {
+                Text(message).foregroundStyle(.secondary)
+            }
+            HStack {
+                Button(updater.isChecking ? "Checking…" : "Check for Update") {
+                    Task { await updater.check() }
+                }
+                .disabled(updater.isChecking)
+                if updater.isChecking { ProgressView().controlSize(.small) }
+                if updater.running?.isBuiltIn == false {
+                    Spacer()
+                    Button("Use Built-In Version") { updater.useBuiltIn() }
+                }
+            }
+        } header: {
+            Text("YouTube Engine")
+        } footer: {
+            Text("MeTube checks for a new youtubei.js twice a day and switches to it only after it passes checks against YouTube: search, playback past the first minute, watch pages and channels. If YouTube breaks something, a fix usually arrives this way without a new app build.")
+        }
+        .task { await updater.refreshRunning() }
     }
 }

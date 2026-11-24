@@ -4,10 +4,13 @@ import SwiftData
 /// `MeTube --engine-check`: exercises the JavaScriptCore engine end to end (search, streams,
 /// HLS index, related, comments, channel) and exits. Used after engine updates and in CI-style runs.
 enum EngineCheck {
-    static var isRequested: Bool { CommandLine.arguments.contains("--engine-check") || CommandLine.arguments.contains("--feed-check") }
+    static var isRequested: Bool {
+        ["--engine-check", "--feed-check", "--engine-update"].contains { CommandLine.arguments.contains($0) }
+    }
 
     static func runAndExit() -> Never {
         if CommandLine.arguments.contains("--feed-check") { feedCheckAndExit() }
+        if CommandLine.arguments.contains("--engine-update") { updateAndExit() }
         let done = DispatchSemaphore(value: 0)
         var failures = 0
         Task.detached {
@@ -22,6 +25,9 @@ enum EngineCheck {
                 }
             }
             let engine = YouTubeEngine.shared
+            if let library = await engine.library() {
+                print("youtubei.js \(library.version) (\(library.isBuiltIn ? "built in" : "downloaded"))")
+            }
             var first: VideoSummary?
             await check("search") {
                 let results = try await engine.search("blender donut tutorial")
@@ -92,5 +98,27 @@ enum EngineCheck {
             exit(feed.failedChannels.isEmpty ? 0 : 1)
         }
         dispatchMain()
+    }
+
+    /// `MeTube --engine-update [version]`: run the in-app updater once (optionally for a specific
+    /// youtubei.js release), print what happened, and exit.
+    static func updateAndExit() -> Never {
+        let args = CommandLine.arguments
+        let index = args.firstIndex(of: "--engine-update")!
+        let version = index + 1 < args.count && !args[index + 1].hasPrefix("-") ? args[index + 1] : nil
+        // The updater runs on the main actor, so keep the main run loop turning instead of blocking it.
+        var finished = false
+        Task { @MainActor in
+            let updater = EngineUpdater.shared
+            await updater.check(version: version)
+            print("result: \(updater.message ?? "-")")
+            let running = await YouTubeEngine.shared.library()
+            print("running: youtubei.js \(running?.version ?? "?") (\(running?.isBuiltIn == true ? "built in" : "downloaded"))")
+            let check = try? await YouTubeEngine.shared.search("lofi")
+            print("search with running engine: \(check?.count ?? 0) results")
+            finished = true
+        }
+        while !finished { RunLoop.main.run(until: .now + 0.1) }
+        exit(0)
     }
 }

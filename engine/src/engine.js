@@ -1,4 +1,6 @@
 // MeTube engine: runs youtubei.js inside JavaScriptCore (macOS, iOS, tvOS).
+// youtubei.js itself is loaded separately (MeTube/Resources/youtubei.js, or a newer release the app
+// downloaded) and found at globalThis.__youtubei, so the app can update it without a rebuild.
 // All network traffic is handed to the host (Swift URLSession, or Node in tests) through
 // __hostPost, so there are no CORS limits and headers like User-Agent are sent as-is.
 // Every exported function returns plain JSON-safe objects for Swift's Codable models.
@@ -7,7 +9,6 @@
 //   __hostPost(id, jsonMessage)          JS → host; host answers with __hostReply / __hostFail
 //   __engineCall(callId, fn, jsonArgs)   host → JS; result comes back via __hostDone / __hostError
 import './polyfills.js';
-import { Innertube } from 'youtubei.js/web';
 
 const pending = new Map();
 let nextRequestId = 1;
@@ -70,7 +71,12 @@ async function nativeFetch(input, init = {}) {
 }
 
 let ytPromise;
-const yt = () => (ytPromise ??= Innertube.create({ fetch: nativeFetch, retrieve_player: false }));
+const library = () => {
+  const lib = globalThis.__youtubei;
+  if (!lib?.Innertube) throw new Error('youtubei.js is not loaded');
+  return lib;
+};
+const yt = () => (ytPromise ??= library().Innertube.create({ fetch: nativeFetch, retrieve_player: false }));
 
 const text = (t) => {
   const s = t == null ? null : typeof t === 'string' ? t : t.toString?.() || null;
@@ -300,7 +306,8 @@ async function channelVideos({ token }) {
   return { videos: videos(feed.videos), next: stash(feed) };
 }
 
-const engine = { search, video, duration, watchExtras, comments, channel, channelVideos };
+const info = async () => ({ youtubei: globalThis.__youtubei?.version ?? null });
+const engine = { info, search, video, duration, watchExtras, comments, channel, channelVideos };
 globalThis.engine = engine;
 
 globalThis.__engineCall = (callId, fn, jsonArgs) => {

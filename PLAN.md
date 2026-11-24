@@ -68,7 +68,7 @@ cd engine && npm i youtubei.js@latest && npm run build   # pull YouTube fixes th
    - GroupActivities `WatchTogether` activity carrying the video ID.
    - `AVPlayerPlaybackCoordinator` keeps play/pause/seek in sync; each device streams on its own.
    - Start from FaceTime or Messages on Mac, iPhone and Apple TV.
-   - Everyone in the call needs the app installed: friends get it through TestFlight.
+   - Everyone in the call needs the app installed: friends get it via Ad Hoc builds (no review).
 3. **M4 — Player polish**
    - Quality picker and default quality
    - Per-channel speed
@@ -94,7 +94,7 @@ cd engine && npm i youtubei.js@latest && npm run build   # pull YouTube fixes th
 | Mac app for yourself | ✅ | ✅ |
 | iPhone / Apple TV on your own devices | ✅ but re-install every 7 days | ✅ 1-year profiles |
 | SharePlay (Group Activities entitlement) | Unconfirmed; test early in M2 | ✅ |
-| Friends install the app | ❌ | ✅ via TestFlight external testers (invite link; first build needs a light Beta App Review) |
+| Friends install the app | ❌ | ✅ **Ad Hoc**: register friends' device IDs (up to 100 per device type/year), no review. TestFlight external testers also work but need Beta App Review, which may reject a third-party YouTube client |
 | iCloud sync between your devices | ❌ | ✅ |
 
 ## Risks
@@ -104,4 +104,4 @@ cd engine && npm i youtubei.js@latest && npm run build   # pull YouTube fixes th
 | Stream URLs expire (~6 h) | Re-fetch `video()` when a paused item fails to resume |
 | HLS built from DASH has quirks on some videos | Fallback: AVMutableComposition of the video and audio assets |
 | tvOS has no WKWebView | Move the engine to JavaScriptCore in M2 (works on all platforms) |
-| SharePlay requires everyone to have the app | TestFlight for friends; external testers need a light Beta App Review |
+| SharePlay requires everyone to have the app | Ad Hoc builds for friends' registered devices; avoids App Review entirely |

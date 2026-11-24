@@ -2,9 +2,8 @@
 import SwiftData
 import SwiftUI
 
-/// The Mac window: a floating Liquid Glass sidebar (inset, rounded, with rounded selection) over
-/// content that runs underneath it. NavigationSplitView gives the floating sidebar on macOS 26+;
-/// a sidebar-adaptable TabView draws the older edge-to-edge style.
+/// The Mac window: the system Liquid Glass sidebar (exactly as macOS draws it) with avatars, counts
+/// and new-upload dots, and a detail column that runs under the transparent title bar.
 struct MacSplitView: View {
     @Binding var selection: AppTab
     @Binding var feedPath: [Route]
@@ -38,27 +37,9 @@ struct MacSplitView: View {
                 }
             }
             .listStyle(.sidebar)
-            .scrollContentBackground(.hidden)
-            .contentMargins(.bottom, 12, for: .scrollContent)
-            // Rows scroll inside the panel and never past its rounded bottom edge.
-            .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: 24, bottomTrailingRadius: 24, style: .continuous))
-            // The concept's floating panel: inset from the window edges, 24 pt corners, glass.
-            .background {
-                // Runs up under the title bar so the window buttons sit inside the panel, as in the concept.
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .fill(.clear)
-                    .glassEffect(.regular, in: .rect(cornerRadius: 24, style: .continuous))
-                    .padding(.top, 10)
-                    .ignoresSafeArea(edges: .top)
-            }
-            .padding(.horizontal, 10)
-            .padding(.bottom, 10)
-            // Cover the system sidebar material so only the floating panel shows.
-            .background(Color.pageBackground.ignoresSafeArea())
             .navigationSplitViewColumnWidth(min: 240, ideal: 288, max: 360)
         } detail: {
             detail
-                .background(Color.pageBackground.ignoresSafeArea())
                 // One continuous page under the title bar; toolbar items float on their own glass.
                 .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         }
@@ -136,8 +117,6 @@ struct MacSplitView: View {
 }
 
 extension Color {
-    /// The window background behind the floating sidebar and content (#0B0B0E).
-    static let pageBackground = Color(red: 0.043, green: 0.043, blue: 0.055)
     /// The sidebar's "new videos" dot.
     static let accentBlue = Color(red: 0.04, green: 0.52, blue: 1.0)
 }

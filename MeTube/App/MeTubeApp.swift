@@ -68,6 +68,8 @@ struct MeTubeApp: App {
                 Button("Next Chapter") { PlaybackSession.current?.nextChapter() }
                     .keyboardShortcut("]", modifiers: [.command, .option])
                 Divider()
+                Button("Theatre Mode") { PlaybackSession.current?.perform(.theatre) }
+                    .keyboardShortcut("t", modifiers: [.command, .option])
                 Button("Full Screen") { PlaybackSession.current?.perform(.fullScreen) }
                     .keyboardShortcut("f", modifiers: [.command, .control])
                 Button("Picture in Picture") { PlaybackSession.current?.perform(.pictureInPicture) }
@@ -127,6 +129,10 @@ final class AppState {
     /// Watch pages on screen; while any is, the iPhone tab bar steps aside for the video.
     /// (A count, because opening a related video shows the next page before the previous one leaves.)
     var immersiveScreens = 0
+    /// Mac: the player fills the window (sidebar collapsed, related videos below).
+    var theatreMode = false
+    /// Mac: the window is full screen showing only the player.
+    var playerFullScreen = false
     var hidesTabBar: Bool { immersiveScreens > 0 }
     /// A query for the Search tab to run (set by the palette).
     private(set) var searchRequest: (query: String, serial: Int)?

@@ -16,6 +16,10 @@ struct GlassPlayer: View {
     var onClose: (() -> Void)?
     /// Leaves full screen (only when `isFullScreen`).
     var onExitFullScreen: (() -> Void)?
+    /// Mac: the watch page owns theatre mode and full screen (same window, native animation).
+    var isTheatre = false
+    var onToggleTheatre: (() -> Void)?
+    var onToggleFullScreen: (() -> Void)?
 
     @State private var host = PlayerLayerHost()
     @State private var controlsVisible = true
@@ -141,6 +145,10 @@ struct GlassPlayer: View {
                     }
                     settingsButton
                     iconButton("pip.enter", "Picture in Picture") { host.togglePictureInPicture() }
+                    if let onToggleTheatre, !isFullScreen {
+                        iconButton(isTheatre ? "rectangle.inset.filled" : "rectangle", isTheatre ? "Default View (T)" : "Theatre Mode (T)",
+                                   action: onToggleTheatre)
+                    }
                     iconButton(isFullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
                                isFullScreen ? "Exit Full Screen" : "Full Screen") { toggleFullScreen() }
                 }
@@ -287,8 +295,9 @@ struct GlassPlayer: View {
 
     private func registerCommands() {
         // The inline player owns full screen; the full-screen copy only exits it.
-        guard !isFullScreen else { return }
+        guard !isFullScreen || onToggleFullScreen != nil else { return }
         session.commands = PlayerCommands(
+            toggleTheatre: { onToggleTheatre?() },
             toggleFullScreen: { toggleFullScreen() },
             togglePictureInPicture: { host.togglePictureInPicture() },
             showShortcuts: { showingShortcuts = true }
@@ -296,10 +305,9 @@ struct GlassPlayer: View {
     }
 
     private func toggleFullScreen() {
+        if let onToggleFullScreen { onToggleFullScreen(); return }
         if isFullScreen { onExitFullScreen?(); return }
-        #if os(macOS)
-        FullScreenPlayerWindow.present(session: session, channelName: channelName)
-        #else
+        #if os(iOS)
         fullScreenRequested = true
         #endif
     }
@@ -503,47 +511,4 @@ struct PlaybackSettingsPanel: View {
     }
 }
 
-// MARK: - Mac full screen
-
-#if os(macOS)
-/// Full screen on the Mac: the player alone in its own full-screen window, closed when you leave it.
-@MainActor
-enum FullScreenPlayerWindow {
-    private static var window: NSWindow?
-    private static var observer: NSObjectProtocol?
-
-    static func present(session: PlaybackSession, channelName: String) {
-        guard window == nil, let screen = NSScreen.main else { return }
-        let window = NSWindow(contentRect: screen.frame, styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
-                              backing: .buffered, defer: false)
-        window.titlebarAppearsTransparent = true
-        window.titleVisibility = .hidden
-        window.backgroundColor = .black
-        window.collectionBehavior = [.fullScreenPrimary]
-        window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView:
-            GlassPlayer(session: session, channelName: channelName, isFullScreen: true, onExitFullScreen: { dismiss() })
-                .ignoresSafeArea()
-                .preferredColorScheme(.dark))
-        self.window = window
-        observer = NotificationCenter.default.addObserver(forName: NSWindow.didExitFullScreenNotification, object: window, queue: .main) { _ in
-            MainActor.assumeIsolated { close() }
-        }
-        window.makeKeyAndOrderFront(nil)
-        window.toggleFullScreen(nil)
-    }
-
-    static func dismiss() {
-        guard let window else { return }
-        if window.styleMask.contains(.fullScreen) { window.toggleFullScreen(nil) } else { close() }
-    }
-
-    private static func close() {
-        if let observer { NotificationCenter.default.removeObserver(observer) }
-        observer = nil
-        window?.orderOut(nil)
-        window = nil
-    }
-}
-#endif
 #endif

@@ -19,7 +19,7 @@ struct FeedFilterBar: View {
     var body: some View {
         ScrollView(.horizontal) {
             GlassEffectContainer {
-                HStack(spacing: 10) {
+                HStack(spacing: 8) {
                     chip("All", selected: groupId.isEmpty) { groupId = "" }
                     ForEach(groups) { group in
                         chip(group.name, selected: groupId == group.groupId) { groupId = group.groupId }
@@ -27,10 +27,9 @@ struct FeedFilterBar: View {
                     if !compact {
                         chip("Unwatched", symbol: "eye.slash", selected: hideWatched) { hideWatched.toggle() }
                         Button(action: onEditGroups) {
-                            Label(groups.isEmpty ? "New Group" : "Edit Groups", systemImage: "folder.badge.plus")
-                                .foregroundStyle(Color.primary)
+                            ChipLabel(title: groups.isEmpty ? "New Group" : "Edit Groups", symbol: "folder.badge.plus", selected: false)
                         }
-                        .buttonStyle(.glass)
+                        .buttonStyle(.plain)
                     }
                 }
                 .padding(.vertical, 4)
@@ -45,14 +44,46 @@ struct FeedFilterBar: View {
 
     private func chip(_ title: String, symbol: String? = nil, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Group {
-                if let symbol { Label(title, systemImage: symbol) } else { Text(title) }
-            }
-            .foregroundStyle(selected ? Color.black : Color.primary)
+            ChipLabel(title: title, symbol: symbol, selected: selected)
         }
-        .buttonStyle(selected ? AnyPrimitiveButtonStyle(.glassProminent) : AnyPrimitiveButtonStyle(.glass))
-        .tint(selected ? .white : nil)
+        .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// The concept's filter chip: a 34 pt capsule. Unselected is glass with a faint white wash and
+/// 85% white text; selected is solid white with dark text. Used by the feed and search chips.
+struct ChipLabel: View {
+    let title: String
+    var symbol: String? = nil
+    var selected = false
+    var chevron = false
+
+    #if os(tvOS)
+    private let height: CGFloat = 64, fontSize: CGFloat = 26, inset: CGFloat = 28
+    #else
+    private let height: CGFloat = 34, fontSize: CGFloat = 13.5, inset: CGFloat = 14
+    #endif
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if let symbol { Image(systemName: symbol) }
+            Text(title).lineLimit(1)
+            if chevron { Image(systemName: "chevron.down").font(.system(size: fontSize * 0.7, weight: .bold)) }
+        }
+        .font(.system(size: fontSize, weight: .semibold))
+        .foregroundStyle(selected ? Color(white: 0.067) : Color.white.opacity(0.85))
+        .padding(.horizontal, inset)
+        .frame(height: height)
+        .background {
+            if selected {
+                Capsule().fill(.white)
+            } else {
+                Capsule().fill(.white.opacity(0.09))
+            }
+        }
+        .glassEffect(selected ? .identity : .regular, in: .capsule)
+        .contentShape(Capsule())
     }
 }
 

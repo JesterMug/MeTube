@@ -6,8 +6,9 @@ import SwiftUI
 /// and SponsorBlock skipping. Observable so the watch page and menus can follow along.
 @MainActor @Observable
 final class PlaybackSession {
-    /// The session on screen, for menu-bar commands and keyboard shortcuts.
-    private(set) static var current: PlaybackSession?
+    /// The session on screen, for menu-bar commands and keyboard shortcuts. Weak, so a page that's
+    /// gone releases its player.
+    private(set) static weak var current: PlaybackSession?
 
     let player: AVPlayer
     let videoId: String
@@ -133,15 +134,26 @@ final class PlaybackSession {
         return d.isFinite && d > 0 ? d : details.lengthSeconds.map(Double.init)
     }
 
-    func resume() { player.play() }
+    /// Makes this the playing session: whatever was playing before (another watch page still in the
+    /// navigation stack, say) is paused so two videos never play at once.
+    func activate() {
+        guard PlaybackSession.current !== self else { return }
+        PlaybackSession.current?.pause()
+        PlaybackSession.current = self
+    }
 
-    func restart() {
-        player.seek(to: .zero)
+    func resume() {
+        activate()
         player.play()
     }
 
+    func restart() {
+        player.seek(to: .zero)
+        resume()
+    }
+
     func togglePlayPause() {
-        if player.rate == 0 { player.play() } else { pause() }
+        if player.rate == 0 { resume() } else { pause() }
     }
 
     func pause() {
@@ -156,6 +168,13 @@ final class PlaybackSession {
     }
 
     func skip(by delta: Double) { seek(to: currentPosition + delta) }
+
+    /// The watch page went away (or was covered by another): pause and remember the position. The
+    /// player stays ready in case you come back. In SharePlay, detach instead so the group keeps going.
+    func leave() {
+        if SharePlayModel.shared.isWatching(details.id) { stop(); return }
+        pause()
+    }
 
     func stop() {
         savePosition(currentPosition, force: true)
@@ -175,6 +194,7 @@ final class PlaybackSession {
         updateCaption(at: seconds)
         isPlaying = player.rate != 0
         isBuffering = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+        if isMuted != player.isMuted { isMuted = player.isMuted }
         if let item = player.currentItem {
             playingHeight = Int(item.presentationSize.height.rounded())
             if let range = item.loadedTimeRanges.last?.timeRangeValue {

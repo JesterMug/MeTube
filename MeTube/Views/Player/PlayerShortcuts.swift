@@ -5,7 +5,7 @@ import SwiftUI
 /// help sheet, so they can't drift apart.
 enum PlayerShortcut: CaseIterable {
     case playPause, back10, forward10, back5, forward5, slower, faster, previousChapter, nextChapter
-    case mute, captions, fullScreen, pictureInPicture, help
+    case mute, captions, theatre, fullScreen, pictureInPicture, help
 
     var keys: String {
         switch self {
@@ -20,6 +20,7 @@ enum PlayerShortcut: CaseIterable {
         case .nextChapter: "]"
         case .mute: "M"
         case .captions: "C"
+        case .theatre: "T"
         case .fullScreen: "F"
         case .pictureInPicture: "I"
         case .help: "?"
@@ -39,6 +40,7 @@ enum PlayerShortcut: CaseIterable {
         case .nextChapter: "Next chapter"
         case .mute: "Mute"
         case .captions: "Captions on or off"
+        case .theatre: "Theatre mode"
         case .fullScreen: "Full screen"
         case .pictureInPicture: "Picture in Picture"
         case .help: "Show these shortcuts"
@@ -62,6 +64,7 @@ enum PlayerShortcut: CaseIterable {
             case "]": self = .nextChapter
             case "m": self = .mute
             case "c": self = .captions
+            case "t": self = .theatre
             case "f": self = .fullScreen
             case "i": self = .pictureInPicture
             case "?", "/": self = .help
@@ -74,6 +77,7 @@ enum PlayerShortcut: CaseIterable {
 /// What the on-screen player registers so keys and menu commands can reach it.
 @MainActor
 struct PlayerCommands {
+    var toggleTheatre: () -> Void = {}
     var toggleFullScreen: () -> Void = {}
     var togglePictureInPicture: () -> Void = {}
     var showShortcuts: () -> Void = {}
@@ -93,6 +97,7 @@ extension PlaybackSession {
         case .nextChapter: nextChapter()
         case .mute: toggleMute()
         case .captions: toggleCaptions()
+        case .theatre: commands.toggleTheatre()
         case .fullScreen: commands.toggleFullScreen()
         case .pictureInPicture: commands.togglePictureInPicture()
         case .help: commands.showShortcuts()

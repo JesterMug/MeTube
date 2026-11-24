@@ -27,6 +27,9 @@ struct VideoCard: View {
     let video: VideoSummary
     var progress: Double? = nil
     @Environment(\.channelAvatars) private var avatars
+    #if os(iOS)
+    @Environment(\.videoTransition) private var transition
+    #endif
 
     var body: some View {
         #if os(tvOS)
@@ -36,6 +39,42 @@ struct VideoCard: View {
                 .buttonStyle(.card)
                 .contextMenu { VideoContextMenu(video: video) }
             captions
+        }
+        #elseif os(iOS)
+        VStack(alignment: .leading, spacing: 12) {
+            NavigationLink(value: Route.video(video)) {
+                VideoThumbnail(video: video, progress: progress)
+                    .zoomSource(id: video.id, in: transition)
+                    .shadow(color: .black.opacity(0.35), radius: 16, y: 8)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .contextMenu { VideoContextMenu(video: video) }
+            HStack(alignment: .top, spacing: 12) {
+                NavigationLink(value: Route.video(video)) {
+                    HStack(alignment: .top, spacing: 12) {
+                        AvatarView(url: video.channelId.flatMap { avatars[$0] }, name: video.author ?? "", size: 36)
+                        captions
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                Menu {
+                    VideoContextMenu(video: video)
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .rotationEffect(.degrees(90))
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.6))
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .accessibilityLabel("More actions")
+            }
         }
         #else
         NavigationLink(value: Route.video(video)) {
@@ -58,12 +97,21 @@ struct VideoCard: View {
     private var captions: some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(video.title)
+                #if os(iOS)
+                .font(.system(size: 15.5, weight: .semibold))
+                .lineSpacing(2.5)
+                #else
                 .font(.headline)
+                #endif
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
             Text(video.metadataLine)
+                #if os(iOS)
+                .font(.system(size: 13))
+                #else
                 .font(.subheadline)
+                #endif
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
         }
@@ -80,6 +128,7 @@ struct VideoThumbnail: View {
     let video: VideoSummary
     var progress: Double? = nil
     var cornerRadius: CGFloat = Layout.thumbnailRadius
+    var showsDuration = true
 
     var body: some View {
         Color.clear
@@ -94,11 +143,17 @@ struct VideoThumbnail: View {
                 }
             }
             .overlay(alignment: .bottomTrailing) {
-                if let duration = video.duration ?? DurationStore.shared.text(for: video.id) {
+                if showsDuration, let duration = video.duration ?? DurationStore.shared.text(for: video.id) {
                     Text(duration)
+                        #if os(iOS)
+                        .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(.black.opacity(0.55), in: .rect(cornerRadius: 9, style: .continuous))
+                        #else
                         .font(.caption.monospacedDigit().weight(.semibold))
                         .padding(.horizontal, 7).padding(.vertical, 3)
                         .background(.black.opacity(0.6), in: .capsule)
+                        #endif
                         .foregroundStyle(.white)
                         .padding(10)
                         .padding(.bottom, (progress ?? 0) > 0.01 ? 4 : 0)
@@ -197,3 +252,17 @@ private struct SubscribeStyle: PrimitiveButtonStyle {
         }
     }
 }
+
+#if os(iOS)
+extension View {
+    /// The thumbnail a watch page zooms out of (and back into) on iPhone.
+    @ViewBuilder func zoomSource(id: String, in namespace: Namespace.ID?) -> some View {
+        if let namespace { matchedTransitionSource(id: id, in: namespace) } else { self }
+    }
+
+    /// The watch page's side of the zoom transition.
+    @ViewBuilder func zoomDestination(id: String, in namespace: Namespace.ID?) -> some View {
+        if let namespace { navigationTransition(.zoom(sourceID: id, in: namespace)) } else { self }
+    }
+}
+#endif

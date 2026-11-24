@@ -294,15 +294,15 @@ struct ChannelStrip: View {
                 ForEach(ordered) { sub in
                     NavigationLink(value: Route.channel(id: sub.channelId, name: sub.name)) {
                         VStack(spacing: 8) {
-                            AvatarView(url: sub.avatarURL, name: sub.name, size: size - 8)
-                                .padding(3)
+                            AvatarView(url: sub.avatarURL, name: sub.name, size: size - 14)
+                                .padding(4)
                                 .overlay {
                                     Circle().strokeBorder(fresh.contains(sub.channelId)
-                                                          ? AnyShapeStyle(LinearGradient(colors: [.red, .orange], startPoint: .top, endPoint: .bottom))
-                                                          : AnyShapeStyle(.white.opacity(0.15)), lineWidth: 2.5)
+                                                          ? AnyShapeStyle(LinearGradient(colors: [.red, .orange], startPoint: .topTrailing, endPoint: .bottomLeading))
+                                                          : AnyShapeStyle(.white.opacity(0.12)), lineWidth: 3)
                                 }
                             Text(sub.name)
-                                .font(.caption)
+                                .font(.system(size: 11.5))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                                 .frame(width: size + 6)

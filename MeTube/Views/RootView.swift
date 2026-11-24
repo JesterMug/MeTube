@@ -27,6 +27,7 @@ struct RootView: View {
     @Query private var watchRecords: [WatchRecord]
     @Environment(FeedModel.self) private var feed
     @State private var selection: AppTab = .feed
+    @Namespace private var videoTransition
     @State private var newPlaylistName = ""
     @State private var feedPath: [Route] = []
 
@@ -108,6 +109,7 @@ struct RootView: View {
         .animation(.smooth, value: appState.hidesTabBar)
         #endif
         .environment(\.channelAvatars, avatarsByChannel)
+        .environment(\.videoTransition, videoTransition)
         .tint(.metubeRed)
         .onChange(of: SharePlayModel.shared.openRequests) {
             // Someone in the SharePlay session picked a video: open it here too.

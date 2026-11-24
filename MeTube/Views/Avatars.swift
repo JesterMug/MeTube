@@ -3,6 +3,8 @@ import SwiftUI
 extension EnvironmentValues {
     /// Subscribed channels' avatar URLs by channel ID, so cards can show the channel's picture.
     @Entry var channelAvatars: [String: String] = [:]
+    /// Shared namespace for the iPhone zoom transition from a video's thumbnail to its watch page.
+    @Entry var videoTransition: Namespace.ID?
 }
 
 /// A channel's round profile picture. While it loads (or when there's none) it shows the channel's

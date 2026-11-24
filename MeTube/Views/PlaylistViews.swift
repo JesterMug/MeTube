@@ -195,20 +195,26 @@ struct LibraryView: View {
     private let tileHeight: CGFloat = 120
     #endif
 
+    #if os(tvOS)
+    private let rowThumbWidth: CGFloat = 224, rowThumbHeight: CGFloat = 126
+    #else
+    private let rowThumbWidth: CGFloat = 104, rowThumbHeight: CGFloat = 58
+    #endif
+
     private func count(_ id: String) -> Int { items.lazy.filter { $0.playlistId == id }.count }
 
     private func tile(_ title: String, _ symbol: String, detail: String, colors: [Color], route: Route) -> some View {
         NavigationLink(value: route) {
             VStack(alignment: .leading) {
-                Image(systemName: symbol).font(.title2.weight(.semibold))
+                Image(systemName: symbol).font(.system(size: 26, weight: .semibold))
                 Spacer(minLength: 24)
-                Text(title).font(.headline)
-                Text(detail).font(.subheadline).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
+                Text(title).font(.system(size: 16, weight: .bold))
+                Text(detail).font(.system(size: 13)).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
             }
             .foregroundStyle(.white)
             .padding(16)
             .frame(maxWidth: .infinity, minHeight: tileHeight, alignment: .leading)
-            .background(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing),
+            .background(LinearGradient(colors: colors, startPoint: UnitPoint(x: 0.34, y: 0), endPoint: UnitPoint(x: 0.66, y: 1)),
                         in: .rect(cornerRadius: 24, style: .continuous))
         }
         #if os(tvOS)
@@ -224,18 +230,27 @@ struct LibraryView: View {
         return HStack(spacing: 14) {
             Group {
                 if let first = listItems.first {
-                    VideoThumbnail(video: first.summary, cornerRadius: 12)
+                    VideoThumbnail(video: first.summary, cornerRadius: 12, showsDuration: false)
                 } else {
                     RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.quaternary)
                         .aspectRatio(16 / 9, contentMode: .fit)
                         .overlay { Image(systemName: "list.and.film").foregroundStyle(.secondary) }
                 }
             }
-            .frame(width: 112)
+            .frame(width: rowThumbWidth, height: rowThumbHeight)
+            .clipShape(.rect(cornerRadius: 12, style: .continuous))
+            .overlay(alignment: .bottomTrailing) {
+                Text("\(listItems.count)")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(.black.opacity(0.55), in: .rect(cornerRadius: 6, style: .continuous))
+                    .padding(5)
+            }
             VStack(alignment: .leading, spacing: 3) {
-                Text(list.name).font(.headline).lineLimit(1)
+                Text(list.name).font(.system(size: 15.5, weight: .semibold)).lineLimit(1)
                 Text("\(listItems.count) videos" + (total > 0 ? " · \(total / 3600 > 0 ? "\(total / 3600) hr" : "\(total / 60) min")" : ""))
-                    .font(.subheadline).foregroundStyle(.secondary)
+                    .font(.system(size: 13)).foregroundStyle(.secondary)
             }
             Spacer()
             Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)

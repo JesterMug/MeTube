@@ -63,7 +63,7 @@ struct SearchView: View {
     private var filterBar: some View {
         ScrollView(.horizontal) {
             GlassEffectContainer {
-                HStack(spacing: 10) {
+                HStack(spacing: 8) {
                     menuChip("Upload date", value: filters.uploadDate?.label) {
                         optionButton("Any", selected: filters.uploadDate == nil) { filters.uploadDate = nil }
                         ForEach(SearchFilters.UploadDate.allCases) { option in
@@ -84,12 +84,9 @@ struct SearchView: View {
                     }
                     if !filters.isEmpty {
                         Button { filters = SearchFilters() } label: {
-                            Label("Clear", systemImage: "xmark")
-                                .font(.system(size: 13, weight: .medium))
-                                .frame(height: 34)
+                            ChipLabel(title: "Clear", symbol: "xmark", selected: false)
                         }
-                        .buttonStyle(.glass)
-                        .buttonBorderShape(.capsule)
+                        .buttonStyle(.plain)
                     }
                 }
                 .padding(.vertical, 4)
@@ -113,16 +110,11 @@ struct SearchView: View {
         return Menu {
             items()
         } label: {
-            Text(value ?? title)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(selected ? Color.black : Color.primary)
-                .frame(height: 34)
+            ChipLabel(title: value ?? title, selected: selected, chevron: true)
         }
         .menuStyle(.button)
-        .buttonStyle(selected ? AnyPrimitiveButtonStyle(.glassProminent) : AnyPrimitiveButtonStyle(.glass))
-        .buttonBorderShape(.capsule)
-        .tint(selected ? .white : nil)
-        .menuIndicator(.visible)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
         .accessibilityLabel(title)
         .accessibilityValue(value ?? "Any")
         .accessibilityAddTraits(selected ? .isSelected : [])

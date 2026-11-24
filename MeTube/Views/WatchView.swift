@@ -133,7 +133,7 @@ struct WatchView: View {
             }
         }
         .task { await model.load(context: context, autoplay: true) }
-        .onDisappear { model.playback?.stop() }
+        .onDisappear { model.playback?.leave() }
     }
 
     private var resumeTitle: String {
@@ -154,10 +154,14 @@ struct WatchView: View {
 
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
-    @State private var model: WatchModel
-    #if os(iOS)
     @Environment(AppState.self) private var appState
+    @State private var model: WatchModel
+    #if os(macOS)
+    @State private var isOnScreen = false
+    #endif
+    #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.videoTransition) private var videoTransition
     #endif
 
     init(summary: VideoSummary) {
@@ -166,30 +170,49 @@ struct WatchView: View {
     }
 
     var body: some View {
-        GeometryReader { geo in
-            ScrollView {
-                if geo.size.width > 1100 {
-                    HStack(alignment: .top, spacing: 32) {
-                        mainColumn
-                        relatedColumn.frame(width: 360)
-                    }
-                    .padding(Layout.pagePadding)
-                } else {
-                    VStack(alignment: .leading, spacing: 28) {
-                        mainColumn
-                        relatedColumn.padding(.horizontal, isCompact ? Layout.pagePadding : 0)
-                    }
-                    .padding(isCompact ? 0 : Layout.pagePadding)
-                }
+        Group {
+            #if os(macOS)
+            if appState.playerFullScreen, isOnScreen, let playback = model.playback {
+                // Full screen: the window itself goes full screen (native animation) showing only the player.
+                GlassPlayer(session: playback, channelName: model.author, isFullScreen: true,
+                            onExitFullScreen: { setFullScreen(false) }, onToggleFullScreen: { setFullScreen(false) })
+                    .ignoresSafeArea()
+                    .transition(.opacity)
+            } else {
+                page
             }
+            #else
+            page
+            #endif
         }
         #if os(iOS)
         // The video and its title are the page: no bars. Back, SharePlay and quality float over the video.
         .toolbar(.hidden, for: .navigationBar)
+        .zoomDestination(id: summary.id, in: videoTransition)
         .onAppear { appState.immersiveScreens += 1 }
         .onDisappear { appState.immersiveScreens -= 1 }
         #else
         .navigationTitle(model.title)
+        .toolbar(appState.playerFullScreen && isOnScreen ? .hidden : .automatic, for: .windowToolbar)
+        .onAppear {
+            isOnScreen = true
+            if appState.theatreMode { WindowControl.setSidebarCollapsed(true) }
+        }
+        .onDisappear {
+            isOnScreen = false
+            if appState.playerFullScreen { setFullScreen(false) }
+            if appState.theatreMode { WindowControl.setSidebarCollapsed(false) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { _ in
+            // The green button or ⌃⌘F while a video is on screen also means "watch full screen".
+            guard isOnScreen, model.playback != nil else { return }
+            withAnimation(.smooth(duration: 0.3)) { appState.playerFullScreen = true }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { _ in
+            guard appState.playerFullScreen else { return }
+            withAnimation(.smooth(duration: 0.3)) { appState.playerFullScreen = false }
+            if !appState.theatreMode { WindowControl.setSidebarCollapsed(false) }
+        }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 Menu { SaveMenuItems(video: model.shareSummary) } label: { Label("Save", systemImage: "bookmark") }
@@ -201,10 +224,69 @@ struct WatchView: View {
         #endif
         // Player keys also work while focus is elsewhere on the page (but not while typing).
         .onKeyPress(phases: .down) { press in model.playback?.handle(press) ?? .ignored }
+        .onAppear { model.playback?.activate() }
         .background(alignment: .top) { ambientGlow }
         .task { await model.load(context: context, autoplay: true) }
-        .onDisappear { model.playback?.stop() }
+        .onDisappear { model.playback?.leave() }
     }
+
+    private var page: some View {
+        GeometryReader { geo in
+            ScrollView {
+                if isTheatre {
+                    // Theatre: the player spans the window; details and Up Next sit side by side below.
+                    VStack(alignment: .leading, spacing: 24) {
+                        player.frame(maxHeight: geo.size.height - 40)
+                            .frame(maxWidth: .infinity)
+                        HStack(alignment: .top, spacing: 40) {
+                            infoColumn
+                            relatedColumn.frame(width: 360)
+                        }
+                        .padding(.horizontal, Layout.pagePadding)
+                    }
+                    .padding(.vertical, 16)
+                } else if geo.size.width > 1100 {
+                    HStack(alignment: .top, spacing: 40) {
+                        mainColumn
+                        relatedColumn.frame(width: 352)
+                    }
+                    .padding(Layout.pagePadding)
+                } else {
+                    VStack(alignment: .leading, spacing: 28) {
+                        mainColumn
+                        relatedColumn.padding(.horizontal, isCompact ? Layout.pagePadding : 0)
+                    }
+                    .padding(isCompact ? 0 : Layout.pagePadding)
+                }
+            }
+        }
+    }
+
+    private var isTheatre: Bool {
+        #if os(macOS)
+        appState.theatreMode
+        #else
+        false
+        #endif
+    }
+
+    #if os(macOS)
+    private func toggleTheatre() {
+        withAnimation(.smooth(duration: 0.35)) { appState.theatreMode.toggle() }
+        WindowControl.setSidebarCollapsed(appState.theatreMode)
+    }
+
+    private func setFullScreen(_ on: Bool) {
+        if on {
+            withAnimation(.smooth(duration: 0.3)) { appState.playerFullScreen = true }
+            WindowControl.setFullScreen(true)
+        } else if WindowControl.isFullScreen {
+            WindowControl.setFullScreen(false)  // the exit notification restores the page
+        } else {
+            withAnimation(.smooth(duration: 0.3)) { appState.playerFullScreen = false }
+        }
+    }
+    #endif
 
     private var isCompact: Bool {
         #if os(iOS)
@@ -217,6 +299,12 @@ struct WatchView: View {
     private var mainColumn: some View {
         VStack(alignment: .leading, spacing: 18) {
             player
+            infoColumn
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var infoColumn: some View {
             VStack(alignment: .leading, spacing: 16) {
                 Text(model.title)
                     .font(.system(size: isCompact ? 19 : 24, weight: .bold))
@@ -233,15 +321,19 @@ struct WatchView: View {
             }
             .frame(maxWidth: Layout.readableWidth + 200, alignment: .leading)
             .padding(.horizontal, isCompact ? Layout.pagePadding : 0)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var player: some View {
         ZStack {
             if let playback = model.playback {
+                #if os(macOS)
+                GlassPlayer(session: playback, channelName: model.author, cornerRadius: isTheatre ? 0 : 26,
+                            isTheatre: isTheatre, onToggleTheatre: { toggleTheatre() }, onToggleFullScreen: { setFullScreen(true) })
+                #else
                 GlassPlayer(session: playback, channelName: model.author, cornerRadius: isCompact ? 0 : 26,
                             video: model.shareSummary, onClose: isCompact ? { dismiss() } : nil)
+                #endif
             } else {
                 Rectangle().fill(.black)
                 if let error = model.errorMessage {
@@ -253,8 +345,8 @@ struct WatchView: View {
             }
         }
         .aspectRatio(16 / 9, contentMode: .fit)
-        .clipShape(.rect(cornerRadius: isCompact ? 0 : 26, style: .continuous))
-        .shadow(color: .black.opacity(isCompact ? 0 : 0.5), radius: 40, y: 20)
+        .clipShape(.rect(cornerRadius: isCompact || isTheatre ? 0 : 26, style: .continuous))
+        .shadow(color: .black.opacity(isCompact || isTheatre ? 0 : 0.5), radius: 40, y: 20)
     }
 
     /// The video's artwork, heavily blurred, glowing behind the player (content layer, not glass).

@@ -59,7 +59,9 @@ await check('search filters', async () => {
   const over = long.videos.filter((v) => secs(v.duration) > 20 * 60).length;
   assert(long.videos.length > 5 && over >= long.videos.length * 0.8, `duration=long: ${over}/${long.videos.length} over 20 min`);
   const fresh = await engine.search({ query: 'news', uploadDate: 'hour' });
-  assert(fresh.videos.length > 5 && fresh.videos.every((v) => /min ago|h ago/.test(v.published)), 'uploadDate=hour returned old videos');
+  // YouTube words these several ways ("12 minutes ago", "1 hour ago", "Streamed 30 min ago"); most must be fresh.
+  const recent = fresh.videos.filter((v) => /(second|minute|min|hour|\bh)\b.*ago/i.test(v.published ?? '')).length;
+  assert(fresh.videos.length > 5 && recent >= fresh.videos.length * 0.8, `uploadDate=hour: only ${recent}/${fresh.videos.length} from the last hour`);
   const views = (v) => { const m = /([\d.]+)([KM]?)/.exec(v.views || '0'); return Number(m[1]) * ({ K: 1e3, M: 1e6 }[m[2]] || 1); };
   const top = await engine.search({ query: 'swift concurrency', sortBy: 'view_count' });
   assert(top.videos.length > 5 && views(top.videos[0]) >= views(top.videos[5]), 'sortBy=view_count not ordered by views');

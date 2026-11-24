@@ -1,13 +1,18 @@
 import Foundation
 import SwiftData
+#if os(macOS)
+import Security
+#endif
 
-/// A channel the user follows. Stored locally; no YouTube account involved.
+/// A channel the user follows. Stored locally and synced through the user's private iCloud database;
+/// no YouTube account involved. CloudKit can't enforce uniqueness or required values, so every
+/// attribute has a default and `LibraryStore.mergeDuplicates` folds together copies from other devices.
 @Model
 final class Subscription {
-    @Attribute(.unique) var channelId: String
-    var name: String
+    var channelId: String = ""
+    var name: String = ""
     var avatarURL: String?
-    var subscribedAt: Date
+    var subscribedAt: Date = Date.now
 
     init(channelId: String, name: String, avatarURL: String? = nil, subscribedAt: Date = .now) {
         self.channelId = channelId
@@ -20,14 +25,14 @@ final class Subscription {
 /// One entry per watched video: powers History and "resume where you left off".
 @Model
 final class WatchRecord {
-    @Attribute(.unique) var videoId: String
-    var title: String
+    var videoId: String = ""
+    var title: String = ""
     var author: String?
     var channelId: String?
     var lengthSeconds: Int?
     /// Playback position in seconds.
-    var position: Double
-    var lastWatched: Date
+    var position: Double = 0
+    var lastWatched: Date = Date.now
 
     init(videoId: String, title: String, author: String?, channelId: String?, lengthSeconds: Int?,
          position: Double = 0, lastWatched: Date = .now) {
@@ -54,9 +59,11 @@ final class WatchRecord {
 }
 
 enum LibraryStore {
+    static let cloudContainer = "iCloud.dev.metube.app"
+
     static func makeContainer() -> ModelContainer {
         #if os(tvOS)
-        // tvOS only allows caches for local storage; iCloud sync (planned) makes this durable.
+        // tvOS only allows caches for local storage; iCloud restores the library if the system purges it.
         let base = URL.cachesDirectory
         #else
         let base = URL.applicationSupportDirectory
@@ -70,12 +77,73 @@ enum LibraryStore {
         }
         #endif
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let configuration = ModelConfiguration(url: directory.appending(path: "Library.store"))
+        let url = directory.appending(path: "Library.store")
+        // Unsigned builds (simulators with signing off, `swift run`) have no iCloud entitlement: stay local.
+        let wantsCloud = hasCloudEntitlement && !CommandLine.arguments.contains("--no-cloud")
+        let cloud: ModelConfiguration.CloudKitDatabase = wantsCloud ? .private(cloudContainer) : .none
+        let configuration = ModelConfiguration(url: url, cloudKitDatabase: cloud)
         do {
-            return try ModelContainer(for: Subscription.self, WatchRecord.self, configurations: configuration)
+            let container = try ModelContainer(for: Subscription.self, WatchRecord.self, configurations: configuration)
+            isSyncing = wantsCloud
+            return container
         } catch {
-            fatalError("Could not open the library store: \(error)")
+            print("[library] iCloud store failed (\(error)); opening locally")
+            do {
+                return try ModelContainer(for: Subscription.self, WatchRecord.self,
+                                          configurations: ModelConfiguration(url: url, cloudKitDatabase: .none))
+            } catch {
+                fatalError("Could not open the library store: \(error)")
+            }
         }
+    }
+
+    private(set) static var isSyncing = false
+
+    /// True when the running binary was signed with our iCloud container.
+    static var hasCloudEntitlement: Bool {
+        #if os(macOS)
+        var code: SecCode?
+        guard SecCodeCopySelf([], &code) == errSecSuccess, let code else { return false }
+        var staticCode: SecStaticCode?
+        guard SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode else { return false }
+        var info: CFDictionary?
+        guard SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+              let dict = info as? [String: Any],
+              let entitlements = dict[kSecCodeInfoEntitlementsDict as String] as? [String: Any],
+              let containers = entitlements["com.apple.developer.icloud-container-identifiers"] as? [String]
+        else { return false }
+        return containers.contains(cloudContainer)
+        #else
+        return true
+        #endif
+    }
+
+    /// CloudKit can deliver the same channel or video from two devices. Keep one of each:
+    /// the earliest subscription (with any avatar we know) and the most recently watched record.
+    @MainActor
+    static func mergeDuplicates(in context: ModelContext) {
+        var changed = false
+        if let subs = try? context.fetch(FetchDescriptor<Subscription>(sortBy: [SortDescriptor(\.subscribedAt)])) {
+            var kept: [String: Subscription] = [:]
+            for sub in subs {
+                if let keeper = kept[sub.channelId] {
+                    if keeper.avatarURL == nil { keeper.avatarURL = sub.avatarURL }
+                    context.delete(sub)
+                    changed = true
+                } else {
+                    kept[sub.channelId] = sub
+                }
+            }
+        }
+        if let records = try? context.fetch(FetchDescriptor<WatchRecord>(sortBy: [SortDescriptor(\.lastWatched, order: .reverse)])) {
+            var kept: Set<String> = []
+            for record in records {
+                if kept.insert(record.videoId).inserted { continue }
+                context.delete(record)
+                changed = true
+            }
+        }
+        if changed { try? context.save() }
     }
 }
 
@@ -85,14 +153,19 @@ extension ModelContext {
     }
 
     func watchRecord(for videoId: String) -> WatchRecord? {
-        try? fetch(FetchDescriptor<WatchRecord>(predicate: #Predicate { $0.videoId == videoId })).first
+        var descriptor = FetchDescriptor<WatchRecord>(predicate: #Predicate { $0.videoId == videoId },
+                                                      sortBy: [SortDescriptor(\.lastWatched, order: .reverse)])
+        descriptor.fetchLimit = 1
+        return try? fetch(descriptor).first
     }
 
     func toggleSubscription(channelId: String, name: String, avatarURL: String?) {
-        if let existing = subscription(for: channelId) {
-            delete(existing)
-        } else {
+        let existing = (try? fetch(FetchDescriptor<Subscription>(predicate: #Predicate { $0.channelId == channelId }))) ?? []
+        if existing.isEmpty {
             insert(Subscription(channelId: channelId, name: name, avatarURL: avatarURL))
+        } else {
+            // Remove every copy, so a duplicate synced from another device can't keep it subscribed.
+            existing.forEach(delete)
         }
         try? save()
     }

@@ -77,8 +77,19 @@ cd engine && npm i youtubei.js@latest && npm run build && npm test
      add URL/TextEncoder/atob/timers polyfills or bundle them via esbuild).
    - Platform UI: macOS sidebar (current); iOS tab bar + compact layouts; tvOS focus-driven grid
      and full-screen player (AVPlayerViewController).
-   - **M2.5:** library sync between your devices (SwiftData + CloudKit; remove unique
-     constraints, dedupe manually), install on your iPhone/Apple TV, app icon (Icon Composer).
+   - ~~**M2.5:** library sync, app icon~~ done (2026-11-24):
+     - Subscriptions and history sync through the private iCloud database (`iCloud.dev.metube.app`,
+       SwiftData `cloudKitDatabase: .private`). Models have defaults and no unique constraints;
+       `LibraryStore.mergeDuplicates` folds copies at launch and on every remote change.
+       Verified on the Mac: setup, import and export succeeded, all 448 records uploaded.
+       Unsigned or `--no-cloud` runs stay local. A pre-sync backup of the Mac library is in
+       `~/Library/Application Support/MeTube-backup-2026-11-24`.
+     - Apple TV keeps its store in caches; if tvOS purges it, iCloud restores it.
+     - App icon: Liquid Glass `MeTube/Resources/AppIcon.icon` (Mac, iPhone) and a layered
+       `AppIcon-TV.brandassets` stack plus Top Shelf images (Apple TV).
+     - **Still to do:** install on your real iPhone and Apple TV. Connect the iPhone by cable (or pair
+       the Apple TV in Xcode › Devices) once, so Xcode can register them; then
+       `-destination "platform=iOS,name=<your iPhone>"` with `-allowProvisioningDeviceRegistration`.
 2. **M3 — SharePlay watch parties**
    - GroupActivities `WatchTogether` activity carrying the video ID.
    - `AVPlayerPlaybackCoordinator` keeps play/pause/seek in sync; each device streams on its own.

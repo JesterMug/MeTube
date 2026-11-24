@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreData
 import SwiftData
 import SwiftUI
 
@@ -25,6 +26,7 @@ struct MeTubeApp: App {
                 #endif
                 .environment(feed)
                 .environment(appState)
+                .task { await watchForSyncedChanges() }
         }
         .modelContainer(container)
         #if os(macOS)
@@ -39,6 +41,17 @@ struct MeTubeApp: App {
             }
         }
         #endif
+    }
+
+    /// Merge duplicate channels/videos now and whenever iCloud brings in changes from another device.
+    @MainActor
+    private func watchForSyncedChanges() async {
+        LibraryStore.mergeDuplicates(in: container.mainContext)
+        guard LibraryStore.isSyncing else { return }
+        for await _ in NotificationCenter.default.notifications(named: .NSPersistentStoreRemoteChange) {
+            try? await Task.sleep(for: .seconds(2))   // let a burst of imports settle
+            LibraryStore.mergeDuplicates(in: container.mainContext)
+        }
     }
 }
 

@@ -32,6 +32,7 @@ extension View {
                 case .playlist(let id): PlaylistView(playlistId: id)
                 case .history: HistoryView()
                 case .settings: SettingsView()
+                case .search(let query): SearchView(initialQuery: query)
                 }
             }
             #if os(iOS)
@@ -57,6 +58,13 @@ private struct HoverLift: ViewModifier {
 }
 #endif
 
+extension Color {
+    /// MeTube's accent (selected tabs, progress, prominent actions).
+    static let metubeRed = Color(red: 1.0, green: 0.27, blue: 0.23)
+    /// SponsorBlock segments on the scrubber.
+    static let sponsorGreen = Color(red: 0.19, green: 0.82, blue: 0.35)
+}
+
 enum Layout {
     #if os(tvOS)
     static let gridMinimum: CGFloat = 380
@@ -71,7 +79,7 @@ enum Layout {
     static let sectionSpacing: CGFloat = 32
     static let thumbnailRadius: CGFloat = 20
     #else
-    static let gridMinimum: CGFloat = 290
+    static let gridMinimum: CGFloat = 230
     static let gridSpacing: CGFloat = 28
     static let pagePadding: CGFloat = 44
     static let sectionSpacing: CGFloat = 44

@@ -13,6 +13,7 @@ enum Route: Hashable {
     case playlist(String)
     case history
     case settings
+    case search(String)
 }
 
 /// One adaptive TabView for every platform (HIG: "Consider adapting your tab bar into a sidebar"):
@@ -22,6 +23,9 @@ struct RootView: View {
     @Environment(\.modelContext) private var context
     @Query(sort: \Subscription.name) private var subscriptions: [Subscription]
     @Query(sort: \Playlist.name) private var playlists: [Playlist]
+    @Query private var playlistItems: [PlaylistItem]
+    @Query private var watchRecords: [WatchRecord]
+    @Environment(FeedModel.self) private var feed
     @State private var selection: AppTab = .feed
     @State private var newPlaylistName = ""
     @State private var feedPath: [Route] = []
@@ -29,21 +33,23 @@ struct RootView: View {
     var body: some View {
         @Bindable var appState = appState
         TabView(selection: $selection) {
-            Tab(homeTitle, systemImage: "play.square.stack", value: AppTab.feed) {
+            Tab(homeTitle, systemImage: "play.rectangle", value: AppTab.feed) {
                 NavigationStack(path: $feedPath) { FeedView().withRoutes() }
             }
             #if os(macOS)
             Tab("Watch Later", systemImage: "clock", value: AppTab.watchLater) {
                 NavigationStack { PlaylistView(playlistId: Playlist.watchLaterId).withRoutes() }
             }
+            .badge(itemCounts[Playlist.watchLaterId] ?? 0)
             Tab("History", systemImage: "clock.arrow.circlepath", value: AppTab.history) {
                 NavigationStack { HistoryView().withRoutes() }
             }
             TabSection("Playlists") {
                 ForEach(playlists.filter { !$0.isWatchLater }) { list in
-                    Tab(list.name, systemImage: "list.and.film", value: AppTab.playlist(list.playlistId)) {
+                    Tab(list.name, systemImage: "text.line.first.and.arrowtriangle.forward", value: AppTab.playlist(list.playlistId)) {
                         NavigationStack { PlaylistView(playlistId: list.playlistId).withRoutes() }
                     }
+                    .badge(itemCounts[list.playlistId] ?? 0)
                 }
             }
             #else
@@ -68,6 +74,7 @@ struct RootView: View {
                             }
                         }
                     }
+                    .badge(newUploads[sub.channelId] ?? 0)
                 }
             }
             #else
@@ -80,9 +87,12 @@ struct RootView: View {
                 NavigationStack { SettingsView() }
             }
             #endif
+            #if !os(macOS)
+            // The Mac searches from the field in the Subscriptions header (and ⌘K) instead of a sidebar row.
             Tab(value: AppTab.search, role: .search) {
                 NavigationStack { SearchView(initialQuery: demoSearch).withRoutes() }
             }
+            #endif
         }
         #if os(macOS)
         .tabViewStyle(.sidebarAdaptable)
@@ -98,6 +108,7 @@ struct RootView: View {
         .animation(.smooth, value: appState.hidesTabBar)
         #endif
         .environment(\.channelAvatars, avatarsByChannel)
+        .tint(.metubeRed)
         .onChange(of: SharePlayModel.shared.openRequests) {
             // Someone in the SharePlay session picked a video: open it here too.
             guard let video = SharePlayModel.shared.sharedVideo else { return }
@@ -139,6 +150,19 @@ struct RootView: View {
         #endif
     }
 
+    /// Videos per playlist, for the sidebar counts.
+    private var itemCounts: [String: Int] {
+        Dictionary(playlistItems.map { ($0.playlistId, 1) }, uniquingKeysWith: +)
+    }
+
+    /// Unwatched uploads from the last day, per channel (the sidebar's new-video counts).
+    private var newUploads: [String: Int] {
+        let cutoff = Date.now.addingTimeInterval(-86_400)
+        let watched = Set(watchRecords.map(\.videoId))
+        let fresh = feed.videos.filter { ($0.publishedDate ?? .distantPast) > cutoff && !watched.contains($0.id) }
+        return Dictionary(fresh.compactMap { $0.channelId.map { ($0, 1) } }, uniquingKeysWith: +)
+    }
+
     private var avatarsByChannel: [String: String] {
         Dictionary(subscriptions.compactMap { sub in sub.avatarURL.map { (sub.channelId, $0) } }, uniquingKeysWith: { first, _ in first })
     }
@@ -156,8 +180,13 @@ struct RootView: View {
             selection = .feed
             feedPath.append(route)
         case .search(let query):
+            #if os(macOS)
+            selection = .feed
+            feedPath.append(.search(query))
+            #else
             selection = .search
             appState.requestSearch(query)
+            #endif
         }
     }
     #endif
@@ -201,72 +230,19 @@ struct RootView: View {
             #endif
         default: break
         }
-        if demoSearch != nil { selection = .search }
+        if let query = demoSearch {
+            #if os(macOS)
+            feedPath = [.search(query)]
+            #else
+            selection = .search
+            #endif
+        }
         if let id = DemoLaunch.value("--demo-video") {
             feedPath = [.video(VideoSummary(id: id, title: "", author: nil, channelId: nil, duration: nil,
                                             thumbnail: nil, views: nil, published: nil))]
         }
     }
     #endif
-}
-
-struct SearchView: View {
-    var initialQuery: String? = nil
-    @Environment(AppState.self) private var appState
-    @State private var handledSearch = 0
-    @State private var query = ""
-    @State private var submitted = ""
-    @State private var results: [VideoSummary] = []
-    @State private var isLoading = false
-    @State private var errorMessage: String?
-
-    var body: some View {
-        Group {
-            if isLoading {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if let errorMessage {
-                ContentUnavailableView("Search Failed", systemImage: "exclamationmark.triangle", description: Text(errorMessage))
-            } else if submitted.isEmpty {
-                ContentUnavailableView("Search YouTube", systemImage: "magnifyingglass",
-                                       description: Text("Find videos without ads, Shorts or tracking."))
-            } else if results.isEmpty {
-                ContentUnavailableView.search(text: submitted)
-            } else {
-                ScrollView {
-                    VideoGrid(videos: results).padding(Layout.pagePadding)
-                }
-            }
-        }
-        .navigationTitle(submitted.isEmpty ? "Search" : submitted)
-        .searchable(text: $query, prompt: "Search YouTube")
-        .onSubmit(of: .search) { Task { await run() } }
-        .task {
-            if let initialQuery, submitted.isEmpty {
-                query = initialQuery
-                await run()
-            }
-            runPendingSearch()  // the palette may have asked before this tab first appeared
-        }
-        .onChange(of: appState.searchRequest?.serial) { runPendingSearch() }
-    }
-
-    private func runPendingSearch() {
-        guard let request = appState.searchRequest, request.serial != handledSearch else { return }
-        handledSearch = request.serial
-        query = request.query
-        Task { await run() }
-    }
-
-    private func run() async {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        submitted = trimmed
-        isLoading = true
-        errorMessage = nil
-        defer { isLoading = false }
-        do { results = try await YouTubeEngine.shared.search(trimmed) }
-        catch { errorMessage = error.localizedDescription; results = [] }
-    }
 }
 
 #if !os(macOS)

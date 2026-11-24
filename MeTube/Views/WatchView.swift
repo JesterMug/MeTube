@@ -20,6 +20,11 @@ final class WatchModel {
         [details?.viewCount.map { "\($0.formatted()) views" }, extras?.published].compactMap { $0 }.joined(separator: " · ")
     }
 
+    /// Under the channel name: "16.9M subscribers · 3.1M views · Nov 19, 2026".
+    var channelMeta: String {
+        [extras?.subscriberCount, details?.viewCount.map(compactViews), extras?.published].compactMap { $0 }.joined(separator: " · ")
+    }
+
     func load(context: ModelContext, autoplay: Bool) async {
         guard details == nil else { return }
         async let extrasTask = try? YouTubeEngine.shared.watchExtras(summary.id)
@@ -148,6 +153,7 @@ struct WatchView: View {
     let summary: VideoSummary
 
     @Environment(\.modelContext) private var context
+    @Environment(\.dismiss) private var dismiss
     @State private var model: WatchModel
     #if os(iOS)
     @Environment(AppState.self) private var appState
@@ -178,25 +184,21 @@ struct WatchView: View {
             }
         }
         #if os(iOS)
-        // The video and its title are the page; keep the bars out of the way.
-        .navigationTitle("")
-        .navigationBarTitleDisplayMode(.inline)
+        // The video and its title are the page: no bars. Back, SharePlay and quality float over the video.
+        .toolbar(.hidden, for: .navigationBar)
         .onAppear { appState.immersiveScreens += 1 }
         .onDisappear { appState.immersiveScreens -= 1 }
         #else
         .navigationTitle(model.title)
-        #endif
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
+            ToolbarItemGroup(placement: .primaryAction) {
                 Menu { SaveMenuItems(video: model.shareSummary) } label: { Label("Save", systemImage: "bookmark") }
-            }
-            ToolbarItem(placement: .primaryAction) {
                 SharePlayButton(video: model.shareSummary)
-            }
-            ToolbarItem(placement: .primaryAction) {
                 ShareLink(item: summary.watchURL) { Label("Share", systemImage: "square.and.arrow.up") }
             }
         }
+        .labelStyle(.titleAndIcon)
+        #endif
         // Player keys also work while focus is elsewhere on the page (but not while typing).
         .onKeyPress(phases: .down) { press in model.playback?.handle(press) ?? .ignored }
         .background(alignment: .top) { ambientGlow }
@@ -215,11 +217,16 @@ struct WatchView: View {
     private var mainColumn: some View {
         VStack(alignment: .leading, spacing: 18) {
             player
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 16) {
                 Text(model.title)
-                    .font(.title2.weight(.bold))
+                    .font(.system(size: isCompact ? 19 : 24, weight: .bold))
                     .selectableText()
                 channelRow
+                #if os(iOS)
+                actionPills
+                #else
+                shortcutHints
+                #endif
                 if let playback = model.playback { ChaptersRow(session: playback) }
                 DescriptionBox(stats: model.stats, text: model.extras?.description ?? model.details?.description)
                 CommentsSection(videoId: summary.id)
@@ -233,7 +240,8 @@ struct WatchView: View {
     private var player: some View {
         ZStack {
             if let playback = model.playback {
-                GlassPlayer(session: playback, channelName: model.author, cornerRadius: isCompact ? 0 : 26)
+                GlassPlayer(session: playback, channelName: model.author, cornerRadius: isCompact ? 0 : 26,
+                            video: model.shareSummary, onClose: isCompact ? { dismiss() } : nil)
             } else {
                 Rectangle().fill(.black)
                 if let error = model.errorMessage {
@@ -268,12 +276,13 @@ struct WatchView: View {
         HStack(spacing: 14) {
             if let channelId = model.channelId {
                 NavigationLink(value: Route.channel(id: channelId, name: model.author)) {
-                    HStack(spacing: 12) {
-                        AvatarView(url: model.channelAvatar, size: 44)
+                    HStack(spacing: 14) {
+                        AvatarView(url: model.channelAvatar, name: model.author, size: isCompact ? 38 : 44)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(model.author).font(.headline).lineLimit(1)
-                            if let subs = model.extras?.subscriberCount {
-                                Text(subs).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                            Text(model.author).font(.system(size: 15, weight: .semibold)).lineLimit(1)
+                            if !model.channelMeta.isEmpty {
+                                Text(isCompact ? (model.extras?.subscriberCount ?? "") : model.channelMeta)
+                                    .font(.system(size: isCompact ? 12.5 : 13)).foregroundStyle(.secondary).lineLimit(1)
                             }
                         }
                     }
@@ -286,9 +295,53 @@ struct WatchView: View {
         }
     }
 
+    #if os(iOS)
+    /// Save, SharePlay and Share as pills under the channel (the iPhone page has no toolbar).
+    private var actionPills: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                Menu { SaveMenuItems(video: model.shareSummary) } label: { Label("Save", systemImage: "bookmark") }
+                    .modifier(ActionPill())
+                SharePlayButton(video: model.shareSummary).modifier(ActionPill())
+                ShareLink(item: summary.watchURL) { Label("Share", systemImage: "square.and.arrow.up") }
+                    .modifier(ActionPill())
+            }
+        }
+        .scrollIndicators(.hidden)
+    }
+    #else
+    /// A quiet reminder of the main player keys (all of them: ? or Playback › Keyboard Shortcuts).
+    private var shortcutHints: some View {
+        HStack(spacing: 8) {
+            Text("Shortcuts")
+            hint(["K"], "play")
+            hint(["J", "L"], "10s")
+            hint(["←", "→"], "5s")
+            hint(["F"], "full screen")
+            hint(["<", ">"], "speed")
+            hint(["?"], "all")
+        }
+        .font(.system(size: 12.5))
+        .foregroundStyle(.secondary)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func hint(_ keys: [String], _ action: String) -> some View {
+        HStack(spacing: 3) {
+            ForEach(keys, id: \.self) { key in
+                Text(key).font(.system(size: 11.5, weight: .semibold))
+                    .padding(.horizontal, 7).padding(.vertical, 2)
+                    .background(.white.opacity(0.12), in: .rect(cornerRadius: 6, style: .continuous))
+                    .foregroundStyle(.white.opacity(0.85))
+            }
+            Text(action).padding(.leading, 2)
+        }
+    }
+    #endif
+
     private var relatedColumn: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Up Next").font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
+        VStack(alignment: .leading, spacing: 18) {
+            Text("Up Next").font(.system(size: 19, weight: .semibold)).accessibilityAddTraits(.isHeader)
             if let related = model.extras?.related {
                 ForEach(related) { RelatedRow(video: $0) }
             } else {
@@ -327,11 +380,11 @@ struct RelatedRow: View {
 
     var body: some View {
         NavigationLink(value: Route.video(video)) {
-            HStack(alignment: .top, spacing: 12) {
-                VideoThumbnail(video: video, cornerRadius: 10).frame(width: 168)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(video.title).font(.subheadline.weight(.semibold)).lineLimit(2)
-                    Text(video.metadataLine).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            HStack(alignment: .top, spacing: 14) {
+                VideoThumbnail(video: video, cornerRadius: 14).frame(width: 168)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(video.title).font(.system(size: 14, weight: .semibold)).lineLimit(2)
+                    Text(video.metadataLine).font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(2)
                 }
                 Spacer(minLength: 0)
             }
@@ -415,4 +468,20 @@ struct CommentRow: View {
     }
 }
 
+#endif
+
+#if os(iOS)
+/// The iPhone watch page's action pills: 38 pt capsules on a quiet fill.
+private struct ActionPill: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .labelStyle(.titleAndIcon)
+            .font(.system(size: 13.5, weight: .semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 15)
+            .frame(height: 38)
+            .background(.white.opacity(0.1), in: .capsule)
+            .buttonStyle(.plain)
+    }
+}
 #endif

@@ -142,7 +142,7 @@ private final class RSSParser: NSObject, XMLParserDelegate {
                 duration: nil,
                 thumbnail: thumbnailURL(for: id),
                 views: current["views"].flatMap(Int.init).map { "\($0.formatted(.number.notation(.compactName))) views" },
-                published: date.map(relativeDate),
+                published: date.map { relativeDate($0) },
                 publishedDate: date
             ))
         default: break

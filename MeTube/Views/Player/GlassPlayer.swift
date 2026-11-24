@@ -10,6 +10,10 @@ struct GlassPlayer: View {
     var channelName: String = ""
     var isFullScreen = false
     var cornerRadius: CGFloat = 26
+    /// For the SharePlay button over the video (iPhone).
+    var video: VideoSummary?
+    /// Back out of the watch page from the player (iPhone, where the page has no navigation bar).
+    var onClose: (() -> Void)?
     /// Leaves full screen (only when `isFullScreen`).
     var onExitFullScreen: (() -> Void)?
 
@@ -78,7 +82,8 @@ struct GlassPlayer: View {
                 .presentationDetents([.medium, .large])
         }
         .fullScreenCover(isPresented: $fullScreenRequested) {
-            GlassPlayer(session: session, channelName: channelName, isFullScreen: true) { fullScreenRequested = false }
+            GlassPlayer(session: session, channelName: channelName, isFullScreen: true,
+                        onExitFullScreen: { fullScreenRequested = false })
                 .ignoresSafeArea()
                 .onAppear { setOrientation(.landscape) }
                 .onDisappear { setOrientation(.portrait) }
@@ -160,10 +165,19 @@ struct GlassPlayer: View {
             }
             VStack {
                 HStack(spacing: 8) {
+                    if let onClose {
+                        circleButton("chevron.down", "Close", size: 36, action: onClose)
+                    }
                     Spacer()
-                    circleButton("pip.enter", "Picture in Picture", size: 36) { host.togglePictureInPicture() }
+                    if let video {
+                        SharePlayButton(video: video)
+                            .labelStyle(.iconOnly)
+                            .font(.system(size: 15, weight: .semibold))
+                            .frame(width: 36, height: 36)
+                            .glassEffect(.regular.interactive(), in: .circle)
+                    }
                     settingsButton
-                        .padding(.horizontal, 4)
+                        .padding(.horizontal, 2)
                         .frame(height: 36)
                         .glassEffect(.regular, in: .capsule)
                 }
@@ -332,7 +346,7 @@ struct PlayerScrubber: View {
                 }
                 .frame(height: barHeight)
                 ForEach(session.skipSegments) { segment in
-                    Capsule().fill(Color.green)
+                    Capsule().fill(Color.sponsorGreen)
                         .frame(width: max(width * (segment.end - segment.start) / duration, 3), height: barHeight)
                         .offset(x: width * segment.start / duration)
                         .accessibilityHidden(true)
@@ -508,7 +522,7 @@ enum FullScreenPlayerWindow {
         window.collectionBehavior = [.fullScreenPrimary]
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView:
-            GlassPlayer(session: session, channelName: channelName, isFullScreen: true) { dismiss() }
+            GlassPlayer(session: session, channelName: channelName, isFullScreen: true, onExitFullScreen: { dismiss() })
                 .ignoresSafeArea()
                 .preferredColorScheme(.dark))
         self.window = window

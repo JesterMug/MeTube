@@ -109,7 +109,7 @@ struct VideoThumbnail: View {
                     GeometryReader { geo in
                         ZStack(alignment: .leading) {
                             Rectangle().fill(.white.opacity(0.3))
-                            Rectangle().fill(.red).frame(width: geo.size.width * progress)
+                            Rectangle().fill(Color.metubeRed).frame(width: geo.size.width * progress)
                         }
                     }
                     .frame(height: 4)

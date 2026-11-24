@@ -47,16 +47,26 @@ struct FeedView: View {
                 content
             }
         }
+        #if os(tvOS)
+        // The hero is the page header on Apple TV.
+        .toolbar(.hidden, for: .navigationBar)
+        #else
         .navigationTitle(activeGroup?.name ?? "Subscriptions")
+        #endif
         .sheet(isPresented: $editingGroups) { GroupsEditor() }
         #if os(macOS)
-        .navigationSubtitle(feed.lastRefresh.map { "\(subscriptions.count) channels · updated \(relativeDate($0))" } ?? "")
+        // The page draws its own large header (title, chips, search); keep the window toolbar clear.
+        .toolbar(removing: .title)
+        #elseif os(iOS)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button { Task { await feed.refresh(channels: channels) } } label: {
-                    Label("Refresh", systemImage: "arrow.clockwise")
+                Menu {
+                    Toggle("Hide Watched Videos", systemImage: "eye.slash", isOn: $hideWatched)
+                    Button("Edit Groups…", systemImage: "folder.badge.gearshape") { editingGroups = true }
+                } label: {
+                    Label("Filter", systemImage: "line.3.horizontal.decrease")
                 }
-                .disabled(feed.isLoading || subscriptions.isEmpty)
+                .tint(.primary)
             }
         }
         #endif
@@ -66,14 +76,23 @@ struct FeedView: View {
 
     private var content: some View {
         ScrollView {
+            #if os(tvOS)
+            // Full-bleed artwork under the tab bar, as on the Apple TV home screen.
+            if let record = inProgress.first { TVHomeHero(record: record) }
+            #endif
             LazyVStack(alignment: .leading, spacing: Layout.sectionSpacing) {
-                #if os(tvOS)
-                if let record = inProgress.first { TVHomeHero(record: record) }
-                ChannelStrip(subscriptions: subscriptions, videos: feed.videos, watched: watchedIds)
-                #elseif os(iOS)
-                ChannelStrip(subscriptions: subscriptions, videos: feed.videos, watched: watchedIds)
-                #endif
+                #if os(macOS)
+                macHeader
+                #elseif os(tvOS)
+                VStack(alignment: .leading, spacing: 18) {
+                    Text("New from your channels").font(.title3.weight(.bold)).accessibilityAddTraits(.isHeader)
+                    ChannelStrip(subscriptions: subscriptions, videos: feed.videos, watched: watchedIds)
+                }
                 FeedFilterBar(groupId: $groupId, hideWatched: $hideWatched) { editingGroups = true }
+                #else
+                ChannelStrip(subscriptions: subscriptions, videos: feed.videos, watched: watchedIds)
+                FeedFilterBar(groupId: $groupId, hideWatched: $hideWatched) { editingGroups = true }
+                #endif
                 #if !os(tvOS)
                 if !inProgress.isEmpty && activeGroup == nil {
                     ContinueWatchingRow(records: inProgress)
@@ -95,8 +114,68 @@ struct FeedView: View {
             .padding(.vertical, Layout.pagePadding / 2)
         }
         .scrollClipDisabled()
+        #if os(tvOS)
+        .ignoresSafeArea(edges: [.top, .horizontal])
+        #endif
         .refreshable { await feed.refresh(channels: channels) }
     }
+
+    #if os(macOS)
+    /// Large title and subtitle, then group chips, filter/refresh, and the Go To field (⌘K).
+    private var macHeader: some View {
+        HStack(alignment: .center, spacing: 16) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(activeGroup?.name ?? "Subscriptions")
+                    .font(.system(size: 34, weight: .bold))
+                    .accessibilityAddTraits(.isHeader)
+                Text(feed.lastRefresh.map { "\(subscriptions.count) channels · updated \(relativeDate($0))" } ?? "\(subscriptions.count) channels")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 16)
+            FeedFilterBar(groupId: $groupId, hideWatched: $hideWatched, compact: true) { editingGroups = true }
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 520, alignment: .trailing)
+            GlassEffectContainer {
+                HStack(spacing: 0) {
+                    headerButton(hideWatched ? "eye.slash.fill" : "eye", hideWatched ? "Show Watched Videos" : "Hide Watched Videos") {
+                        hideWatched.toggle()
+                    }
+                    headerButton("folder.badge.gearshape", "Edit Groups") { editingGroups = true }
+                    headerButton("arrow.clockwise", "Refresh") { Task { await feed.refresh(channels: channels) } }
+                        .disabled(feed.isLoading)
+                }
+                .padding(.horizontal, 4)
+                .glassEffect(.regular, in: .capsule)
+            }
+            Button { appState.showPalette = true } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                    Text("Search or jump to…")
+                    Spacer(minLength: 8)
+                    Text("⌘K").font(.caption.weight(.semibold))
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(.white.opacity(0.1), in: .rect(cornerRadius: 5))
+                }
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 14)
+                .frame(width: 240, height: 40)
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: .capsule)
+            .accessibilityLabel("Search or jump to")
+        }
+    }
+
+    private func headerButton(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.body.weight(.medium)).frame(width: 38, height: 40).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(label)
+        .accessibilityLabel(label)
+    }
+    #endif
 
     @ViewBuilder private var emptyState: some View {
         ContentUnavailableView {
@@ -142,33 +221,45 @@ struct ContinueWatchingRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Continue Watching").font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
+            #if os(macOS)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Layout.gridSpacing), count: 3), spacing: Layout.gridSpacing) {
+                ForEach(records.prefix(3)) { link(for: $0) }
+            }
+            #else
             ScrollView(.horizontal) {
-                LazyHStack(spacing: Layout.gridSpacing) {
-                    ForEach(records) { record in
-                        NavigationLink(value: Route.video(record.summary)) { card(record) }
-                            .buttonStyle(.plain)
-                            .contextMenu { VideoContextMenu(video: record.summary) }
-                    }
+                LazyHStack(spacing: 14) {
+                    ForEach(records) { link(for: $0) }
                 }
             }
             .scrollIndicators(.hidden)
             .scrollClipDisabled()
+            #endif
         }
+    }
+
+    private func link(for record: WatchRecord) -> some View {
+        NavigationLink(value: Route.video(record.summary)) { card(record) }
+            .buttonStyle(.plain)
+            .contextMenu { VideoContextMenu(video: record.summary) }
     }
 
     private func card(_ record: WatchRecord) -> some View {
         HStack(spacing: 14) {
             VideoThumbnail(video: record.summary, progress: record.progress, cornerRadius: 12)
                 .frame(width: 168)
-            VStack(alignment: .leading, spacing: 5) {
-                Text(record.title).font(.subheadline.weight(.semibold)).lineLimit(2)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(record.title).font(.headline).lineLimit(2)
                 Text([record.author, remaining(record)].compactMap { $0 }.joined(separator: " · "))
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
             }
+            #if os(macOS)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            #else
             .frame(width: 150, alignment: .leading)
+            #endif
         }
-        .padding(10)
-        .background(.white.opacity(0.05), in: .rect(cornerRadius: 20, style: .continuous))
+        .padding(12)
+        .background(.white.opacity(0.05), in: .rect(cornerRadius: 22, style: .continuous))
         .contentShape(Rectangle())
         .hoverLift()
     }
@@ -263,7 +354,8 @@ struct TVHomeHero: View {
             } placeholder: {
                 Color.black
             }
-            .frame(height: 620)
+            .frame(height: 760)
+            .frame(maxWidth: .infinity)
             .clipped()
             .overlay {
                 LinearGradient(colors: [.black.opacity(0.85), .black.opacity(0.35), .clear], startPoint: .leading, endPoint: .trailing)
@@ -277,19 +369,21 @@ struct TVHomeHero: View {
                     Text([record.author, "Continue Watching"].compactMap { $0 }.joined(separator: " · "))
                         .font(.headline).foregroundStyle(.white.opacity(0.85))
                 }
-                Text(record.title).font(.system(size: 64, weight: .heavy)).lineLimit(2).frame(maxWidth: 1100, alignment: .leading)
+                Text(record.title).font(.system(size: 76, weight: .heavy)).lineLimit(2).frame(maxWidth: 1100, alignment: .leading)
                 HStack(spacing: 24) {
                     NavigationLink(value: Route.video(record.summary)) {
-                        Label("Resume", systemImage: "play.fill")
+                        Label("Resume", systemImage: "play.fill").foregroundStyle(.black)
                     }
                     .buttonStyle(.glassProminent)
-                    WatchLaterButton(video: record.summary).buttonStyle(.glass)
+                    .tint(.white)
+                    WatchLaterButton(video: record.summary)
+                        .buttonStyle(.glass)
+                        .tint(.white)
                 }
             }
-            .padding(.horizontal, 60)
-            .padding(.bottom, 50)
+            .padding(.horizontal, Layout.pagePadding)
+            .padding(.bottom, 60)
         }
-        .clipShape(.rect(cornerRadius: 40, style: .continuous))
         .focusSection()
     }
 }

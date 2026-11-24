@@ -53,6 +53,18 @@ await check('search', async () => {
   assert(videoId && channelId && r.videos[0].thumbnail && r.videos[0].title, 'missing fields');
   return `${r.videos.length} videos`;
 });
+await check('search filters', async () => {
+  const secs = (d) => d.split(':').reduce((a, n) => a * 60 + Number(n), 0);
+  const long = await engine.search({ query: 'swift concurrency', duration: 'long' });
+  const over = long.videos.filter((v) => secs(v.duration) > 20 * 60).length;
+  assert(long.videos.length > 5 && over >= long.videos.length * 0.8, `duration=long: ${over}/${long.videos.length} over 20 min`);
+  const fresh = await engine.search({ query: 'news', uploadDate: 'hour' });
+  assert(fresh.videos.length > 5 && fresh.videos.every((v) => /min ago|h ago/.test(v.published)), 'uploadDate=hour returned old videos');
+  const views = (v) => { const m = /([\d.]+)([KM]?)/.exec(v.views || '0'); return Number(m[1]) * ({ K: 1e3, M: 1e6 }[m[2]] || 1); };
+  const top = await engine.search({ query: 'swift concurrency', sortBy: 'view_count' });
+  assert(top.videos.length > 5 && views(top.videos[0]) >= views(top.videos[5]), 'sortBy=view_count not ordered by views');
+  return `long ${over}/${long.videos.length}, hour ${fresh.videos.length}, top ${top.videos[0].views}`;
+});
 await check('video HLS plays past the first minute', async () => {
   const v = await engine.video({ id: videoId });
   assert(v.hlsManifestUrl, 'no HLS manifest (visionOS client)');

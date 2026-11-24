@@ -11,6 +11,8 @@ enum FeedFilter {
 struct FeedFilterBar: View {
     @Binding var groupId: String
     @Binding var hideWatched: Bool
+    /// The Mac header shows only group chips; its other controls sit beside them.
+    var compact = false
     let onEditGroups: () -> Void
     @Query(sort: \ChannelGroup.name) private var groups: [ChannelGroup]
 
@@ -22,11 +24,14 @@ struct FeedFilterBar: View {
                     ForEach(groups) { group in
                         chip(group.name, selected: groupId == group.groupId) { groupId = group.groupId }
                     }
-                    chip("Unwatched", symbol: "eye.slash", selected: hideWatched) { hideWatched.toggle() }
-                    Button(action: onEditGroups) {
-                        Label(groups.isEmpty ? "New Group" : "Edit Groups", systemImage: "folder.badge.plus")
+                    if !compact {
+                        chip("Unwatched", symbol: "eye.slash", selected: hideWatched) { hideWatched.toggle() }
+                        Button(action: onEditGroups) {
+                            Label(groups.isEmpty ? "New Group" : "Edit Groups", systemImage: "folder.badge.plus")
+                                .foregroundStyle(Color.primary)
+                        }
+                        .buttonStyle(.glass)
                     }
-                    .buttonStyle(.glass)
                 }
                 .padding(.vertical, 4)
             }

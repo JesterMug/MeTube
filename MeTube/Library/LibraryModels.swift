@@ -242,9 +242,24 @@ func formatDuration(_ seconds: Int) -> String {
     return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
 }
 
-func relativeDate(_ date: Date) -> String {
-    if abs(date.timeIntervalSinceNow) < 60 { return "just now" }
-    let formatter = RelativeDateTimeFormatter()
-    formatter.unitsStyle = .short
-    return formatter.localizedString(for: date, relativeTo: .now)
+/// Compact relative time in the app's style: "just now", "12 min ago", "3 hr ago", "2 days ago",
+/// "3 wk ago", "4 mo ago", "1 yr ago".
+func relativeDate(_ date: Date, now: Date = .now) -> String {
+    let seconds = max(0, Int(now.timeIntervalSince(date)))
+    switch seconds {
+    case ..<60: return "just now"
+    case ..<3_600: return "\(seconds / 60) min ago"
+    case ..<86_400: return "\(seconds / 3_600) hr ago"
+    case ..<(7 * 86_400):
+        let days = seconds / 86_400
+        return days == 1 ? "1 day ago" : "\(days) days ago"
+    case ..<(30 * 86_400): return "\(seconds / (7 * 86_400)) wk ago"
+    case ..<(365 * 86_400): return "\(seconds / (30 * 86_400)) mo ago"
+    default: return "\(seconds / (365 * 86_400)) yr ago"
+    }
+}
+
+/// "3.1M views", "289K views".
+func compactViews(_ count: Int) -> String {
+    "\(count.formatted(.number.notation(.compactName))) views"
 }

@@ -159,9 +159,43 @@ function mapFormat(f) {
   };
 }
 
-async function search({ query }) {
-  const res = await (await yt()).search(query, { type: 'video' });
-  return { videos: videos(res.videos) };
+// Search filters are a small protobuf in the `params` of the search request: field 1 = sort, field 2 =
+// { 1: upload date, 2: type, 3: duration }. youtubei.js 18.3.0 only exposes some of these (no
+// "last hour", no sort by date/rating/views, and its duration enum uses the newer 3-minute cut-off),
+// so the bytes are built here. Values are the ones the YouTube site itself sends.
+const SORT = { relevance: 0, rating: 1, upload_date: 2, view_count: 3 };
+const UPLOAD_DATE = { hour: 1, today: 2, week: 3, month: 4, year: 5 };
+const DURATION = { short: 1, long: 2, medium: 3 };  // under 4 min, over 20 min, 4-20 min
+const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+const base64 = (bytes) => {
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 3) {
+    const n = (bytes[i] << 16) | ((bytes[i + 1] ?? 0) << 8) | (bytes[i + 2] ?? 0);
+    out += B64[n >> 18] + B64[(n >> 12) & 63] + (i + 1 < bytes.length ? B64[(n >> 6) & 63] : '=') + (i + 2 < bytes.length ? B64[n & 63] : '=');
+  }
+  return out;
+};
+function searchParams({ uploadDate, duration, sortBy }) {
+  const sort = SORT[sortBy], date = UPLOAD_DATE[uploadDate], length = DURATION[duration];
+  const filters = [];
+  if (date) filters.push(0x08, date);
+  filters.push(0x10, 1);  // type: video
+  if (length) filters.push(0x18, length);
+  const bytes = [];
+  if (sort) bytes.push(0x08, sort);
+  bytes.push(0x12, filters.length, ...filters);
+  return encodeURIComponent(base64(bytes));
+}
+
+async function search({ query, uploadDate, duration, sortBy }) {
+  const client = await yt();
+  if (!uploadDate && !duration && !sortBy) {
+    const res = await client.search(query, { type: 'video' });
+    return { videos: videos(res.videos) };
+  }
+  const params = searchParams({ uploadDate, duration, sortBy });
+  const response = await client.actions.execute('/search', { query, params, parse: true });
+  return { videos: videos(new (library().YT.Search)(client.actions, response).videos) };
 }
 
 // Stream URLs from every client now stop working about a minute in unless the request carries a

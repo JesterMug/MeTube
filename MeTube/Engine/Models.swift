@@ -162,9 +162,64 @@ struct VideoPage: Codable {
     let next: String?
 }
 
+/// Optional search filters. Raw values are what the engine's `search` function expects.
+struct SearchFilters: Equatable {
+    enum UploadDate: String, CaseIterable, Identifiable {
+        case hour, today, week, month, year
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .hour: "Last hour"
+            case .today: "Today"
+            case .week: "This week"
+            case .month: "This month"
+            case .year: "This year"
+            }
+        }
+    }
+
+    enum Duration: String, CaseIterable, Identifiable {
+        case short, medium, long
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .short: "Under 4 minutes"
+            case .medium: "4–20 minutes"
+            case .long: "Over 20 minutes"
+            }
+        }
+    }
+
+    enum SortBy: String, CaseIterable, Identifiable {
+        case relevance
+        case uploadDate = "upload_date"
+        case viewCount = "view_count"
+        case rating
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .relevance: "Relevance"
+            case .uploadDate: "Upload date"
+            case .viewCount: "View count"
+            case .rating: "Rating"
+            }
+        }
+    }
+
+    var uploadDate: UploadDate?
+    var duration: Duration?
+    var sortBy: SortBy?
+
+    var isEmpty: Bool { uploadDate == nil && duration == nil && sortBy == nil }
+}
+
 extension YouTubeEngine {
-    func search(_ query: String) async throws -> [VideoSummary] {
-        try await call("search", ["query": query], as: SearchResults.self).videos
+    func search(_ query: String, filters: SearchFilters = SearchFilters()) async throws -> [VideoSummary] {
+        var args: [String: Any] = ["query": query]
+        if let uploadDate = filters.uploadDate { args["uploadDate"] = uploadDate.rawValue }
+        if let duration = filters.duration { args["duration"] = duration.rawValue }
+        if let sortBy = filters.sortBy { args["sortBy"] = sortBy.rawValue }
+        return try await call("search", args, as: SearchResults.self).videos
     }
 
     func video(_ id: String) async throws -> VideoDetails {

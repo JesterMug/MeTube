@@ -136,12 +136,23 @@ cd engine && npm i youtubei.js@latest && npm run build && npm test
      YouTube search. Debug: `--demo-palette <query>`.
    - Not exercised by hand: the Filter and Groups menus and the Groups editor (toolbar menus can't be
      driven in the background); everything else above was checked in the running app.
-5. **M6 — Never wait for fixes**
-   - `scripts/update-engine.sh` bumps youtubei.js, rebuilds, runs `npm test`; optional daily run.
+5. ~~**M6 — Never wait for fixes**~~ done (2026-11-24):
+   - `scripts/update-engine.sh`: if a newer youtubei.js exists, it installs it, rebuilds engine.js, runs the
+     Node smoke tests against live YouTube, builds the signed Mac app, runs `--engine-check` inside it
+     (JavaScriptCore), installs to /Applications and any reachable iPhone/Apple TV, then commits and pushes.
+     Any failure restores the last working engine and posts a notification. With nothing new, it just
+     runs the smoke tests as a health check. Options: `--check`, `--force`, `--version X`,
+     `--no-install`, `--no-push`. Log: `~/Library/Logs/MeTube/update-engine.log`.
+   - `scripts/schedule-daily.sh install [HH:MM]` runs it daily via a launch agent (`remove`, `status`,
+     `run-now`). Not installed unless you choose to.
+   - Verified: the health check (7/7), rollback after a youtubei.js that didn't bundle, and a forced
+     full run that installed on Mac, Apple TV and iPhone.
 6. **Later**
    - Downloads for offline viewing
-   - App icon
-   - A fallback client if the iOS client stops returning direct URLs
+   - PO-token generation (BotGuard in a hidden WKWebView) if the visionOS HLS route closes; Apple TV
+     would need another route because tvOS has no web view
+   - "Play All" / autoplay next for playlists
+   - Ad Hoc builds for friends (needs their device UDIDs)
 
 ## Apple account requirements
 | Goal | Free Apple ID | Apple Developer Program ($99/yr) |

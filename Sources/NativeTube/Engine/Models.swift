@@ -9,6 +9,10 @@ struct VideoSummary: Codable, Identifiable, Hashable {
     let thumbnail: String?
     let views: String?
     let published: String?
+    /// Exact upload date when known (subscription feed); search results only have relative text.
+    var publishedDate: Date? = nil
+
+    var watchURL: URL { URL(string: "https://www.youtube.com/watch?v=\(id)")! }
 }
 
 struct SearchResults: Codable {
@@ -64,6 +68,51 @@ struct VideoDetails: Codable {
     let formats: [StreamFormat]
 }
 
+struct WatchExtras: Codable {
+    let description: String?
+    let published: String?
+    let relativeDate: String?
+    let channelAvatar: String?
+    let subscriberCount: String?
+    let related: [VideoSummary]
+}
+
+struct Comment: Codable, Identifiable, Hashable {
+    let id: String
+    let author: String
+    let authorId: String?
+    let avatar: String?
+    let text: String
+    let published: String?
+    let likes: String?
+    let replies: String?
+    let isPinned: Bool
+    let isOwner: Bool
+}
+
+struct CommentPage: Codable {
+    let comments: [Comment]
+    let next: String?
+}
+
+struct ChannelPage: Codable {
+    let id: String
+    let name: String
+    let handle: String?
+    let subscriberCount: String?
+    let videoCount: String?
+    let description: String?
+    let avatar: String?
+    let banner: String?
+    let videos: [VideoSummary]
+    let next: String?
+}
+
+struct VideoPage: Codable {
+    let videos: [VideoSummary]
+    let next: String?
+}
+
 extension YouTubeEngine {
     func search(_ query: String) async throws -> [VideoSummary] {
         try await call("search", ["query": query], as: SearchResults.self).videos
@@ -71,5 +120,23 @@ extension YouTubeEngine {
 
     func video(_ id: String) async throws -> VideoDetails {
         try await call("video", ["id": id])
+    }
+
+    func watchExtras(_ id: String) async throws -> WatchExtras {
+        try await call("watchExtras", ["id": id])
+    }
+
+    func comments(_ id: String, continuation: String? = nil) async throws -> CommentPage {
+        var args: [String: Any] = ["id": id]
+        if let continuation { args["token"] = continuation }
+        return try await call("comments", args)
+    }
+
+    func channel(_ id: String) async throws -> ChannelPage {
+        try await call("channel", ["id": id])
+    }
+
+    func channelVideos(continuation: String) async throws -> VideoPage {
+        try await call("channelVideos", ["token": continuation])
     }
 }

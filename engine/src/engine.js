@@ -57,6 +57,7 @@ const thumb = (list) => {
 };
 
 function mapVideo(v) {
+  if (v?.type === 'LockupView') return mapLockup(v);
   const id = v.video_id || v.id;
   if (!id) return null;
   return {
@@ -70,6 +71,35 @@ function mapVideo(v) {
     published: text(v.published) ?? null,
   };
 }
+
+// YouTube's newer "lockup" card, used for related videos and channel video tabs.
+function mapLockup(l) {
+  if (l.content_type && l.content_type !== 'VIDEO') return null;
+  const id = l.content_id;
+  if (!id) return null;
+  const rows = (l.metadata?.metadata?.metadata_rows || []).map((r) => (r.metadata_parts || []).map((p) => text(p.text)).filter(Boolean));
+  const channelId = l.metadata?.image?.renderer_context?.command_context?.on_tap?.payload?.browseId ?? null;
+  // Related cards: [[author], [views, age]]; channel tab cards: [[views, age]].
+  const hasAuthorRow = rows.length > 1;
+  const stats = rows[hasAuthorRow ? 1 : 0] || [];
+  let duration = null;
+  for (const o of l.content_image?.overlays || []) {
+    const badge = o.badges?.map((b) => text(b.text)).find(Boolean);
+    if (badge) { duration = badge; break; }
+  }
+  return {
+    id,
+    title: text(l.metadata?.title) || '',
+    author: hasAuthorRow ? rows[0][0] ?? null : null,
+    channelId,
+    duration,
+    thumbnail: thumb(l.content_image?.image),
+    views: stats[0] ?? null,
+    published: stats[1] ?? null,
+  };
+}
+
+const videos = (list) => (list || []).map(mapVideo).filter(Boolean);
 
 function mapFormat(f) {
   return {
@@ -94,7 +124,7 @@ function mapFormat(f) {
 
 async function search({ query }) {
   const res = await (await yt()).search(query, { type: 'video' });
-  return { videos: (res.videos || []).map(mapVideo).filter(Boolean) };
+  return { videos: videos(res.videos) };
 }
 
 async function video({ id }) {
@@ -119,7 +149,83 @@ async function video({ id }) {
   };
 }
 
-window.engine = { search, video };
+// Continuations (more results, more comments, more channel videos) are kept here between calls.
+const continuations = new Map();
+let nextToken = 1;
+function stash(feed) {
+  if (!feed?.has_continuation) return null;
+  const token = String(nextToken++);
+  continuations.set(token, feed);
+  return token;
+}
+async function more(token) {
+  const feed = continuations.get(token);
+  if (!feed) throw new Error('This list has expired. Reload the page.');
+  continuations.delete(token);
+  return feed.getContinuation();
+}
+
+async function watchExtras({ id }) {
+  const info = await (await yt()).getInfo(id);
+  const owner = info.secondary_info?.owner;
+  return {
+    description: text(info.secondary_info?.description),
+    published: text(info.primary_info?.published),
+    relativeDate: text(info.primary_info?.relative_date),
+    channelAvatar: thumb(owner?.author?.thumbnails),
+    subscriberCount: text(owner?.subscriber_count),
+    related: videos(info.watch_next_feed),
+  };
+}
+
+function mapComment(c) {
+  return {
+    id: c.comment_id,
+    author: c.author?.name ?? '',
+    authorId: c.author?.id ?? null,
+    avatar: c.author?.avatar_thumbnail_url ?? thumb(c.author?.thumbnails),
+    text: text(c.content) ?? '',
+    published: c.published_time ?? null,
+    likes: c.like_count || null,
+    replies: c.reply_count || null,
+    isPinned: !!c.is_pinned,
+    isOwner: !!c.author_is_channel_owner,
+  };
+}
+
+async function comments({ id, token }) {
+  const feed = token ? await more(token) : await (await yt()).getComments(id);
+  return {
+    comments: (feed.contents || []).map((t) => t.comment).filter((c) => c?.comment_id).map(mapComment),
+    next: stash(feed),
+  };
+}
+
+async function channel({ id }) {
+  const ch = await (await yt()).getChannel(id);
+  const h = ch.header?.content ?? ch.header ?? {};
+  const rows = (h.metadata?.metadata_rows || []).flatMap((r) => (r.metadata_parts || []).map((p) => text(p.text)).filter(Boolean));
+  const tab = await ch.getVideos();
+  return {
+    id: ch.metadata?.external_id ?? id,
+    name: ch.metadata?.title ?? text(h.title) ?? '',
+    handle: rows.find((r) => r.startsWith('@')) ?? null,
+    subscriberCount: rows.find((r) => /subscriber/i.test(r)) ?? null,
+    videoCount: rows.find((r) => /video/i.test(r)) ?? null,
+    description: ch.metadata?.description ?? null,
+    avatar: thumb(h.image?.avatar?.image) ?? thumb(ch.metadata?.avatar),
+    banner: thumb(h.banner?.image),
+    videos: videos(tab.videos),
+    next: stash(tab),
+  };
+}
+
+async function channelVideos({ token }) {
+  const feed = await more(token);
+  return { videos: videos(feed.videos), next: stash(feed) };
+}
+
+window.engine = { search, video, watchExtras, comments, channel, channelVideos };
 for (const level of ['warn', 'error']) {
   const orig = console[level];
   console[level] = (...args) => {

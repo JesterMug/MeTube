@@ -40,38 +40,62 @@ cd engine && npm i youtubei.js@latest && npm run build   # pull YouTube fixes th
 ```
 
 ## Status
-**Milestone 0 — feasibility spike ✅ (2026-11-24)**
-- Verified: search with thumbnails, durations and channel names; opening a video; native
-  playback; seeking into the middle of a 28-minute video.
-- Not yet checked: audio by ear, AV1/4K selection, live streams, age-restricted videos.
+**M0 — feasibility spike ✅ (2026-11-24)**
+- Search, native playback and seeking verified.
+
+**M1 — usable daily driver ✅ (2026-11-24)**
+- Sidebar: Subscriptions feed, History, search results, subscribed channels.
+- Subscription feed from channel RSS feeds (8 in parallel, exact upload dates); dozens of channels load in a few seconds.
+- History grouped by day, with progress bars; resume where you left off (saved every 5 s).
+- Watch page: channel row + Subscribe, expandable description, paged comments, "Up next" related column.
+- Channel pages: banner, avatar, stats, Subscribe, infinite-scroll videos.
+- File ▸ Import from FreeTube: imported subscriptions and history, resume positions included.
+- `engine/test/smoke.mjs` (`npm test`): checks search, streams, related, comments, channel against live YouTube.
+- Not yet checked: audio by ear, 4K/AV1, live streams, age-restricted videos.
+  Feed has no durations (RSS doesn't include them) and includes Shorts.
 
 ## Roadmap
-1. **M1 — Usable daily driver**
-   - Channel pages, related videos, comments
-   - Local subscriptions and a subscription feed (SwiftData)
-   - Watch history and resume position
-   - Import subscriptions and history from FreeTube (`~/Library/Application Support/FreeTube/*.db`)
-2. **M2 — Player polish**
+1. **M2 — Multi-platform project (macOS, iOS, tvOS)**
+   - Move to an Xcode project (one multiplatform app target + shared code) generated from a
+     checked-in spec, so it can be rebuilt reproducibly.
+   - **Engine on JavaScriptCore instead of WKWebView**: tvOS has no WebKit. JSC exists on all
+     three platforms; Swift supplies the few web APIs youtubei.js needs (fetch is already bridged;
+     add URL/TextEncoder/atob/timers polyfills or bundle them via esbuild).
+   - Platform UI: macOS sidebar (current); iOS tab bar + compact layouts; tvOS focus-driven grid
+     and full-screen player (AVPlayerViewController).
+   - Library sync between your devices: SwiftData + CloudKit (needs a paid developer account).
+2. **M3 — SharePlay watch parties**
+   - GroupActivities `WatchTogether` activity carrying the video ID.
+   - `AVPlayerPlaybackCoordinator` keeps play/pause/seek in sync; each device streams on its own.
+   - Start from FaceTime or Messages on Mac, iPhone and Apple TV.
+   - Everyone in the call needs the app installed: friends get it through TestFlight.
+3. **M4 — Player polish**
    - Quality picker and default quality
    - Per-channel speed
    - Chapters
    - SponsorBlock
    - Keyboard shortcuts
-   - Remember volume
-3. **M3 — Organisation**
-   - Playlists and Watch Later
+4. **M5 — Organisation**
+   - Playlists and Watch Later (+ FreeTube playlist import)
    - Subscription groups
    - Hide Shorts and hide watched videos
+   - Durations in the feed
    - ⌘K command palette
-   - Sidebar navigation
-4. **M4 — Never wait for fixes**
-   - `scripts/update-engine.sh` bumps youtubei.js, rebuilds and runs a smoke test (search + stream probe)
-   - Optional daily scheduled run
-5. **Later**
+5. **M6 — Never wait for fixes**
+   - `scripts/update-engine.sh` bumps youtubei.js, rebuilds, runs `npm test`; optional daily run.
+6. **Later**
    - Downloads for offline viewing
-   - Proper app icon
-   - Xcode project (via XcodeGen) if SwiftPM gets limiting
-   - A fallback client if the iOS client stops returning direct URLs (e.g. ANDROID with decipher via youtubei.js `Platform.shim.eval`)
+   - App icon
+   - A fallback client if the iOS client stops returning direct URLs
+
+## Apple account requirements
+| Goal | Free Apple ID | Apple Developer Program ($99/yr) |
+|---|---|---|
+| Mac app for yourself | ✅ | ✅ |
+| iPhone / Apple TV on your own devices | ✅ but re-install every 7 days | ✅ 1-year profiles |
+| SharePlay (Group Activities entitlement) | Unconfirmed; test early in M2 | ✅ |
+| Friends install the app | ❌ | ✅ via TestFlight (up to 100 people, no App Review for internal testers) |
+| iCloud sync between your devices | ❌ | ✅ |
 
 ## Risks
 | Risk | Mitigation |
@@ -79,3 +103,5 @@ cd engine && npm i youtubei.js@latest && npm run build   # pull YouTube fixes th
 | YouTube changes the iOS client / requires PO tokens | Bump youtubei.js; fallback to other clients; FreeTube's BotGuard handling is a reference |
 | Stream URLs expire (~6 h) | Re-fetch `video()` when a paused item fails to resume |
 | HLS built from DASH has quirks on some videos | Fallback: AVMutableComposition of the video and audio assets |
+| tvOS has no WKWebView | Move the engine to JavaScriptCore in M2 (works on all platforms) |
+| SharePlay requires everyone to have the app | TestFlight for friends; external testers need a light Beta App Review |

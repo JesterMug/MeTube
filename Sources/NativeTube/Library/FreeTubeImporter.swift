@@ -1,0 +1,84 @@
+import Foundation
+import SwiftData
+
+/// Imports subscriptions and watch history from a local FreeTube install.
+///
+/// FreeTube stores data as NeDB files: one JSON document per line, where a later line with the same
+/// `_id` replaces an earlier one and `{"$$deleted": true}` removes it.
+enum FreeTubeImporter {
+    struct Result {
+        var subscriptionsAdded = 0
+        var historyAdded = 0
+        var historyUpdated = 0
+        var summary: String {
+            "Added \(subscriptionsAdded) subscriptions and \(historyAdded) history entries"
+                + (historyUpdated > 0 ? " (updated \(historyUpdated) existing)." : ".")
+        }
+    }
+
+    enum ImportError: LocalizedError {
+        case notFound
+        var errorDescription: String? { "No FreeTube data was found in ~/Library/Application Support/FreeTube." }
+    }
+
+    static var defaultDirectory: URL {
+        URL.applicationSupportDirectory.appending(path: "FreeTube", directoryHint: .isDirectory)
+    }
+
+    @MainActor
+    static func run(into context: ModelContext, from directory: URL = defaultDirectory) throws -> Result {
+        let profiles = try documents(in: directory.appending(path: "profiles.db"))
+        let history = (try? documents(in: directory.appending(path: "history.db"))) ?? []
+        var result = Result()
+
+        // "allChannels" is FreeTube's main profile; it holds every subscription.
+        let allChannels = profiles.first { $0["_id"] as? String == "allChannels" }
+        for channel in allChannels?["subscriptions"] as? [[String: Any]] ?? [] {
+            guard let id = channel["id"] as? String, context.subscription(for: id) == nil else { continue }
+            context.insert(Subscription(channelId: id, name: channel["name"] as? String ?? id,
+                                        avatarURL: channel["thumbnail"] as? String))
+            result.subscriptionsAdded += 1
+        }
+
+        for entry in history {
+            guard let id = entry["videoId"] as? String else { continue }
+            let watched = (entry["timeWatched"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) } ?? .now
+            let position = entry["watchProgress"] as? Double ?? 0
+            if let existing = context.watchRecord(for: id) {
+                if watched > existing.lastWatched {
+                    existing.lastWatched = watched
+                    existing.position = position
+                    result.historyUpdated += 1
+                }
+                continue
+            }
+            context.insert(WatchRecord(
+                videoId: id,
+                title: entry["title"] as? String ?? "",
+                author: entry["author"] as? String,
+                channelId: entry["authorId"] as? String,
+                lengthSeconds: (entry["lengthSeconds"] as? Double).map(Int.init) ?? entry["lengthSeconds"] as? Int,
+                position: position,
+                lastWatched: watched
+            ))
+            result.historyAdded += 1
+        }
+        try context.save()
+        return result
+    }
+
+    /// Reads an NeDB file and returns its live documents.
+    private static func documents(in file: URL) throws -> [[String: Any]] {
+        guard let data = try? String(contentsOf: file, encoding: .utf8) else { throw ImportError.notFound }
+        var byId: [String: [String: Any]] = [:]
+        var order: [String] = []
+        for line in data.split(whereSeparator: \.isNewline) {
+            guard let json = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                  let id = json["_id"] as? String else { continue }
+            if json["$$deleted"] as? Bool == true { byId[id] = nil; continue }
+            if byId[id] == nil { order.append(id) }
+            byId[id] = json
+        }
+        return order.compactMap { byId[$0] }
+    }
+}

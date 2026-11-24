@@ -1,15 +1,19 @@
 import Foundation
-import WebKit
+import JavaScriptCore
+import Security
 
-/// Hosts youtubei.js (bundled as `engine.js`) in a hidden WKWebView.
+/// Hosts youtubei.js (bundled as `engine.js`) in a JavaScriptCore context.
 ///
-/// - Swift → JS: `call(_:_:)` runs `window.engine.<fn>(args)` and decodes its JSON result.
-/// - JS → Swift: the engine's `fetch` is routed here and performed with URLSession, so requests
-///   are not subject to browser CORS rules and keep headers such as User-Agent.
+/// JavaScriptCore is available on macOS, iOS and tvOS (Apple TV has no WebKit), so one engine
+/// serves every platform. The bundle's polyfills cover the web APIs youtubei.js expects; the
+/// host provides networking (URLSession), timers and randomness.
 ///
+/// - Swift → JS: `call(_:_:)` runs `engine[fn](args)` through `__engineCall` and decodes the JSON result.
+/// - JS → Swift: `__hostPost` carries fetch requests, answered with `__hostReply` / `__hostFail`.
+///
+/// All JSContext access happens on one serial queue.
 /// Updating YouTube support = bumping youtubei.js in `engine/` and running `npm run build`.
-@MainActor
-final class YouTubeEngine: NSObject {
+final class YouTubeEngine: @unchecked Sendable {
     static let shared = YouTubeEngine()
 
     enum EngineError: LocalizedError {
@@ -23,71 +27,128 @@ final class YouTubeEngine: NSObject {
         }
     }
 
-    private var webView: WKWebView?
-    private var isReady = false
-    private var readyWaiters: [CheckedContinuation<Void, Never>] = []
+    private let queue = DispatchQueue(label: "nativetube.engine", qos: .userInitiated)
+    private var context: JSContext?
+    private var calls: [Int: CheckedContinuation<String, Error>] = [:]
+    private var nextCallId = 1
     private let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 30
-        config.httpShouldSetCookies = true
         return URLSession(configuration: config)
     }()
 
-    private override init() { super.init() }
+    private init() {}
 
-    /// Loads the engine page. Safe to call more than once.
-    func start() throws {
-        guard webView == nil else { return }
-        guard let url = Self.scriptURL(), let source = try? String(contentsOf: url, encoding: .utf8) else {
-            throw EngineError.missingScript
-        }
-        let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
-        let controller = config.userContentController
-        controller.addScriptMessageHandler(self, contentWorld: .page, name: "native")
-        controller.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
-        let view = WKWebView(frame: .zero, configuration: config)
-        view.loadHTMLString("<!doctype html><html><body></body></html>", baseURL: URL(string: "https://nativetube.local/"))
-        webView = view
+    /// Loads the engine ahead of the first call. Safe to call more than once.
+    func start() {
+        queue.async { _ = try? self.loadContext() }
     }
 
-    /// Calls `window.engine[function](args)` and decodes the JSON it returns.
+    /// Calls `engine[function](args)` and decodes the JSON it returns.
     func call<T: Decodable>(_ function: String, _ args: [String: Any] = [:], as type: T.Type = T.self) async throws -> T {
-        try start()
-        await waitUntilReady()
-        guard let webView else { throw EngineError.badResult }
+        let argsJSON = String(decoding: try JSONSerialization.data(withJSONObject: args), as: UTF8.self)
+        let json: String = try await withCheckedThrowingContinuation { continuation in
+            queue.async {
+                do {
+                    let context = try self.loadContext()
+                    let id = self.nextCallId
+                    self.nextCallId += 1
+                    self.calls[id] = continuation
+                    context.objectForKeyedSubscript("__engineCall").call(withArguments: [id, function, argsJSON])
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
         do {
-            let result = try await webView.callAsyncJavaScript(
-                "return JSON.stringify(await window.engine[fn](args));",
-                arguments: ["fn": function, "args": args],
-                contentWorld: .page
-            )
-            guard let json = result as? String else { throw EngineError.badResult }
             return try JSONDecoder().decode(T.self, from: Data(json.utf8))
-        } catch let error as NSError where error.domain == WKError.errorDomain {
-            let message = error.userInfo["WKJavaScriptExceptionMessage"] as? String ?? error.localizedDescription
-            throw EngineError.js(message.replacingOccurrences(of: "Error: ", with: ""))
+        } catch {
+            throw EngineError.badResult
         }
     }
 
-    private func waitUntilReady() async {
-        if isReady { return }
-        await withCheckedContinuation { readyWaiters.append($0) }
+    // MARK: Context setup (on `queue`)
+
+    private func loadContext() throws -> JSContext {
+        if let context { return context }
+        guard let url = Self.scriptURL(), let source = try? String(contentsOf: url, encoding: .utf8),
+              let context = JSContext() else { throw EngineError.missingScript }
+
+        context.exceptionHandler = { _, exception in
+            print("[engine exception] \(exception?.toString() ?? "unknown")")
+        }
+        let log: @convention(block) (String, String) -> Void = { level, message in
+            guard level == "warn" || level == "error" else { return }
+            print("[engine \(level)] \(message.prefix(2000))")
+        }
+        let setTimer: @convention(block) (Int, Double) -> Void = { [unowned self] id, ms in
+            queue.asyncAfter(deadline: .now() + .milliseconds(Int(ms))) {
+                self.context?.objectForKeyedSubscript("__timerFire").call(withArguments: [id])
+            }
+        }
+        let randomBytes: @convention(block) (Int) -> [NSNumber] = { count in
+            var bytes = [UInt8](repeating: 0, count: max(0, count))
+            _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+            return bytes.map { NSNumber(value: $0) }
+        }
+        let post: @convention(block) (Int, String) -> Void = { [unowned self] id, json in
+            handlePost(id: id, json: json)
+        }
+        let done: @convention(block) (Int, String) -> Void = { [unowned self] id, json in
+            calls.removeValue(forKey: id)?.resume(returning: json)
+        }
+        let fail: @convention(block) (Int, String) -> Void = { [unowned self] id, message in
+            calls.removeValue(forKey: id)?.resume(throwing: EngineError.js(message))
+        }
+        context.setObject(log, forKeyedSubscript: "__hostLog" as NSString)
+        context.setObject(setTimer, forKeyedSubscript: "__hostSetTimer" as NSString)
+        context.setObject(randomBytes, forKeyedSubscript: "__hostRandomBytes" as NSString)
+        context.setObject(post, forKeyedSubscript: "__hostPost" as NSString)
+        context.setObject(done, forKeyedSubscript: "__hostDone" as NSString)
+        context.setObject(fail, forKeyedSubscript: "__hostError" as NSString)
+
+        context.evaluateScript(source, withSourceURL: url)
+        guard context.objectForKeyedSubscript("__engineCall")?.isObject == true else {
+            throw EngineError.js("engine.js failed to load")
+        }
+        self.context = context
+        return context
     }
 
     private static func scriptURL() -> URL? {
-        // Inside the .app the script sits in Contents/Resources; under `swift run` it is in the SwiftPM bundle.
-        Bundle.main.url(forResource: "engine", withExtension: "js")
-            ?? Bundle.module.url(forResource: "engine", withExtension: "js")
+        // Xcode builds put the script in the app's resources; under `swift run` it is in the SwiftPM bundle.
+        if let url = Bundle.main.url(forResource: "engine", withExtension: "js") { return url }
+        #if SWIFT_PACKAGE
+        return Bundle.module.url(forResource: "engine", withExtension: "js")
+        #else
+        return nil
+        #endif
     }
 
-    // MARK: Native networking for the engine
+    // MARK: Networking for the engine
 
     private static let droppedRequestHeaders: Set<String> = ["accept-encoding", "content-length", "host", "connection"]
     private static let droppedResponseHeaders: Set<String> = ["content-encoding", "content-length", "transfer-encoding"]
 
-    private func perform(_ message: [String: Any]) async throws -> [String: Any] {
-        guard let urlString = message["url"] as? String, let url = URL(string: urlString) else {
+    private func handlePost(id: Int, json: String) {
+        Task {
+            let reply: (String, String)
+            do {
+                let response = try await perform(json)
+                let data = try JSONSerialization.data(withJSONObject: response)
+                reply = ("__hostReply", String(decoding: data, as: UTF8.self))
+            } catch {
+                reply = ("__hostFail", error.localizedDescription)
+            }
+            queue.async {
+                self.context?.objectForKeyedSubscript(reply.0).call(withArguments: [id, reply.1])
+            }
+        }
+    }
+
+    private func perform(_ json: String) async throws -> [String: Any] {
+        guard let message = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any],
+              let urlString = message["url"] as? String, let url = URL(string: urlString) else {
             throw URLError(.badURL)
         }
         var request = URLRequest(url: url)
@@ -112,35 +173,5 @@ final class YouTubeEngine: NSObject {
             "headers": headers,
             "body": data.base64EncodedString(),
         ]
-    }
-}
-
-extension YouTubeEngine: WKScriptMessageHandlerWithReply {
-    func userContentController(
-        _ userContentController: WKUserContentController,
-        didReceive message: WKScriptMessage,
-        replyHandler: @escaping (Any?, String?) -> Void
-    ) {
-        guard let body = message.body as? [String: Any], let type = body["type"] as? String else {
-            replyHandler(nil, "Malformed message")
-            return
-        }
-        switch type {
-        case "ready":
-            isReady = true
-            readyWaiters.forEach { $0.resume() }
-            readyWaiters.removeAll()
-            replyHandler(true, nil)
-        case "log":
-            print("[engine \(body["level"] ?? "log")] \(body["message"] ?? "")")
-            replyHandler(nil, nil)
-        case "fetch":
-            Task {
-                do { replyHandler(try await perform(body), nil) }
-                catch { replyHandler(nil, error.localizedDescription) }
-            }
-        default:
-            replyHandler(nil, "Unknown message type \(type)")
-        }
     }
 }

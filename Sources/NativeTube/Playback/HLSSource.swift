@@ -115,6 +115,11 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
         return playlist
     }
 
+    /// The media playlist text for one format (used by `--engine-check`).
+    func debugMediaPlaylist(for format: StreamFormat) async throws -> String {
+        String(decoding: try await mediaPlaylist(for: format), as: UTF8.self)
+    }
+
     // MARK: AVAssetResourceLoaderDelegate
 
     func resourceLoader(_ resourceLoader: AVAssetResourceLoader,

@@ -5,7 +5,6 @@ import { readFile } from 'node:fs/promises';
 const bundle = await readFile(new URL('../../Sources/NativeTube/Resources/engine.js', import.meta.url), 'utf8');
 
 async function bridge(msg) {
-  if (msg.type !== 'fetch') return true;
   const r = await fetch(msg.url, {
     method: msg.method,
     headers: msg.headers,
@@ -16,12 +15,17 @@ async function bridge(msg) {
   return { status: r.status, url: r.url, headers, body: Buffer.from(await r.arrayBuffer()).toString('base64') };
 }
 
-const window = { webkit: { messageHandlers: { native: { postMessage: bridge } } } };
-globalThis.window = window;
+// Same contract the Swift host implements (JSCEngine.swift).
+globalThis.__hostPost = (id, json) => {
+  bridge(JSON.parse(json)).then(
+    (r) => globalThis.__hostReply(id, JSON.stringify(r)),
+    (e) => globalThis.__hostFail(id, e.message),
+  );
+};
 const report = console.log.bind(console);
 for (const level of ['log', 'info', 'warn', 'error', 'debug']) console[level] = () => {};  // silence youtubei.js
 (0, eval)(bundle);
-const engine = window.engine;
+const engine = globalThis.engine;
 
 let failed = 0;
 async function check(name, fn) {
@@ -70,6 +74,11 @@ await check('channel + continuation', async () => {
   assert(ch.name && ch.videos.length > 5, 'channel missing name/videos');
   const more = ch.next ? await engine.channelVideos({ token: ch.next }) : { videos: [] };
   return `${ch.name}, ${ch.subscriberCount}, ${ch.videos.length} + ${more.videos.length} videos`;
+});
+await check('no Shorts in search', async () => {
+  const r = await engine.search({ query: 'funny cats shorts' });
+  assert(r.videos.length > 0, 'no results');
+  return `${r.videos.length} regular videos`;
 });
 
 process.exit(failed ? 1 : 0);

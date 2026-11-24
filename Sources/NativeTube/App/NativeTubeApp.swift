@@ -9,10 +9,11 @@ struct NativeTubeApp: App {
     @State private var appState = AppState()
 
     init() {
+        if EngineCheck.isRequested { EngineCheck.runAndExit() }
         // Needed when launched as a bare executable (`swift run`) rather than from the .app bundle.
         NSApplication.shared.setActivationPolicy(.regular)
         DispatchQueue.main.async { NSApplication.shared.activate() }
-        try? YouTubeEngine.shared.start()
+        YouTubeEngine.shared.start()
     }
 
     var body: some Scene {

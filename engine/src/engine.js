@@ -1,10 +1,33 @@
-// NativeTube engine: runs youtubei.js inside a hidden WKWebView.
-// All network traffic is handed to Swift (URLSession) through the "native" message handler,
-// so there are no CORS limits and headers like User-Agent are sent as-is.
+// NativeTube engine: runs youtubei.js inside JavaScriptCore (macOS, iOS, tvOS).
+// All network traffic is handed to the host (Swift URLSession, or Node in tests) through
+// __hostPost, so there are no CORS limits and headers like User-Agent are sent as-is.
 // Every exported function returns plain JSON-safe objects for Swift's Codable models.
+//
+// Host contract:
+//   __hostPost(id, jsonMessage)          JS → host; host answers with __hostReply / __hostFail
+//   __engineCall(callId, fn, jsonArgs)   host → JS; result comes back via __hostDone / __hostError
+import './polyfills.js';
 import { Innertube } from 'youtubei.js/web';
 
-const native = (msg) => window.webkit.messageHandlers.native.postMessage(msg);
+const pending = new Map();
+let nextRequestId = 1;
+globalThis.__hostReply = (id, json) => {
+  const p = pending.get(id);
+  if (!p) return;
+  pending.delete(id);
+  try { p.resolve(JSON.parse(json)); } catch (e) { p.reject(e); }
+};
+globalThis.__hostFail = (id, message) => {
+  const p = pending.get(id);
+  if (!p) return;
+  pending.delete(id);
+  p.reject(new Error(message));
+};
+const native = (msg) => new Promise((resolve, reject) => {
+  const id = nextRequestId++;
+  pending.set(id, { resolve, reject });
+  globalThis.__hostPost(id, JSON.stringify(msg));
+});
 
 const toB64 = (u8) => {
   let s = '';
@@ -56,8 +79,12 @@ const thumb = (list) => {
   return best?.url ? best.url.replace(/^\/\//, 'https://') : null;
 };
 
+const isShortsEndpoint = (e) =>
+  e?.metadata?.page_type === 'WEB_PAGE_TYPE_SHORTS' || e?.name === 'reelWatchEndpoint' || /^\/shorts\//.test(e?.metadata?.url || '');
+
 function mapVideo(v) {
   if (v?.type === 'LockupView') return mapLockup(v);
+  if (/Shorts|Reel/.test(v?.type || '') || isShortsEndpoint(v?.endpoint)) return null;
   const id = v.video_id || v.id;
   if (!id) return null;
   return {
@@ -75,6 +102,7 @@ function mapVideo(v) {
 // YouTube's newer "lockup" card, used for related videos and channel video tabs.
 function mapLockup(l) {
   if (l.content_type && l.content_type !== 'VIDEO') return null;
+  if (isShortsEndpoint(l.renderer_context?.command_context?.on_tap)) return null;
   const id = l.content_id;
   if (!id) return null;
   const rows = (l.metadata?.metadata?.metadata_rows || []).map((r) => (r.metadata_parts || []).map((p) => text(p.text)).filter(Boolean));
@@ -225,12 +253,17 @@ async function channelVideos({ token }) {
   return { videos: videos(feed.videos), next: stash(feed) };
 }
 
-window.engine = { search, video, watchExtras, comments, channel, channelVideos };
-for (const level of ['warn', 'error']) {
-  const orig = console[level];
-  console[level] = (...args) => {
-    orig.apply(console, args);
-    try { native({ type: 'log', level, message: args.map(String).join(' ').slice(0, 2000) }); } catch {}
-  };
-}
-native({ type: 'ready' });
+const engine = { search, video, watchExtras, comments, channel, channelVideos };
+globalThis.engine = engine;
+
+globalThis.__engineCall = (callId, fn, jsonArgs) => {
+  Promise.resolve()
+    .then(() => {
+      if (!engine[fn]) throw new Error(`Unknown engine function ${fn}`);
+      return engine[fn](JSON.parse(jsonArgs || '{}'));
+    })
+    .then(
+      (result) => globalThis.__hostDone(callId, JSON.stringify(result)),
+      (error) => globalThis.__hostError(callId, String(error?.message || error)),
+    );
+};

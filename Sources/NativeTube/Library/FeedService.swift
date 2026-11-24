@@ -78,6 +78,9 @@ private final class RSSParser: NSObject, XMLParserDelegate {
         case "entry": inEntry = true; current = [:]
         case "media:thumbnail" where inEntry: current["thumbnail"] = attributes["url"]
         case "media:statistics" where inEntry: current["views"] = attributes["views"]
+        case "link" where inEntry:
+            // Shorts are linked as /shorts/<id>; regular uploads as /watch?v=<id>.
+            if attributes["href"]?.contains("/shorts/") == true { current["isShort"] = "1" }
         default: break
         }
     }
@@ -95,7 +98,7 @@ private final class RSSParser: NSObject, XMLParserDelegate {
         case "name": current["author"] = value
         case "entry":
             inEntry = false
-            guard let id = current["yt:videoId"] else { return }
+            guard let id = current["yt:videoId"], current["isShort"] == nil else { return }
             let date = current["published"].flatMap(Self.dateFormatter.date(from:))
             entries.append(VideoSummary(
                 id: id,

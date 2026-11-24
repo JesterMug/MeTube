@@ -1,42 +1,48 @@
-# NativeTube — native macOS YouTube client (personal use)
+# MeTube — native YouTube client for Mac, iPhone and Apple TV (personal use)
 
-_Started 2026-11-24. Replaces the FreeTube-fork plan (`../FREETUBE-FORK-PLAN.md`); the fork in
-`../freetube-fork` still works and can serve as the everyday app until this one catches up._
+_Started 2026-11-24 (as NativeTube). Bundle ID `dev.metube.app`, minimum OS 27 everywhere._
 
 ## Architecture
 
 ```
-SwiftUI views ──► YouTubeEngine (Swift) ──callAsyncJavaScript──► hidden WKWebView running engine.js
-                        ▲                                              (youtubei.js + small API layer)
-                        └──────── fetch bridge (URLSession) ◄──────────┘
-WatchView ──► HLSSource: sidx index → byte-range HLS playlists (ntube://) ──► AVPlayer / AVPlayerView
+SwiftUI (macOS / iOS / tvOS) ──► YouTubeEngine (Swift) ──__engineCall──► JavaScriptCore: engine.js
+                                       ▲                                   (polyfills + youtubei.js + API layer)
+                                       └──── __hostPost → URLSession ◄─────┘
+WatchView ──► HLSSource: sidx index → byte-range HLS playlists (metube://) ──► AVPlayer (system player UI)
+FeedModel ──► channel RSS feeds (Shorts removed)          SwiftData library (subscriptions, history)
 ```
 
-- **Data:** youtubei.js runs unmodified inside a hidden WKWebView. Its `fetch` is replaced with a
-  bridge to URLSession, so there's no CORS and headers like User-Agent are sent as-is.
-- **Streams:** the iOS client returns ready-to-use URLs, so the fragile signature-deciphering
-  step FreeTube needs is skipped.
-- **Playback:** YouTube's separate fMP4 video and audio streams are turned into an HLS presentation
-  (one variant per resolution plus an AAC audio group), served from memory via
-  `AVAssetResourceLoader`. AVPlayer then handles seeking, adaptive quality, PiP, AirPlay and full
-  screen natively.
-- **Codecs:** H.264 up to 1080p everywhere, and AV1 up to 4K on Macs with hardware AV1 decoding (M3 and later).
+- **Engine:** youtubei.js runs in JavaScriptCore on every platform (tvOS has no WebKit).
+  `engine/src/polyfills.js` supplies URL, TextEncoder, timers, base64, randomness and fetch
+  classes; Swift does the networking. The same bundle runs under Node for `npm test`.
+- **Streams:** iOS client URLs need no deciphering. Fragmented-MP4 video and audio are turned
+  into an HLS presentation (one variant per resolution + AAC group) served via
+  AVAssetResourceLoader, so the system player handles seeking, quality, PiP, AirPlay.
+- **Design:** Liquid Glass per Apple's HIG: glass only on navigation and controls, content stays
+  content. One `TabView(.sidebarAdaptable)`: glass sidebar (Mac/iPad), floating tab bar
+  (iPhone, minimizes on scroll), top navigation (Apple TV), semantic search tab.
 
 ## Layout
 | Path | What |
 |---|---|
-| `engine/src/engine.js` | JS API layer over youtubei.js (`search`, `video`, …) |
-| `engine/package.json` | youtubei.js version; `npm run build` → `Sources/NativeTube/Resources/engine.js` |
-| `Sources/NativeTube/Engine/` | WKWebView host, fetch bridge, Codable models |
-| `Sources/NativeTube/Playback/HLSSource.swift` | sidx parser + HLS playlist generator |
-| `Sources/NativeTube/Views/` | SwiftUI: search grid, watch page, AVPlayerView wrapper |
-| `scripts/build-app.sh` | Builds `build/NativeTube.app` (`--install` copies to /Applications) |
+| `MeTube.xcodeproj` | One multiplatform app target (synchronized folders), automatic signing |
+| `MeTube/App/` | App entry, `EngineCheck` (`--engine-check`, `--feed-check`), debug `DemoLaunch` |
+| `MeTube/Engine/` | JavaScriptCore host + network bridge, Codable models |
+| `MeTube/Playback/HLSSource.swift` | sidx parser + HLS playlist generator |
+| `MeTube/Library/` | SwiftData models, RSS feed, FreeTube importer (macOS) |
+| `MeTube/Views/` | Root tabs, grids/cards, feed/history/channel, watch page (tvOS variant), platform adapters |
+| `Config/` | Entitlements (SharePlay), Info.plist additions (background audio) |
+| `engine/` | `src/engine.js`, `src/polyfills.js`, `test/smoke.mjs`; `npm run build` → `MeTube/Resources/engine.js` |
 
 ## Everyday commands
 ```bash
-swift run                                   # quick dev run
-./scripts/build-app.sh --install            # build + install the app
-cd engine && npm i youtubei.js@latest && npm run build   # pull YouTube fixes the day they ship
+# Mac app → /Applications
+xcodebuild -project MeTube.xcodeproj -scheme MeTube -configuration Release -destination platform=macOS -derivedDataPath build/DerivedData -allowProvisioningUpdates build && cp -R build/DerivedData/Build/Products/Release/MeTube.app /Applications/
+# Engine health (also: --feed-check)
+/Applications/MeTube.app/Contents/MacOS/MeTube --engine-check
+# Pull YouTube fixes the day they ship
+cd engine && npm i youtubei.js@latest && npm run build && npm test
+# Simulator demo launch args (Debug): --demo-seed, --demo-tab history, --demo-search "query", --demo-video <id>
 ```
 
 ## Status
@@ -54,8 +60,16 @@ cd engine && npm i youtubei.js@latest && npm run build   # pull YouTube fixes th
 - Not yet checked: audio by ear, 4K/AV1, live streams, age-restricted videos.
   Feed has no durations (RSS doesn't include them) and includes Shorts.
 
+**M2 — Multi-platform + Liquid Glass ✅ (2026-11-24)**
+- Engine moved to JavaScriptCore; passes all checks on Mac, runs in iPhone and Apple TV simulators.
+- Xcode project, signed on your team; SharePlay entitlement granted in the Mac profile.
+- Verified in the running apps: Mac (feed, channel hero, watch page), iPhone (feed, watch page,
+  playback), Apple TV (focus grid, full-screen playback).
+- Shorts removed from feed, search, related and channel pages.
+- Not yet: iCloud sync (tvOS library is local and can be purged), real-device installs, app icon.
+
 ## Roadmap
-1. **M2 — Multi-platform project (macOS, iOS, tvOS)**
+1. ~~**M2 — Multi-platform project (macOS, iOS, tvOS)**~~ done; remaining items move to M2.5:
    - Move to an Xcode project (one multiplatform app target + shared code) generated from a
      checked-in spec, so it can be rebuilt reproducibly.
    - **Engine on JavaScriptCore instead of WKWebView**: tvOS has no WebKit. JSC exists on all
@@ -63,7 +77,8 @@ cd engine && npm i youtubei.js@latest && npm run build   # pull YouTube fixes th
      add URL/TextEncoder/atob/timers polyfills or bundle them via esbuild).
    - Platform UI: macOS sidebar (current); iOS tab bar + compact layouts; tvOS focus-driven grid
      and full-screen player (AVPlayerViewController).
-   - Library sync between your devices: SwiftData + CloudKit (needs a paid developer account).
+   - **M2.5:** library sync between your devices (SwiftData + CloudKit; remove unique
+     constraints, dedupe manually), install on your iPhone/Apple TV, app icon (Icon Composer).
 2. **M3 — SharePlay watch parties**
    - GroupActivities `WatchTogether` activity carrying the video ID.
    - `AVPlayerPlaybackCoordinator` keeps play/pause/seek in sync; each device streams on its own.
@@ -93,7 +108,7 @@ cd engine && npm i youtubei.js@latest && npm run build   # pull YouTube fixes th
 |---|---|---|
 | Mac app for yourself | ✅ | ✅ |
 | iPhone / Apple TV on your own devices | ✅ but re-install every 7 days | ✅ 1-year profiles |
-| SharePlay (Group Activities entitlement) | Unconfirmed; test early in M2 | ✅ |
+| SharePlay (Group Activities entitlement) | — | ✅ confirmed: granted in the Mac development profile |
 | Friends install the app | ❌ | ✅ **Ad Hoc**: register friends' device IDs (up to 100 per device type/year), no review. TestFlight external testers also work but need Beta App Review, which may reject a third-party YouTube client |
 | iCloud sync between your devices | ❌ | ✅ |
 
@@ -103,5 +118,5 @@ cd engine && npm i youtubei.js@latest && npm run build   # pull YouTube fixes th
 | YouTube changes the iOS client / requires PO tokens | Bump youtubei.js; fallback to other clients; FreeTube's BotGuard handling is a reference |
 | Stream URLs expire (~6 h) | Re-fetch `video()` when a paused item fails to resume |
 | HLS built from DASH has quirks on some videos | Fallback: AVMutableComposition of the video and audio assets |
-| tvOS has no WKWebView | Move the engine to JavaScriptCore in M2 (works on all platforms) |
+| tvOS has no WKWebView | Done: engine runs on JavaScriptCore everywhere |
 | SharePlay requires everyone to have the app | Ad Hoc builds for friends' registered devices; avoids App Review entirely |

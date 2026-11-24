@@ -225,7 +225,7 @@ struct WatchView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(model.author).font(.headline)
                             if let subs = model.extras?.subscriberCount {
-                                Text(subs).font(.subheadline).foregroundStyle(.secondary)
+                                Text(subs).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                             }
                         }
                     }

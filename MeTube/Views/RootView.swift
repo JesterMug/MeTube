@@ -15,14 +15,16 @@ enum Route: Hashable {
 /// a Liquid Glass sidebar on macOS and iPad, a floating tab bar on iPhone, top tabs on Apple TV.
 struct RootView: View {
     @Environment(AppState.self) private var appState
+    @Environment(\.modelContext) private var context
     @Query(sort: \Subscription.name) private var subscriptions: [Subscription]
     @State private var selection: AppTab = .feed
+    @State private var feedPath: [Route] = []
 
     var body: some View {
         @Bindable var appState = appState
         TabView(selection: $selection) {
             Tab("Subscriptions", systemImage: "play.square.stack", value: AppTab.feed) {
-                NavigationStack { FeedView().withRoutes() }
+                NavigationStack(path: $feedPath) { FeedView().withRoutes() }
             }
             Tab("History", systemImage: "clock.arrow.circlepath", value: AppTab.history) {
                 NavigationStack { HistoryView().withRoutes() }
@@ -43,7 +45,7 @@ struct RootView: View {
             }
             #endif
             Tab(value: AppTab.search, role: .search) {
-                NavigationStack { SearchView().withRoutes() }
+                NavigationStack { SearchView(initialQuery: demoSearch).withRoutes() }
             }
         }
         .tabViewStyle(.sidebarAdaptable)
@@ -53,10 +55,39 @@ struct RootView: View {
         .alert(item: $appState.alert) { alert in
             Alert(title: Text(alert.title), message: Text(alert.message))
         }
+        #if DEBUG
+        .task { applyDemoLaunch() }
+        #endif
     }
+
+    private var demoSearch: String? {
+        #if DEBUG
+        DemoLaunch.value("--demo-search")
+        #else
+        nil
+        #endif
+    }
+
+    #if DEBUG
+    private func applyDemoLaunch() {
+        DemoLaunch.seedIfNeeded(context)
+        switch DemoLaunch.value("--demo-tab") {
+        case "history": selection = .history
+        case "channels": selection = .channels
+        case "search": selection = .search
+        default: break
+        }
+        if demoSearch != nil { selection = .search }
+        if let id = DemoLaunch.value("--demo-video") {
+            feedPath = [.video(VideoSummary(id: id, title: "", author: nil, channelId: nil, duration: nil,
+                                            thumbnail: nil, views: nil, published: nil))]
+        }
+    }
+    #endif
 }
 
 struct SearchView: View {
+    var initialQuery: String? = nil
     @State private var query = ""
     @State private var submitted = ""
     @State private var results: [VideoSummary] = []
@@ -83,6 +114,12 @@ struct SearchView: View {
         .navigationTitle(submitted.isEmpty ? "Search" : submitted)
         .searchable(text: $query, prompt: "Videos")
         .onSubmit(of: .search) { Task { await run() } }
+        .task {
+            if let initialQuery, submitted.isEmpty {
+                query = initialQuery
+                await run()
+            }
+        }
     }
 
     private func run() async {

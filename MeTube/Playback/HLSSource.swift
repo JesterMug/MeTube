@@ -31,12 +31,15 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
     let audioFormat: StreamFormat?
     /// YouTube's HLS master playlist, when the video has one.
     let manifestURL: URL?
+    let startHeight: Int
 
     private let queue = DispatchQueue(label: "metube.hls")
     private var playlistCache: [Int: Data] = [:]  // itag → media playlist
 
-    init(details: VideoDetails, maxHeight: Int = 2160) throws {
+    /// - Parameter startHeight: the variant AVPlayer should start with (it then adapts to the connection).
+    init(details: VideoDetails, maxHeight: Int = 2160, startHeight: Int = 1080) throws {
         self.details = details
+        self.startHeight = startHeight
         let mp4 = details.formats.filter { $0.isMP4 && $0.initRange != nil && $0.indexRange != nil }
 
         let av1Supported = VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1)
@@ -75,7 +78,8 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
         guard let manifestURL else { return try fallbackMasterPlaylist() }
         let (data, response) = try await URLSession.shared.data(from: manifestURL)
         if let http = response as? HTTPURLResponse, http.statusCode != 200 { throw URLError(.badServerResponse) }
-        return Data(Self.preferOriginalAudio(String(decoding: data, as: UTF8.self)).utf8)
+        let master = Self.preferOriginalAudio(String(decoding: data, as: UTF8.self))
+        return Data(Self.startWithVariant(nearest: startHeight, in: master).utf8)
     }
 
     /// YouTube lists auto-dubbed audio tracks with AUTOSELECT=YES, so AVPlayer may pick one that matches
@@ -100,6 +104,26 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
             let value = isOriginal(line) ? "YES" : "NO"
             return set("AUTOSELECT", value, in: set("DEFAULT", value, in: line))
         }.joined(separator: "\n")
+    }
+
+    /// AVPlayer starts with the first variant listed. Put the best one at or below `height` first,
+    /// preferring H.264 at equal height since every device decodes it in hardware.
+    static func startWithVariant(nearest target: Int, in master: String) -> String {
+        var lines = master.components(separatedBy: "\n")
+        let variants = lines.indices.filter { lines[$0].hasPrefix("#EXT-X-STREAM-INF:") && $0 + 1 < lines.count }
+        func height(at index: Int) -> Int {
+            guard let r = lines[index].range(of: #"RESOLUTION=\d+x(\d+)"#, options: .regularExpression) else { return 0 }
+            return Int(lines[index][r].split(separator: "x").last ?? "") ?? 0
+        }
+        func isH264(_ index: Int) -> Bool { lines[index].contains("avc1") }
+        let candidates = variants.filter { height(at: $0) <= target }
+        guard let best = (candidates.isEmpty ? variants : candidates).max(by: { a, b in
+            (height(at: a), isH264(a) ? 1 : 0) < (height(at: b), isH264(b) ? 1 : 0)
+        }), let first = variants.first, best != first else { return master }
+        let pair = [lines[best], lines[best + 1]]
+        lines.removeSubrange(best...best + 1)
+        lines.insert(contentsOf: pair, at: first)
+        return lines.joined(separator: "\n")
     }
 
     private func fallbackMasterPlaylist() throws -> Data {

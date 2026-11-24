@@ -25,14 +25,18 @@ final class WatchModel {
         async let extrasTask = try? YouTubeEngine.shared.watchExtras(summary.id)
         do {
             let details = try await YouTubeEngine.shared.video(summary.id)
-            let source = try HLSSource(details: details)
+            let quality = PlaybackPreferences.quality
+            let source = try HLSSource(details: details, startHeight: quality == .auto ? 1080 : quality.rawValue)
             self.details = details
             playback = PlaybackSession(source: source, details: details, context: context, autoplay: autoplay)
         } catch {
             errorMessage = error.localizedDescription
         }
         extras = await extrasTask
-        if let extras { playback?.setInfo(description: extras.description) }
+        if let extras {
+            playback?.setInfo(description: extras.description)
+            playback?.setChapters(extras.chapters)
+        }
         // Collaboration videos come without an owner avatar; use the saved one for followed channels.
         if let channelId, let saved = context.subscription(for: channelId) { fallbackAvatar = saved.avatarURL }
     }
@@ -113,7 +117,7 @@ struct WatchView: View {
             ZStack {
                 Color.black.ignoresSafeArea()
                 if let playback = model.playback {
-                    PlayerView(player: playback.player).ignoresSafeArea()
+                    PlayerView(session: playback).ignoresSafeArea()
                 } else if let error = model.errorMessage {
                     ContentUnavailableView("Can't Play This Video", systemImage: "exclamationmark.triangle", description: Text(error))
                 } else {
@@ -176,12 +180,16 @@ struct WatchView: View {
         #endif
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
+                PlaybackOptionsMenu(session: model.playback, channelName: model.author)
+            }
+            ToolbarItem(placement: .primaryAction) {
                 SharePlayButton(video: model.shareSummary)
             }
             ToolbarItem(placement: .primaryAction) {
                 ShareLink(item: summary.watchURL) { Label("Share", systemImage: "square.and.arrow.up") }
             }
         }
+        .playerKeyboardShortcuts(model.playback)
         .task { await model.load(context: context, autoplay: true) }
         .onDisappear { model.playback?.stop() }
     }
@@ -202,6 +210,7 @@ struct WatchView: View {
                     .font(.title2.weight(.bold))
                     .selectableText()
                 channelRow
+                if let playback = model.playback { ChaptersRow(session: playback) }
                 DescriptionBox(stats: model.stats, text: model.extras?.description ?? model.details?.description)
                 CommentsSection(videoId: summary.id)
             }
@@ -215,7 +224,9 @@ struct WatchView: View {
         ZStack {
             Rectangle().fill(.black)
             if let playback = model.playback {
-                PlayerView(player: playback.player)
+                PlayerView(session: playback)
+                    .overlay(alignment: .bottomLeading) { SkipNotice(session: playback) }
+                    .animation(.smooth, value: playback.lastSkip)
             } else if let error = model.errorMessage {
                 ContentUnavailableView("Can't Play This Video", systemImage: "exclamationmark.triangle", description: Text(error))
                     .foregroundStyle(.white)
@@ -379,100 +390,3 @@ struct CommentRow: View {
 }
 
 #endif
-
-/// Owns the player for one watch page and keeps the video's WatchRecord up to date.
-@MainActor
-final class PlaybackSession {
-    let player: AVPlayer
-    private let source: HLSSource  // keeps the resource-loader delegate alive
-    private let record: WatchRecord
-    private let context: ModelContext
-    private let details: VideoDetails
-    private var timeObserver: Any?
-
-    init(source: HLSSource, details: VideoDetails, context: ModelContext, autoplay: Bool) {
-        self.source = source
-        self.context = context
-        self.details = details
-        player = AVPlayer(playerItem: source.makePlayerItem())
-
-        let record = context.watchRecord(for: details.id) ?? {
-            let new = WatchRecord(videoId: details.id, title: details.title, author: details.author,
-                                  channelId: details.channelId, lengthSeconds: details.lengthSeconds)
-            context.insert(new)
-            return new
-        }()
-        record.lastWatched = .now
-        record.title = details.title
-        record.lengthSeconds = details.lengthSeconds ?? record.lengthSeconds
-        self.record = record
-        try? context.save()
-
-        // In a SharePlay session for this video the group decides position and play state.
-        let followsGroup = SharePlayModel.shared.isWatching(details.id)
-
-        // Resume automatically, without asking (HIG: Playing video), unless it was nearly finished.
-        if !followsGroup, let length = details.lengthSeconds, record.position > 5, record.position < Double(length) - 15 {
-            player.seek(to: CMTime(seconds: record.position, preferredTimescale: 600))
-        }
-        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 5, preferredTimescale: 1), queue: .main) { [weak self] time in
-            MainActor.assumeIsolated { self?.savePosition(time.seconds) }
-        }
-        setInfo(description: details.description)
-        if autoplay && !followsGroup { player.play() }
-        SharePlayModel.shared.register(player: player, videoId: details.id)
-        #if DEBUG
-        DemoLaunch.exerciseSeeking(player)
-        #endif
-    }
-
-    var currentPosition: Double {
-        let t = player.currentTime().seconds
-        return t.isFinite ? t : record.position
-    }
-
-    /// Title and description for the system player's info panel (tvOS/iOS).
-    func setInfo(description: String?) {
-        #if os(tvOS) || os(iOS)
-        func item(_ id: AVMetadataIdentifier, _ value: String) -> AVMetadataItem {
-            let item = AVMutableMetadataItem()
-            item.identifier = id
-            item.value = value as NSString
-            item.extendedLanguageTag = "und"
-            return item
-        }
-        var items = [item(.commonIdentifierTitle, details.title)]
-        if let description, !description.isEmpty { items.append(item(.commonIdentifierDescription, description)) }
-        player.currentItem?.externalMetadata = items
-        #endif
-    }
-
-    func resume() { player.play() }
-
-    func restart() {
-        player.seek(to: .zero)
-        player.play()
-    }
-
-    func pause() {
-        savePosition(player.currentTime().seconds)
-        player.pause()
-    }
-
-    private func savePosition(_ seconds: Double) {
-        guard seconds.isFinite, seconds > 0 else { return }
-        record.position = seconds
-        record.lastWatched = .now
-        try? context.save()
-    }
-
-    func stop() {
-        savePosition(player.currentTime().seconds)
-        SharePlayModel.shared.unregister(player: player)
-        // Leaving the page shouldn't pause everyone in SharePlay: detach the item before stopping.
-        if SharePlayModel.shared.isWatching(details.id) { player.replaceCurrentItem(with: nil) }
-        player.pause()
-        if let timeObserver { player.removeTimeObserver(timeObserver) }
-        timeObserver = nil
-    }
-}

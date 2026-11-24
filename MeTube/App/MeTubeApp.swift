@@ -40,6 +40,32 @@ struct MeTubeApp: App {
                 Divider()
                 Button("Import from FreeTube…") { appState.importFromFreeTube(into: container.mainContext) }
             }
+            // Single-key shortcuts (Space, J/K/L, arrows) work on the watch page itself; menu items use
+            // modifiers so they never steal keys from the search field.
+            CommandMenu("Playback") {
+                Button("Play/Pause") { PlaybackSession.current?.togglePlayPause() }
+                    .keyboardShortcut("k", modifiers: [.command, .option])
+                Divider()
+                Button("Back 10 Seconds") { PlaybackSession.current?.skip(by: -10) }
+                    .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
+                Button("Forward 10 Seconds") { PlaybackSession.current?.skip(by: 10) }
+                    .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
+                Button("Previous Chapter") { PlaybackSession.current?.previousChapter() }
+                    .keyboardShortcut("[", modifiers: [.command, .option])
+                Button("Next Chapter") { PlaybackSession.current?.nextChapter() }
+                    .keyboardShortcut("]", modifiers: [.command, .option])
+                Divider()
+                Button("Faster") { PlaybackSession.current?.changeSpeed(by: 1) }
+                    .keyboardShortcut(".", modifiers: [.command, .option])
+                Button("Slower") { PlaybackSession.current?.changeSpeed(by: -1) }
+                    .keyboardShortcut(",", modifiers: [.command, .option])
+            }
+        }
+        #endif
+        #if os(macOS)
+        Settings {
+            SettingsView()
+                .modelContainer(container)
         }
         #endif
     }

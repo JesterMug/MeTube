@@ -9,6 +9,7 @@ import SwiftData
 ///   --demo-search <query>  open Search and run the query
 ///   --demo-video <id>      open the watch page for a video
 ///   --demo-seek <fraction> after a few seconds, seek to that fraction of the video and log progress
+///   --demo-at <seconds>    after a few seconds, seek there and log the playhead for 16s (SponsorBlock checks)
 enum DemoLaunch {
     static func value(_ key: String) -> String? {
         let args = CommandLine.arguments
@@ -21,7 +22,9 @@ enum DemoLaunch {
     /// Seeks (twice, far apart) and prints the playhead every 2s, so a stall shows up in the log.
     @MainActor
     static func exerciseSeeking(_ player: AVPlayer) {
-        guard let fraction = value("--demo-seek").flatMap(Double.init) else { return }
+        let fraction = value("--demo-seek").flatMap(Double.init)
+        let at = value("--demo-at").flatMap(Double.init)
+        guard fraction != nil || at != nil else { return }
         Task { @MainActor in
             func log(_ label: String) {
                 let item = player.currentItem
@@ -33,6 +36,13 @@ enum DemoLaunch {
             }
             try? await Task.sleep(for: .seconds(6))
             log("start")
+            if let at {
+                await player.seek(to: CMTime(seconds: at, preferredTimescale: 600))
+                log("seeked to \(Int(at))")
+                for i in 1...8 { try? await Task.sleep(for: .seconds(2)); log("+\(i * 2)s") }
+                return
+            }
+            guard let fraction else { return }
             for target in [fraction, fraction / 3] {
                 let duration = player.currentItem?.duration.seconds ?? 0
                 guard duration.isFinite, duration > 0 else { log("no duration"); return }

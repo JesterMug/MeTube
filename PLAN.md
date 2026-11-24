@@ -105,12 +105,21 @@ cd engine && npm i youtubei.js@latest && npm run build && npm test
    - Verified: builds on all three platforms; on the Mac the share sheet offers SharePlay.
      Not yet verified: an actual session (needs a FaceTime call with a second Apple ID).
    - Friends need the app: Ad Hoc builds once their devices are registered (UDIDs).
-3. **M4 — Player polish**
-   - Quality picker and default quality
-   - Per-channel speed
-   - Chapters
-   - SponsorBlock
-   - Keyboard shortcuts
+3. ~~**M4 — Player polish**~~ done (2026-11-24):
+   - **Quality:** maximum-quality setting plus a per-video menu (watch page toolbar; Apple TV transport bar).
+     The player starts on the best variant at or under the limit and adapts below it.
+   - **Speed:** system speed menus on every platform plus our menu; the last speed you choose for a channel
+     is remembered (`ChannelSettings`, synced through iCloud). Default speed is in Settings.
+   - **Chapters:** creator, auto or description-timestamp chapters (`watchExtras.chapters`). A scrolling row
+     on Mac/iPhone follows the playing chapter; Apple TV has a Chapters menu in the transport bar.
+   - **SponsorBlock:** hash-prefix lookups; sponsor, self-promo and interaction reminders skip by default
+     (other categories are in Settings). A glass "Skipped … · Undo" notice appears over the player, or
+     "Undo Skip" as a contextual action on Apple TV.
+   - **Keyboard (Mac/iPad):** Space/K, J/L, ←/→, < >, [ ] on the watch page; ⌥⌘ versions in the
+     Playback menu.
+   - **Settings:** a Settings window on the Mac (⌘,) and a Settings tab on iPhone and Apple TV.
+   - Verified: the SponsorBlock skip (1:05→1:18) on Mac, iPhone and Apple TV simulators, chapter row and
+     Next Chapter, per-channel speed saved and reset. Debug: `--demo-video <id> --demo-at <seconds>`.
 4. **M5 — Organisation**
    - Playlists and Watch Later (+ FreeTube playlist import)
    - Subscription groups

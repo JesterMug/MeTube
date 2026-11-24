@@ -64,6 +64,12 @@ await check('watch extras', async () => {
   assert(x.related.every((r) => r.id && r.title), 'related missing id/title');
   return `${x.related.length} related, ${x.related.filter((r) => r.duration).length} with duration, subs=${x.subscriberCount}`;
 });
+await check('chapters', async () => {
+  const e = await engine.watchExtras({ id: '-tbSCMbJA6o' });  // Blender tutorial with creator chapters
+  assert(e.chapters.length > 3, `only ${e.chapters.length} chapters`);
+  assert(e.chapters[0].start === 0 && e.chapters[1].start > 0 && e.chapters[1].title, 'bad chapter data');
+  return `${e.chapters.length} chapters, 2nd "${e.chapters[1].title}" at ${e.chapters[1].start}s`;
+});
 await check('comments + continuation', async () => {
   const c = await engine.comments({ id: videoId });
   assert(c.comments.length > 3 && c.comments[0].text, 'no comments');

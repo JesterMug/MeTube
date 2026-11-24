@@ -217,7 +217,34 @@ async function watchExtras({ id }) {
     channelAvatar: thumb(owner?.author?.thumbnails),
     subscriberCount: text(owner?.subscriber_count),
     related: videos(info.watch_next_feed),
+    chapters: chapters(info),
   };
+}
+
+// Chapters from the player bar (creator or auto-generated), else from "0:00 Intro" lines in the description.
+function chapters(info) {
+  const markers = info.player_overlays?.decorated_player_bar?.player_bar?.markers_map ?? [];
+  const entry = markers.find((m) => m.marker_key === 'DESCRIPTION_CHAPTERS')
+    ?? markers.find((m) => m.marker_key === 'AUTO_CHAPTERS')
+    ?? markers.find((m) => m.value?.chapters?.length);
+  const list = (entry?.value?.chapters ?? []).map((c) => ({
+    title: text(c.title) ?? '',
+    start: (c.time_range_start_millis ?? 0) / 1000,
+    thumbnail: thumb(c.thumbnail),
+  }));
+  if (list.length > 1) return list;
+
+  const description = text(info.secondary_info?.description) ?? '';
+  const parsed = [];
+  for (const line of description.split('\n')) {
+    const m = line.match(/^\s*[\[(]?((?:\d{1,2}:)?\d{1,2}:\d{2})[\])]?\s*[-–—:|]?\s*(.+)$/);
+    if (!m) continue;
+    const start = m[1].split(':').reduce((acc, n) => acc * 60 + Number(n), 0);
+    parsed.push({ title: m[2].trim(), start, thumbnail: null });
+  }
+  // A real chapter list starts at 0:00 and runs forward.
+  const ordered = parsed.length > 1 && parsed[0].start === 0 && parsed.every((c, i) => i === 0 || c.start > parsed[i - 1].start);
+  return ordered ? parsed : [];
 }
 
 function mapComment(c) {

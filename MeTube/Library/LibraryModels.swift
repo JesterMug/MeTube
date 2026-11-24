@@ -58,7 +58,21 @@ final class WatchRecord {
     }
 }
 
+/// Per-channel playback preferences (currently the speed you last chose for that channel).
+@Model
+final class ChannelSettings {
+    var channelId: String = ""
+    var speed: Double = 1
+
+    init(channelId: String, speed: Double) {
+        self.channelId = channelId
+        self.speed = speed
+    }
+}
+
 enum LibraryStore {
+    static let models: [any PersistentModel.Type] = [Subscription.self, WatchRecord.self, ChannelSettings.self]
+
     static let cloudContainer = "iCloud.dev.metube.app"
 
     static func makeContainer() -> ModelContainer {
@@ -83,14 +97,13 @@ enum LibraryStore {
         let cloud: ModelConfiguration.CloudKitDatabase = wantsCloud ? .private(cloudContainer) : .none
         let configuration = ModelConfiguration(url: url, cloudKitDatabase: cloud)
         do {
-            let container = try ModelContainer(for: Subscription.self, WatchRecord.self, configurations: configuration)
+            let container = try ModelContainer(for: Schema(models), configurations: configuration)
             isSyncing = wantsCloud
             return container
         } catch {
             print("[library] iCloud store failed (\(error)); opening locally")
             do {
-                return try ModelContainer(for: Subscription.self, WatchRecord.self,
-                                          configurations: ModelConfiguration(url: url, cloudKitDatabase: .none))
+                return try ModelContainer(for: Schema(models), configurations: ModelConfiguration(url: url, cloudKitDatabase: .none))
             } catch {
                 fatalError("Could not open the library store: \(error)")
             }
@@ -143,6 +156,13 @@ enum LibraryStore {
                 changed = true
             }
         }
+        if let settings = try? context.fetch(FetchDescriptor<ChannelSettings>()) {
+            var kept: Set<String> = []
+            for item in settings where !kept.insert(item.channelId).inserted {
+                context.delete(item)
+                changed = true
+            }
+        }
         if changed { try? context.save() }
     }
 }
@@ -157,6 +177,20 @@ extension ModelContext {
                                                       sortBy: [SortDescriptor(\.lastWatched, order: .reverse)])
         descriptor.fetchLimit = 1
         return try? fetch(descriptor).first
+    }
+
+    func channelSettings(for channelId: String) -> ChannelSettings? {
+        try? fetch(FetchDescriptor<ChannelSettings>(predicate: #Predicate { $0.channelId == channelId })).first
+    }
+
+    func setSpeed(_ speed: Double, forChannel channelId: String) {
+        if let existing = channelSettings(for: channelId) {
+            guard existing.speed != speed else { return }
+            existing.speed = speed
+        } else {
+            insert(ChannelSettings(channelId: channelId, speed: speed))
+        }
+        try? save()
     }
 
     func toggleSubscription(channelId: String, name: String, avatarURL: String?) {

@@ -68,37 +68,41 @@ enum Layout {
 /// The system video player for each platform.
 #if os(macOS)
 struct PlayerView: NSViewRepresentable {
-    let player: AVPlayer
+    let session: PlaybackSession
 
     func makeNSView(context: Context) -> AVPlayerView {
         let view = AVPlayerView()
         view.controlsStyle = .floating
         view.allowsPictureInPicturePlayback = true
         view.showsFullScreenToggleButton = true
-        view.player = player
+        view.speeds = PlaybackSession.speeds
+        view.player = session.player
         return view
     }
 
     func updateNSView(_ view: AVPlayerView, context: Context) {
-        if view.player !== player { view.player = player }
+        if view.player !== session.player { view.player = session.player }
     }
 }
 #else
 struct PlayerView: UIViewControllerRepresentable {
-    let player: AVPlayer
+    let session: PlaybackSession
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let controller = AVPlayerViewController()
-        controller.player = player
+        controller.player = session.player
         #if os(iOS)
         controller.allowsPictureInPicturePlayback = true
         controller.canStartPictureInPictureAutomaticallyFromInline = true
+        controller.speeds = PlaybackSession.speeds
+        #else
+        session.attach(controller)
         #endif
         return controller
     }
 
     func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
-        if controller.player !== player { controller.player = player }
+        if controller.player !== session.player { controller.player = session.player }
     }
 }
 #endif

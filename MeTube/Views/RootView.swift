@@ -2,7 +2,7 @@ import SwiftData
 import SwiftUI
 
 enum AppTab: Hashable {
-    case feed, channels, history, search
+    case feed, channels, history, search, settings
     case channel(String)
 }
 
@@ -44,6 +44,11 @@ struct RootView: View {
                 NavigationStack { ChannelListView().withRoutes() }
             }
             #endif
+            #if !os(macOS)
+            Tab("Settings", systemImage: "gearshape", value: AppTab.settings) {
+                NavigationStack { SettingsView() }
+            }
+            #endif
             Tab(value: AppTab.search, role: .search) {
                 NavigationStack { SearchView(initialQuery: demoSearch).withRoutes() }
             }
@@ -82,6 +87,7 @@ struct RootView: View {
         case "history": selection = .history
         case "channels": selection = .channels
         case "search": selection = .search
+        case "settings": selection = .settings
         default: break
         }
         if demoSearch != nil { selection = .search }

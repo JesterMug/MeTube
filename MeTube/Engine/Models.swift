@@ -75,6 +75,27 @@ struct WatchExtras: Codable {
     let channelAvatar: String?
     let subscriberCount: String?
     let related: [VideoSummary]
+    var chapters: [Chapter] = []
+
+    private enum CodingKeys: String, CodingKey { case description, published, relativeDate, channelAvatar, subscriberCount, related, chapters }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        description = try c.decodeIfPresent(String.self, forKey: .description)
+        published = try c.decodeIfPresent(String.self, forKey: .published)
+        relativeDate = try c.decodeIfPresent(String.self, forKey: .relativeDate)
+        channelAvatar = try c.decodeIfPresent(String.self, forKey: .channelAvatar)
+        subscriberCount = try c.decodeIfPresent(String.self, forKey: .subscriberCount)
+        related = try c.decode([VideoSummary].self, forKey: .related)
+        chapters = try c.decodeIfPresent([Chapter].self, forKey: .chapters) ?? []
+    }
+}
+
+struct Chapter: Codable, Hashable, Identifiable {
+    let title: String
+    /// Start time in seconds.
+    let start: Double
+    let thumbnail: String?
+    var id: Double { start }
 }
 
 struct Comment: Codable, Identifiable, Hashable {

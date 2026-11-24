@@ -1,0 +1,78 @@
+import Foundation
+
+/// Highest resolution the player may pick. AVPlayer still adapts below it on a slow connection.
+enum VideoQuality: Int, CaseIterable, Identifiable {
+    case auto = 0, p2160 = 2160, p1440 = 1440, p1080 = 1080, p720 = 720, p480 = 480
+
+    var id: Int { rawValue }
+    var label: String { self == .auto ? "Auto" : rawValue == 2160 ? "4K (2160p)" : "\(rawValue)p" }
+
+    /// For `AVPlayerItem.preferredMaximumResolution`; `.zero` means no limit.
+    var maximumResolution: CGSize {
+        self == .auto ? .zero : CGSize(width: Double(rawValue) * 16 / 9, height: Double(rawValue))
+    }
+}
+
+/// SponsorBlock categories (https://wiki.sponsor.ajay.app/w/Segment_Categories).
+enum SponsorCategory: String, CaseIterable, Identifiable {
+    case sponsor, selfpromo, interaction, intro, outro, preview, music_offtopic, filler
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .sponsor: "Sponsor"
+        case .selfpromo: "Self-Promotion"
+        case .interaction: "Interaction Reminder"
+        case .intro: "Intro Animation"
+        case .outro: "Endcards and Credits"
+        case .preview: "Preview and Recap"
+        case .music_offtopic: "Non-Music in Music Videos"
+        case .filler: "Filler Tangent"
+        }
+    }
+    var detail: String {
+        switch self {
+        case .sponsor: "Paid promotions and ad reads."
+        case .selfpromo: "Unpaid plugs: merch, Patreon, other channels."
+        case .interaction: "“Like and subscribe” reminders."
+        case .intro: "Intro sequences with no content."
+        case .outro: "Credits and end screens."
+        case .preview: "Recaps of earlier episodes or previews of what's coming."
+        case .music_offtopic: "Talking sections in music videos."
+        case .filler: "Jokes and tangents not needed for the main content."
+        }
+    }
+    var skipsByDefault: Bool { [.sponsor, .selfpromo, .interaction].contains(self) }
+    var settingsKey: String { "sponsorBlock.\(rawValue)" }
+}
+
+/// Settings stored in UserDefaults (per device). Views bind the same keys with @AppStorage.
+enum PlaybackPreferences {
+    static let qualityKey = "playback.defaultQuality"
+    static let speedKey = "playback.defaultSpeed"
+    static let sponsorBlockKey = "sponsorBlock.enabled"
+    static let speeds: [Double] = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3]
+
+    static var defaults: UserDefaults { .standard }
+
+    static var quality: VideoQuality {
+        VideoQuality(rawValue: defaults.integer(forKey: qualityKey)) ?? .auto
+    }
+    static var defaultSpeed: Double {
+        let value = defaults.double(forKey: speedKey)
+        return value > 0 ? value : 1
+    }
+    static var sponsorBlockEnabled: Bool {
+        defaults.object(forKey: sponsorBlockKey) as? Bool ?? true
+    }
+    static func skips(_ category: SponsorCategory) -> Bool {
+        defaults.object(forKey: category.settingsKey) as? Bool ?? category.skipsByDefault
+    }
+    static var skippedCategories: [SponsorCategory] {
+        sponsorBlockEnabled ? SponsorCategory.allCases.filter(skips) : []
+    }
+}
+
+func formatSpeed(_ speed: Double) -> String {
+    speed == 1 ? "Normal" : "\(speed.formatted(.number.precision(.fractionLength(0...2))))×"
+}

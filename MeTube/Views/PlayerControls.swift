@@ -66,6 +66,11 @@ struct ChaptersRow: View {
 }
 
 private struct ChapterCard: View {
+    #if os(iOS)
+    static let width: CGFloat = 124
+    #else
+    static let width: CGFloat = 150
+    #endif
     let chapter: Chapter
     let isCurrent: Bool
     let action: () -> Void
@@ -74,7 +79,7 @@ private struct ChapterCard: View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 6) {
                 Color.clear
-                    .frame(width: 150, height: 84)
+                    .frame(width: ChapterCard.width, height: ChapterCard.width * 9 / 16)
                     .overlay {
                         if let thumb = chapter.thumbnail, let url = URL(string: thumb) {
                             AsyncImage(url: url) { $0.resizable().aspectRatio(contentMode: .fill) } placeholder: { Rectangle().fill(.quaternary) }
@@ -96,7 +101,7 @@ private struct ChapterCard: View {
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
             }
-            .frame(width: 150, alignment: .leading)
+            .frame(width: Self.width, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
             .contentShape(Rectangle())
         }

@@ -27,6 +27,8 @@ struct GlassPlayer: View {
     @State private var showingSettings = false
     @State private var showingShortcuts = false
     @State private var fullScreenRequested = false
+    /// The control bar is too short for everything (small window): drop the total time and PiP.
+    @State private var narrowBar = false
     /// The big play/pause (or ±10) symbol that pops in the middle after a click, like YouTube.
     @State private var flash: Flash?
     @FocusState private var focused: Bool
@@ -82,16 +84,11 @@ struct GlassPlayer: View {
             if result == .handled { revealControls() }
             return result
         }
+        // One tap gesture that answers at once. (A separate double-tap gesture would make every single
+        // tap wait ~0.3 s to rule out a double tap; instead a quick second tap is treated as the double.)
+        .gesture(SpatialTapGesture().onEnded { value in tapped(at: value.location) })
         #if os(macOS)
-        // Click anywhere on the picture to play or pause; double-click for full screen (YouTube's keys).
-        .onTapGesture(count: 2) { toggleFullScreen() }
-        .onTapGesture { togglePlayback() }
         .onContinuousHover { phase in if case .active = phase { revealControls() } }
-        #else
-        // iPhone: a tap shows or hides the controls (their big button plays and pauses); a double tap on
-        // either side skips 10 seconds, like YouTube.
-        .gesture(SpatialTapGesture(count: 2).onEnded { value in doubleTap(at: value.location) })
-        .onTapGesture { controlsVisible ? hideNow() : revealControls() }
         #endif
         .onAppear {
             focused = true
@@ -154,7 +151,7 @@ struct GlassPlayer: View {
                     iconButton("gobackward.10", "Back 10 seconds") { session.skip(by: -10) }
                     iconButton("goforward.10", "Forward 10 seconds") { session.skip(by: 10) }
                     VolumeControl(session: session, onChange: revealControls)
-                    timeLabel.padding(.leading, 8)
+                    timeLabel(short: narrowBar).padding(.leading, 8)
                     Spacer(minLength: 12)
                     if !session.captionTracks.isEmpty {
                         iconButton(session.selectedCaption == nil ? "captions.bubble" : "captions.bubble.fill", "Captions") {
@@ -162,7 +159,9 @@ struct GlassPlayer: View {
                         }
                     }
                     settingsButton
-                    iconButton("pip.enter", "Picture in Picture") { host.togglePictureInPicture() }
+                    if !narrowBar {
+                        iconButton("pip.enter", "Picture in Picture") { host.togglePictureInPicture() }
+                    }
                     if let onToggleTheatre, !isFullScreen {
                         iconButton(isTheatre ? "rectangle.inset.filled" : "rectangle", isTheatre ? "Default View (T)" : "Theatre Mode (T)",
                                    action: onToggleTheatre)
@@ -173,6 +172,7 @@ struct GlassPlayer: View {
                 .padding(.horizontal, 8)
                 .frame(height: 52)
                 .glassEffect(.regular, in: .capsule)
+                .onGeometryChange(for: Bool.self) { $0.size.width < 720 } action: { narrowBar = $0 }
             }
         }
         .padding(.horizontal, 18)
@@ -235,10 +235,13 @@ struct GlassPlayer: View {
         }
     }
 
-    private var timeLabel: some View {
-        let total = Text(" / \(formatDuration(Int(session.duration ?? 0)))").foregroundStyle(.white.opacity(0.6))
+    /// "9:22 / 27:55", or just "9:22" when the bar is short of room.
+    private func timeLabel(short: Bool) -> some View {
+        let total = Text(short ? "" : " / \(formatDuration(Int(session.duration ?? 0)))").foregroundStyle(.white.opacity(0.6))
         return Text("\(formatDuration(Int(session.time)))\(total)")
             .font(.callout.weight(.semibold).monospacedDigit())
+            .lineLimit(1)
+            .fixedSize()
     }
 
     private var compactTimeText: String {
@@ -254,9 +257,11 @@ struct GlassPlayer: View {
                 if session.isHD {
                     Text("HD").font(.caption2.weight(.heavy))
                         .padding(.horizontal, 4).padding(.vertical, 1)
-                        .background(.red, in: .rect(cornerRadius: 4))
+                        .background(Color.metubeRed, in: .rect(cornerRadius: 4))
                 }
             }
+            .lineLimit(1)
+            .fixedSize()
             .font(.callout.weight(.semibold))
             .padding(.horizontal, 10)
             .frame(height: 36)
@@ -295,6 +300,31 @@ struct GlassPlayer: View {
     }
 
     // MARK: Behaviour
+
+    @State private var lastTap: (time: Date, point: CGPoint)?
+
+    /// Mac: click plays or pauses; a double click goes full screen (and undoes the first click's pause).
+    /// iPhone: tap shows or hides the controls; a double tap on either half skips 10 seconds.
+    private func tapped(at point: CGPoint) {
+        let now = Date.now
+        let isDouble = lastTap.map { now.timeIntervalSince($0.time) < 0.3 && hypot($0.point.x - point.x, $0.point.y - point.y) < 40 } ?? false
+        lastTap = isDouble ? nil : (now, point)
+        #if os(macOS)
+        if isDouble {
+            session.togglePlayPause()  // put play/pause back as it was
+            flash = nil
+            toggleFullScreen()
+        } else {
+            togglePlayback()
+        }
+        #else
+        if isDouble {
+            doubleTap(at: point)
+        } else {
+            controlsVisible ? hideNow() : revealControls()
+        }
+        #endif
+    }
 
     private func togglePlayback() {
         session.togglePlayPause()
@@ -449,7 +479,7 @@ struct VolumeControl: View {
                 }
                 .onEnded { _ in withAnimation(.smooth(duration: 0.25)) { dragging = false } })
         }
-        .frame(width: 76, height: 40)
+        .frame(width: 72, height: 40)
         .padding(.trailing, 6)
         .accessibilityElement()
         .accessibilityLabel("Volume")

@@ -33,10 +33,19 @@ enum EngineCheck {
             }
             var first: VideoSummary?
             await check("search") {
-                let results = try await engine.search("blender donut tutorial")
+                let results = try await engine.search("blender donut tutorial").videos
                 first = results.first
                 guard results.count > 5, first?.channelId != nil else { throw URLError(.cannotParseResponse) }
                 return "\(results.count) videos"
+            }
+            await check("search paging + suggestions") {
+                let page = try await engine.search("lofi hip hop")
+                guard let token = page.next else { throw URLError(.cannotParseResponse) }
+                let more = try await engine.searchMore(token)
+                let filtered = try await engine.search("lofi", filters: SearchFilters(uploadDate: .week))
+                let suggestions = try await engine.searchSuggestions("never gonna")
+                guard more.videos.count > 5, !suggestions.isEmpty else { throw URLError(.cannotParseResponse) }
+                return "page 1: \(page.videos.count), page 2: \(more.videos.count), filtered next: \(filtered.next != nil), suggestions: \(suggestions.prefix(3).joined(separator: " | "))"
             }
             guard let video = first else { done.signal(); return }
             await check("video + HLS (late segment)") {
@@ -117,7 +126,7 @@ enum EngineCheck {
             print("result: \(updater.message ?? "-")")
             let running = await YouTubeEngine.shared.library()
             print("running: youtubei.js \(running?.version ?? "?") (\(running?.isBuiltIn == true ? "built in" : "downloaded"))")
-            let check = try? await YouTubeEngine.shared.search("lofi")
+            let check = try? await YouTubeEngine.shared.search("lofi").videos
             print("search with running engine: \(check?.count ?? 0) results")
             finished = true
         }

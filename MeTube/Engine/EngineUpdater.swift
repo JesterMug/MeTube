@@ -172,7 +172,7 @@ enum EngineSelfTest {
         }
         var first: VideoSummary?
         await check("search") {
-            let results = try await engine.search("documentary")
+            let results = try await engine.search("documentary").videos
             first = results.first { $0.channelId != nil }
             guard results.count > 5, first != nil else { throw URLError(.cannotParseResponse) }
         }

@@ -187,15 +187,26 @@ function searchParams({ uploadDate, duration, sortBy }) {
   return encodeURIComponent(base64(bytes));
 }
 
-async function search({ query, uploadDate, duration, sortBy }) {
+async function search({ query, uploadDate, duration, sortBy, token }) {
+  if (token) {
+    const page = await more(token);
+    return { videos: videos(page.videos), next: stash(page) };
+  }
   const client = await yt();
   if (!uploadDate && !duration && !sortBy) {
     const res = await client.search(query, { type: 'video' });
-    return { videos: videos(res.videos) };
+    return { videos: videos(res.videos), next: stash(res) };
   }
   const params = searchParams({ uploadDate, duration, sortBy });
   const response = await client.actions.execute('/search', { query, params, parse: true });
-  return { videos: videos(new (library().YT.Search)(client.actions, response).videos) };
+  const res = new (library().YT.Search)(client.actions, response);
+  return { videos: videos(res.videos), next: stash(res) };
+}
+
+// Autocomplete, as typed in YouTube's search box.
+async function suggestions({ query }) {
+  const list = await (await yt()).getSearchSuggestions(query);
+  return { suggestions: (list || []).slice(0, 8) };
 }
 
 // Stream URLs from every client now stop working about a minute in unless the request carries a
@@ -375,7 +386,7 @@ async function channelVideos({ token }) {
 }
 
 const info = async () => ({ youtubei: globalThis.__youtubei?.version ?? null });
-const engine = { info, search, video, duration, watchExtras, comments, replies, channel, channelVideos };
+const engine = { info, search, suggestions, video, duration, watchExtras, comments, replies, channel, channelVideos };
 globalThis.engine = engine;
 
 globalThis.__engineCall = (callId, fn, jsonArgs) => {

@@ -17,6 +17,11 @@ struct VideoSummary: Codable, Identifiable, Hashable {
 
 struct SearchResults: Codable {
     let videos: [VideoSummary]
+    var next: String? = nil
+}
+
+struct SearchSuggestions: Codable {
+    let suggestions: [String]
 }
 
 struct ByteRange: Codable, Hashable {
@@ -218,12 +223,22 @@ struct SearchFilters: Equatable {
 }
 
 extension YouTubeEngine {
-    func search(_ query: String, filters: SearchFilters = SearchFilters()) async throws -> [VideoSummary] {
+    func search(_ query: String, filters: SearchFilters = SearchFilters()) async throws -> SearchResults {
         var args: [String: Any] = ["query": query]
         if let uploadDate = filters.uploadDate { args["uploadDate"] = uploadDate.rawValue }
         if let duration = filters.duration { args["duration"] = duration.rawValue }
         if let sortBy = filters.sortBy { args["sortBy"] = sortBy.rawValue }
-        return try await call("search", args, as: SearchResults.self).videos
+        return try await call("search", args, as: SearchResults.self)
+    }
+
+    /// The next page of a search (`next` from the previous page).
+    func searchMore(_ token: String) async throws -> SearchResults {
+        try await call("search", ["query": "", "token": token], as: SearchResults.self)
+    }
+
+    /// YouTube's autocomplete for what's been typed so far.
+    func searchSuggestions(_ query: String) async throws -> [String] {
+        try await call("suggestions", ["query": query], as: SearchSuggestions.self).suggestions
     }
 
     func video(_ id: String) async throws -> VideoDetails {

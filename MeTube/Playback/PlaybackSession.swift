@@ -180,7 +180,10 @@ final class PlaybackSession {
     func seek(to seconds: Double) {
         let clamped = max(0, min(seconds, (duration ?? seconds) - 1))
         time = clamped
-        player.seek(to: CMTime(seconds: clamped, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        // A little tolerance lets AVPlayer start from a nearby keyframe instead of decoding up to the
+        // exact frame: seeks land almost instantly and are still within a fraction of a second.
+        let tolerance = CMTime(seconds: 0.4, preferredTimescale: 600)
+        player.seek(to: CMTime(seconds: clamped, preferredTimescale: 600), toleranceBefore: tolerance, toleranceAfter: tolerance)
     }
 
     func skip(by delta: Double) { seek(to: currentPosition + delta) }

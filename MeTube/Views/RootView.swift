@@ -28,6 +28,9 @@ struct RootView: View {
     @Namespace private var videoTransition
     @State private var newPlaylistName = ""
     @State private var feedPath: [Route] = []
+    #if os(iOS)
+    @State private var keyboardShown = false
+    #endif
 
     var body: some View {
         @Bindable var appState = appState
@@ -97,11 +100,15 @@ struct RootView: View {
         .modifier(AdaptiveTabStyle())
         .tabBarMinimizeBehavior(.onScrollDown)
         .overlay(alignment: .bottom) {
-            if isPhone && !appState.hidesTabBar {
+            if isPhone && !appState.hidesTabBar && !keyboardShown {
                 PhoneTabBar(selection: $selection)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
+        // Out of the way while typing (it would otherwise ride up on top of the keyboard).
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardShown = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardShown = false }
+        .animation(.smooth(duration: 0.25), value: keyboardShown)
         .animation(.smooth, value: appState.hidesTabBar)
         #endif
     }

@@ -191,6 +191,12 @@ async function video({ id }) {
   };
 }
 
+// Just the length, for feed cards (the RSS feed has no durations). One lightweight player request.
+async function duration({ id }) {
+  const info = await (await yt()).getBasicInfo(id, { client: 'IOS' });
+  return { seconds: info.basic_info?.duration ?? null };
+}
+
 // Continuations (more results, more comments, more channel videos) are kept here between calls.
 const continuations = new Map();
 let nextToken = 1;
@@ -294,7 +300,7 @@ async function channelVideos({ token }) {
   return { videos: videos(feed.videos), next: stash(feed) };
 }
 
-const engine = { search, video, watchExtras, comments, channel, channelVideos };
+const engine = { search, video, duration, watchExtras, comments, channel, channelVideos };
 globalThis.engine = engine;
 
 globalThis.__engineCall = (callId, fn, jsonArgs) => {

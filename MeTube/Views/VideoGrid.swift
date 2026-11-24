@@ -33,6 +33,7 @@ struct VideoCard: View {
         VStack(alignment: .leading, spacing: 14) {
             NavigationLink(value: Route.video(video)) { VideoThumbnail(video: video, progress: progress) }
                 .buttonStyle(.card)
+                .contextMenu { VideoContextMenu(video: video) }
             captions
         }
         #else
@@ -88,7 +89,7 @@ struct VideoThumbnail: View {
                 }
             }
             .overlay(alignment: .bottomTrailing) {
-                if let duration = video.duration {
+                if let duration = video.duration ?? DurationStore.shared.text(for: video.id) {
                     Text(duration)
                         .font(.caption.monospacedDigit().weight(.semibold))
                         .padding(.horizontal, 6).padding(.vertical, 3)
@@ -110,24 +111,31 @@ struct VideoThumbnail: View {
                 }
             }
             .clipShape(.rect(cornerRadius: cornerRadius, style: .continuous))
+            .onAppear { if video.duration == nil { DurationStore.shared.request(video.id) } }
+            .onDisappear { if video.duration == nil { DurationStore.shared.cancel(video.id) } }
     }
 }
 
-#if !os(tvOS)
 struct VideoContextMenu: View {
     let video: VideoSummary
 
     var body: some View {
+        SaveMenuItems(video: video)
+        Divider()
         if let channelId = video.channelId {
             NavigationLink(value: Route.channel(id: channelId, name: video.author)) {
                 Label("Go to Channel", systemImage: "person.crop.square")
             }
         }
+        #if !os(tvOS)
         ShareLink(item: video.watchURL) { Label("Share…", systemImage: "square.and.arrow.up") }
         Button("Copy Link", systemImage: "link") { copyToPasteboard(video.watchURL.absoluteString) }
         Link(destination: video.watchURL) { Label("Open in Browser", systemImage: "safari") }
+        #endif
     }
 }
+
+#if !os(tvOS)
 
 func copyToPasteboard(_ string: String) {
     #if os(macOS)

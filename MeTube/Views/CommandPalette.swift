@@ -1,0 +1,146 @@
+#if !os(tvOS)
+import SwiftData
+import SwiftUI
+
+/// Where a palette choice takes you; RootView carries it out.
+enum PaletteAction: Hashable {
+    case tab(AppTab)
+    case feedGroup(String)
+    case route(Route)
+    case search(String)
+}
+
+/// ⌘K: type to jump to a tab, playlist, group, channel or recent video, or search YouTube.
+/// Arrow keys move the selection, Return opens it, Escape closes.
+struct CommandPalette: View {
+    let perform: (PaletteAction) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @Query(sort: \Subscription.name) private var subscriptions: [Subscription]
+    @Query(sort: \Playlist.name) private var playlists: [Playlist]
+    @Query(sort: \ChannelGroup.name) private var groups: [ChannelGroup]
+    @Query(sort: \WatchRecord.lastWatched, order: .reverse) private var history: [WatchRecord]
+    @State private var query = ""
+    @State private var selection = 0
+    @FocusState private var fieldFocused: Bool
+
+    struct Item: Identifiable {
+        let id: String
+        let title: String
+        let subtitle: String?
+        let symbol: String
+        let action: PaletteAction
+    }
+
+    private var items: [Item] {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        func matches(_ text: String) -> Bool { q.isEmpty || text.localizedStandardContains(q) }
+        var result: [Item] = []
+        if !q.isEmpty {
+            result.append(Item(id: "search", title: "Search YouTube for “\(q)”", subtitle: nil, symbol: "magnifyingglass", action: .search(q)))
+        }
+        let places: [(String, String, AppTab)] = {
+            #if os(macOS)
+            return [("Subscriptions", "play.square.stack", .feed), ("Watch Later", "clock", .watchLater), ("History", "clock.arrow.circlepath", .history)]
+            #else
+            return [("Subscriptions", "play.square.stack", .feed), ("Library", "books.vertical", .library), ("Channels", "person.2", .channels), ("Settings", "gearshape", .settings)]
+            #endif
+        }()
+        for (title, symbol, tab) in places where matches(title) {
+            result.append(Item(id: "tab-\(title)", title: title, subtitle: nil, symbol: symbol, action: .tab(tab)))
+        }
+        for list in playlists where !list.isWatchLater && matches(list.name) {
+            #if os(macOS)
+            let action = PaletteAction.tab(.playlist(list.playlistId))
+            #else
+            let action = PaletteAction.route(.playlist(list.playlistId))
+            #endif
+            result.append(Item(id: "pl-\(list.playlistId)", title: list.name, subtitle: "Playlist", symbol: "list.and.film", action: action))
+        }
+        for group in groups where matches(group.name) {
+            result.append(Item(id: "gr-\(group.groupId)", title: group.name, subtitle: "Group · \(group.channelIds.count) channels", symbol: "folder", action: .feedGroup(group.groupId)))
+        }
+        for sub in subscriptions where !q.isEmpty && matches(sub.name) {
+            #if os(macOS)
+            let action = PaletteAction.tab(.channel(sub.channelId))
+            #else
+            let action = PaletteAction.route(.channel(id: sub.channelId, name: sub.name))
+            #endif
+            result.append(Item(id: "ch-\(sub.channelId)", title: sub.name, subtitle: "Channel", symbol: "person.crop.circle", action: action))
+        }
+        let recent = q.isEmpty ? Array(history.prefix(5)) : Array(history.lazy.filter { matches($0.title) }.prefix(8))
+        for record in recent {
+            result.append(Item(id: "v-\(record.videoId)", title: record.title, subtitle: record.author, symbol: "play.rectangle", action: .route(.video(record.summary))))
+        }
+        return Array(result.prefix(40))
+    }
+
+    var body: some View {
+        let list = items
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Go to channel, playlist, group, video, or search YouTube", text: $query)
+                    .textFieldStyle(.plain)
+                    .font(.title3)
+                    .focused($fieldFocused)
+                    .onSubmit { activate(list) }
+            }
+            .padding(16)
+            Divider()
+            ScrollViewReader { proxy in
+                ScrollView {
+                    // A plain stack: results are capped, and LazyVStack left stale rows behind while filtering.
+                    VStack(spacing: 2) {
+                        ForEach(Array(list.enumerated()), id: \.element.id) { index, item in
+                            row(item, selected: index == selection)
+                                .id(index)
+                                .onTapGesture { finish(item.action) }
+                        }
+                    }
+                    .padding(8)
+                }
+                .onChange(of: selection) { _, value in proxy.scrollTo(value) }
+            }
+        }
+        .frame(minWidth: 560, idealWidth: 620, minHeight: 360, idealHeight: 440)
+        .onAppear {
+            fieldFocused = true
+            #if DEBUG
+            if let demo = DemoLaunch.value("--demo-palette") { query = demo }
+            #endif
+        }
+        .onChange(of: query) { selection = 0 }
+        .onKeyPress(.downArrow) { selection = min(selection + 1, max(list.count - 1, 0)); return .handled }
+        .onKeyPress(.upArrow) { selection = max(selection - 1, 0); return .handled }
+        .onKeyPress(.escape) { dismiss(); return .handled }
+    }
+
+    private func row(_ item: Item, selected: Bool) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: item.symbol).frame(width: 22).foregroundStyle(selected ? .white : .secondary)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(item.title).lineLimit(1)
+                if let subtitle = item.subtitle {
+                    Text(subtitle).font(.caption).foregroundStyle(selected ? .white.opacity(0.8) : .secondary).lineLimit(1)
+                }
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .foregroundStyle(selected ? .white : .primary)
+        .background(selected ? Color.accentColor : .clear, in: .rect(cornerRadius: 8))
+        .contentShape(Rectangle())
+    }
+
+    private func activate(_ list: [Item]) {
+        guard list.indices.contains(selection) else { return }
+        finish(list[selection].action)
+    }
+
+    private func finish(_ action: PaletteAction) {
+        dismiss()
+        perform(action)
+    }
+}
+#endif

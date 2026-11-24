@@ -34,7 +34,14 @@ struct MeTubeApp: App {
         .defaultSize(width: 1380, height: 880)
         .commands {
             // Every toolbar action is also reachable from the menu bar (HIG: toolbars).
+            CommandGroup(after: .newItem) {
+                Button("New Playlist…") { appState.requestNewPlaylist(adding: nil) }
+                    .keyboardShortcut("n", modifiers: [.command, .shift])
+            }
             CommandMenu("Library") {
+                Button("Go To…") { appState.showPalette = true }
+                    .keyboardShortcut("k")
+                Divider()
                 Button("Refresh Subscriptions") { appState.requestFeedRefresh() }
                     .keyboardShortcut("r")
                 Divider()
@@ -96,6 +103,20 @@ final class AppState {
     }
 
     func requestFeedRefresh() { feedRefreshRequests += 1 }
+
+    /// ⌘K command palette.
+    var showPalette = false
+    /// A query for the Search tab to run (set by the palette).
+    private(set) var searchRequest: (query: String, serial: Int)?
+    func requestSearch(_ query: String) { searchRequest = (query, (searchRequest?.serial ?? 0) + 1) }
+
+    /// Shows the "New Playlist" prompt; the video, if any, goes into the new playlist.
+    var newPlaylistPrompt = false
+    private(set) var newPlaylistVideo: VideoSummary?
+    func requestNewPlaylist(adding video: VideoSummary?) {
+        newPlaylistVideo = video
+        newPlaylistPrompt = true
+    }
 
     #if os(macOS)
     func importFromFreeTube(into context: ModelContext) {

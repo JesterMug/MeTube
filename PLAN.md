@@ -120,12 +120,22 @@ cd engine && npm i youtubei.js@latest && npm run build && npm test
    - **Settings:** a Settings window on the Mac (⌘,) and a Settings tab on iPhone and Apple TV.
    - Verified: the SponsorBlock skip (1:05→1:18) on Mac, iPhone and Apple TV simulators, chapter row and
      Next Chapter, per-channel speed saved and reset. Debug: `--demo-video <id> --demo-at <seconds>`.
-4. **M5 — Organisation**
-   - Playlists and Watch Later (+ FreeTube playlist import)
-   - Subscription groups
-   - Hide Shorts and hide watched videos
-   - Durations in the feed
-   - ⌘K command palette
+4. ~~**M5 — Organisation**~~ done (2026-11-24):
+   - **Watch Later and playlists** (`Playlist`, `PlaylistItem`, synced; flat items keyed by playlist ID).
+     Save from any video's context menu or the watch page's Save menu (Apple TV: long-press, or the
+     Watch Later button on the detail page). Playlist pages: rename, delete, and Remove Watched Videos.
+     Mac sidebar lists Watch Later and every playlist; iPhone and Apple TV get a Library tab (with History).
+   - **FreeTube import** now brings playlists too, with Watch Later mapped to Watch Later. It's safe to run
+     again because IDs come from FreeTube's. It imported 1,456 videos in 9 playlists plus Watch Later
+     (1,160 videos).
+   - **Channel groups** (`ChannelGroup`): filter the feed by group from the feed's Filter menu (chips on
+     Apple TV); manage them in Edit Groups or from a channel page's Groups menu.
+   - **Hide Watched** filter (finished = 90%+). Shorts were already removed in M1.
+   - **Durations in the feed:** fetched per card as it appears (four at a time), cached in Caches.
+   - **⌘K Go To palette** (Mac and iPad): tabs, playlists, groups, channels, recent videos, or a
+     YouTube search. Debug: `--demo-palette <query>`.
+   - Not exercised by hand: the Filter and Groups menus and the Groups editor (toolbar menus can't be
+     driven in the background); everything else above was checked in the running app.
 5. **M6 — Never wait for fixes**
    - `scripts/update-engine.sh` bumps youtubei.js, rebuilds, runs `npm test`; optional daily run.
 6. **Later**

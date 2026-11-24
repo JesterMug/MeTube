@@ -81,6 +81,8 @@ struct WatchView: View {
                         .buttonStyle(.glassProminent)
                     Button { play(fromStart: true) } label: { Label("Play from Beginning", systemImage: "backward.end.fill") }
                         .buttonStyle(.glass)
+                    WatchLaterButton(video: model.shareSummary)
+                        .buttonStyle(.glass)
                     SharePlayButton(video: model.shareSummary)
                         .buttonStyle(.glass)
                     if let channelId = model.channelId {
@@ -179,6 +181,9 @@ struct WatchView: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Menu { SaveMenuItems(video: model.shareSummary) } label: { Label("Save", systemImage: "bookmark") }
+            }
             ToolbarItem(placement: .primaryAction) {
                 PlaybackOptionsMenu(session: model.playback, channelName: model.author)
             }

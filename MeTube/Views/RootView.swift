@@ -2,13 +2,16 @@ import SwiftData
 import SwiftUI
 
 enum AppTab: Hashable {
-    case feed, channels, history, search, settings
+    case feed, channels, history, search, settings, library, watchLater
     case channel(String)
+    case playlist(String)
 }
 
 enum Route: Hashable {
     case video(VideoSummary)
     case channel(id: String, name: String?)
+    case playlist(String)
+    case history
 }
 
 /// One adaptive TabView for every platform (HIG: "Consider adapting your tab bar into a sidebar"):
@@ -17,7 +20,9 @@ struct RootView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.modelContext) private var context
     @Query(sort: \Subscription.name) private var subscriptions: [Subscription]
+    @Query(sort: \Playlist.name) private var playlists: [Playlist]
     @State private var selection: AppTab = .feed
+    @State private var newPlaylistName = ""
     @State private var feedPath: [Route] = []
 
     var body: some View {
@@ -26,9 +31,25 @@ struct RootView: View {
             Tab("Subscriptions", systemImage: "play.square.stack", value: AppTab.feed) {
                 NavigationStack(path: $feedPath) { FeedView().withRoutes() }
             }
+            #if os(macOS)
+            Tab("Watch Later", systemImage: "clock", value: AppTab.watchLater) {
+                NavigationStack { PlaylistView(playlistId: Playlist.watchLaterId).withRoutes() }
+            }
             Tab("History", systemImage: "clock.arrow.circlepath", value: AppTab.history) {
                 NavigationStack { HistoryView().withRoutes() }
             }
+            TabSection("Playlists") {
+                ForEach(playlists.filter { !$0.isWatchLater }) { list in
+                    Tab(list.name, systemImage: "list.and.film", value: AppTab.playlist(list.playlistId)) {
+                        NavigationStack { PlaylistView(playlistId: list.playlistId).withRoutes() }
+                    }
+                }
+            }
+            #else
+            Tab("Library", systemImage: "books.vertical", value: AppTab.library) {
+                NavigationStack { LibraryView().withRoutes() }
+            }
+            #endif
             #if os(macOS)
             // On the Mac every subscribed channel gets its own sidebar row.
             TabSection("Channels") {
@@ -64,12 +85,55 @@ struct RootView: View {
             selection = .feed
             feedPath.append(.video(video))
         }
+        #if !os(tvOS)
+        .sheet(isPresented: $appState.showPalette) { CommandPalette(perform: perform) }
+        #endif
+        #if os(iOS)
+        // iPad hardware keyboards: ⌘K opens the palette too.
+        .background { Button("Go To…") { appState.showPalette = true }.keyboardShortcut("k").hidden() }
+        #endif
+        .alert("New Playlist", isPresented: $appState.newPlaylistPrompt) {
+            TextField("Name", text: $newPlaylistName)
+            Button("Cancel", role: .cancel) { newPlaylistName = "" }
+            Button("Create") { createPlaylist() }
+        } message: {
+            if let video = appState.newPlaylistVideo { Text("“\(video.title)” will be added to it.") }
+        }
         .alert(item: $appState.alert) { alert in
             Alert(title: Text(alert.title), message: Text(alert.message))
         }
         #if DEBUG
         .task { applyDemoLaunch() }
         #endif
+    }
+
+    #if !os(tvOS)
+    private func perform(_ action: PaletteAction) {
+        switch action {
+        case .tab(let tab):
+            selection = tab
+        case .feedGroup(let id):
+            UserDefaults.standard.set(id, forKey: FeedFilter.groupKey)
+            feedPath = []
+            selection = .feed
+        case .route(let route):
+            selection = .feed
+            feedPath.append(route)
+        case .search(let query):
+            selection = .search
+            appState.requestSearch(query)
+        }
+    }
+    #endif
+
+    private func createPlaylist() {
+        let name = newPlaylistName.trimmingCharacters(in: .whitespaces)
+        newPlaylistName = ""
+        guard !name.isEmpty else { return }
+        let list = Playlist(name: name)
+        context.insert(list)
+        if let video = appState.newPlaylistVideo { context.add(video, to: list) }
+        try? context.save()
     }
 
     private var demoSearch: String? {
@@ -83,8 +147,14 @@ struct RootView: View {
     #if DEBUG
     private func applyDemoLaunch() {
         DemoLaunch.seedIfNeeded(context)
+        if DemoLaunch.value("--demo-palette") != nil { appState.showPalette = true }
         switch DemoLaunch.value("--demo-tab") {
+        #if os(macOS)
         case "history": selection = .history
+        case "watchlater": selection = .watchLater
+        #else
+        case "history", "library", "watchlater": selection = .library
+        #endif
         case "channels": selection = .channels
         case "search": selection = .search
         case "settings": selection = .settings
@@ -101,6 +171,8 @@ struct RootView: View {
 
 struct SearchView: View {
     var initialQuery: String? = nil
+    @Environment(AppState.self) private var appState
+    @State private var handledSearch = 0
     @State private var query = ""
     @State private var submitted = ""
     @State private var results: [VideoSummary] = []
@@ -132,7 +204,16 @@ struct SearchView: View {
                 query = initialQuery
                 await run()
             }
+            runPendingSearch()  // the palette may have asked before this tab first appeared
         }
+        .onChange(of: appState.searchRequest?.serial) { runPendingSearch() }
+    }
+
+    private func runPendingSearch() {
+        guard let request = appState.searchRequest, request.serial != handledSearch else { return }
+        handledSearch = request.serial
+        query = request.query
+        Task { await run() }
     }
 
     private func run() async {

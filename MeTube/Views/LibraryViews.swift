@@ -21,8 +21,28 @@ struct FeedView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.modelContext) private var context
     @Query(sort: \Subscription.name) private var subscriptions: [Subscription]
+    @Query private var groupList: [ChannelGroup]
+    @Query private var records: [WatchRecord]
+    @AppStorage(FeedFilter.groupKey) private var groupId = ""
+    @AppStorage(FeedFilter.hideWatchedKey) private var hideWatched = false
+    @State private var editingGroups = false
 
     private var channels: [(id: String, name: String)] { subscriptions.map { ($0.channelId, $0.name) } }
+    private var activeGroup: ChannelGroup? { groupList.first { $0.groupId == groupId } }
+
+    /// The feed after the group and Hide Watched filters.
+    private var visibleVideos: [VideoSummary] {
+        var videos = feed.videos
+        if let group = activeGroup {
+            let ids = Set(group.channelIds)
+            videos = videos.filter { $0.channelId.map(ids.contains) ?? false }
+        }
+        if hideWatched {
+            let watched = Set(records.filter { ($0.progress ?? 0) >= 0.9 }.map(\.videoId))
+            videos = videos.filter { !watched.contains($0.id) }
+        }
+        return videos
+    }
 
     var body: some View {
         Group {
@@ -33,6 +53,14 @@ struct FeedView: View {
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 44) {
+                        #if os(tvOS)
+                        FeedFilterBar(groupId: $groupId, hideWatched: $hideWatched) { editingGroups = true }
+                        #endif
+                        if visibleVideos.isEmpty {
+                            ContentUnavailableView(hideWatched ? "All Caught Up" : "No Videos",
+                                                   systemImage: hideWatched ? "checkmark.circle" : "folder",
+                                                   description: Text(activeGroup.map { "Nothing new from \($0.name)." } ?? "Nothing to show with these filters."))
+                        }
                         ForEach(groups, id: \.title) { VideoSection(title: $0.title, videos: $0.videos) }
                         if !feed.failedChannels.isEmpty {
                             Label("Couldn't load \(feed.failedChannels.count) channel(s): \(feed.failedChannels.prefix(3).joined(separator: ", "))",
@@ -45,10 +73,19 @@ struct FeedView: View {
                 .refreshable { await feed.refresh(channels: channels) }
             }
         }
-        .navigationTitle("Subscriptions")
+        .navigationTitle(activeGroup?.name ?? "Subscriptions")
+        .sheet(isPresented: $editingGroups) { GroupsEditor() }
         #if !os(tvOS)
         .navigationSubtitle(feed.lastRefresh.map { "Updated \(relativeDate($0))" } ?? "")
         .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    FeedFilterMenuItems(groupId: $groupId, hideWatched: $hideWatched) { editingGroups = true }
+                } label: {
+                    Label("Filter", systemImage: activeGroup != nil || hideWatched
+                          ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                }
+            }
             ToolbarItem(placement: .primaryAction) {
                 Button { Task { await feed.refresh(channels: channels) } } label: {
                     Label("Refresh", systemImage: "arrow.clockwise")
@@ -90,7 +127,7 @@ struct FeedView: View {
             return 3
         }
         let titles = ["Today", "Yesterday", "This Week", "Earlier"]
-        let grouped = Dictionary(grouping: feed.videos) { bucket($0.publishedDate) }
+        let grouped = Dictionary(grouping: visibleVideos) { bucket($0.publishedDate) }
         return (0..<4).compactMap { i in grouped[i].map { (titles[i], $0) } }
     }
 }
@@ -210,6 +247,12 @@ struct ChannelView: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 12)
+                #if !os(tvOS)
+                ChannelGroupsMenu(channelId: page.id)
+                    .buttonStyle(.glass)
+                    .controlSize(.large)
+                    .fixedSize()
+                #endif
                 SubscribeButton(channelId: page.id, name: page.name, avatarURL: page.avatar)
             }
             .padding(.horizontal, Layout.pagePadding)

@@ -71,7 +71,8 @@ final class ChannelSettings {
 }
 
 enum LibraryStore {
-    static let models: [any PersistentModel.Type] = [Subscription.self, WatchRecord.self, ChannelSettings.self]
+    static let models: [any PersistentModel.Type] = [Subscription.self, WatchRecord.self, ChannelSettings.self,
+                                                    Playlist.self, PlaylistItem.self, ChannelGroup.self]
 
     static let cloudContainer = "iCloud.dev.metube.app"
 
@@ -161,6 +162,33 @@ enum LibraryStore {
             for item in settings where !kept.insert(item.channelId).inserted {
                 context.delete(item)
                 changed = true
+            }
+        }
+        // Playlists and groups: keep the earliest copy of each ID; groups merge their channel lists.
+        if let lists = try? context.fetch(FetchDescriptor<Playlist>(sortBy: [SortDescriptor(\.createdAt)])) {
+            var kept: Set<String> = []
+            for list in lists where !kept.insert(list.playlistId).inserted {
+                context.delete(list)
+                changed = true
+            }
+        }
+        if let items = try? context.fetch(FetchDescriptor<PlaylistItem>(sortBy: [SortDescriptor(\.addedAt)])) {
+            var kept: Set<String> = []
+            for item in items where !kept.insert(item.playlistId + "/" + item.videoId).inserted {
+                context.delete(item)
+                changed = true
+            }
+        }
+        if let groups = try? context.fetch(FetchDescriptor<ChannelGroup>(sortBy: [SortDescriptor(\.createdAt)])) {
+            var kept: [String: ChannelGroup] = [:]
+            for group in groups {
+                if let keeper = kept[group.groupId] {
+                    keeper.channelIds = Array(Set(keeper.channelIds).union(group.channelIds)).sorted()
+                    context.delete(group)
+                    changed = true
+                } else {
+                    kept[group.groupId] = group
+                }
             }
         }
         if changed { try? context.save() }

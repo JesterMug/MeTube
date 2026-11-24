@@ -11,9 +11,13 @@ enum FreeTubeImporter {
         var subscriptionsAdded = 0
         var historyAdded = 0
         var historyUpdated = 0
+        var playlistsAdded = 0
+        var playlistVideosAdded = 0
         var summary: String {
-            "Added \(subscriptionsAdded) subscriptions and \(historyAdded) history entries"
-                + (historyUpdated > 0 ? " (updated \(historyUpdated) existing)." : ".")
+            var text = "Added \(subscriptionsAdded) subscriptions and \(historyAdded) history entries"
+                + (historyUpdated > 0 ? " (updated \(historyUpdated) existing)" : "")
+            text += ", plus \(playlistVideosAdded) videos in \(playlistsAdded) new playlists."
+            return text
         }
     }
 
@@ -64,8 +68,41 @@ enum FreeTubeImporter {
             ))
             result.historyAdded += 1
         }
+        importPlaylists(from: (try? documents(in: directory.appending(path: "playlists.db"))) ?? [], into: context, result: &result)
         try context.save()
         return result
+    }
+
+    /// FreeTube's "Watch Later" becomes MeTube's Watch Later; other non-empty playlists keep their names.
+    /// Playlist IDs are derived from FreeTube's, so importing again only adds what's new.
+    @MainActor
+    private static func importPlaylists(from playlists: [[String: Any]], into context: ModelContext, result: inout Result) {
+        for doc in playlists {
+            guard let sourceId = doc["_id"] as? String,
+                  let videos = doc["videos"] as? [[String: Any]], !videos.isEmpty else { continue }
+            let playlist: Playlist
+            if sourceId == "watchLater" {
+                playlist = context.watchLater()
+            } else if let existing = context.playlist("freetube:\(sourceId)") {
+                playlist = existing
+            } else {
+                let created = (doc["createdAt"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) } ?? .now
+                playlist = Playlist(playlistId: "freetube:\(sourceId)", name: doc["playlistName"] as? String ?? "Playlist",
+                                    details: (doc["description"] as? String).flatMap { $0.isEmpty ? nil : $0 }, createdAt: created)
+                context.insert(playlist)
+                result.playlistsAdded += 1
+            }
+            let existing = Set(context.items(in: playlist.playlistId).map(\.videoId))
+            for video in videos {
+                guard let id = video["videoId"] as? String, !existing.contains(id) else { continue }
+                let summary = VideoSummary(id: id, title: video["title"] as? String ?? "", author: video["author"] as? String,
+                                           channelId: video["authorId"] as? String, duration: nil, thumbnail: nil, views: nil, published: nil)
+                let length = (video["lengthSeconds"] as? Double).map(Int.init) ?? video["lengthSeconds"] as? Int
+                let added = (video["timeAdded"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) } ?? .now
+                context.insert(PlaylistItem(playlistId: playlist.playlistId, video: summary, lengthSeconds: length, addedAt: added))
+                result.playlistVideosAdded += 1
+            }
+        }
     }
 
     /// Reads an NeDB file and returns its live documents.

@@ -160,4 +160,10 @@ extension YouTubeEngine {
     func channelVideos(continuation: String) async throws -> VideoPage {
         try await call("channelVideos", ["token": continuation])
     }
+
+    func duration(_ id: String) async throws -> Int? {
+        struct Result: Decodable { let seconds: Int? }
+        let result: Result = try await call("duration", ["id": id])
+        return result.seconds
+    }
 }

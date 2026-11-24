@@ -7,27 +7,7 @@ enum FeedFilter {
     static let hideWatchedKey = "feed.hideWatched"
 }
 
-/// Menu items for the feed's filter control (toolbar on Mac/iPhone).
-struct FeedFilterMenuItems: View {
-    @Binding var groupId: String
-    @Binding var hideWatched: Bool
-    let onEditGroups: () -> Void
-    @Query(sort: \ChannelGroup.name) private var groups: [ChannelGroup]
-
-    var body: some View {
-        Picker("Show", selection: $groupId) {
-            Label("All Channels", systemImage: "person.2").tag("")
-            ForEach(groups) { Label($0.name, systemImage: "folder").tag($0.groupId) }
-        }
-        .pickerStyle(.inline)
-        Divider()
-        Toggle("Hide Watched Videos", systemImage: "eye.slash", isOn: $hideWatched)
-        Divider()
-        Button("Edit Groups…", systemImage: "folder.badge.gearshape", action: onEditGroups)
-    }
-}
-
-/// Apple TV: the same filters as a row of buttons above the feed.
+/// Feed filters as a row of glass chips: All, each group, Unwatched, and Edit Groups.
 struct FeedFilterBar: View {
     @Binding var groupId: String
     @Binding var hideWatched: Bool
@@ -36,22 +16,38 @@ struct FeedFilterBar: View {
 
     var body: some View {
         ScrollView(.horizontal) {
-            HStack(spacing: 20) {
-                chip("All Channels", selected: groupId.isEmpty) { groupId = "" }
-                ForEach(groups) { group in chip(group.name, selected: groupId == group.groupId) { groupId = group.groupId } }
-                chip(hideWatched ? "Showing Unwatched" : "Showing All", selected: hideWatched, symbol: "eye.slash") { hideWatched.toggle() }
-                Button("Edit Groups", systemImage: "folder.badge.gearshape", action: onEditGroups)
+            GlassEffectContainer {
+                HStack(spacing: 10) {
+                    chip("All", selected: groupId.isEmpty) { groupId = "" }
+                    ForEach(groups) { group in
+                        chip(group.name, selected: groupId == group.groupId) { groupId = group.groupId }
+                    }
+                    chip("Unwatched", symbol: "eye.slash", selected: hideWatched) { hideWatched.toggle() }
+                    Button(action: onEditGroups) {
+                        Label(groups.isEmpty ? "New Group" : "Edit Groups", systemImage: "folder.badge.plus")
+                    }
+                    .buttonStyle(.glass)
+                }
+                .padding(.vertical, 4)
             }
-            .padding(.vertical, 20)
         }
+        .scrollIndicators(.hidden)
         .scrollClipDisabled()
+        #if os(tvOS)
+        .focusSection()
+        #endif
     }
 
-    private func chip(_ title: String, selected: Bool, symbol: String? = nil, action: @escaping () -> Void) -> some View {
+    private func chip(_ title: String, symbol: String? = nil, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            if let symbol { Label(title, systemImage: symbol) } else { Text(title) }
+            Group {
+                if let symbol { Label(title, systemImage: symbol) } else { Text(title) }
+            }
+            .foregroundStyle(selected ? Color.black : Color.primary)
         }
         .buttonStyle(selected ? AnyPrimitiveButtonStyle(.glassProminent) : AnyPrimitiveButtonStyle(.glass))
+        .tint(selected ? .white : nil)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 

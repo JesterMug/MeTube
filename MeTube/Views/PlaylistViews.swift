@@ -130,40 +130,117 @@ struct PlaylistView: View {
     }
 }
 
-/// iPhone and Apple TV: Watch Later, History and playlists in one tab. The Mac lists these in the sidebar.
+/// iPhone and Apple TV: Watch Later and History as large tiles, then playlists with artwork.
+/// The Mac lists these in the sidebar.
 struct LibraryView: View {
     @Environment(AppState.self) private var appState
     @Query(sort: \Playlist.name) private var playlists: [Playlist]
-    @Query private var items: [PlaylistItem]
+    @Query(sort: \PlaylistItem.addedAt, order: .reverse) private var items: [PlaylistItem]
+    @Query(sort: \WatchRecord.lastWatched, order: .reverse) private var history: [WatchRecord]
 
     var body: some View {
-        List {
-            Section {
-                NavigationLink(value: Route.playlist(Playlist.watchLaterId)) {
-                    row("Watch Later", "clock", count(Playlist.watchLaterId))
+        ScrollView {
+            VStack(alignment: .leading, spacing: Layout.sectionSpacing) {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: tileSpacing), GridItem(.flexible(), spacing: tileSpacing)],
+                          spacing: tileSpacing) {
+                    tile("Watch Later", "clock", detail: "\(count(Playlist.watchLaterId)) videos",
+                         colors: [Color(red: 0.23, green: 0.17, blue: 0.42), Color(red: 0.11, green: 0.09, blue: 0.21)],
+                         route: .playlist(Playlist.watchLaterId))
+                    tile("History", "clock.arrow.circlepath", detail: history.isEmpty ? "Nothing yet" : "Pick up again",
+                         colors: [Color(red: 0.12, green: 0.29, blue: 0.35), Color(red: 0.07, green: 0.15, blue: 0.18)],
+                         route: .history)
                 }
-                NavigationLink(value: Route.history) {
-                    Label("History", systemImage: "clock.arrow.circlepath")
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack {
+                        Text("Playlists").font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
+                        Spacer()
+                        Button("New") { appState.requestNewPlaylist(adding: nil) }.font(.headline)
+                    }
+                    if !playlists.contains(where: { !$0.isWatchLater }) {
+                        Text("No playlists yet. Use Add to Playlist on any video, or New to start one.")
+                            .foregroundStyle(.secondary)
+                            .padding(.vertical, 8)
+                    }
+                    ForEach(playlists.filter { !$0.isWatchLater }) { list in
+                        NavigationLink(value: Route.playlist(list.playlistId)) { playlistRow(list) }
+                            #if os(tvOS)
+                            .buttonStyle(.borderless)
+                            #else
+                            .buttonStyle(.plain)
+                            #endif
+                    }
                 }
             }
-            Section("Playlists") {
-                ForEach(playlists.filter { !$0.isWatchLater }) { list in
-                    NavigationLink(value: Route.playlist(list.playlistId)) { row(list.name, "list.and.film", count(list.playlistId)) }
-                }
-                Button { appState.requestNewPlaylist(adding: nil) } label: { Label("New Playlist", systemImage: "plus") }
-            }
+            .padding(Layout.pagePadding)
         }
         .navigationTitle("Library")
+        #if os(iOS)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                NavigationLink(value: Route.settings) { Label("Settings", systemImage: "gearshape") }
+            }
+        }
+        #endif
     }
+
+    #if os(tvOS)
+    private let tileSpacing: CGFloat = 48
+    #else
+    private let tileSpacing: CGFloat = 14
+    #endif
+
+    #if os(tvOS)
+    private let tileHeight: CGFloat = 220
+    #else
+    private let tileHeight: CGFloat = 120
+    #endif
 
     private func count(_ id: String) -> Int { items.lazy.filter { $0.playlistId == id }.count }
 
-    private func row(_ title: String, _ symbol: String, _ count: Int) -> some View {
-        LabeledContent {
-            Text("\(count)").monospacedDigit()
-        } label: {
-            Label(title, systemImage: symbol)
+    private func tile(_ title: String, _ symbol: String, detail: String, colors: [Color], route: Route) -> some View {
+        NavigationLink(value: route) {
+            VStack(alignment: .leading) {
+                Image(systemName: symbol).font(.title2.weight(.semibold))
+                Spacer(minLength: 24)
+                Text(title).font(.headline)
+                Text(detail).font(.subheadline).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
+            }
+            .foregroundStyle(.white)
+            .padding(16)
+            .frame(maxWidth: .infinity, minHeight: tileHeight, alignment: .leading)
+            .background(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing),
+                        in: .rect(cornerRadius: 24, style: .continuous))
         }
+        #if os(tvOS)
+        .buttonStyle(.card)
+        #else
+        .buttonStyle(.plain)
+        #endif
+    }
+
+    private func playlistRow(_ list: Playlist) -> some View {
+        let listItems = items.filter { $0.playlistId == list.playlistId }
+        let total = listItems.compactMap(\.lengthSeconds).reduce(0, +)
+        return HStack(spacing: 14) {
+            Group {
+                if let first = listItems.first {
+                    VideoThumbnail(video: first.summary, cornerRadius: 12)
+                } else {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.quaternary)
+                        .aspectRatio(16 / 9, contentMode: .fit)
+                        .overlay { Image(systemName: "list.and.film").foregroundStyle(.secondary) }
+                }
+            }
+            .frame(width: 112)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(list.name).font(.headline).lineLimit(1)
+                Text("\(listItems.count) videos" + (total > 0 ? " · \(total / 3600 > 0 ? "\(total / 3600) hr" : "\(total / 60) min")" : ""))
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+        }
+        .contentShape(Rectangle())
     }
 }
 

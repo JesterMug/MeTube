@@ -33,6 +33,9 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
     let manifestURL: URL?
     let startHeight: Int
 
+    /// Called on the main actor once the stream's qualities are known (from the master playlist).
+    var onQualitiesLoaded: (@MainActor ([QualityOption]) -> Void)?
+
     private let queue = DispatchQueue(label: "metube.hls")
     private var playlistCache: [Int: Data] = [:]  // itag → media playlist
 
@@ -78,8 +81,187 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
         guard let manifestURL else { return try fallbackMasterPlaylist() }
         let (data, response) = try await URLSession.shared.data(from: manifestURL)
         if let http = response as? HTTPURLResponse, http.statusCode != 200 { throw URLError(.badServerResponse) }
-        let master = Self.preferOriginalAudio(String(decoding: data, as: UTF8.self))
-        return Data(Self.startWithVariant(nearest: startHeight, in: master).utf8)
+        var master = Self.preferOriginalAudio(String(decoding: data, as: UTF8.self))
+        master = Self.startWithVariant(nearest: startHeight, in: master)
+        #if os(tvOS)
+        // Apple TV uses the system player, which shows subtitle groups natively; Mac and iPhone draw captions themselves.
+        master = Self.addSubtitles(details.captions, videoId: details.id, to: master)
+        #endif
+        let options = Self.qualityOptions(in: master)
+        let firstVariant = master.split(separator: "\n").first { $0.hasPrefix("https://") }.flatMap { URL(string: String($0)) }
+        queue.sync { firstVariantURL = firstVariant }
+        if let onQualitiesLoaded { await onQualitiesLoaded(options) }
+        return Data(master.utf8)
+    }
+
+    // MARK: Qualities
+
+    /// One choice in the quality menu: a resolution and its best frame rate.
+    struct QualityOption: Hashable, Identifiable {
+        let height: Int
+        let fps: Int
+        var id: Int { height }
+        var label: String { (height >= 2160 ? "2160p 4K" : "\(height)p") + (fps > 30 ? "\(fps)" : "") }
+    }
+
+    /// The distinct resolutions in a master playlist, highest first.
+    static func qualityOptions(in master: String) -> [QualityOption] {
+        var best: [Int: Int] = [:]
+        for line in master.split(separator: "\n") where line.hasPrefix("#EXT-X-STREAM-INF:") {
+            guard let height = attribute("RESOLUTION", in: line).flatMap({ $0.split(separator: "x").last }).flatMap({ Int($0) }),
+                  height >= 144 else { continue }
+            let fps = attribute("FRAME-RATE", in: line).flatMap(Double.init).map { Int($0.rounded()) } ?? 30
+            best[height] = max(best[height] ?? 0, fps)
+        }
+        return best.map { QualityOption(height: $0.key, fps: $0.value) }.sorted { $0.height > $1.height }
+    }
+
+    private static func attribute(_ name: String, in line: Substring) -> String? {
+        guard let range = line.range(of: name + "=") else { return nil }
+        let rest = line[range.upperBound...]
+        if rest.hasPrefix("\"") { return rest.dropFirst().split(separator: "\"").first.map(String.init) }
+        return rest.split(separator: ",").first.map(String.init)
+    }
+
+    // MARK: Captions
+
+    /// Adds YouTube's caption tracks as an HLS subtitle group, so the system subtitle menus (and Apple TV's
+    /// Subtitles tab) list them. Each track is one WebVTT segment served through the resource loader.
+    static func addSubtitles(_ tracks: [CaptionTrack], videoId: String, to master: String) -> String {
+        guard !tracks.isEmpty else { return master }
+        let media = tracks.enumerated().map { index, track in
+            let name = track.name.replacingOccurrences(of: "\"", with: "'")
+            return "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"\(name)\",LANGUAGE=\"\(track.language)\","
+                + "DEFAULT=NO,AUTOSELECT=\(track.isAuto ? "NO" : "YES"),FORCED=NO,URI=\"\(scheme)://\(videoId)/subs/\(index).m3u8\""
+        }
+        var lines: [String] = []
+        var inserted = false
+        for line in master.components(separatedBy: "\n") {
+            if line.hasPrefix("#EXT-X-STREAM-INF:") {
+                if !inserted { lines += media; inserted = true }
+                lines.append(line + ",SUBTITLES=\"subs\"")
+            } else {
+                lines.append(line)
+            }
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private func subtitlePlaylist(index: Int) -> Data {
+        let duration = max(details.lengthSeconds ?? 0, 1)
+        let lines = [
+            "#EXTM3U", "#EXT-X-VERSION:3", "#EXT-X-TARGETDURATION:\(duration)", "#EXT-X-MEDIA-SEQUENCE:0",
+            "#EXT-X-PLAYLIST-TYPE:VOD", "#EXTINF:\(duration).0,", "\(Self.scheme)://\(details.id)/subs/\(index).vtt", "#EXT-X-ENDLIST",
+        ]
+        return Data((lines.joined(separator: "\n") + "\n").utf8)
+    }
+
+    private func subtitleFile(index: Int) async throws -> Data {
+        guard details.captions.indices.contains(index) else { throw URLError(.fileDoesNotExist) }
+        let cues = try await Self.captionCues(for: details.captions[index])
+        let start = await streamStartTimestamp()
+        return Data(Self.webVTT(cues, mpegtsStart: start).utf8)
+    }
+
+    /// A caption line and when it's on screen, in milliseconds.
+    struct Cue: Equatable {
+        let start: Int
+        var end: Int
+        let text: String
+    }
+
+    /// Downloads a caption track (json3) and turns it into cues.
+    static func captionCues(for track: CaptionTrack) async throws -> [Cue] {
+        guard var components = URLComponents(string: track.url) else { throw URLError(.badURL) }
+        components.queryItems = (components.queryItems ?? []).filter { $0.name != "fmt" } + [URLQueryItem(name: "fmt", value: "json3")]
+        guard let url = components.url else { throw URLError(.badURL) }
+        let (data, _) = try await URLSession.shared.data(from: url)
+        return cues(fromJSON3: data)
+    }
+
+    // MARK: Stream timeline
+
+    private var firstVariantURL: URL?
+    private var cachedStartTimestamp: UInt64?
+
+    /// The first presentation timestamp (90 kHz) of YouTube's MPEG-TS segments. WebVTT cues for a TS
+    /// stream must be anchored to it with X-TIMESTAMP-MAP, or AVFoundation places them off the timeline.
+    /// Reads only the first 4 KB of the first segment.
+    private func streamStartTimestamp() async -> UInt64? {
+        if let cached = queue.sync(execute: { cachedStartTimestamp }) { return cached }
+        guard let variant = queue.sync(execute: { firstVariantURL }),
+              let (playlist, _) = try? await URLSession.shared.data(from: variant),
+              let line = String(decoding: playlist, as: UTF8.self).split(separator: "\n").first(where: { $0.hasPrefix("https://") }),
+              let segment = URL(string: String(line)) else { return nil }
+        var request = URLRequest(url: segment)
+        request.setValue("bytes=0-4095", forHTTPHeaderField: "Range")
+        guard let (head, _) = try? await URLSession.shared.data(for: request),
+              let pts = Self.firstPTS(inTransportStream: head) else { return nil }
+        queue.sync { cachedStartTimestamp = pts }
+        return pts
+    }
+
+    /// The first PES presentation timestamp in an MPEG-TS byte range.
+    static func firstPTS(inTransportStream data: Data) -> UInt64? {
+        let bytes = [UInt8](data)
+        var offset = 0
+        while offset + 188 <= bytes.count {
+            defer { offset += 188 }
+            guard bytes[offset] == 0x47, bytes[offset + 1] & 0x40 != 0 else { continue }  // sync byte, payload unit start
+            var payload = offset + 4
+            let adaptation = (bytes[offset + 3] >> 4) & 0x3
+            if adaptation == 2 { continue }                                              // adaptation field only
+            if adaptation == 3 { payload += 1 + Int(bytes[offset + 4]) }
+            guard payload + 14 <= offset + 188,
+                  bytes[payload] == 0, bytes[payload + 1] == 0, bytes[payload + 2] == 1,  // PES start code
+                  bytes[payload + 7] & 0x80 != 0 else { continue }                       // has PTS
+            let p = payload + 9
+            let pts = (UInt64(bytes[p] >> 1) & 0x07) << 30 | UInt64(bytes[p + 1]) << 22
+                | UInt64(bytes[p + 2] >> 1) << 15 | UInt64(bytes[p + 3]) << 7 | UInt64(bytes[p + 4] >> 1)
+            return pts
+        }
+        return nil
+    }
+
+    /// YouTube's json3 captions → cues. Auto-generated tracks come as word-by-word "append" events;
+    /// they're merged into whole lines so captions read cleanly instead of flickering word by word.
+    static func cues(fromJSON3 data: Data) -> [Cue] {
+        struct Doc: Decodable { let events: [Event]? }
+        struct Event: Decodable {
+            let tStartMs: Int?
+            let dDurationMs: Int?
+            let aAppend: Int?
+            let segs: [Seg]?
+        }
+        struct Seg: Decodable { let utf8: String? }
+
+        let events = (try? JSONDecoder().decode(Doc.self, from: data))?.events ?? []
+        var cues: [Cue] = []
+        for event in events where event.aAppend != 1 {
+            let text = (event.segs ?? []).compactMap(\.utf8).joined()
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let start = event.tStartMs, !text.isEmpty else { continue }
+            cues.append(Cue(start: start, end: start + (event.dDurationMs ?? 2000), text: text))
+        }
+        // Rolling auto-captions overlap; end each cue when the next one starts.
+        for i in cues.indices.dropLast() where cues[i].end > cues[i + 1].start {
+            cues[i].end = max(cues[i].start + 300, cues[i + 1].start)
+        }
+        return cues
+    }
+
+    /// Cues → WebVTT for the stream's subtitle group (Apple TV's player), anchored to the TS timeline.
+    static func webVTT(_ cues: [Cue], mpegtsStart: UInt64? = nil) -> String {
+        func stamp(_ ms: Int) -> String {
+            String(format: "%02d:%02d:%02d.%03d", ms / 3_600_000, (ms / 60_000) % 60, (ms / 1000) % 60, ms % 1000)
+        }
+        var out = "WEBVTT\n"
+        if let mpegtsStart { out += "X-TIMESTAMP-MAP=MPEGTS:\(mpegtsStart),LOCAL:00:00:00.000\n" }
+        out += "\n"
+        for cue in cues {
+            out += "\(stamp(cue.start)) --> \(stamp(cue.end))\n\(cue.text)\n\n"
+        }
+        return out
     }
 
     /// YouTube lists auto-dubbed audio tracks with AUTOSELECT=YES, so AVPlayer may pick one that matches
@@ -192,8 +374,16 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
         Task {
             do {
                 let data: Data
+                var contentType = "public.m3u-playlist"
                 if url.lastPathComponent == "master.m3u8" {
                     data = try await masterPlaylist()
+                } else if url.pathComponents.contains("subs"), let index = Int(url.deletingPathExtension().lastPathComponent) {
+                    if url.pathExtension == "vtt" {
+                        data = try await subtitleFile(index: index)
+                        contentType = "org.w3.webvtt"
+                    } else {
+                        data = subtitlePlaylist(index: index)
+                    }
                 } else {
                     let itag = Int(url.deletingPathExtension().lastPathComponent)
                     guard let format = (videoFormats + [audioFormat].compactMap { $0 }).first(where: { $0.itag == itag }) else {
@@ -201,12 +391,15 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
                     }
                     data = try await mediaPlaylist(for: format)
                 }
-                loadingRequest.contentInformationRequest?.contentType = "public.m3u-playlist"
+                loadingRequest.contentInformationRequest?.contentType = contentType
                 loadingRequest.contentInformationRequest?.contentLength = Int64(data.count)
                 loadingRequest.contentInformationRequest?.isByteRangeAccessSupported = false
                 loadingRequest.dataRequest?.respond(with: data)
                 loadingRequest.finishLoading()
             } catch {
+                #if DEBUG
+                print("[hls] \(url.path) failed: \(error.localizedDescription)")
+                #endif
                 loadingRequest.finishLoading(with: error)
             }
         }

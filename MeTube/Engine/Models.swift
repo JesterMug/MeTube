@@ -66,6 +66,34 @@ struct VideoDetails: Codable {
     let isLive: Bool
     let hlsManifestUrl: String?
     let formats: [StreamFormat]
+    var captions: [CaptionTrack] = []
+
+    private enum CodingKeys: String, CodingKey {
+        case id, title, author, channelId, description, lengthSeconds, viewCount, isLive, hlsManifestUrl, formats, captions
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        author = try c.decodeIfPresent(String.self, forKey: .author)
+        channelId = try c.decodeIfPresent(String.self, forKey: .channelId)
+        description = try c.decodeIfPresent(String.self, forKey: .description)
+        lengthSeconds = try c.decodeIfPresent(Int.self, forKey: .lengthSeconds)
+        viewCount = try c.decodeIfPresent(Int.self, forKey: .viewCount)
+        isLive = try c.decode(Bool.self, forKey: .isLive)
+        hlsManifestUrl = try c.decodeIfPresent(String.self, forKey: .hlsManifestUrl)
+        formats = try c.decode([StreamFormat].self, forKey: .formats)
+        captions = try c.decodeIfPresent([CaptionTrack].self, forKey: .captions) ?? []
+    }
+}
+
+/// A caption track YouTube offers for a video (timedtext URL; fetched as json3 and converted to WebVTT).
+struct CaptionTrack: Codable, Hashable {
+    let url: String
+    let language: String
+    let name: String
+    let isAuto: Bool
 }
 
 struct WatchExtras: Codable {

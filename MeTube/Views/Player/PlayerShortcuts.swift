@@ -1,0 +1,127 @@
+#if !os(tvOS)
+import SwiftUI
+
+/// YouTube-style keys for the player (Mac and iPad keyboards). One table drives the handler and the
+/// help sheet, so they can't drift apart.
+enum PlayerShortcut: CaseIterable {
+    case playPause, back10, forward10, back5, forward5, slower, faster, previousChapter, nextChapter
+    case mute, captions, fullScreen, pictureInPicture, help
+
+    var keys: String {
+        switch self {
+        case .playPause: "Space or K"
+        case .back10: "J"
+        case .forward10: "L"
+        case .back5: "←"
+        case .forward5: "→"
+        case .slower: "<"
+        case .faster: ">"
+        case .previousChapter: "["
+        case .nextChapter: "]"
+        case .mute: "M"
+        case .captions: "C"
+        case .fullScreen: "F"
+        case .pictureInPicture: "I"
+        case .help: "?"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .playPause: "Play or pause"
+        case .back10: "Back 10 seconds"
+        case .forward10: "Forward 10 seconds"
+        case .back5: "Back 5 seconds"
+        case .forward5: "Forward 5 seconds"
+        case .slower: "Slower"
+        case .faster: "Faster"
+        case .previousChapter: "Previous chapter"
+        case .nextChapter: "Next chapter"
+        case .mute: "Mute"
+        case .captions: "Captions on or off"
+        case .fullScreen: "Full screen"
+        case .pictureInPicture: "Picture in Picture"
+        case .help: "Show these shortcuts"
+        }
+    }
+
+    init?(_ press: KeyPress) {
+        guard press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return nil }
+        switch press.key {
+        case .space: self = .playPause
+        case .leftArrow: self = .back5
+        case .rightArrow: self = .forward5
+        default:
+            switch press.characters.lowercased() {
+            case "k": self = .playPause
+            case "j": self = .back10
+            case "l": self = .forward10
+            case "<", ",": self = .slower
+            case ">", ".": self = .faster
+            case "[": self = .previousChapter
+            case "]": self = .nextChapter
+            case "m": self = .mute
+            case "c": self = .captions
+            case "f": self = .fullScreen
+            case "i": self = .pictureInPicture
+            case "?", "/": self = .help
+            default: return nil
+            }
+        }
+    }
+}
+
+/// What the on-screen player registers so keys and menu commands can reach it.
+@MainActor
+struct PlayerCommands {
+    var toggleFullScreen: () -> Void = {}
+    var togglePictureInPicture: () -> Void = {}
+    var showShortcuts: () -> Void = {}
+}
+
+extension PlaybackSession {
+    func perform(_ shortcut: PlayerShortcut) {
+        switch shortcut {
+        case .playPause: togglePlayPause()
+        case .back10: skip(by: -10)
+        case .forward10: skip(by: 10)
+        case .back5: skip(by: -5)
+        case .forward5: skip(by: 5)
+        case .slower: changeSpeed(by: -1)
+        case .faster: changeSpeed(by: 1)
+        case .previousChapter: previousChapter()
+        case .nextChapter: nextChapter()
+        case .mute: toggleMute()
+        case .captions: toggleCaptions()
+        case .fullScreen: commands.toggleFullScreen()
+        case .pictureInPicture: commands.togglePictureInPicture()
+        case .help: commands.showShortcuts()
+        }
+    }
+
+    func handle(_ press: KeyPress) -> KeyPress.Result {
+        guard let shortcut = PlayerShortcut(press) else { return .ignored }
+        perform(shortcut)
+        return .handled
+    }
+}
+
+struct ShortcutsSheet: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List(PlayerShortcut.allCases, id: \.self) { shortcut in
+                LabeledContent(shortcut.title) {
+                    Text(shortcut.keys).monospaced().foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle("Keyboard Shortcuts")
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+        #if os(macOS)
+        .frame(minWidth: 380, minHeight: 460)
+        #endif
+    }
+}
+#endif

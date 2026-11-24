@@ -1,0 +1,88 @@
+#if !os(tvOS)
+import AVKit
+import SwiftUI
+
+/// Owns the `AVPlayerLayer` that draws the video and its Picture in Picture controller.
+/// MeTube draws its own controls on top (`GlassPlayer`); Apple TV keeps the system player.
+@MainActor
+final class PlayerLayerHost: NSObject {
+    let layer = AVPlayerLayer()
+    private var pip: AVPictureInPictureController?
+
+    func attach(_ player: AVPlayer) {
+        guard layer.player !== player else { return }
+        layer.player = player
+        layer.videoGravity = .resizeAspect
+        if pip == nil, AVPictureInPictureController.isPictureInPictureSupported() {
+            pip = AVPictureInPictureController(playerLayer: layer)
+            #if os(iOS)
+            pip?.canStartPictureInPictureAutomaticallyFromInline = true
+            #endif
+        }
+    }
+
+    func detach() { layer.player = nil }
+
+    var canTogglePictureInPicture: Bool { pip?.isPictureInPicturePossible ?? false }
+
+    func togglePictureInPicture() {
+        guard let pip else { return }
+        if pip.isPictureInPictureActive { pip.stopPictureInPicture() } else { pip.startPictureInPicture() }
+    }
+}
+
+#if os(macOS)
+struct VideoSurface: NSViewRepresentable {
+    let host: PlayerLayerHost
+    let player: AVPlayer
+
+    func makeNSView(context: Context) -> NSView {
+        let view = LayerView()
+        view.wantsLayer = true
+        view.layer = CALayer()
+        view.layer?.backgroundColor = NSColor.black.cgColor
+        view.layer?.addSublayer(host.layer)
+        host.attach(player)
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) { host.attach(player) }
+
+    /// Keeps the player layer sized to the view.
+    private final class LayerView: NSView {
+        override func layout() {
+            super.layout()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer?.sublayers?.forEach { $0.frame = bounds }
+            CATransaction.commit()
+        }
+    }
+}
+#else
+struct VideoSurface: UIViewRepresentable {
+    let host: PlayerLayerHost
+    let player: AVPlayer
+
+    func makeUIView(context: Context) -> UIView {
+        let view = LayerView()
+        view.backgroundColor = .black
+        view.layer.addSublayer(host.layer)
+        host.attach(player)
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) { host.attach(player) }
+
+    private final class LayerView: UIView {
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer.sublayers?.forEach { $0.frame = bounds }
+            CATransaction.commit()
+        }
+    }
+}
+#endif
+#endif

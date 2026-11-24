@@ -10,6 +10,9 @@ struct MeTubeApp: App {
     @State private var appState = AppState()
 
     init() {
+        #if DEBUG
+        setvbuf(stdout, nil, _IOLBF, 0)  // line-buffer logs even when redirected to a file
+        #endif
         if EngineCheck.isRequested { EngineCheck.runAndExit() }
         #if os(iOS) || os(tvOS)
         // Plays with the silent switch on and keeps audio going in Picture in Picture.
@@ -21,6 +24,8 @@ struct MeTubeApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()
+                // A video app reads best dark: artwork and glass pop, and it matches the player.
+                .preferredColorScheme(.dark)
                 #if os(macOS)
                 .frame(minWidth: 860, minHeight: 560)
                 #endif
@@ -63,6 +68,17 @@ struct MeTubeApp: App {
                 Button("Next Chapter") { PlaybackSession.current?.nextChapter() }
                     .keyboardShortcut("]", modifiers: [.command, .option])
                 Divider()
+                Button("Full Screen") { PlaybackSession.current?.perform(.fullScreen) }
+                    .keyboardShortcut("f", modifiers: [.command, .control])
+                Button("Picture in Picture") { PlaybackSession.current?.perform(.pictureInPicture) }
+                    .keyboardShortcut("i", modifiers: [.command, .option])
+                Button("Captions") { PlaybackSession.current?.toggleCaptions() }
+                Button("Mute") { PlaybackSession.current?.toggleMute() }
+                    .keyboardShortcut("m", modifiers: [.command, .option])
+                Divider()
+                Button("Keyboard Shortcuts") { PlaybackSession.current?.perform(.help) }
+                    .keyboardShortcut("/", modifiers: [.command])
+                Divider()
                 Button("Faster") { PlaybackSession.current?.changeSpeed(by: 1) }
                     .keyboardShortcut(".", modifiers: [.command, .option])
                 Button("Slower") { PlaybackSession.current?.changeSpeed(by: -1) }
@@ -74,6 +90,7 @@ struct MeTubeApp: App {
         Settings {
             SettingsView()
                 .modelContainer(container)
+                .preferredColorScheme(.dark)
         }
         #endif
     }
@@ -107,6 +124,10 @@ final class AppState {
 
     /// ⌘K command palette.
     var showPalette = false
+    /// Watch pages on screen; while any is, the iPhone tab bar steps aside for the video.
+    /// (A count, because opening a related video shows the next page before the previous one leaves.)
+    var immersiveScreens = 0
+    var hidesTabBar: Bool { immersiveScreens > 0 }
     /// A query for the Search tab to run (set by the palette).
     private(set) var searchRequest: (query: String, serial: Int)?
     func requestSearch(_ query: String) { searchRequest = (query, (searchRequest?.serial ?? 0) + 1) }

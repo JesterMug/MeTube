@@ -1,5 +1,5 @@
 import Foundation
-import JavaScriptCore
+@preconcurrency import JavaScriptCore
 import Security
 
 /// Hosts youtubei.js in a JavaScriptCore context: `engine.js` (MeTube's glue and polyfills) plus a

@@ -12,6 +12,7 @@ enum Route: Hashable {
     case channel(id: String, name: String?)
     case playlist(String)
     case history
+    case settings
 }
 
 /// One adaptive TabView for every platform (HIG: "Consider adapting your tab bar into a sidebar"):
@@ -28,7 +29,7 @@ struct RootView: View {
     var body: some View {
         @Bindable var appState = appState
         TabView(selection: $selection) {
-            Tab("Subscriptions", systemImage: "play.square.stack", value: AppTab.feed) {
+            Tab(homeTitle, systemImage: "play.square.stack", value: AppTab.feed) {
                 NavigationStack(path: $feedPath) { FeedView().withRoutes() }
             }
             #if os(macOS)
@@ -53,10 +54,19 @@ struct RootView: View {
             #if os(macOS)
             // On the Mac every subscribed channel gets its own sidebar row.
             TabSection("Channels") {
-                // Sidebars use symbols for row icons (HIG: Sidebars); avatars appear on the channel page.
                 ForEach(subscriptions) { sub in
-                    Tab(sub.name, systemImage: "person.crop.circle", value: AppTab.channel(sub.channelId)) {
+                    Tab(value: AppTab.channel(sub.channelId)) {
                         NavigationStack { ChannelView(channelId: sub.channelId, fallbackName: sub.name).withRoutes() }
+                    } label: {
+                        Label {
+                            Text(sub.name)
+                        } icon: {
+                            if let avatar = SidebarAvatars.shared.image(for: sub.avatarURL) {
+                                Image(nsImage: avatar)
+                            } else {
+                                Image(systemName: "person.crop.circle.fill")
+                            }
+                        }
                     }
                 }
             }
@@ -65,7 +75,7 @@ struct RootView: View {
                 NavigationStack { ChannelListView().withRoutes() }
             }
             #endif
-            #if !os(macOS)
+            #if os(tvOS)
             Tab("Settings", systemImage: "gearshape", value: AppTab.settings) {
                 NavigationStack { SettingsView() }
             }
@@ -74,10 +84,20 @@ struct RootView: View {
                 NavigationStack { SearchView(initialQuery: demoSearch).withRoutes() }
             }
         }
+        #if os(macOS)
         .tabViewStyle(.sidebarAdaptable)
-        #if os(iOS)
+        #elseif os(iOS)
+        .modifier(AdaptiveTabStyle())
         .tabBarMinimizeBehavior(.onScrollDown)
+        .overlay(alignment: .bottom) {
+            if isPhone && !appState.hidesTabBar {
+                PhoneTabBar(selection: $selection)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.smooth, value: appState.hidesTabBar)
         #endif
+        .environment(\.channelAvatars, avatarsByChannel)
         .onChange(of: SharePlayModel.shared.openRequests) {
             // Someone in the SharePlay session picked a video: open it here too.
             guard let video = SharePlayModel.shared.sharedVideo else { return }
@@ -105,6 +125,22 @@ struct RootView: View {
         #if DEBUG
         .task { applyDemoLaunch() }
         #endif
+    }
+
+    #if os(iOS)
+    private var isPhone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
+    #endif
+
+    private var homeTitle: String {
+        #if os(macOS)
+        "Subscriptions"
+        #else
+        "Home"
+        #endif
+    }
+
+    private var avatarsByChannel: [String: String] {
+        Dictionary(subscriptions.compactMap { sub in sub.avatarURL.map { (sub.channelId, $0) } }, uniquingKeysWith: { first, _ in first })
     }
 
     #if !os(tvOS)
@@ -157,7 +193,12 @@ struct RootView: View {
         #endif
         case "channels": selection = .channels
         case "search": selection = .search
-        case "settings": selection = .settings
+        case "settings":
+            #if os(iOS)
+            selection = .library
+            #else
+            selection = .settings
+            #endif
         default: break
         }
         if demoSearch != nil { selection = .search }
@@ -197,7 +238,7 @@ struct SearchView: View {
             }
         }
         .navigationTitle(submitted.isEmpty ? "Search" : submitted)
-        .searchable(text: $query, prompt: "Videos")
+        .searchable(text: $query, prompt: "Search YouTube")
         .onSubmit(of: .search) { Task { await run() } }
         .task {
             if let initialQuery, submitted.isEmpty {
@@ -247,6 +288,80 @@ struct ChannelListView: View {
             }
         }
         .navigationTitle("Channels")
+    }
+}
+#endif
+
+#if os(iOS)
+/// iPhone: MeTube's own floating glass tab bar — Home, Library and Channels in one capsule, Search in
+/// its own circle beside it (the system bar keeps Search inside the capsule with these tabs).
+struct PhoneTabBar: View {
+    @Binding var selection: AppTab
+    @Namespace private var glass
+
+    var body: some View {
+        GlassEffectContainer(spacing: 12) {
+            HStack(spacing: 12) {
+                HStack(spacing: 2) {
+                    item(.feed, "Home", "play.square.stack")
+                    item(.library, "Library", "books.vertical")
+                    item(.channels, "Channels", "person.2")
+                }
+                .padding(4)
+                .glassEffect(.regular.interactive(), in: .capsule)
+                .glassEffectID("tabs", in: glass)
+
+                Button { selection = .search } label: {
+                    Image(systemName: "magnifyingglass")
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(selection == .search ? Color.accentColor : .primary)
+                        .frame(width: 62, height: 62)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .glassEffectID("search", in: glass)
+                .accessibilityLabel("Search")
+                .accessibilityAddTraits(selection == .search ? .isSelected : [])
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 4)
+    }
+
+    private func item(_ tab: AppTab, _ title: String, _ symbol: String) -> some View {
+        let selected = selection == tab
+        return Button { selection = tab } label: {
+            VStack(spacing: 3) {
+                Image(systemName: symbol).font(.title3.weight(.semibold))
+                Text(title).font(.caption2.weight(.semibold))
+            }
+            .foregroundStyle(selected ? Color.accentColor : .primary)
+            .frame(maxWidth: .infinity, minHeight: 54)
+            .background(selected ? AnyShapeStyle(.white.opacity(0.14)) : AnyShapeStyle(.clear), in: .capsule)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+extension View {
+    /// Hides the system tab bar on iPhone, where `PhoneTabBar` replaces it.
+    @ViewBuilder func hidesSystemTabBarOnPhone() -> some View {
+        if UIDevice.current.userInterfaceIdiom == .phone { toolbar(.hidden, for: .tabBar) } else { self }
+    }
+}
+
+/// iPad gets a sidebar; iPhone uses the standard style with its bar hidden. (Apple TV keeps its
+/// default top tab bar.)
+private struct AdaptiveTabStyle: ViewModifier {
+    func body(content: Content) -> some View {
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            content.tabViewStyle(.sidebarAdaptable)
+        } else {
+            content.tabViewStyle(.automatic)
+        }
     }
 }
 #endif

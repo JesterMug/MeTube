@@ -25,13 +25,22 @@ extension View {
     /// Shared navigation destinations for every tab's NavigationStack.
     func withRoutes() -> some View {
         navigationDestination(for: Route.self) { route in
-            switch route {
-            case .video(let video): WatchView(summary: video)
-            case .channel(let id, let name): ChannelView(channelId: id, fallbackName: name)
-            case .playlist(let id): PlaylistView(playlistId: id)
-            case .history: HistoryView()
+            Group {
+                switch route {
+                case .video(let video): WatchView(summary: video)
+                case .channel(let id, let name): ChannelView(channelId: id, fallbackName: name)
+                case .playlist(let id): PlaylistView(playlistId: id)
+                case .history: HistoryView()
+                case .settings: SettingsView()
+                }
             }
+            #if os(iOS)
+            .hidesSystemTabBarOnPhone()
+            #endif
         }
+        #if os(iOS)
+        .hidesSystemTabBarOnPhone()
+        #endif
     }
 }
 
@@ -53,53 +62,34 @@ enum Layout {
     static let gridMinimum: CGFloat = 380
     static let gridSpacing: CGFloat = 48
     static let pagePadding: CGFloat = 80
+    static let sectionSpacing: CGFloat = 56
+    static let thumbnailRadius: CGFloat = 20
     #elseif os(iOS)
-    static let gridMinimum: CGFloat = 280
-    static let gridSpacing: CGFloat = 20
-    static let pagePadding: CGFloat = 20
-    #else
-    static let gridMinimum: CGFloat = 260
+    static let gridMinimum: CGFloat = 320
     static let gridSpacing: CGFloat = 24
-    static let pagePadding: CGFloat = 28
+    static let pagePadding: CGFloat = 20
+    static let sectionSpacing: CGFloat = 32
+    static let thumbnailRadius: CGFloat = 20
+    #else
+    static let gridMinimum: CGFloat = 290
+    static let gridSpacing: CGFloat = 28
+    static let pagePadding: CGFloat = 44
+    static let sectionSpacing: CGFloat = 44
+    static let thumbnailRadius: CGFloat = 18
     #endif
     /// Comfortable reading width for descriptions and comments.
     static let readableWidth: CGFloat = 820
-    static let thumbnailRadius: CGFloat = 14
 }
 
-/// The system video player for each platform.
-#if os(macOS)
-struct PlayerView: NSViewRepresentable {
-    let session: PlaybackSession
-
-    func makeNSView(context: Context) -> AVPlayerView {
-        let view = AVPlayerView()
-        view.controlsStyle = .floating
-        view.allowsPictureInPicturePlayback = true
-        view.showsFullScreenToggleButton = true
-        view.speeds = PlaybackSession.speeds
-        view.player = session.player
-        return view
-    }
-
-    func updateNSView(_ view: AVPlayerView, context: Context) {
-        if view.player !== session.player { view.player = session.player }
-    }
-}
-#else
+/// Apple TV plays through the system player (HIG: tvOS playback); Mac and iPhone use `GlassPlayer`.
+#if os(tvOS)
 struct PlayerView: UIViewControllerRepresentable {
     let session: PlaybackSession
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let controller = AVPlayerViewController()
         controller.player = session.player
-        #if os(iOS)
-        controller.allowsPictureInPicturePlayback = true
-        controller.canStartPictureInPictureAutomaticallyFromInline = true
-        controller.speeds = PlaybackSession.speeds
-        #else
         session.attach(controller)
-        #endif
         return controller
     }
 

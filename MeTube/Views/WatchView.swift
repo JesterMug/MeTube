@@ -150,6 +150,7 @@ struct WatchView: View {
     @Environment(\.modelContext) private var context
     @State private var model: WatchModel
     #if os(iOS)
+    @Environment(AppState.self) private var appState
     @Environment(\.horizontalSizeClass) private var sizeClass
     #endif
 
@@ -176,16 +177,18 @@ struct WatchView: View {
                 }
             }
         }
-        .navigationTitle(model.title)
         #if os(iOS)
+        // The video and its title are the page; keep the bars out of the way.
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear { appState.immersiveScreens += 1 }
+        .onDisappear { appState.immersiveScreens -= 1 }
+        #else
+        .navigationTitle(model.title)
         #endif
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu { SaveMenuItems(video: model.shareSummary) } label: { Label("Save", systemImage: "bookmark") }
-            }
-            ToolbarItem(placement: .primaryAction) {
-                PlaybackOptionsMenu(session: model.playback, channelName: model.author)
             }
             ToolbarItem(placement: .primaryAction) {
                 SharePlayButton(video: model.shareSummary)
@@ -194,7 +197,9 @@ struct WatchView: View {
                 ShareLink(item: summary.watchURL) { Label("Share", systemImage: "square.and.arrow.up") }
             }
         }
-        .playerKeyboardShortcuts(model.playback)
+        // Player keys also work while focus is elsewhere on the page (but not while typing).
+        .onKeyPress(phases: .down) { press in model.playback?.handle(press) ?? .ignored }
+        .background(alignment: .top) { ambientGlow }
         .task { await model.load(context: context, autoplay: true) }
         .onDisappear { model.playback?.stop() }
     }
@@ -227,20 +232,36 @@ struct WatchView: View {
 
     private var player: some View {
         ZStack {
-            Rectangle().fill(.black)
             if let playback = model.playback {
-                PlayerView(session: playback)
-                    .overlay(alignment: .bottomLeading) { SkipNotice(session: playback) }
-                    .animation(.smooth, value: playback.lastSkip)
-            } else if let error = model.errorMessage {
-                ContentUnavailableView("Can't Play This Video", systemImage: "exclamationmark.triangle", description: Text(error))
-                    .foregroundStyle(.white)
+                GlassPlayer(session: playback, channelName: model.author, cornerRadius: isCompact ? 0 : 26)
             } else {
-                ProgressView().controlSize(.large).tint(.white)
+                Rectangle().fill(.black)
+                if let error = model.errorMessage {
+                    ContentUnavailableView("Can't Play This Video", systemImage: "exclamationmark.triangle", description: Text(error))
+                        .foregroundStyle(.white)
+                } else {
+                    ProgressView().controlSize(.large).tint(.white)
+                }
             }
         }
         .aspectRatio(16 / 9, contentMode: .fit)
-        .clipShape(.rect(cornerRadius: isCompact ? 0 : 18, style: .continuous))
+        .clipShape(.rect(cornerRadius: isCompact ? 0 : 26, style: .continuous))
+        .shadow(color: .black.opacity(isCompact ? 0 : 0.5), radius: 40, y: 20)
+    }
+
+    /// The video's artwork, heavily blurred, glowing behind the player (content layer, not glass).
+    private var ambientGlow: some View {
+        AsyncImage(url: URL(string: "https://i.ytimg.com/vi/\(summary.id)/hqdefault.jpg")) { image in
+            image.resizable().aspectRatio(contentMode: .fill)
+        } placeholder: {
+            Color.clear
+        }
+        .frame(height: 520)
+        .blur(radius: 90)
+        .opacity(0.45)
+        .clipped()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     @ViewBuilder private var channelRow: some View {
@@ -250,7 +271,7 @@ struct WatchView: View {
                     HStack(spacing: 12) {
                         AvatarView(url: model.channelAvatar, size: 44)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(model.author).font(.headline)
+                            Text(model.author).font(.headline).lineLimit(1)
                             if let subs = model.extras?.subscriberCount {
                                 Text(subs).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                             }

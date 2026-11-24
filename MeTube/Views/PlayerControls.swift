@@ -1,37 +1,6 @@
 import SwiftUI
 
 #if !os(tvOS)
-/// Toolbar menu on the watch page: quality cap and speed (remembered for the channel).
-/// Apple TV puts the same choices in the player's transport bar instead.
-struct PlaybackOptionsMenu: View {
-    let session: PlaybackSession?
-    let channelName: String
-
-    var body: some View {
-        Menu {
-            if let session {
-                Picker(selection: Binding(get: { session.quality }, set: { session.setQuality($0) })) {
-                    ForEach(VideoQuality.allCases) { Text($0.label).tag($0) }
-                } label: {
-                    Label("Quality", systemImage: "sparkles.tv")
-                }
-                .pickerStyle(.menu)
-
-                Picker(selection: Binding(get: { session.speed }, set: { session.setSpeed($0) })) {
-                    ForEach(PlaybackPreferences.speeds, id: \.self) { Text(formatSpeed($0)).tag($0) }
-                } label: {
-                    Label("Speed", systemImage: "gauge.with.dots.needle.67percent")
-                    if !channelName.isEmpty { Text("Remembered for \(channelName)") }
-                }
-                .pickerStyle(.menu)
-            }
-        } label: {
-            Label("Playback Options", systemImage: "slider.horizontal.3")
-        }
-        .disabled(session == nil)
-    }
-}
-
 /// "Skipped Sponsor · Undo", floating over the bottom of the player for a few seconds.
 /// It's a control over the video, so it uses glass (HIG: Liquid Glass belongs to the control layer).
 struct SkipNotice: View {
@@ -136,28 +105,4 @@ private struct ChapterCard: View {
     }
 }
 
-extension View {
-    /// YouTube-style keys on the watch page (macOS and iPad keyboards):
-    /// Space/K play-pause · J/L ∓10s · ←/→ ∓5s · Shift-. / Shift-, faster/slower · [ ] previous/next chapter.
-    func playerKeyboardShortcuts(_ session: PlaybackSession?) -> some View {
-        focusable()
-            .focusEffectDisabled()
-            .onKeyPress(phases: .down) { press in
-                guard let session else { return .ignored }
-                switch (press.key, press.characters) {
-                case (.space, _), (_, "k"): session.togglePlayPause()
-                case (_, "j"): session.skip(by: -10)
-                case (_, "l"): session.skip(by: 10)
-                case (.leftArrow, _): session.skip(by: -5)
-                case (.rightArrow, _): session.skip(by: 5)
-                case (_, ">"): session.changeSpeed(by: 1)
-                case (_, "<"): session.changeSpeed(by: -1)
-                case (_, "]"): session.nextChapter()
-                case (_, "["): session.previousChapter()
-                default: return .ignored
-                }
-                return .handled
-            }
-    }
-}
 #endif

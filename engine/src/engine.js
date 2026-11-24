@@ -193,6 +193,12 @@ async function video({ id }) {
     viewCount: b.view_count ?? null,
     isLive: !!b.is_live,
     hlsManifestUrl: sd.hls_manifest_url ?? null,
+    captions: (info.captions?.caption_tracks ?? []).filter((t) => t.base_url).map((t) => ({
+      url: t.base_url,
+      language: t.language_code ?? 'und',
+      name: text(t.name) ?? t.language_code ?? 'Captions',
+      isAuto: t.kind === 'asr',
+    })),
     formats: [...(sd.formats || []), ...(sd.adaptive_formats || [])].filter((f) => f.url).map(mapFormat),
   };
 }

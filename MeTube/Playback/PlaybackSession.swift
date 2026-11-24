@@ -15,9 +15,27 @@ final class PlaybackSession {
 
     private(set) var time: Double = 0
     private(set) var isPlaying = false
+    private(set) var isBuffering = false
+    /// Seconds buffered ahead of the start (for the scrubber).
+    private(set) var loadedUntil: Double = 0
     private(set) var chapters: [Chapter] = []
-    private(set) var quality: VideoQuality
+    /// Highest resolution allowed (0 = Auto).
+    private(set) var qualityCap: Int
+    /// The resolutions this video offers, highest first (filled once the stream loads).
+    private(set) var qualityOptions: [HLSSource.QualityOption] = []
+    /// The height actually playing right now.
+    private(set) var playingHeight: Int = 0
     private(set) var speed: Double
+    private(set) var isMuted = false
+    private(set) var audioOptions: [AVMediaSelectionOption] = []
+    /// YouTube's caption tracks for this video.
+    let captionTracks: [CaptionTrack]
+    private(set) var selectedAudio: AVMediaSelectionOption?
+    private(set) var selectedCaption: CaptionTrack?
+    /// The caption on screen right now. Mac and iPhone draw captions themselves; Apple TV's player
+    /// shows the same tracks from the stream's subtitle group.
+    private(set) var captionText: String?
+    @ObservationIgnored private var captionCues: [HLSSource.Cue] = []
     private(set) var skipSegments: [SponsorBlock.Segment] = []
     /// The segment just skipped; shown as "Skipped Sponsor · Undo" for a few seconds.
     private(set) var lastSkip: SponsorBlock.Segment?
@@ -31,6 +49,10 @@ final class PlaybackSession {
     @ObservationIgnored private var lastSaved: Double = 0
     @ObservationIgnored private var skipped: Set<String> = []
     @ObservationIgnored private var clearSkipTask: Task<Void, Never>?
+    #if !os(tvOS)
+    /// Set by the on-screen player so keyboard shortcuts and menu commands reach it.
+    @ObservationIgnored var commands = PlayerCommands()
+    #endif
     #if os(tvOS)
     @ObservationIgnored private weak var controller: AVPlayerViewController?
     @ObservationIgnored private var shownChapterStart: Double?
@@ -44,13 +66,14 @@ final class PlaybackSession {
         self.details = details
         videoId = details.id
         channelId = details.channelId
-        let quality = PlaybackPreferences.quality
+        captionTracks = details.captions
+        let cap = PlaybackPreferences.quality.rawValue
         let speed = details.channelId.flatMap { context.channelSettings(for: $0)?.speed } ?? PlaybackPreferences.defaultSpeed
-        self.quality = quality
+        qualityCap = cap
         self.speed = speed
 
         let item = source.makePlayerItem()
-        item.preferredMaximumResolution = quality.maximumResolution
+        item.preferredMaximumResolution = Self.resolution(forCap: cap)
         let player = AVPlayer(playerItem: item)
         player.defaultRate = Float(speed)
         self.player = player
@@ -75,7 +98,7 @@ final class PlaybackSession {
             player.seek(to: CMTime(seconds: record.position, preferredTimescale: 600))
             time = record.position
         }
-        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main) { [weak self] t in
+        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [weak self] t in
             MainActor.assumeIsolated { self?.tick(t.seconds) }
         }
         // The system speed menus (and SharePlay) change the rate directly; remember the choice per channel.
@@ -87,7 +110,12 @@ final class PlaybackSession {
         if autoplay && !followsGroup { player.play() }
         SharePlayModel.shared.register(player: player, videoId: details.id)
         PlaybackSession.current = self
+        source.onQualitiesLoaded = { [weak self] options in
+            self?.qualityOptions = options
+            self?.refreshTVControls()
+        }
         Task { await loadSkipSegments() }
+        Task { await loadMediaOptions() }
         #if DEBUG
         DemoLaunch.exerciseSeeking(player)
         #endif
@@ -144,7 +172,15 @@ final class PlaybackSession {
     private func tick(_ seconds: Double) {
         guard seconds.isFinite else { return }
         time = seconds
+        updateCaption(at: seconds)
         isPlaying = player.rate != 0
+        isBuffering = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+        if let item = player.currentItem {
+            playingHeight = Int(item.presentationSize.height.rounded())
+            if let range = item.loadedTimeRanges.last?.timeRangeValue {
+                loadedUntil = (range.start + range.duration).seconds
+            }
+        }
         savePosition(seconds, force: false)
         skipSponsorSegmentIfNeeded(at: seconds)
         #if os(tvOS)
@@ -166,10 +202,78 @@ final class PlaybackSession {
 
     // MARK: Quality and speed
 
-    func setQuality(_ quality: VideoQuality) {
-        self.quality = quality
-        player.currentItem?.preferredMaximumResolution = quality.maximumResolution
+    /// Allow resolutions up to `height` (0 = Auto). AVPlayer still drops lower on a slow connection.
+    func setQualityCap(_ height: Int) {
+        qualityCap = height
+        player.currentItem?.preferredMaximumResolution = Self.resolution(forCap: height)
         refreshTVControls()
+    }
+
+    private static func resolution(forCap height: Int) -> CGSize {
+        height == 0 ? .zero : CGSize(width: Double(height) * 16 / 9, height: Double(height))
+    }
+
+    /// "1080p60", from what's playing (or the cap before the first frame).
+    var qualityLabel: String {
+        let height = playingHeight > 0 ? playingHeight : qualityCap
+        guard height > 0 else { return "Auto" }
+        let option = qualityOptions.first { $0.height == height } ?? qualityOptions.first { $0.height <= height }
+        return option?.label ?? "\(height)p"
+    }
+
+    var isHD: Bool { playingHeight >= 720 }
+
+    // MARK: Audio, captions, volume
+
+    private func loadMediaOptions() async {
+        guard let asset = player.currentItem?.asset else { return }
+        if let group = try? await asset.loadMediaSelectionGroup(for: .audible) {
+            audioOptions = group.options
+            selectedAudio = player.currentItem?.currentMediaSelection.selectedMediaOption(in: group)
+        }
+    }
+
+    func selectAudio(_ option: AVMediaSelectionOption) {
+        Task {
+            guard let item = player.currentItem, let group = try? await item.asset.loadMediaSelectionGroup(for: .audible) else { return }
+            item.select(option, in: group)
+            selectedAudio = option
+        }
+    }
+
+    /// `nil` turns captions off.
+    func selectCaption(_ track: CaptionTrack?) {
+        selectedCaption = track
+        captionCues = []
+        captionText = nil
+        guard let track else { return }
+        Task {
+            let cues = (try? await HLSSource.captionCues(for: track)) ?? []
+            guard selectedCaption == track else { return }
+            captionCues = cues
+            updateCaption(at: currentPosition)
+        }
+    }
+
+    /// C key: captions on (preferring a human-made track) or off.
+    func toggleCaptions() {
+        if selectedCaption != nil {
+            selectCaption(nil)
+        } else {
+            selectCaption(captionTracks.first { !$0.isAuto } ?? captionTracks.first)
+        }
+    }
+
+    private func updateCaption(at seconds: Double) {
+        guard !captionCues.isEmpty else { return }
+        let ms = Int(seconds * 1000)
+        let text = captionCues.last { $0.start <= ms && ms < $0.end }?.text
+        if text != captionText { captionText = text }
+    }
+
+    func toggleMute() {
+        player.isMuted.toggle()
+        isMuted = player.isMuted
     }
 
     func setSpeed(_ speed: Double) {
@@ -279,8 +383,12 @@ final class PlaybackSession {
     private func refreshTVControls() {
         guard let controller else { return }
         var items: [UIMenuElement] = []
-        let qualityActions = VideoQuality.allCases.map { option in
-            UIAction(title: option.label, state: option == quality ? .on : .off) { [weak self] _ in self?.setQuality(option) }
+        let auto = UIAction(title: "Auto", subtitle: qualityCap == 0 && playingHeight > 0 ? "Now \(qualityLabel)" : nil,
+                            state: qualityCap == 0 ? .on : .off) { [weak self] _ in self?.setQualityCap(0) }
+        let qualityActions = [auto] + qualityOptions.map { option in
+            UIAction(title: option.label, state: option.height == qualityCap ? .on : .off) { [weak self] _ in
+                self?.setQualityCap(option.height)
+            }
         }
         items.append(UIMenu(title: "Quality", image: UIImage(systemName: "sparkles.tv"), options: .singleSelection, children: qualityActions))
         if !chapters.isEmpty {

@@ -153,7 +153,22 @@ cd engine && npm i youtubei.js@latest && npm run build && npm test
      Added an EventTarget polyfill that older and possibly future releases need.
    - `scripts/update-engine.sh` remains as a developer tool to move the built-in copy forward. The daily
      launch agent was removed: updating is the app's job.
-6. **Later**
+6. ~~**Redesign (Liquid Glass, roomy)**~~ done (2026-11-24), from the approved concept
+   (https://claude.ai/artifact/FM36GEqmUr5PaBN9L4CW8Q):
+   - **MeTube's own player on Mac and iPhone** (`Views/Player/`): AVPlayerLayer + glass controls that auto-hide;
+     scrubber with chapter segments, buffered range, green SponsorBlock spans and hover preview; a
+     quality menu like YouTube's (real resolutions from the manifest, "Auto · now 1080p60", HD badge),
+     speed, audio track, captions, sponsor toggle (popover on Mac, sheet on iPhone); Picture in Picture;
+     full screen (own window on Mac, landscape cover on iPhone). Keys: Space/K, J/L, ←/→, < >, [ ], M, C,
+     F, I, ? (one table in `PlayerShortcuts.swift`), plus a Playback menu.
+   - **Captions**: YouTube json3 → cues drawn by MeTube on Mac/iPhone; on Apple TV the tracks are added to
+     the HLS master as a subtitle group (WebVTT anchored with X-TIMESTAMP-MAP to the TS start PTS).
+   - **Look**: dark, roomier layout, channel avatars on every card and in the Mac sidebar, Continue
+     Watching row, glass filter chips, ambient glow behind the player. iPhone: custom floating glass tab
+     bar (Home, Library, Channels) with Search detached, channel avatar strip, Library tiles; the bar
+     hides on the watch page. Apple TV: top tab bar, Continue Watching hero, avatar strip, roomy tiles.
+   - Zero warnings in clean builds on all three platforms.
+7. **Later**
    - Downloads for offline viewing
    - PO-token generation (BotGuard in a hidden WKWebView) if the visionOS HLS route closes; Apple TV
      would need another route because tvOS has no web view

@@ -26,6 +26,7 @@ struct VideoGrid: View {
 struct VideoCard: View {
     let video: VideoSummary
     var progress: Double? = nil
+    @Environment(\.channelAvatars) private var avatars
 
     var body: some View {
         #if os(tvOS)
@@ -38,9 +39,14 @@ struct VideoCard: View {
         }
         #else
         NavigationLink(value: Route.video(video)) {
-            VStack(alignment: .leading, spacing: 10) {
-                VideoThumbnail(video: video, progress: progress).hoverLift()
-                captions
+            VStack(alignment: .leading, spacing: 14) {
+                VideoThumbnail(video: video, progress: progress)
+                    .shadow(color: .black.opacity(0.35), radius: 16, y: 8)
+                    .hoverLift()
+                HStack(alignment: .top, spacing: 12) {
+                    AvatarView(url: video.channelId.flatMap { avatars[$0] }, name: video.author ?? "", size: 36)
+                    captions
+                }
             }
             .contentShape(Rectangle())
         }
@@ -50,7 +56,7 @@ struct VideoCard: View {
     }
 
     private var captions: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 5) {
             Text(video.title)
                 .font(.headline)
                 .lineLimit(2)
@@ -61,7 +67,6 @@ struct VideoCard: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
         }
-        .padding(.horizontal, 2)
     }
 }
 
@@ -92,10 +97,10 @@ struct VideoThumbnail: View {
                 if let duration = video.duration ?? DurationStore.shared.text(for: video.id) {
                     Text(duration)
                         .font(.caption.monospacedDigit().weight(.semibold))
-                        .padding(.horizontal, 6).padding(.vertical, 3)
-                        .background(.black.opacity(0.72), in: .capsule)
+                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .background(.black.opacity(0.6), in: .capsule)
                         .foregroundStyle(.white)
-                        .padding(8)
+                        .padding(10)
                         .padding(.bottom, (progress ?? 0) > 0.01 ? 4 : 0)
                 }
             }
@@ -146,22 +151,6 @@ func copyToPasteboard(_ string: String) {
     #endif
 }
 #endif
-
-struct AvatarView: View {
-    let url: String?
-    var size: CGFloat = 36
-
-    var body: some View {
-        AsyncImage(url: url.flatMap { URL(string: $0.hasPrefix("//") ? "https:" + $0 : $0) }) { image in
-            image.resizable().aspectRatio(contentMode: .fill)
-        } placeholder: {
-            Image(systemName: "person.crop.circle.fill").resizable().foregroundStyle(.tertiary)
-        }
-        .frame(width: size, height: size)
-        .clipShape(Circle())
-        .accessibilityHidden(true)
-    }
-}
 
 /// The one prominent action on channel and watch pages. Prominent glass when not subscribed,
 /// regular glass once subscribed (HIG: one primary action, tinted for focus).

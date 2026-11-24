@@ -42,12 +42,17 @@ struct CommandPalette: View {
             #if os(macOS)
             return [("Subscriptions", "play.square.stack", .feed), ("Watch Later", "clock", .watchLater), ("History", "clock.arrow.circlepath", .history)]
             #else
-            return [("Subscriptions", "play.square.stack", .feed), ("Library", "books.vertical", .library), ("Channels", "person.2", .channels), ("Settings", "gearshape", .settings)]
+            return [("Home", "play.square.stack", .feed), ("Library", "books.vertical", .library), ("Channels", "person.2", .channels)]
             #endif
         }()
         for (title, symbol, tab) in places where matches(title) {
             result.append(Item(id: "tab-\(title)", title: title, subtitle: nil, symbol: symbol, action: .tab(tab)))
         }
+        #if os(iOS)
+        if matches("Settings") {
+            result.append(Item(id: "settings", title: "Settings", subtitle: nil, symbol: "gearshape", action: .route(.settings)))
+        }
+        #endif
         for list in playlists where !list.isWatchLater && matches(list.name) {
             #if os(macOS)
             let action = PaletteAction.tab(.playlist(list.playlistId))

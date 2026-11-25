@@ -64,6 +64,7 @@ struct PlaylistView: View {
     }
 
     private var playlist: Playlist? { lists.first }
+    private var pageTitle: String { playlist?.name ?? (isWatchLater ? "Watch Later" : "Playlist") }
 
     @ViewBuilder private func playButtons(fill: Bool) -> some View {
         NavigationLink(value: Route.playAll(playlistId: playlistId, shuffled: false)) {
@@ -92,6 +93,11 @@ struct PlaylistView: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
+                        #if os(macOS)
+                        MacPageHeader(title: pageTitle, subtitle: summaryLine) {
+                            HStack(spacing: 10) { playButtons(fill: false) }.controlSize(.large)
+                        }
+                        #else
                         // One row when it fits; otherwise the count goes above and the buttons share the
                         // width. Buttons never shrink or wrap their labels.
                         ViewThatFits(in: .horizontal) {
@@ -108,6 +114,7 @@ struct PlaylistView: View {
                         #if !os(tvOS)
                         .controlSize(.large)
                         #endif
+                        #endif
                         #if os(iOS)
                         if sizeClass == .compact {
                             // iPhone: compact rows, like a music playlist, so long lists stay quick to scan.
@@ -123,10 +130,13 @@ struct PlaylistView: View {
                     }
                     .padding(Layout.pagePadding)
                 }
+                #if os(macOS)
+                .scrollAwayTitle()
+                #endif
             }
         }
         .environment(\.playlistContext, playlistId)
-        .navigationTitle(playlist?.name ?? (isWatchLater ? "Watch Later" : "Playlist"))
+        .navigationTitle(pageTitle)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {

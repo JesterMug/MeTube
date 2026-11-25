@@ -10,6 +10,31 @@ final class FeedModel {
     private(set) var lastRefresh: Date?
     private(set) var failedChannels: [String] = []
 
+    /// The last feed, saved so the next launch shows it at once while a refresh runs behind it.
+    private struct Saved: Codable {
+        let videos: [VideoSummary]
+        let date: Date
+    }
+    private static let cacheFile = URL.cachesDirectory.appending(path: "MeTube/feed.json")
+
+    init() {
+        if let data = try? Data(contentsOf: Self.cacheFile),
+           let saved = try? JSONDecoder().decode(Saved.self, from: data) {
+            videos = saved.videos
+            // Not `lastRefresh`: the saved feed is shown, but still refreshed on launch.
+        }
+    }
+
+    private func save() {
+        let saved = Saved(videos: videos, date: .now)
+        let file = Self.cacheFile
+        Task.detached(priority: .utility) {
+            guard let data = try? JSONEncoder().encode(saved) else { return }
+            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: file, options: .atomic)
+        }
+    }
+
     /// Refreshes if the feed is older than `maxAge` (or never loaded).
     func refreshIfStale(channels: [(id: String, name: String)], maxAge: TimeInterval = 15 * 60) async {
         guard !channels.isEmpty else { return }
@@ -56,9 +81,20 @@ final class FeedModel {
                 addNext()
             }
         }
-        videos = collected.sorted { ($0.publishedDate ?? .distantPast) > ($1.publishedDate ?? .distantPast) }
+        // A channel that couldn't be reached this time keeps the videos it had, rather than vanishing.
+        if !failed.isEmpty {
+            let reached = Set(collected.compactMap(\.channelId))
+            let requested = Set(channels.map(\.id))
+            collected += videos.filter { video in
+                guard let channel = video.channelId else { return false }
+                return requested.contains(channel) && !reached.contains(channel)
+            }
+        }
+        let sorted = collected.sorted { ($0.publishedDate ?? .distantPast) > ($1.publishedDate ?? .distantPast) }
+        if sorted != videos { videos = sorted }
         failedChannels = failed.sorted()
         lastRefresh = .now
+        save()
     }
 }
 

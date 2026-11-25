@@ -171,3 +171,44 @@ struct ThumbnailRowLayout {
                   : AnyLayout(HStackLayout(alignment: .top, spacing: 14))
     }
 }
+
+#if os(macOS)
+/// The Mac's large page title (as on Subscriptions): title and a quiet subtitle on the left, actions on
+/// the right. The window toolbar shows the title only once this has scrolled away (`scrollAwayTitle`).
+struct MacPageHeader<Actions: View>: View {
+    let title: String
+    var subtitle: String? = nil
+    @ViewBuilder var actions: Actions
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 16) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 34, weight: .bold)).lineLimit(1).accessibilityAddTraits(.isHeader)
+                if let subtitle { Text(subtitle).font(.callout).foregroundStyle(.muted).lineLimit(1) }
+            }
+            Spacer(minLength: 16)
+            actions
+        }
+    }
+}
+
+extension MacPageHeader where Actions == EmptyView {
+    init(title: String, subtitle: String? = nil) { self.init(title: title, subtitle: subtitle) { EmptyView() } }
+}
+
+private struct ScrollAwayTitle: ViewModifier {
+    @State private var away = false
+    func body(content: Content) -> some View {
+        content
+            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 56 } action: { _, now in
+                withAnimation(.easeOut(duration: 0.2)) { away = now }
+            }
+            .toolbar(removing: away ? nil : .title)
+    }
+}
+
+extension View {
+    /// For a scroll view with a `MacPageHeader` at its top: the toolbar title appears once it's gone.
+    func scrollAwayTitle() -> some View { modifier(ScrollAwayTitle()) }
+}
+#endif

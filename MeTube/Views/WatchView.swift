@@ -306,6 +306,8 @@ struct WatchView: View {
         .zoomDestination(id: summary.id, in: videoTransition)
         #else
         .navigationTitle(model.title)
+        // The title is large right under the video; the toolbar keeps just its buttons.
+        .toolbar(removing: .title)
         .toolbar(appState.playerFullScreen && isOnScreen ? .hidden : .automatic, for: .windowToolbar)
         .onAppear { isOnScreen = true }
         .onDisappear {
@@ -326,6 +328,8 @@ struct WatchView: View {
             withAnimation(.smooth(duration: 0.3)) { appState.playerFullScreen = false }
         }
         .toolbar {
+            // With no title in the toolbar, keep the actions at the trailing edge (Back stays leading).
+            ToolbarSpacer(.flexible)
             ToolbarItemGroup(placement: .primaryAction) {
                 Menu { SaveMenuItems(video: model.shareSummary) } label: { Label("Save", systemImage: "bookmark") }
                 DownloadButton(video: model.shareSummary, details: model.details)

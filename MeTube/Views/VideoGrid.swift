@@ -114,14 +114,18 @@ struct VideoCard: View {
                 .lineLimit(3)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
-            Text(video.metadataLine)
-                #if os(iOS)
-                .font(.system(size: 13))
-                #else
-                .font(.subheadline)
-                #endif
-                .foregroundStyle(.muted)
-                .lineLimit(2)
+            // Channel, then views and age: each on one line, never broken mid-phrase.
+            VStack(alignment: .leading, spacing: 1) {
+                if let author = video.author { Text(author).lineLimit(1) }
+                let stats = [video.views, video.published].compactMap { $0 }.joined(separator: " · ")
+                if !stats.isEmpty { Text(stats).lineLimit(1) }
+            }
+            #if os(iOS)
+            .font(.system(size: 13))
+            #else
+            .font(.subheadline)
+            #endif
+            .foregroundStyle(.muted)
         }
     }
 }

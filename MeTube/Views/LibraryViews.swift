@@ -44,6 +44,9 @@ struct HistoryView: View {
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: Layout.sectionSpacing) {
+                        #if os(macOS)
+                        MacPageHeader(title: "History", subtitle: "\(records.count) video\(records.count == 1 ? "" : "s")")
+                        #endif
                         ForEach(groupedByDay, id: \.day) { group in
                             VStack(alignment: .leading, spacing: 18) {
                                 Text(dayTitle(group.day))
@@ -55,6 +58,9 @@ struct HistoryView: View {
                     }
                     .padding(Layout.pagePadding)
                 }
+                #if os(macOS)
+                .scrollAwayTitle()
+                #endif
             }
         }
         .navigationTitle("History")
@@ -380,6 +386,10 @@ struct ChannelView: View {
             }
         }
         .navigationTitle(page?.name ?? fallbackName ?? "Channel")
+        #if os(macOS)
+        // The name is in the header; over the banner the toolbar title only clashes with the artwork.
+        .toolbar(removing: .title)
+        #endif
         #if os(iOS)
         // The name is in the header below the banner; a large title on top of the artwork only clashes with it.
         .navigationBarTitleDisplayMode(.inline)

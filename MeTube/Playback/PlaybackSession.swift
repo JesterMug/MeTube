@@ -441,6 +441,12 @@ final class PlaybackSession {
 
     private func reachedEnd() {
         savePosition(duration ?? currentPosition, force: true)
+        // Sleep timer set to the end of this video: stop here (no loop, no next video).
+        if SleepTimer.shared.stopsAtEndOfVideo() {
+            player.pause()
+            refreshTVControls()
+            return
+        }
         if loops {
             player.seek(to: .zero)
             player.play()
@@ -626,6 +632,14 @@ final class PlaybackSession {
             }
             items.append(UIMenu(title: "Chapters", image: UIImage(systemName: "list.bullet"), children: chapterActions))
         }
+        let timer = SleepTimer.shared
+        let sleepActions = [UIAction(title: "Off", state: timer.mode == .off ? .on : .off) { [weak self] _ in timer.set(.off); self?.refreshTVControls() }]
+            + SleepTimer.choices.map { minutes in
+                UIAction(title: "\(minutes) Minutes", state: timer.mode == .minutes(minutes) ? .on : .off) { [weak self] _ in timer.set(.minutes(minutes)); self?.refreshTVControls() }
+            }
+            + [UIAction(title: "End of Video", state: timer.mode == .endOfVideo ? .on : .off) { [weak self] _ in timer.set(.endOfVideo); self?.refreshTVControls() }]
+        items.append(UIMenu(title: "Sleep Timer", subtitle: timer.remaining(), image: UIImage(systemName: "moon.zzz"),
+                            options: .singleSelection, children: sleepActions))
         controller.transportBarCustomMenuItems = items
         if let skip = lastSkip {
             controller.contextualActions = [UIAction(title: "Undo Skip \(skip.category.label)", image: UIImage(systemName: "arrow.uturn.backward")) { [weak self] _ in

@@ -356,6 +356,7 @@ private struct HistoryCard: View {
 struct ChannelView: View {
     let channelId: String
     let fallbackName: String?
+    @Environment(AppState.self) private var appState
 
     @State private var page: ChannelPage?
     @State private var videos: [VideoSummary] = []
@@ -397,8 +398,17 @@ struct ChannelView: View {
                 #if !os(iOS)
                 .ignoresSafeArea(edges: .top)
                 #endif
+                #if os(iOS)
+                .refreshable { await refresh() }
+                #endif
             } else if let errorMessage {
-                ContentUnavailableView("Couldn't Load Channel", systemImage: "exclamationmark.triangle", description: Text(errorMessage))
+                ContentUnavailableView {
+                    Label("Couldn't Load Channel", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(errorMessage)
+                } actions: {
+                    Button("Try Again") { Task { await refresh() } }
+                }
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -412,7 +422,45 @@ struct ChannelView: View {
         // The name is in the header below the banner; a large title on top of the artwork only clashes with it.
         .navigationBarTitleDisplayMode(.inline)
         #endif
+        #if os(macOS)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button { Task { await refresh() } } label: {
+                    Label("Refresh", systemImage: "arrow.clockwise")
+                }
+                .disabled(isRefreshing || page == nil)
+                .help("Refresh this channel")
+            }
+        }
+        #endif
         .task(id: channelId) { await load() }
+        // Library › Refresh (⌘R) refreshes the page showing.
+        .onChange(of: appState.feedRefreshRequests) { Task { await refresh() } }
+    }
+
+    /// Pull to refresh (iPhone), the toolbar's Refresh or Library › Refresh ⌘R (Mac): the channel and the list showing
+    /// are fetched again; other tabs and sorts load fresh when next picked.
+    private func refresh() async {
+        guard !isRefreshing else { return }
+        isRefreshing = true
+        errorMessage = nil
+        defer { isRefreshing = false }
+        do {
+            let fresh = try await YouTubeEngine.shared.channel(channelId)
+            ChannelCache.save(fresh)
+            loaded = ["false|Latest": (fresh.videos, fresh.next)]
+            withAnimation(.smooth(duration: 0.3)) { page = fresh }
+            if listKey == "false|Latest" {
+                withAnimation(.smooth(duration: 0.3)) { videos = fresh.videos }
+                next = fresh.next
+            } else if let result = try? await YouTubeEngine.shared.channelTab(channelId, shorts: showingShorts, sort: sort) {
+                loaded[listKey] = (result.videos, result.next)
+                withAnimation(.smooth(duration: 0.3)) { videos = result.videos }
+                next = result.next
+            }
+        } catch {
+            if page == nil { errorMessage = error.localizedDescription }
+        }
     }
 
     /// Banner runs edge to edge and extends under the sidebar (backgroundExtensionEffect);
@@ -561,6 +609,12 @@ struct ChannelView: View {
                     .accessibilityLabel("Updating")
             }
             Spacer(minLength: 8)
+            #if os(tvOS)
+            Button { Task { await refresh() } } label: {
+                Label("Refresh", systemImage: "arrow.clockwise")
+            }
+            .disabled(isRefreshing)
+            #endif
             Menu {
                 Picker("Sort By", selection: $sort) {
                     ForEach(ChannelSort.allCases) { option in

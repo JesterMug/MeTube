@@ -19,7 +19,7 @@ struct SearchView: View {
     /// Bumped per search, so a slow older answer never replaces a newer one.
     @State private var generation = 0
     @State private var searchTask: Task<Void, Never>?
-    @State private var recents = RecentSearches.load()
+    private let recents = RecentSearches.shared
     /// Whether the search field has the keyboard; a search puts it away so the results are visible.
     @FocusState private var fieldFocused: Bool
     /// The field's active (editing) state; see `submit`.
@@ -47,7 +47,7 @@ struct SearchView: View {
             .searchFocused($fieldFocused)
             #endif
             .searchSuggestions {
-                ForEach(query.isEmpty ? recents : suggestions, id: \.self) { text in
+                ForEach(query.isEmpty ? recentSuggestions : suggestions, id: \.self) { text in
                     // Plain rows: the accent tint would otherwise paint every suggestion red.
                     Label {
                         Text(text)
@@ -105,8 +105,31 @@ struct SearchView: View {
 
     // MARK: Results
 
+    /// iPhone: recent searches are the page's own list (it can swipe to delete; the field's suggestion
+    /// list can't). Elsewhere they're offered in the field's suggestions.
+    private var recentSuggestions: [String] {
+        #if os(iOS)
+        []
+        #else
+        recents.items
+        #endif
+    }
+
+    /// The recent-searches list replaces the page: before any search, and (iPhone) whenever the field is
+    /// open and empty.
+    private var showsRecents: Bool {
+        guard !recents.items.isEmpty, query.isEmpty else { return false }
+        #if os(iOS)
+        return submitted.isEmpty || searchActive
+        #else
+        return submitted.isEmpty
+        #endif
+    }
+
     @ViewBuilder private var content: some View {
-        if isLoading && results.isEmpty {
+        if showsRecents {
+            recentList
+        } else if isLoading && results.isEmpty {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let errorMessage {
             ContentUnavailableView {
@@ -136,6 +159,58 @@ struct SearchView: View {
             .overlay { if isLoading { ProgressView().controlSize(.large) } }
             .animation(.easeOut(duration: 0.15), value: isLoading)
         }
+    }
+
+    /// Before searching: the recent searches, tap to search again, swipe (or Delete) to remove one.
+    private var recentList: some View {
+        List {
+            Section {
+                ForEach(recents.items, id: \.self) { text in
+                    Button { submit(text) } label: {
+                        Label {
+                            Text(text).foregroundStyle(.primary)
+                        } icon: {
+                            Image(systemName: "clock.arrow.circlepath").foregroundStyle(.muted)
+                        }
+                    }
+                    #if !os(tvOS)
+                    .swipeActions {
+                        Button("Delete", systemImage: "trash", role: .destructive) {
+                            withAnimation(.smooth) { recents.remove(text) }
+                        }
+                    }
+                    #endif
+                    .contextMenu {
+                        Button("Remove from Recent Searches", systemImage: "trash", role: .destructive) {
+                            withAnimation(.smooth) { recents.remove(text) }
+                        }
+                    }
+                }
+                #if !os(tvOS)
+                .onDelete { offsets in
+                    let gone = offsets.map { recents.items[$0] }
+                    withAnimation(.smooth) { gone.forEach(recents.remove) }
+                }
+                #endif
+            } header: {
+                HStack {
+                    Text("Recent Searches")
+                    Spacer()
+                    Button("Clear") { withAnimation(.smooth) { recents.clear() } }
+                        #if os(macOS)
+                        .buttonStyle(.link)
+                        #endif
+                        .accessibilityLabel("Clear recent searches")
+                }
+            }
+        }
+        #if os(macOS)
+        .listStyle(.inset)
+        .scrollContentBackground(.hidden)
+        #elseif os(iOS)
+        .listStyle(.plain)
+        .scrollDismissesKeyboard(.immediately)
+        #endif
     }
 
     // MARK: Filter chips
@@ -253,7 +328,7 @@ struct SearchView: View {
             try? await Task.sleep(for: .milliseconds(350))
             if query.isEmpty, submitted == trimmed { query = trimmed }
         }
-        recents = RecentSearches.add(trimmed)
+        recents.add(trimmed)
         generation += 1
         let mine = generation
         let filters = filters
@@ -304,23 +379,25 @@ struct SearchView: View {
     }
 }
 
-/// The last few searches on this device (shown before typing).
-enum RecentSearches {
+/// The last few searches on this device (shown before typing), kept in one place so clearing them
+/// in Settings empties the Search page at once.
+@MainActor @Observable
+final class RecentSearches {
+    static let shared = RecentSearches()
+
     private static let key = "search.recent"
+    private(set) var items: [String] = UserDefaults.standard.stringArray(forKey: key) ?? []
 
-    static func load() -> [String] { UserDefaults.standard.stringArray(forKey: key) ?? [] }
-
-    static func add(_ query: String) -> [String] {
-        save([query] + load().filter { $0.caseInsensitiveCompare(query) != .orderedSame })
+    func add(_ query: String) {
+        save([query] + items.filter { $0.caseInsensitiveCompare(query) != .orderedSame })
     }
 
-    static func remove(_ query: String) -> [String] { save(load().filter { $0 != query }) }
+    func remove(_ query: String) { save(items.filter { $0 != query }) }
 
-    static func clear() -> [String] { save([]) }
+    func clear() { save([]) }
 
-    private static func save(_ list: [String]) -> [String] {
-        let trimmed = Array(list.prefix(12))
-        UserDefaults.standard.set(trimmed, forKey: key)
-        return trimmed
+    private func save(_ list: [String]) {
+        items = Array(list.prefix(12))
+        UserDefaults.standard.set(items, forKey: Self.key)
     }
 }

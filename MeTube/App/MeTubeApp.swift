@@ -51,7 +51,7 @@ struct MeTubeApp: App {
                 Button("Go To…") { appState.showPalette = true }
                     .keyboardShortcut("k")
                 Divider()
-                Button("Refresh Subscriptions") { appState.requestFeedRefresh() }
+                Button("Refresh") { appState.requestFeedRefresh() }
                     .keyboardShortcut("r")
                 Divider()
                 Button("Import from FreeTube…") { appState.importFromFreeTube(into: container.mainContext) }

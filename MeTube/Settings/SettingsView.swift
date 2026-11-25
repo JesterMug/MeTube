@@ -17,6 +17,7 @@ struct SettingsView: View {
     @Environment(\.modelContext) private var context
     @Environment(AppState.self) private var appState
     @State private var choosingTakeout = false
+    @State private var confirmClearSearches = false
 
     var body: some View {
         Form {
@@ -103,6 +104,18 @@ struct SettingsView: View {
                 Text("SponsorBlock")
             } footer: {
                 Text("Lookups don't reveal which video you're watching.")
+            }
+
+            Section("History") {
+                Button("Clear Search History", systemImage: "magnifyingglass", role: .destructive) {
+                    confirmClearSearches = true
+                }
+                .disabled(RecentSearches.shared.items.isEmpty)
+                .confirmationDialog("Clear search history?", isPresented: $confirmClearSearches) {
+                    Button("Clear Search History", role: .destructive) { RecentSearches.shared.clear() }
+                } message: {
+                    Text("Your recent searches are removed from this device.")
+                }
             }
 
             #if !os(tvOS)

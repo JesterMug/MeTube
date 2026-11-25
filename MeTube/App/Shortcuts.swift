@@ -173,6 +173,24 @@ struct OpenYouTubeLinkIntent: AppIntent {
     }
 }
 
+struct SetSleepTimerIntent: AppIntent {
+    static let title: LocalizedStringResource = "Set Sleep Timer"
+    static let description = IntentDescription("Stops playback in KoTube after a number of minutes.")
+
+    @Parameter(title: "Minutes", default: 30, inclusiveRange: (1, 240), requestValueDialog: "For how many minutes?")
+    var minutes: Int
+
+    static var parameterSummary: some ParameterSummary {
+        Summary("Stop playing after \(\.$minutes) minutes")
+    }
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        SleepTimer.shared.set(.minutes(minutes))
+        return .result(dialog: "KoTube will stop playing in \(minutes) minutes.")
+    }
+}
+
 /// The phrases Siri knows without any setup, and the actions shown for KoTube in Shortcuts and Spotlight.
 struct KoTubeShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
@@ -188,6 +206,9 @@ struct KoTubeShortcuts: AppShortcutsProvider {
         AppShortcut(intent: SearchVideosIntent(),
                     phrases: ["Search \(.applicationName)", "Search for videos in \(.applicationName)"],
                     shortTitle: "Search", systemImageName: "magnifyingglass")
+        AppShortcut(intent: SetSleepTimerIntent(),
+                    phrases: ["Set a sleep timer in \(.applicationName)", "Start a \(.applicationName) sleep timer"],
+                    shortTitle: "Sleep Timer", systemImageName: "moon.zzz")
     }
 
     static let shortcutTileColor: ShortcutTileColor = .red

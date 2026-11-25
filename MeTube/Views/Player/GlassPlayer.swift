@@ -454,6 +454,11 @@ struct GlassPlayer: View {
             HStack(spacing: 6) {
                 Image(systemName: "gearshape.fill")
                 Text(session.qualityLabel).monospacedDigit()
+                if SleepTimer.shared.isActive {
+                    Image(systemName: "moon.zzz.fill")
+                        .font(.caption)
+                        .accessibilityLabel("Sleep timer on")
+                }
                 if session.isHD {
                     Text("HD").font(.caption2.weight(.heavy))
                         .padding(.horizontal, 4).padding(.vertical, 1)
@@ -878,7 +883,8 @@ struct PlaybackSettingsPanel: View {
                     }
                 }
                 .padding(.horizontal, 6)
-                Divider().padding(.vertical, 6)
+
+                sleepTimer
 
                 if !session.captionTracks.isEmpty {
                     // Rows with a checkmark, like Quality: it's obvious whether captions are on, and which.
@@ -908,6 +914,41 @@ struct PlaybackSettingsPanel: View {
             .padding(12)
         }
         .scrollBounceBehavior(.basedOnSize)
+    }
+
+    /// Off, 15–90 minutes, or the end of this video; counts down while set.
+    private var sleepTimer: some View {
+        let timer = SleepTimer.shared
+        return VStack(alignment: .leading, spacing: 6) {
+            Divider().padding(.vertical, 6)
+            TimelineView(.periodic(from: .now, by: 30)) { context in
+                header(timer.remaining(at: context.date).map { "Sleep Timer · \($0)" } ?? "Sleep Timer")
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    chip("Off", selected: timer.mode == .off) { timer.set(.off) }
+                    ForEach(SleepTimer.choices, id: \.self) { minutes in
+                        chip("\(minutes)m", selected: timer.mode == .minutes(minutes)) { timer.set(.minutes(minutes)) }
+                    }
+                    chip("End of Video", selected: timer.mode == .endOfVideo) { timer.set(.endOfVideo) }
+                }
+                .padding(.horizontal, 6)
+            }
+        }
+        .sensoryFeedback(.selection, trigger: timer.mode)
+    }
+
+    private func chip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(title, action: action)
+            .buttonStyle(.bouncy)
+            .font(.callout.weight(.semibold).monospacedDigit())
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 12)
+            .frame(minHeight: 32)
+            .background(selected ? AnyShapeStyle(.white) : AnyShapeStyle(.white.opacity(0.1)), in: .capsule)
+            .foregroundStyle(selected ? .black : .white)
+            .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func header(_ text: String) -> some View {

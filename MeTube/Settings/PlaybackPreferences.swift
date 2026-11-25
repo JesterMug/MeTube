@@ -1,3 +1,4 @@
+import SwiftUI
 import Foundation
 
 /// Highest resolution the player may pick. AVPlayer still adapts below it on a slow connection.
@@ -73,6 +74,9 @@ enum PlaybackPreferences {
     static var showShorts: Bool { defaults.bool(forKey: showShortsKey) }
     static let showShortsKey = "content.showShorts"
 
+    /// System (default), Light or Dark.
+    static let appearanceKey = "display.appearance"
+
     /// Like and dislike counts from Return YouTube Dislike. On by default.
     static var showDislikes: Bool { defaults.object(forKey: showDislikesKey) as? Bool ?? true }
     static let showDislikesKey = "content.showDislikes"
@@ -107,4 +111,23 @@ enum PlaybackPreferences {
 
 func formatSpeed(_ speed: Double) -> String {
     speed == 1 ? "Normal" : "\(speed.formatted(.number.precision(.fractionLength(0...2))))×"
+}
+
+enum AppAppearance: String, CaseIterable, Identifiable {
+    case system, light, dark
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .system: "Automatic"
+        case .light: "Light"
+        case .dark: "Dark"
+        }
+    }
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: nil
+        case .light: .light
+        case .dark: .dark
+        }
+    }
 }

@@ -40,7 +40,7 @@ struct CommandPalette: View {
         }
         let places: [(String, String, AppTab)] = {
             #if os(macOS)
-            return [("Subscriptions", "play.square.stack", .feed), ("Watch Later", "clock", .watchLater), ("Liked Videos", "hand.thumbsup", .liked), ("History", "clock.arrow.circlepath", .history)]
+            return [("Home", "play.square.stack", .feed), ("Watch Later", "clock", .watchLater), ("Liked Videos", "hand.thumbsup", .liked), ("History", "clock.arrow.circlepath", .history)]
             #else
             return [("Home", "play.square.stack", .feed), ("Library", "books.vertical", .library), ("Channels", "person.2", .channels)]
             #endif

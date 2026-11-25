@@ -28,8 +28,7 @@ struct MeTubeApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()
-                // A video app reads best dark: artwork and glass pop, and it matches the player.
-                .preferredColorScheme(.dark)
+                .modifier(AppearanceModifier())
                 #if os(macOS)
                 .frame(minWidth: 860, minHeight: 560)
                 #endif
@@ -100,7 +99,7 @@ struct MeTubeApp: App {
                 .modelContainer(container)
                 .environment(feed)
                 .environment(appState)
-                .preferredColorScheme(.dark)
+                .modifier(AppearanceModifier())
         }
         #endif
     }
@@ -215,4 +214,17 @@ final class AppState {
         }
     }
     #endif
+}
+
+/// Settings › Appearance. Apple TV stays dark (its artwork-led screens are designed for it).
+struct AppearanceModifier: ViewModifier {
+    @AppStorage(PlaybackPreferences.appearanceKey) private var appearance = AppAppearance.system.rawValue
+
+    func body(content: Content) -> some View {
+        #if os(tvOS)
+        content.preferredColorScheme(.dark)
+        #else
+        content.preferredColorScheme(AppAppearance(rawValue: appearance)?.colorScheme)
+        #endif
+    }
 }

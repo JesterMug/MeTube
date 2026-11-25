@@ -10,6 +10,7 @@ struct SettingsView: View {
     @AppStorage(PlaybackPreferences.backgroundKey) private var backgroundPlayback = true
     @AppStorage(PlaybackPreferences.miniPlayerKey) private var keepsPlaying = true
     @AppStorage(PlaybackPreferences.showShortsKey) private var showShorts = false
+    @AppStorage(PlaybackPreferences.appearanceKey) private var appearance = AppAppearance.system.rawValue
     @AppStorage(PlaybackPreferences.showDislikesKey) private var showDislikes = true
     @AppStorage(PlaybackPreferences.deArrowKey) private var deArrow = true
     @Query private var channelSettings: [ChannelSettings]
@@ -19,6 +20,15 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
+            #if !os(tvOS)
+            Section("Appearance") {
+                Picker("Appearance", selection: $appearance) {
+                    ForEach(AppAppearance.allCases) { Text($0.label).tag($0.rawValue) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            }
+            #endif
             Section {
                 Picker("Maximum Quality", selection: $quality) {
                     ForEach(VideoQuality.allCases) { Text($0.label).tag($0.rawValue) }
@@ -80,6 +90,8 @@ struct SettingsView: View {
                     #endif
             } header: {
                 Text("Content")
+            } footer: {
+                Text("DeArrow lookups don't reveal which video you're watching. Dislike counts are estimates.")
             }
 
             Section {
@@ -89,6 +101,8 @@ struct SettingsView: View {
                 }
             } header: {
                 Text("SponsorBlock")
+            } footer: {
+                Text("Lookups don't reveal which video you're watching.")
             }
 
             #if !os(tvOS)
@@ -96,6 +110,8 @@ struct SettingsView: View {
                 Button("Import from YouTube…", systemImage: "square.and.arrow.down") { choosingTakeout = true }
             } header: {
                 Text("Import")
+            } footer: {
+                Text("Choose the unzipped folder from takeout.google.com.")
             }
             .fileImporter(isPresented: $choosingTakeout, allowedContentTypes: takeoutTypes) { result in
                 if case .success(let url) = result { appState.importFromTakeout(at: url, into: context) }
@@ -185,6 +201,8 @@ private struct EngineSection: View {
             }
         } header: {
             Text("YouTube Engine")
+        } footer: {
+            Text("Updates itself when YouTube changes.")
         }
         .task { await updater.refreshRunning() }
     }
@@ -205,6 +223,8 @@ private struct DownloadsSettingsSection: View {
                 .disabled(downloads.items.isEmpty)
         } header: {
             Text("Downloads")
+        } footer: {
+            Text("Kept on this device only.")
         }
         .confirmationDialog("Delete all downloads?", isPresented: $confirmDeleteAll) {
             Button("Delete \(formatBytes(downloads.totalBytes))", role: .destructive) { downloads.removeAll() }

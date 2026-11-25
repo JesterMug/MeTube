@@ -64,7 +64,7 @@ struct LikeButton: View {
             HStack(spacing: 10) {
                 likeButton.buttonStyle(.plain)
                 if let votes {
-                    Rectangle().fill(.white.opacity(0.25)).frame(width: 1, height: 18)
+                    Rectangle().fill(.primary.opacity(0.2)).frame(width: 1, height: 18)
                     dislikes(votes)
                 }
             }

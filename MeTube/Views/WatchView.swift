@@ -689,8 +689,8 @@ struct WatchView: View {
             ForEach(keys, id: \.self) { key in
                 Text(key).font(.system(size: 11.5, weight: .semibold))
                     .padding(.horizontal, 7).padding(.vertical, 2)
-                    .background(.white.opacity(0.12), in: .rect(cornerRadius: 6, style: .continuous))
-                    .foregroundStyle(.white.opacity(0.85))
+                    .background(.primary.opacity(0.1), in: .rect(cornerRadius: 6, style: .continuous))
+                    .foregroundStyle(.primary.opacity(0.85))
             }
             Text(action).padding(.leading, 2)
         }
@@ -727,7 +727,7 @@ struct WatchView: View {
                     Label("Autoplay", systemImage: queue.autoplay ? "play.circle.fill" : "play.circle")
                         .contentTransition(.symbolEffect(.replace))
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(queue.autoplay ? Color.white : .secondary)
+                        .foregroundStyle(queue.autoplay ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
                         .padding(.horizontal, 12)
                         .frame(height: 30)
                         .glassCapsule(tint: queue.autoplay ? Color.metubeRed : nil)
@@ -830,7 +830,7 @@ extension View {
             .noSquish()
             .labelStyle(.titleAndIcon)
             .font(.system(size: 13.5, weight: .semibold))
-            .foregroundStyle(.white)
+            .foregroundStyle(.primary)
             .padding(.horizontal, 15)
             .frame(height: 38)
             .glassCapsule()

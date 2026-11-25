@@ -60,7 +60,7 @@ struct FeedView: View {
         // The hero is the page header on Apple TV.
         .toolbar(.hidden, for: .navigationBar)
         #else
-        .navigationTitle(activeGroup?.name ?? "Subscriptions")
+        .navigationTitle(activeGroup?.name ?? "Home")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.large)
         // The saved feed shows at once; this says it's being brought up to date.
@@ -70,7 +70,7 @@ struct FeedView: View {
         .sheet(isPresented: $editingGroups) { GroupsEditor() }
         #if os(macOS)
         // The page draws its own large header (title, chips, search); keep the window toolbar clear.
-        // Once the big header has scrolled away, the window title ("Subscriptions", or the group) takes over.
+        // Once the big header has scrolled away, the window title ("Home", or the group) takes over.
         .toolbar(removing: headerScrolledAway ? nil : .title)
         #endif
         // iPhone: no toolbar button. Groups, Unwatched and Edit Groups are the chips under the title.
@@ -144,7 +144,7 @@ struct FeedView: View {
     private var macHeader: some View {
         HStack(alignment: .center, spacing: 16) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(activeGroup?.name ?? "Subscriptions")
+                Text(activeGroup?.name ?? "Home")
                     .font(.system(size: 34, weight: .bold))
                     .accessibilityAddTraits(.isHeader)
                 HStack(spacing: 6) {
@@ -178,7 +178,7 @@ struct FeedView: View {
                     Spacer(minLength: 8)
                     Text("⌘K").font(.caption.weight(.semibold))
                         .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(.white.opacity(0.1), in: .rect(cornerRadius: 5))
+                        .background(.primary.opacity(0.08), in: .rect(cornerRadius: 5))
                 }
                 .foregroundStyle(.muted)
                 .padding(.horizontal, 14)
@@ -285,7 +285,7 @@ struct ContinueWatchingRow: View {
             #endif
         }
         .padding(12)
-        .background(.white.opacity(0.05), in: .rect(cornerRadius: 22, style: .continuous))
+        .background(.primary.opacity(0.05), in: .rect(cornerRadius: 22, style: .continuous))
         .contentShape(Rectangle())
         .hoverLift()
     }
@@ -327,7 +327,7 @@ struct ChannelStrip: View {
                                 .overlay {
                                     Circle().strokeBorder(fresh.contains(sub.channelId)
                                                           ? AnyShapeStyle(LinearGradient(colors: [.red, .orange], startPoint: .topTrailing, endPoint: .bottomLeading))
-                                                          : AnyShapeStyle(.white.opacity(0.12)), lineWidth: 3)
+                                                          : AnyShapeStyle(.primary.opacity(0.12)), lineWidth: 3)
                                 }
                             Text(sub.name)
                                 #if os(tvOS)

@@ -24,7 +24,7 @@ struct MacSplitView: View {
         NavigationSplitView(columnVisibility: $columns) {
             List(selection: Binding<AppTab?>(get: { selection }, set: { if let new = $0 { selection = new } })) {
                 Section {
-                    row(.feed, "Subscriptions", "play.rectangle")
+                    row(.feed, "Home", "play.rectangle")
                     row(.watchLater, "Watch Later", "clock", count: itemCounts[Playlist.watchLaterId])
                     row(.liked, "Liked Videos", "hand.thumbsup", count: itemCounts[Playlist.likedId])
                     row(.history, "History", "clock.arrow.circlepath")

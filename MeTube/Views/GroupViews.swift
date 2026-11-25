@@ -79,12 +79,13 @@ struct ChipLabel: View {
             if chevron { Image(systemName: "chevron.down").font(.system(size: fontSize * 0.7, weight: .bold)) }
         }
         .font(.system(size: fontSize, weight: .semibold))
-        .foregroundStyle(selected ? Color(white: 0.067) : Color.white.opacity(0.85))
+        // Selected: a solid capsule in the text colour (white in dark mode, near-black in light).
+        .foregroundStyle(selected ? AnyShapeStyle(.background) : AnyShapeStyle(.primary.opacity(0.85)))
         .padding(.horizontal, inset)
         .frame(height: height)
         // One interactive glass capsule whose tint flips when selected: it morphs (and squashes under
         // the finger) instead of swapping fills.
-        .glassCapsule(tint: selected ? Color.white.opacity(0.92) : nil)
+        .glassCapsule(tint: selected ? Color.primary.opacity(0.92) : nil)
         .contentShape(Capsule())
         .animation(.morph, value: selected)
     }

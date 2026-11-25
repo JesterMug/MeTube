@@ -67,7 +67,7 @@ struct VideoCard: View {
                     Image(systemName: "ellipsis")
                         .rotationEffect(.degrees(90))
                         .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(.secondary)
                         .frame(width: 28, height: 28)
                         .contentShape(Rectangle())
                 }
@@ -278,7 +278,7 @@ struct SubscribeButton: View {
             }
             .font(.system(size: 14.5, weight: .semibold))
             .noSquish()
-            .foregroundStyle(.white)
+            .foregroundStyle(isSubscribed ? AnyShapeStyle(.primary) : AnyShapeStyle(.white))
             .padding(.horizontal, 16)
             .frame(height: 38)
             .glassCapsule(tint: isSubscribed ? nil : Color.metubeRed)

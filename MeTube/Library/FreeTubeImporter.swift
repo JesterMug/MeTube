@@ -73,7 +73,8 @@ enum FreeTubeImporter {
         return result
     }
 
-    /// FreeTube's "Watch Later" becomes MeTube's Watch Later; other non-empty playlists keep their names.
+    /// FreeTube's "Watch Later" and "Favorites" become Watch Later and Liked Videos; other non-empty
+    /// playlists keep their names.
     /// Playlist IDs are derived from FreeTube's, so importing again only adds what's new.
     @MainActor
     private static func importPlaylists(from playlists: [[String: Any]], into context: ModelContext, result: inout Result) {
@@ -83,6 +84,9 @@ enum FreeTubeImporter {
             let playlist: Playlist
             if sourceId == "watchLater" {
                 playlist = context.watchLater()
+            } else if sourceId == "favorites" {
+                // FreeTube's Favorites are your likes.
+                playlist = context.liked()
             } else if let existing = context.playlist("freetube:\(sourceId)") {
                 playlist = existing
             } else {

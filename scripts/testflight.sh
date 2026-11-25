@@ -7,7 +7,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-platforms=(${@:-iOS tvOS macOS})
+if (( $# )); then platforms=("$@"); else platforms=(iOS tvOS macOS); fi
 build=$(date +%Y%m%d%H%M)
 out="build/testflight/$build"
 mkdir -p "$out"

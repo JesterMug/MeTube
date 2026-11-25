@@ -49,6 +49,19 @@ enum FreeTubeImporter {
             guard let id = entry["videoId"] as? String else { continue }
             let watched = (entry["timeWatched"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) } ?? .now
             let position = entry["watchProgress"] as? Double ?? 0
+            // The watch log (for the yearly recap): FreeTube keeps one viewing per video.
+            if WatchLog.isEnabled, entry["timeWatched"] != nil {
+                let sessionId = WatchLog.importedId("freetube", videoId: id, at: watched, profile: Profiles.currentId)
+                var existing = FetchDescriptor<WatchSession>(predicate: #Predicate { $0.sessionId == sessionId })
+                existing.fetchLimit = 1
+                if ((try? context.fetchCount(existing)) ?? 0) == 0 {
+                    context.insert(WatchSession(sessionId: sessionId, videoId: id, title: entry["title"] as? String ?? "",
+                                                channelId: entry["authorId"] as? String, channelName: entry["author"] as? String,
+                                                startedAt: watched, seconds: position,
+                                                lengthSeconds: (entry["lengthSeconds"] as? Double).map(Int.init),
+                                                source: "freetube"))
+                }
+            }
             if let existing = context.watchRecord(for: id) {
                 if watched > existing.lastWatched {
                     existing.lastWatched = watched

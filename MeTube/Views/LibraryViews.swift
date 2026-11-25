@@ -92,12 +92,13 @@ struct HistoryView: View {
             Button("Clear History", role: .destructive) {
                 withAnimation(.smooth) {
                     try? context.delete(model: WatchRecord.self, where: WatchRecord.inProfile)
+                    WatchLog.forget(videoIds: nil, in: context)
                     try? context.save()
                 }
                 removals += 1
             }
         } message: {
-            Text("Resume positions are cleared too. This can't be undone.")
+            Text("Resume positions and watch time are cleared too. This can't be undone.")
         }
     }
 
@@ -147,6 +148,7 @@ struct HistoryView: View {
     private func remove(_ items: [WatchRecord]) {
         guard !items.isEmpty else { return }
         withAnimation(.smooth) {
+            WatchLog.forget(videoIds: items.map(\.videoId), in: context)
             items.forEach(context.delete)
             try? context.save()
         }

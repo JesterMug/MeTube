@@ -81,7 +81,8 @@ final class ChannelSettings {
 
 enum LibraryStore {
     static let models: [any PersistentModel.Type] = [Subscription.self, WatchRecord.self, ChannelSettings.self,
-                                                    Playlist.self, PlaylistItem.self, ChannelGroup.self, Profile.self]
+                                                    Playlist.self, PlaylistItem.self, ChannelGroup.self, Profile.self,
+                                                    WatchSession.self]
 
     static let cloudContainer = "iCloud.dev.metube.app"
 
@@ -203,6 +204,14 @@ enum LibraryStore {
                 } else {
                     kept[group.groupId] = group
                 }
+            }
+        }
+        // The watch log: one of each sitting.
+        if let sessions = try? context.fetch(FetchDescriptor<WatchSession>(sortBy: [SortDescriptor(\.seconds, order: .reverse)])) {
+            var kept: Set<String> = []
+            for session in sessions where !kept.insert(session.sessionId).inserted {
+                context.delete(session)
+                changed = true
             }
         }
         // Profiles: one of each (the main one can arrive from two devices that each created it).

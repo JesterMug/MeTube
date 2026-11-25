@@ -39,7 +39,10 @@ struct MeTubeApp: App {
                 // Another profile: every page is rebuilt with that profile's library.
                 .id(ProfileState.shared.currentId)
                 .transition(.opacity)
-                .onChange(of: ProfileState.shared.currentId) { feed.profileChanged() }
+                .onChange(of: ProfileState.shared.currentId) { _, profile in
+                    feed.profileChanged()
+                    Task { await LibraryMaintenance(modelContainer: container).backfillWatchLog(profile: profile) }
+                }
                 .modifier(AppearanceModifier())
                 #if os(macOS)
                 .frame(minWidth: 860, minHeight: 560)
@@ -133,6 +136,7 @@ struct MeTubeApp: App {
     private func watchForSyncedChanges() async {
         let maintenance = LibraryMaintenance(modelContainer: container)
         await maintenance.mergeDuplicates()
+        await maintenance.backfillWatchLog(profile: Profiles.currentId)
         guard LibraryStore.isSyncing else { return }
         var pending: Task<Void, Never>?
         for await _ in NotificationCenter.default.notifications(named: .NSPersistentStoreRemoteChange) {

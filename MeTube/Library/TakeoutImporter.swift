@@ -153,16 +153,30 @@ enum TakeoutImporter {
         guard let data = try? Data(contentsOf: file),
               let entries = try? JSONDecoder().decode([HistoryEntry].self, from: data) else { return }
         var seen: Set<String> = []
+        // Every viewing in the export also goes into the watch log (for the yearly recap); IDs made
+        // from the video and time mean importing the same export twice adds nothing.
+        let profile = Profiles.currentId
+        var logged = Set(((try? context.fetch(FetchDescriptor<WatchSession>(
+            predicate: #Predicate { $0.profileId == profile && $0.source == "takeout" }))) ?? []).map(\.sessionId))
         for entry in entries {
             // Ads appear in history as "From Google Ads"; YouTube Music plays aren't videos to resume.
             guard entry.header == "YouTube", entry.details?.contains(where: { $0.name == "From Google Ads" }) != true,
-                  let videoId = entry.titleUrl.flatMap(videoId(fromWatchURL:)), seen.insert(videoId).inserted,
-                  context.watchRecord(for: videoId) == nil else { continue }
+                  let videoId = entry.titleUrl.flatMap(videoId(fromWatchURL:)) else { continue }
             let title = (entry.title ?? "").replacingOccurrences(of: #"^Watched\s+"#, with: "", options: .regularExpression)
             let channel = entry.subtitles?.first
             let channelId = channel?.url.flatMap { URL(string: $0)?.pathComponents.last }.flatMap { $0.hasPrefix("UC") ? $0 : nil }
+            let watched = entry.time.flatMap(parseDate) ?? .now
+            if WatchLog.isEnabled, entry.time != nil {
+                let id = WatchLog.importedId("takeout", videoId: videoId, at: watched, profile: profile)
+                if logged.insert(id).inserted {
+                    context.insert(WatchSession(sessionId: id, videoId: videoId, title: title, channelId: channelId,
+                                                channelName: channel?.name, startedAt: watched, lengthSeconds: nil, source: "takeout"))
+                }
+            }
+            // History: the most recent viewing of each video (the export lists newest first).
+            guard seen.insert(videoId).inserted, context.watchRecord(for: videoId) == nil else { continue }
             context.insert(WatchRecord(videoId: videoId, title: title, author: channel?.name, channelId: channelId,
-                                       lengthSeconds: nil, lastWatched: entry.time.flatMap(parseDate) ?? .now))
+                                       lengthSeconds: nil, lastWatched: watched))
             result.historyAdded += 1
         }
     }

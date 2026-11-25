@@ -58,6 +58,8 @@ final class PlaybackSession {
 
     @ObservationIgnored private let source: HLSSource  // keeps the resource-loader delegate alive
     @ObservationIgnored private var record: WatchRecord
+    /// Real viewing time for the watch log (the yearly recap).
+    @ObservationIgnored private let watchTime: WatchTimeTracker
     @ObservationIgnored private let context: ModelContext
     @ObservationIgnored private let details: VideoDetails
     @ObservationIgnored private var timeObserver: Any?
@@ -98,6 +100,7 @@ final class PlaybackSession {
         self.details = details
         videoId = details.id
         channelId = details.channelId
+        watchTime = WatchTimeTracker(details: details)
         if let format = details.formats.first(where: { $0.hasVideo && ($0.width ?? 0) > 0 && ($0.height ?? 0) > 0 }),
            let width = format.width, let height = format.height {
             aspectRatio = Double(width) / Double(height)
@@ -117,6 +120,9 @@ final class PlaybackSession {
         let player = AVPlayer(playerItem: item)
         player.defaultRate = Float(speed)
         player.volume = PlaybackPreferences.volume
+        // While a video is playing on screen the display stays awake and the device doesn't lock (iPhone,
+        // iPad, Mac and Apple TV alike); paused, or playing only as sound, it sleeps as usual.
+        player.preventsDisplaySleepDuringVideoPlayback = true
         self.player = player
 
         let record = context.watchRecord(for: details.id) ?? {
@@ -303,6 +309,7 @@ final class PlaybackSession {
         if isPlaying != playing { isPlaying = playing }
         let buffering = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
         if isBuffering != buffering { isBuffering = buffering }
+        watchTime.tick(playing: playing && !buffering)
         if isMuted != player.isMuted { isMuted = player.isMuted }
         if let item = player.currentItem {
             let height = Int(item.presentationSize.height.rounded())
@@ -348,6 +355,7 @@ final class PlaybackSession {
         }
         record.position = seconds
         record.lastWatched = .now
+        watchTime.write(into: context)
         try? context.save()
     }
 
@@ -565,6 +573,7 @@ final class PlaybackSession {
               let segment = skipSegments.first(where: { !skipped.contains($0.id) && seconds >= $0.start && seconds < $0.end - 0.5 })
         else { return }
         skipped.insert(segment.id)
+        watchTime.skipped(segment.end - seconds)
         seek(to: segment.end)
         lastSkip = segment
         refreshTVControls()
@@ -581,6 +590,7 @@ final class PlaybackSession {
     func undoSkip() {
         guard let segment = lastSkip else { return }
         lastSkip = nil
+        watchTime.skipped(-(segment.end - segment.start))
         seek(to: segment.start)
         refreshTVControls()
     }

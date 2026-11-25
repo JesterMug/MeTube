@@ -18,6 +18,7 @@ struct SettingsView: View {
     @Environment(AppState.self) private var appState
     @State private var choosingTakeout = false
     @State private var confirmClearSearches = false
+    @AppStorage(WatchLog.enabledKey) private var recordsWatchTime = true
 
     var body: some View {
         Form {
@@ -112,7 +113,8 @@ struct SettingsView: View {
             NotificationsSection()
             #endif
 
-            Section("History") {
+            Section {
+                Toggle("Record Watch Time", isOn: $recordsWatchTime)
                 Button("Clear Search History", systemImage: "magnifyingglass", role: .destructive) {
                     confirmClearSearches = true
                 }
@@ -122,6 +124,10 @@ struct SettingsView: View {
                 } message: {
                     Text("Your recent searches are removed from this device.")
                 }
+            } header: {
+                Text("History")
+            } footer: {
+                Text("Watch time is kept for your yearly recap, in your iCloud. Clearing history clears it too.")
             }
 
             #if !os(tvOS)

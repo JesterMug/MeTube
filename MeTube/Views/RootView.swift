@@ -163,7 +163,9 @@ struct RootView: View {
         .overlay { MinimizeFlight() }
         // The mini player is drawn by each tab (see `miniPlayerInset`), not the system accessory slot,
         // which is fixed at about 47 pt and too small to show the video properly.
-        .tabBarMinimizeBehavior(.onScrollDown)
+        // While a video minimises (or opens) the bar is held open: it comes back full size instead of
+        // staying collapsed from the list's earlier scrolling. Scrolling collapses it again afterwards.
+        .tabBarMinimizeBehavior(NowPlaying.shared.minimizing || NowPlaying.shared.expanding ? .never : .onScrollDown)
         .tabViewBottomAccessory(isEnabled: NowPlaying.shared.showsMiniPlayer && NowPlaying.shared.tabBarCollapsed) {
             MiniPlayerAccessory(onOpen: openNowPlaying)
         }

@@ -46,7 +46,11 @@ final class NowPlaying {
         return WatchModel(summary: summary)
     }
 
-    func pageAppeared() { visiblePages += 1 }
+    func pageAppeared() {
+        visiblePages += 1
+        // A page hides the tab bar; coming back from it the bar is full size again, wherever the list was.
+        tabBarCollapsed = false
+    }
     func pageDisappeared() {
         visiblePages = max(0, visiblePages - 1)
 

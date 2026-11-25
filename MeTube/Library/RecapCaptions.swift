@@ -1,8 +1,12 @@
 import Foundation
 
 /// The words on each recap card. Written from rules here, the same on every device; a device with
-/// Apple Intelligence can later write its own on top (the cards fall back to these).
-struct RecapCaptions: Sendable, Hashable {
+/// Apple Intelligence writes its own on top (`RecapWriter`), keeping these for anything it leaves out.
+struct RecapCaptions: Sendable, Hashable, Codable {
+    /// A short title for the stretch ("The Year of Chess"), only when Apple Intelligence wrote one.
+    var theme: String?
+    /// Written by Apple Intelligence (on this device or another of yours).
+    var isWritten = false
     var intro: String
     var time: String
     var topChannel: String
@@ -16,7 +20,7 @@ struct RecapCaptions: Sendable, Hashable {
     var personality: String
 
     static func rules(for recap: Recap) -> RecapCaptions {
-        RecapCaptions(intro: intro(recap), time: time(recap), topChannel: topChannel(recap), channels: channels(recap),
+        RecapCaptions(theme: nil, isWritten: false, intro: intro(recap), time: time(recap), topChannel: topChannel(recap), channels: channels(recap),
                       videos: videos(recap), clock: clock(recap), rhythm: rhythm(recap), finish: finish(recap),
                       koTube: koTube(recap), discoveries: discoveries(recap), personality: personality(recap))
     }

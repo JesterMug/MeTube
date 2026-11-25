@@ -82,7 +82,7 @@ final class ChannelSettings {
 enum LibraryStore {
     static let models: [any PersistentModel.Type] = [Subscription.self, WatchRecord.self, ChannelSettings.self,
                                                     Playlist.self, PlaylistItem.self, ChannelGroup.self, Profile.self,
-                                                    WatchSession.self]
+                                                    WatchSession.self, RecapNote.self]
 
     static let cloudContainer = "iCloud.dev.metube.app"
 
@@ -211,6 +211,14 @@ enum LibraryStore {
             var kept: Set<String> = []
             for session in sessions where !kept.insert(session.sessionId).inserted {
                 context.delete(session)
+                changed = true
+            }
+        }
+        // Recap captions: the newest of each (two devices can write the same recap's).
+        if let notes = try? context.fetch(FetchDescriptor<RecapNote>(sortBy: [SortDescriptor(\.writtenAt, order: .reverse)])) {
+            var kept: Set<String> = []
+            for note in notes where !kept.insert(note.noteId).inserted {
+                context.delete(note)
                 changed = true
             }
         }

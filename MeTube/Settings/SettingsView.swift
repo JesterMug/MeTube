@@ -111,6 +111,7 @@ struct SettingsView: View {
 
             #if !os(tvOS)
             NotificationsSection()
+            AppleIntelligenceSection()
             #endif
 
             Section {
@@ -198,6 +199,29 @@ private struct CategoryToggle: View {
 }
 
 /// Which youtubei.js is running, when it was last checked, and a manual check.
+#if !os(tvOS)
+/// The one switch for every Apple Intelligence feature, with why it's unavailable when it is.
+private struct AppleIntelligenceSection: View {
+    @AppStorage(AppleIntelligence.enabledKey) private var enabled = true
+    private let status = AppleIntelligence.status
+
+    var body: some View {
+        Section {
+            Toggle(isOn: $enabled) {
+                Label("Use Apple Intelligence", systemImage: "apple.intelligence")
+            }
+            .disabled(status != .ready)
+        } header: {
+            Text("Apple Intelligence")
+        } footer: {
+            Text(status == .ready
+                 ? "Writes your Recap, suggests videos For You, finds things in your library and picks from Watch Later. \(AppleIntelligence.statusDescription)"
+                 : AppleIntelligence.statusDescription)
+        }
+    }
+}
+#endif
+
 private struct EngineSection: View {
     @State private var updater = EngineUpdater.shared
 

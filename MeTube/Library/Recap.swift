@@ -364,8 +364,8 @@ extension LibraryMaintenance {
     /// Every year and month with anything logged for the profile, newest first.
     func recapAvailability(profile: String) -> [RecapAvailability] {
         var descriptor = FetchDescriptor<WatchSession>(predicate: #Predicate { $0.profileId == profile })
-        descriptor.propertiesToFetch = [\.startedAt, \.seconds]
-        let sessions = (try? modelContext.fetch(descriptor)) ?? []
+        descriptor.propertiesToFetch = [\.sessionId, \.startedAt, \.seconds]
+        let sessions = Self.unique((try? modelContext.fetch(descriptor)) ?? [])
         let calendar = Calendar.current
         var totals: [RecapPeriod: (seconds: Double, viewings: Int)] = [:]
         for session in sessions {
@@ -385,8 +385,8 @@ extension LibraryMaintenance {
         let interval = period.interval()
         let start = interval.start, end = interval.end
         var descriptor = FetchDescriptor<WatchSession>(predicate: #Predicate { $0.startedAt >= start && $0.startedAt < end })
-        descriptor.propertiesToFetch = [\.profileId, \.seconds]
-        let sessions = (try? modelContext.fetch(descriptor)) ?? []
+        descriptor.propertiesToFetch = [\.sessionId, \.profileId, \.seconds]
+        let sessions = Self.unique((try? modelContext.fetch(descriptor)) ?? [])
         let totals = Dictionary(grouping: sessions, by: \.profileId).mapValues { $0.reduce(0) { $0 + max(0, $1.seconds) } }
         return totals.map { RecapHouseholdEntry(profileId: $0.key, seconds: $0.value) }.sorted { $0.seconds > $1.seconds }
     }
@@ -398,7 +398,19 @@ extension LibraryMaintenance {
         let descriptor = FetchDescriptor<WatchSession>(
             predicate: #Predicate { $0.profileId == profile && $0.startedAt >= start && $0.startedAt < end },
             sortBy: [SortDescriptor(\.startedAt)])
-        return (try? modelContext.fetch(descriptor)) ?? []
+        return Self.unique((try? modelContext.fetch(descriptor)) ?? [])
+    }
+
+    /// One of each sitting. iCloud can deliver copies of an entry from several devices before
+    /// `LibraryStore.mergeDuplicates` folds them together; counting them would inflate every figure.
+    nonisolated static func unique(_ sessions: [WatchSession]) -> [WatchSession] {
+        var best: [String: Int] = [:]
+        for (index, session) in sessions.enumerated() {
+            if let kept = best[session.sessionId], sessions[kept].seconds >= session.seconds { continue }
+            best[session.sessionId] = index
+        }
+        let keep = Set(best.values)
+        return sessions.indices.filter(keep.contains).map { sessions[$0] }
     }
 
     private func subscriptionAvatars(profile: String) -> [String: String] {

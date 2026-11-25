@@ -123,6 +123,7 @@ extension ModelContext {
         try? delete(model: PlaylistItem.self, where: #Predicate { $0.profileId == id })
         try? delete(model: ChannelGroup.self, where: #Predicate { $0.profileId == id })
         try? delete(model: WatchSession.self, where: #Predicate { $0.profileId == id })
+        try? delete(model: RecapNote.self, where: #Predicate { $0.profileId == id })
         delete(profile)
         try? save()
     }

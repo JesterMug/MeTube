@@ -239,6 +239,11 @@ struct RecapStoryView: View {
         #endif
         withAnimation(.smooth(duration: 0.4)) { recap = built }
         runStart = .now
+        // Apple Intelligence's wording (saved, or written now) replaces the rules' as it arrives.
+        guard AppleIntelligence.isEnabled,
+              let written = await RecapWriter.shared.captions(for: built, rules: .rules(for: built), profile: Profiles.currentId)
+        else { return }
+        withAnimation(.smooth(duration: 0.6)) { captions = written }
     }
 
     private func autoAdvance() async {
@@ -519,6 +524,7 @@ private struct CardLayout<Content: View>: View {
                     .font(RecapMetrics.font(20, .semibold))
                     .lineSpacing(2)
                     .fixedSize(horizontal: false, vertical: true)
+                    .contentTransition(.opacity)
                     .entrance(6)
             }
             Spacer(minLength: 0)
@@ -625,7 +631,7 @@ private struct RecapCardView: View {
 
     var body: some View {
         switch card {
-        case .intro: IntroCard(recap: recap, caption: captions.intro, owner: owner)
+        case .intro: IntroCard(recap: recap, captions: captions, owner: owner)
         case .time: TimeCard(recap: recap, caption: captions.time)
         case .topChannel: TopChannelCard(recap: recap, caption: captions.topChannel)
         case .channels: ChannelsCard(recap: recap, caption: captions.channels)
@@ -643,11 +649,11 @@ private struct RecapCardView: View {
 
 private struct IntroCard: View {
     let recap: Recap
-    let caption: String
+    let captions: RecapCaptions
     let owner: RecapOwner
 
     var body: some View {
-        CardLayout(eyebrow: "KoTube Recap", caption: caption, hint: continueHint) {
+        CardLayout(eyebrow: "KoTube Recap", caption: captions.intro, hint: continueHint) {
             HStack(spacing: 10) {
                 ProfileAvatar(photo: owner.photo, color: owner.color, name: owner.name, size: 34 * RecapMetrics.scale)
                 Text(owner.name).font(RecapMetrics.font(17, .semibold))
@@ -664,6 +670,19 @@ private struct IntroCard: View {
                 }
             }
             .entrance(2)
+            if let theme = captions.theme {
+                Text(theme)
+                    .font(RecapMetrics.font(24, .heavy))
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .background(.white.opacity(0.16), in: .capsule)
+                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
+            }
+            if captions.isWritten {
+                Label("Written with Apple Intelligence", systemImage: "apple.intelligence")
+                    .font(RecapMetrics.font(12, .semibold))
+                    .opacity(0.75)
+                    .transition(.opacity)
+            }
         }
     }
 }
@@ -1118,7 +1137,7 @@ private struct SummaryCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18 * RecapMetrics.scale) {
             Spacer(minLength: 0)
-            RecapSummaryContent(recap: recap, owner: owner, showsThumbnails: true)
+            RecapSummaryContent(recap: recap, owner: owner, theme: captions.theme, showsThumbnails: true)
                 .entrance(0)
             if let video = recap.topVideos.first {
                 RecapVideoRow(video: video, detail: "Your most-watched video", onPlay: onPlay)
@@ -1129,7 +1148,7 @@ private struct SummaryCard: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         #if !os(tvOS)
-        .task { shareImage = RecapShareImage.render(recap: recap, owner: owner, caption: captions.personality) }
+        .task(id: captions) { shareImage = RecapShareImage.render(recap: recap, owner: owner, captions: captions) }
         #endif
     }
 
@@ -1170,6 +1189,8 @@ private struct SummaryCard: View {
 struct RecapSummaryContent: View {
     let recap: Recap
     let owner: RecapOwner
+    /// Apple Intelligence's title for the stretch, when it wrote one.
+    var theme: String? = nil
     /// Channel pictures load from the network, which a rendered image can't wait for.
     let showsThumbnails: Bool
 
@@ -1180,7 +1201,7 @@ struct RecapSummaryContent: View {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(recap.period.isYear ? "\(recap.period.title) Recap" : "\(recap.period.title)")
                         .font(RecapMetrics.font(26, .black))
-                    Text("\(owner.name) on KoTube").font(RecapMetrics.font(14, .semibold)).opacity(0.8)
+                    Text(theme ?? "\(owner.name) on KoTube").font(RecapMetrics.font(14, .semibold)).opacity(0.8)
                 }
             }
             Grid(horizontalSpacing: 10, verticalSpacing: 10) {
@@ -1236,13 +1257,13 @@ struct RecapSummaryContent: View {
 /// The picture shared from the last card: a 1080 × 1920 story-sized card.
 enum RecapShareImage {
     @MainActor
-    static func render(recap: Recap, owner: RecapOwner, caption: String) -> Image? {
+    static func render(recap: Recap, owner: RecapOwner, captions: RecapCaptions) -> Image? {
         let card = ZStack {
             RecapCard.summary.theme.linear
             VStack(alignment: .leading, spacing: 22) {
                 Spacer(minLength: 0)
-                RecapSummaryContent(recap: recap, owner: owner, showsThumbnails: false)
-                Text(caption)
+                RecapSummaryContent(recap: recap, owner: owner, theme: captions.theme, showsThumbnails: false)
+                Text(captions.personality)
                     .font(.system(size: 15, weight: .semibold))
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)

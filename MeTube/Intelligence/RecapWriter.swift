@@ -1,0 +1,268 @@
+import Foundation
+import SwiftData
+#if !os(tvOS)
+import FoundationModels
+#endif
+
+/// Apple Intelligence's captions for one profile's recap of one period. Written once on an iPhone, iPad
+/// or Mac that has Apple Intelligence and synced through iCloud, so Apple TV (and older devices) show
+/// them too. Only used while the recap's figures still match what they were written for.
+@Model
+final class RecapNote {
+    /// "<profile>/<period>": one note per profile and period (`LibraryStore.mergeDuplicates` keeps the newest).
+    var noteId: String = ""
+    var profileId: String = ""
+    var periodId: String = ""
+    /// The figures the captions were written from (`Recap.fingerprint`).
+    var fingerprint: String = ""
+    /// `RecapCaptions`, as JSON.
+    var payload: Data = Data()
+    var writtenAt: Date = Date.now
+
+    init(profileId: String, periodId: String, fingerprint: String, payload: Data) {
+        noteId = "\(profileId)/\(periodId)"
+        self.profileId = profileId
+        self.periodId = periodId
+        self.fingerprint = fingerprint
+        self.payload = payload
+    }
+}
+
+extension Recap {
+    /// Changes when anything the captions mention would (more videos, a different favourite…).
+    var fingerprint: String {
+        [String(videoCount), String(sittings), String(Int(totalSeconds / 300)), topChannels.first?.id ?? "",
+         topVideos.first?.id ?? "", personality.rawValue].joined(separator: "/")
+    }
+}
+
+extension LibraryMaintenance {
+    func savedCaptions(for recap: Recap, profile: String) -> RecapCaptions? {
+        let id = "\(profile)/\(recap.period.id)", fingerprint = recap.fingerprint
+        var descriptor = FetchDescriptor<RecapNote>(predicate: #Predicate { $0.noteId == id && $0.fingerprint == fingerprint },
+                                                    sortBy: [SortDescriptor(\.writtenAt, order: .reverse)])
+        descriptor.fetchLimit = 1
+        guard let note = try? modelContext.fetch(descriptor).first else { return nil }
+        return try? JSONDecoder().decode(RecapCaptions.self, from: note.payload)
+    }
+
+    func save(_ captions: RecapCaptions, for recap: Recap, profile: String) {
+        guard let payload = try? JSONEncoder().encode(captions) else { return }
+        let id = "\(profile)/\(recap.period.id)"
+        // One note per recap: the new one replaces any written for older figures.
+        try? modelContext.delete(model: RecapNote.self, where: #Predicate { $0.noteId == id })
+        modelContext.insert(RecapNote(profileId: profile, periodId: recap.period.id, fingerprint: recap.fingerprint, payload: payload))
+        try? modelContext.save()
+    }
+}
+
+/// Gets a recap's captions written by Apple Intelligence: a saved note if there is one for these
+/// figures, otherwise (on a device that can) writes and saves one. Nil means the rules' captions stand.
+@MainActor
+final class RecapWriter {
+    static let shared = RecapWriter()
+
+    /// One request per recap at a time (the Recap page warms this year's up while the story may ask too).
+    private var inFlight: [String: Task<RecapCaptions?, Never>] = [:]
+
+    func captions(for recap: Recap, rules: RecapCaptions, profile: String) async -> RecapCaptions? {
+        let key = "\(profile)/\(recap.period.id)/\(recap.fingerprint)"
+        if let running = inFlight[key] { return await running.value }
+        let task = Task<RecapCaptions?, Never> {
+            let maintenance = LibraryMaintenance(modelContainer: LibraryStore.shared)
+            if let saved = await maintenance.savedCaptions(for: recap, profile: profile) { return saved }
+            #if os(tvOS)
+            return nil
+            #else
+            guard AppleIntelligence.isReady, recap.hasEnough,
+                  let written = await Self.write(recap, rules: rules) else { return nil }
+            await maintenance.save(written, for: recap, profile: profile)
+            return written
+            #endif
+        }
+        inFlight[key] = task
+        let result = await task.value
+        inFlight[key] = nil
+        return result
+    }
+
+    /// The Recap page opening: this year's captions start being written before the story is played.
+    func prepare(_ period: RecapPeriod, profile: String) {
+        guard AppleIntelligence.isReady else { return }
+        Task {
+            let recap = await LibraryMaintenance(modelContainer: LibraryStore.shared).recap(for: period, profile: profile)
+            _ = await captions(for: recap, rules: .rules(for: recap), profile: profile)
+        }
+    }
+
+    // MARK: Writing
+
+    #if !os(tvOS)
+    @Generable
+    struct Writing {
+        @Guide(description: "A playful title of 2 to 5 words naming what this stretch of viewing was about, drawn from the top channels and videos, like Openings and Overclocks. No numbers, no year, no quotation marks.")
+        var theme: String
+        @Guide(description: "Opening caption that welcomes the viewer to their recap.")
+        var intro: String
+        @Guide(description: "Caption about the total time watched.")
+        var time: String
+        @Guide(description: "Caption about their number one channel.")
+        var topChannel: String
+        @Guide(description: "Caption about their top channels together.")
+        var channels: String
+        @Guide(description: "Caption about their most watched videos.")
+        var videos: String
+        @Guide(description: "Caption about the day and time they usually watch.")
+        var clock: String
+        @Guide(description: "Caption about their rhythm: streaks, busiest month or day.")
+        var rhythm: String
+        @Guide(description: "Caption about how many videos they watch to the end.")
+        var finish: String
+        @Guide(description: "Caption about watching without ads or sponsor segments.")
+        var koTube: String
+        @Guide(description: "Caption about new channels, likes and saved videos.")
+        var discoveries: String
+        @Guide(description: "Two sentences explaining their viewing personality, warmly.")
+        var personality: String
+    }
+
+    private static func write(_ recap: Recap, rules: RecapCaptions) async -> RecapCaptions? {
+        let facts = facts(for: recap)
+        let session = LanguageModelSession(instructions: """
+            You write the captions for a viewer's personal video recap in KoTube, a YouTube app. Each card \
+            already shows its figures in large type, so your caption never mentions a number, amount, \
+            percentage, time or date, in digits or in words. Instead it adds an observation or a gentle \
+            joke about what the figures say about the viewer. Speak to them as "you", warm and a little \
+            playful, like a friend who noticed. Each caption is one or two complete sentences of plain \
+            prose, under 25 words, with no lists, colons or semicolons. Use only the facts given and never \
+            invent channels, titles or habits.
+
+            Examples of the style:
+            - "Chess on a weeknight, again? Clearly your favourite way to unwind."
+            - "Autumn is when you really leaned in. Something about those colder nights."
+            - "Not a single ad, and all those sponsor reads simply skipped for you."
+
+            Write in \(AppleIntelligence.outputLanguage).
+            """)
+        do {
+            let response = try await session.respond(to: "Facts about this recap:\n\(facts)", generating: Writing.self,
+                                                     options: GenerationOptions(temperature: 0.7))
+            return merge(response.content, into: rules)
+        } catch {
+            #if DEBUG
+            print("[recap] Apple Intelligence: \(error)")
+            #endif
+            return nil
+        }
+    }
+
+    /// Takes each written caption that passes the checks; the rest keep the rules' wording.
+    private static func merge(_ writing: Writing, into rules: RecapCaptions) -> RecapCaptions {
+        func pick(_ written: String, _ fallback: String) -> String {
+            let text = written.trimmingCharacters(in: .whitespacesAndNewlines)
+            return isTrustworthy(text, limit: 200) ? text : fallback
+        }
+        var captions = rules
+        let theme = writing.theme.trimmingCharacters(in: CharacterSet(charactersIn: "\"“”'‘’ .\n"))
+        captions.theme = isTrustworthy(theme, limit: 40) ? theme : nil
+        captions.isWritten = true
+        captions.intro = pick(writing.intro, rules.intro)
+        captions.time = pick(writing.time, rules.time)
+        captions.topChannel = pick(writing.topChannel, rules.topChannel)
+        captions.channels = pick(writing.channels, rules.channels)
+        captions.videos = pick(writing.videos, rules.videos)
+        captions.clock = pick(writing.clock, rules.clock)
+        captions.rhythm = pick(writing.rhythm, rules.rhythm)
+        captions.finish = pick(writing.finish, rules.finish)
+        captions.koTube = pick(writing.koTube, rules.koTube)
+        captions.discoveries = pick(writing.discoveries, rules.discoveries)
+        captions.personality = pick(writing.personality, rules.personality)
+        return captions
+    }
+    #endif
+
+    /// Not empty, not rambling, and free of figures: the card shows those exactly, and a small model
+    /// restating them gets them wrong. A caption that fails keeps the rules' wording instead.
+    nonisolated static func isTrustworthy(_ text: String, limit: Int) -> Bool {
+        guard !text.isEmpty, text.count <= limit, !text.contains(where: \.isNumber), !text.contains(";") else { return false }
+        let words = Set(text.lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init))
+        return words.isDisjoint(with: numberWords)
+    }
+
+    private nonisolated static let numberWords: Set<String> = [
+        "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
+        "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty", "thirty",
+        "forty", "fifty", "sixty", "seventy", "eighty", "ninety", "hundred", "hundreds", "thousand", "thousands",
+        "dozen", "dozens", "half", "quarter", "third", "twice", "thrice", "double", "triple", "percent", "million",
+    ]
+
+    /// Everything the model may mention, worded the way the cards show it.
+    nonisolated static func facts(for recap: Recap) -> String {
+        var lines: [String] = []
+        let period = recap.period
+        lines.append("Period: \(period.title)\(period.interval().contains(.now) ? " (so far)" : "")")
+        lines.append("Time watched: \(RecapFormat.duration(recap.totalSeconds)) across \(RecapFormat.count(recap.videoCount, "video")) "
+                     + "from \(RecapFormat.count(recap.channelCount, "channel")), on \(recap.daysWatched) of \(RecapFormat.count(recap.daysInPeriod, "day"))")
+        if let change = recap.change, abs(change) >= 0.05 {
+            let previous = period.previous
+            lines.append("Compared with \(previous.isYear ? previous.title : previous.shortTitle): \(RecapFormat.percent(abs(change))) \(change > 0 ? "more" : "less")")
+        }
+        if let top = recap.topChannels.first {
+            let share = recap.totalSeconds > 0 ? " (\(RecapFormat.percent(top.seconds / recap.totalSeconds)) of all watching)" : ""
+            lines.append("Number one channel: \(top.name), \(RecapFormat.duration(top.seconds)) over \(RecapFormat.count(top.videos, "video"))\(share)")
+        }
+        if recap.topChannels.count > 1 {
+            lines.append("Top channels: " + recap.topChannels.map { "\($0.name) (\(RecapFormat.duration($0.seconds)))" }.joined(separator: ", "))
+        }
+        if !recap.topVideos.isEmpty {
+            lines.append("Most watched videos: " + recap.topVideos.prefix(3).map { video in
+                var text = "“\(video.title)”"
+                if let channel = video.channelName { text += " by \(channel)" }
+                if video.sittings > 1 { text += ", watched \(video.sittings) times" }
+                return text
+            }.joined(separator: "; "))
+        }
+        if let hour = recap.peakHour, let weekday = recap.peakWeekday {
+            lines.append("Usual time: \(RecapFormat.weekdayPlural(weekday)) around \(RecapFormat.hour(hour)); "
+                         + "\(RecapFormat.percent(recap.share(hours: Recap.nightHours))) of videos started after \(RecapFormat.hour(22)), "
+                         + "\(RecapFormat.percent(recap.share(hours: Recap.morningHours))) before \(RecapFormat.hour(9)), "
+                         + "\(RecapFormat.percent(recap.share(hours: Array(0..<24), weekdays: Recap.weekend))) at weekends")
+        }
+        var rhythm: [String] = []
+        if period.isYear, let busiest = recap.buckets.max(by: { $0.seconds < $1.seconds }), busiest.seconds > 0 {
+            rhythm.append("busiest month \(Calendar.current.monthSymbols[busiest.id % 12])")
+        }
+        rhythm.append("longest streak \(RecapFormat.count(recap.longestStreak, "day")) in a row")
+        if let day = recap.biggestDay {
+            rhythm.append("biggest day \(day.date.formatted(.dateTime.month(.wide).day())) with \(RecapFormat.duration(day.seconds))")
+        }
+        lines.append("Rhythm: " + rhythm.joined(separator: ", "))
+        if let rate = recap.finishRate { lines.append("Finished: \(RecapFormat.percent(rate)) of videos watched to the end") }
+        if let longest = recap.longestSitting {
+            lines.append("Longest sitting: \(RecapFormat.duration(longest.seconds)) of “\(longest.title)”")
+        }
+        var spared = ["0 ads watched (about \(recap.estimatedAds.formatted()) on YouTube)"]
+        if recap.skippedSeconds >= 60 { spared.append("\(RecapFormat.duration(recap.skippedSeconds)) of sponsor segments skipped") }
+        if recap.shortsHidden { spared.append("no Shorts") }
+        lines.append("Without the noise: " + spared.joined(separator: ", "))
+        var finds: [String] = []
+        if let latest = recap.newChannels.last {
+            finds.append("\(RecapFormat.count(recap.newChannels.count, "new channel")) (latest: \(latest.name))")
+        }
+        if recap.likes > 0 { finds.append("\(RecapFormat.count(recap.likes, "video")) liked") }
+        if recap.watchLaterAdded > 0 { finds.append("\(recap.watchLaterAdded.formatted()) saved to Watch Later") }
+        if recap.watchLaterBacklogSeconds > 0 {
+            finds.append("Watch Later would take \(RecapFormat.duration(Double(recap.watchLaterBacklogSeconds))) to finish")
+        }
+        if !finds.isEmpty { lines.append("New finds: " + finds.joined(separator: ", ")) }
+        var personality = "Viewing personality: \(recap.personality.title)"
+        switch recap.personality {
+        case .deepDiver: personality += " (videos averaged \(RecapFormat.duration(recap.averageLength)))"
+        case .marathoner: personality += " (a \(recap.longestStreak)-day streak)"
+        default: break
+        }
+        if let runnerUp = recap.runnerUp { personality += ", with \(runnerUp.trait)" }
+        lines.append(personality)
+        return lines.map { "- " + $0 }.joined(separator: "\n")
+    }
+}

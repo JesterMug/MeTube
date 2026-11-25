@@ -34,12 +34,8 @@ struct SearchView: View {
 
     var body: some View {
         resultsPage
-            #if os(macOS)
-            .navigationTitle(submitted.isEmpty ? "Search" : submitted)
-            #else
-            // The field shows what's searched; a "Search" title above it says nothing new.
-            .navigationTitle("")
-            #endif
+            // Always "Search": what was searched is already in the field.
+            .navigationTitle("Search")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)  // the field is the header; a large title only adds a gap
             #endif

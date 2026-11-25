@@ -168,13 +168,17 @@ struct GlassPlayer: View {
             focused = true
             revealControls()
             registerCommands()
+            PictureInPictureOwner.appeared(host)
             // Picture in Picture keeps the session alive after its page closes.
             let layerHost = host
             layerHost.onPictureInPictureChange = { [session, weak layerHost] active in
                 if let layerHost { session.setPictureInPicture(active, keeping: layerHost) }
             }
         }
-        .onDisappear { hideTask?.cancel() }
+        .onDisappear {
+            hideTask?.cancel()
+            PictureInPictureOwner.disappeared(host)
+        }
         .sheet(isPresented: $showingShortcuts) { ShortcutsSheet() }
         #if os(iOS)
         .sheet(isPresented: $showingSettings) {

@@ -210,6 +210,7 @@ struct VideoContextMenu: View {
         }
         .disabled(PlayQueue.shared.contains(video.id))
         Divider()
+        LikeMenuItem(video: video)
         SaveMenuItems(video: video)
         #if !os(tvOS)
         DownloadMenuItems(video: video)

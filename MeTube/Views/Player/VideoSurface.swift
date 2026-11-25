@@ -35,12 +35,23 @@ final class PlayerLayerHost: NSObject, AVPictureInPictureControllerDelegate {
             pip = AVPictureInPictureController(playerLayer: layer)
             pip?.delegate = self
             #if os(iOS)
-            pip?.canStartPictureInPictureAutomaticallyFromInline = true
+            pip?.canStartPictureInPictureAutomaticallyFromInline = startsPictureInPictureAutomatically
             #endif
         }
     }
 
     func detach() { layer.player = nil }
+
+    /// Whether leaving the app turns this layer into Picture in Picture. Only the player on top (see
+    /// `PictureInPictureOwner`) may: with two candidates, iOS can pick a hidden one, which fails and
+    /// leaves the video playing as sound only.
+    @ObservationIgnored private var startsPictureInPictureAutomatically = false
+    func setStartsPictureInPictureAutomatically(_ on: Bool) {
+        startsPictureInPictureAutomatically = on
+        #if os(iOS)
+        pip?.canStartPictureInPictureAutomaticallyFromInline = on
+        #endif
+    }
 
     nonisolated func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
         MainActor.assumeIsolated { onPictureInPictureChange?(true) }
@@ -68,6 +79,29 @@ final class PlayerLayerHost: NSObject, AVPictureInPictureControllerDelegate {
     func togglePictureInPicture() {
         guard let pip else { return }
         if pip.isPictureInPictureActive { pip.stopPictureInPicture() } else { pip.startPictureInPicture() }
+    }
+}
+
+/// The players on screen, newest last. The newest (full screen over a watch page, a watch page over
+/// the mini player) is the one that becomes Picture in Picture when you leave the app.
+@MainActor
+enum PictureInPictureOwner {
+    private final class Entry { weak var host: PlayerLayerHost?; init(_ host: PlayerLayerHost) { self.host = host } }
+    private static var stack: [Entry] = []
+
+    static func appeared(_ host: PlayerLayerHost) {
+        stack.removeAll { $0.host == nil || $0.host === host }
+        stack.append(Entry(host))
+        update()
+    }
+
+    static func disappeared(_ host: PlayerLayerHost) {
+        stack.removeAll { $0.host == nil || $0.host === host }
+        update()
+    }
+
+    private static func update() {
+        for (index, entry) in stack.enumerated() { entry.host?.setStartsPictureInPictureAutomatically(index == stack.count - 1) }
     }
 }
 

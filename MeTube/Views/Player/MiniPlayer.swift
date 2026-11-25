@@ -238,7 +238,9 @@ struct MiniVideo: View {
     var body: some View {
         VideoSurface(host: host, player: session.player)
             .background(.black)
+            .onDisappear { PictureInPictureOwner.disappeared(host) }
             .onAppear {
+                PictureInPictureOwner.appeared(host)
                 // While PiP runs from here, the session (and this layer) is kept alive.
                 let layerHost = host
                 layerHost.onPictureInPictureChange = { [session, weak layerHost] active in

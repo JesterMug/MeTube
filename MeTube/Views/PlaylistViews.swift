@@ -14,20 +14,15 @@ struct SaveMenuItems: View {
     @Environment(\.playlistContext) private var playlistContext
     @Query(sort: \Playlist.name) private var playlists: [Playlist]
     @Query private var inWatchLater: [PlaylistItem]
-    @Query private var inLiked: [PlaylistItem]
 
     init(video: VideoSummary) {
         self.video = video
-        let id = video.id, watchLater = Playlist.watchLaterId, liked = Playlist.likedId
+        let id = video.id, watchLater = Playlist.watchLaterId
         _inWatchLater = Query(filter: #Predicate<PlaylistItem> { $0.playlistId == watchLater && $0.videoId == id })
-        _inLiked = Query(filter: #Predicate<PlaylistItem> { $0.playlistId == liked && $0.videoId == id })
     }
 
     var body: some View {
         let saved = !inWatchLater.isEmpty
-        Button(inLiked.isEmpty ? "Like" : "Remove from Liked", systemImage: inLiked.isEmpty ? "hand.thumbsup" : "hand.thumbsup.slash") {
-            context.toggleLike(video)
-        }
         Button(saved ? "Remove from Watch Later" : "Save to Watch Later", systemImage: saved ? "clock.badge.checkmark" : "clock") {
             context.toggleWatchLater(video)
         }
@@ -38,7 +33,7 @@ struct SaveMenuItems: View {
             if playlists.contains(where: { !$0.isBuiltIn }) { Divider() }
             Button("New Playlist…", systemImage: "plus") { appState.requestNewPlaylist(adding: video) }
         }
-        if let playlistContext, playlistContext != Playlist.watchLaterId || !saved {
+        if let playlistContext, playlistContext != Playlist.likedId, playlistContext != Playlist.watchLaterId || !saved {
             Button("Remove from Playlist", systemImage: "minus.circle", role: .destructive) {
                 context.remove(video.id, from: playlistContext)
             }
@@ -400,6 +395,25 @@ struct WatchLaterButton: View {
         Button { context.toggleWatchLater(video) } label: {
             Label(saved ? "Saved" : "Watch Later", systemImage: saved ? "checkmark" : "clock")
                 .contentTransition(.symbolEffect(.replace))
+        }
+    }
+}
+
+/// Like / Unlike as its own menu item (long-press menus), apart from Save and playlists.
+struct LikeMenuItem: View {
+    let video: VideoSummary
+    @Environment(\.modelContext) private var context
+    @Query private var matches: [PlaylistItem]
+
+    init(video: VideoSummary) {
+        self.video = video
+        let id = video.id, liked = Playlist.likedId
+        _matches = Query(filter: #Predicate<PlaylistItem> { $0.playlistId == liked && $0.videoId == id })
+    }
+
+    var body: some View {
+        Button(matches.isEmpty ? "Like" : "Unlike", systemImage: matches.isEmpty ? "hand.thumbsup" : "hand.thumbsup.slash") {
+            context.toggleLike(video)
         }
     }
 }

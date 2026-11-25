@@ -5,6 +5,7 @@ enum AppTab: Hashable {
     case feed, channels, history, search, settings, library, watchLater
     case channel(String)
     case playlist(String)
+    case downloads
 }
 
 enum Route: Hashable {
@@ -16,6 +17,7 @@ enum Route: Hashable {
     case search(String)
     /// A playlist from the top: the first video plays and the rest wait in the queue.
     case playAll(playlistId: String, shuffled: Bool)
+    case downloads
 
     /// A watch page (a video, or a playlist playing from the top).
     var isVideoPage: Bool {
@@ -47,8 +49,13 @@ struct RootView: View {
     var body: some View {
         @Bindable var appState = appState
         navigationRoot
+        .firstLaunchWelcome()
         .onAppear {
             NowPlaying.shared.context = context
+            #if !os(tvOS)
+            // Reattach to downloads still running, and tidy any watched while the app was closed.
+            DownloadManager.shared.tidyWatched(progress: progressByVideo)
+            #endif
             #if os(iOS)
             if minimizeAction == nil { minimizeAction = MinimizeVideoAction(run: minimizeVideo) }
             #endif

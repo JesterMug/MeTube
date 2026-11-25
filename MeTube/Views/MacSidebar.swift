@@ -24,6 +24,8 @@ struct MacSplitView: View {
                     row(.feed, "Subscriptions", "play.rectangle")
                     row(.watchLater, "Watch Later", "clock", count: itemCounts[Playlist.watchLaterId])
                     row(.history, "History", "clock.arrow.circlepath")
+                    row(.downloads, "Downloads", "arrow.down.circle",
+                        count: DownloadManager.shared.items.filter { $0.state == .finished }.count)
                 }
                 if !userPlaylists.isEmpty {
                     Section("Playlists") {
@@ -124,6 +126,8 @@ struct MacSplitView: View {
             PlaylistView(playlistId: Playlist.watchLaterId).id(selection)
         case .history:
             HistoryView().id(selection)
+        case .downloads:
+            DownloadsView().id(selection)
         case .playlist(let id):
             PlaylistView(playlistId: id).id(selection)
         case .channel(let id):

@@ -42,6 +42,8 @@ struct SettingsView: View {
             }
 
             #if !os(tvOS)
+            DownloadsSettingsSection()
+
             Section {
                 Picker("When Leaving a Video", selection: $keepsPlaying) {
                     Text("Mini Player").tag(true)
@@ -176,3 +178,28 @@ private struct EngineSection: View {
         .task { await updater.refreshRunning() }
     }
 }
+
+#if !os(tvOS)
+/// Settings › Downloads: auto-tidy, space used, delete all.
+private struct DownloadsSettingsSection: View {
+    private let downloads = DownloadManager.shared
+    @State private var confirmDeleteAll = false
+
+    var body: some View {
+        Section {
+            Toggle("Remove Watched Downloads", isOn: Binding(get: { downloads.autoTidy }, set: { downloads.autoTidy = $0 }))
+                .tint(.metubeRed)
+            LabeledContent("Space Used", value: formatBytes(downloads.totalBytes))
+            Button("Delete All Downloads…", role: .destructive) { confirmDeleteAll = true }
+                .disabled(downloads.items.isEmpty)
+        } header: {
+            Text("Downloads")
+        } footer: {
+            Text("Downloads stay on this device. With Remove Watched Downloads on, a download is deleted once you've watched it to the end.")
+        }
+        .confirmationDialog("Delete all downloads?", isPresented: $confirmDeleteAll) {
+            Button("Delete \(formatBytes(downloads.totalBytes))", role: .destructive) { downloads.removeAll() }
+        }
+    }
+}
+#endif

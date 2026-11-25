@@ -372,7 +372,7 @@ final class PlaybackSession {
         captionText = nil
         guard let track else { return }
         Task {
-            let cues = (try? await HLSSource.captionCues(for: track)) ?? []
+            let cues = (try? await HLSSource.captionCues(for: track, videoId: videoId)) ?? []
             guard selectedCaption == track else { return }
             captionCues = cues
             updateCaption(at: currentPosition)
@@ -419,6 +419,9 @@ final class PlaybackSession {
             player.play()
         } else {
             finishedCount += 1
+            #if !os(tvOS)
+            DownloadManager.shared.finishedWatching(videoId)  // auto-tidy
+            #endif
             onFinished?()
         }
     }

@@ -5,12 +5,16 @@ import SwiftData
 /// HLS index, related, comments, channel) and exits. Used after engine updates and in CI-style runs.
 enum EngineCheck {
     static var isRequested: Bool {
-        ["--engine-check", "--feed-check", "--engine-update", "--takeout-check"].contains { CommandLine.arguments.contains($0) }
+        ["--engine-check", "--feed-check", "--engine-update", "--takeout-check", "--hls-dump", "--download-test"].contains { CommandLine.arguments.contains($0) }
     }
 
     static func runAndExit() -> Never {
         if CommandLine.arguments.contains("--feed-check") { feedCheckAndExit() }
         if CommandLine.arguments.contains("--engine-update") { updateAndExit() }
+        if CommandLine.arguments.contains("--hls-dump") { hlsDumpAndExit() }
+        #if !os(tvOS)
+        if CommandLine.arguments.contains("--download-test") { DownloadTest.run() }
+        #endif
         #if !os(tvOS)
         if CommandLine.arguments.contains("--takeout-check") { takeoutCheckAndExit() }
         #endif
@@ -169,4 +173,31 @@ enum EngineCheck {
         exit(0)
     }
     #endif
+
+    /// `--hls-dump <id>`: prints the video's HLS master playlist and the start of one variant playlist.
+    static func hlsDumpAndExit() -> Never {
+        let args = CommandLine.arguments
+        let id = args.firstIndex(of: "--hls-dump").flatMap { args.indices.contains($0 + 1) ? args[$0 + 1] : nil } ?? "dQw4w9WgXcQ"
+        var finished = false
+        Task {
+            do {
+                let details = try await YouTubeEngine.shared.video(id)
+                guard let master = details.hlsManifestUrl.flatMap(URL.init(string:)) else { print("no HLS"); finished = true; return }
+                let text = String(decoding: try await URLSession.shared.data(from: master).0, as: UTF8.self)
+                print("=== MASTER\n" + text.split(separator: "\n").map { String($0.prefix(220)) }.joined(separator: "\n"))
+                for prefix in ["#EXT-X-MEDIA", "https://"] {
+                    guard let line = text.split(separator: "\n").first(where: { $0.hasPrefix(prefix) }) else { continue }
+                    let urlText = prefix == "https://" ? String(line) : (line.components(separatedBy: "URI=\"").last?.components(separatedBy: "\"").first ?? "")
+                    guard let url = URL(string: urlText) else { continue }
+                    let media = String(decoding: try await URLSession.shared.data(from: url).0, as: UTF8.self)
+                    let lines = media.split(separator: "\n")
+                    print("=== MEDIA (\(prefix)) \(lines.count) lines\n" + lines.prefix(14).map { String($0.prefix(200)) }.joined(separator: "\n"))
+                    print("... last: " + lines.suffix(3).map { String($0.prefix(120)) }.joined(separator: " | "))
+                }
+            } catch { print("error: \(error)") }
+            finished = true
+        }
+        while !finished { RunLoop.main.run(until: .now + 0.1) }
+        exit(0)
+    }
 }

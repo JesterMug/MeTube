@@ -1,0 +1,66 @@
+#if DEBUG && !os(tvOS)
+import AVFoundation
+import Foundation
+
+/// `--download-test <id> [height]`: downloads a video with AVAssetDownloadTask and reports what landed.
+final class DownloadTest: NSObject, AVAssetDownloadDelegate {
+    static func run() -> Never {
+        let args = CommandLine.arguments
+        let i = args.firstIndex(of: "--download-test")!
+        let id = args.indices.contains(i + 1) ? args[i + 1] : "jNQXAC9IVRw"
+        let height = args.indices.contains(i + 2) ? Int(args[i + 2]) ?? 720 : 720
+        let test = DownloadTest()
+        Task { await test.start(id: id, height: height) }
+        while !test.done { RunLoop.main.run(until: .now + 0.2) }
+        exit(0)
+    }
+
+    var done = false
+    var session: AVAssetDownloadURLSession!
+    var location: URL?
+
+    func start(id: String, height: Int) async {
+        do {
+            let details = try await YouTubeEngine.shared.video(id)
+            guard let master = details.hlsManifestUrl.flatMap(URL.init(string:)) else { print("no HLS"); done = true; return }
+            let config = URLSessionConfiguration.background(withIdentifier: "dev.metube.downloadtest.\(UUID().uuidString)")
+            session = AVAssetDownloadURLSession(configuration: config, assetDownloadDelegate: self, delegateQueue: .main)
+            let asset = AVURLAsset(url: master)
+            let qualifier = AVAssetVariantQualifier(predicate: AVAssetVariantQualifier.predicate(forPresentationHeight: CGFloat(height), operatorType: .lessThanOrEqualTo))
+            let configuration = AVAssetDownloadConfiguration(asset: asset, title: details.title)
+            configuration.primaryContentConfiguration.variantQualifiers = [qualifier]
+            let task = session.makeAssetDownloadTask(downloadConfiguration: configuration)
+            print("starting \(details.title) up to \(height)p")
+            task.resume()
+        } catch { print("error \(error)"); done = true }
+    }
+
+    func urlSession(_ session: URLSession, assetDownloadTask: AVAssetDownloadTask, willDownloadTo location: URL) {
+        self.location = location
+        print("will download to \(location.path)")
+    }
+
+    func urlSession(_ session: URLSession, assetDownloadTask: AVAssetDownloadTask, didLoad timeRange: CMTimeRange,
+                    totalTimeRangesLoaded loadedTimeRanges: [NSValue], timeRangeExpectedToLoad: CMTimeRange) {
+        let loaded = loadedTimeRanges.map { $0.timeRangeValue.duration.seconds }.reduce(0, +)
+        print(String(format: "progress %.0f%%", loaded / timeRangeExpectedToLoad.duration.seconds * 100))
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if let error { print("failed: \(error)") }
+        if let location {
+            let size = (FileManager.default.enumerator(at: location, includingPropertiesForKeys: [.fileSizeKey])?
+                .compactMap { ($0 as? URL).flatMap { try? $0.resourceValues(forKeys: [.fileSizeKey]).fileSize } }.reduce(0, +)) ?? 0
+            print("done: \(size / 1024) KB at \(location.path)")
+            Task {
+                let asset = AVURLAsset(url: location)
+                let playable = (try? await asset.load(.isPlayable)) ?? false
+                let duration = (try? await asset.load(.duration))?.seconds ?? 0
+                let tracks = (try? await asset.load(.tracks))?.map(\.mediaType.rawValue) ?? []
+                print("offline asset playable=\(playable) duration=\(duration) tracks=\(tracks)")
+                self.done = true
+            }
+        } else { done = true }
+    }
+}
+#endif

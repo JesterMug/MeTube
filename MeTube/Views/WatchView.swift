@@ -63,13 +63,36 @@ final class WatchModel {
         [extras?.subscriberCount, details?.viewCount.map(compactViews), extras?.published].compactMap { $0 }.joined(separator: " · ")
     }
 
+    /// Playing a downloaded copy (works with no network).
+    private(set) var isOffline = false
+
     func load(context: ModelContext, autoplay: Bool) async {
         guard details == nil else { return }
+        #if !os(tvOS)
+        let download = DownloadManager.shared.item(summary.id)
+        let package = DownloadManager.shared.localPackage(for: summary.id)
+        #endif
         async let extrasTask = try? YouTubeEngine.shared.watchExtras(summary.id)
         do {
-            let details = try await YouTubeEngine.shared.video(summary.id)
+            let details: VideoDetails
+            #if !os(tvOS)
+            if let package, let saved = download?.details {
+                details = saved
+                isOffline = true
+                #if DEBUG
+                print("[downloads] playing offline copy at \(package.lastPathComponent)")
+                #endif
+            } else {
+                details = try await YouTubeEngine.shared.video(summary.id)
+            }
+            #else
+            details = try await YouTubeEngine.shared.video(summary.id)
+            #endif
             let quality = PlaybackPreferences.quality
             let source = try HLSSource(details: details, startHeight: quality == .auto ? 1080 : quality.rawValue)
+            #if !os(tvOS)
+            source.localPackage = package
+            #endif
             self.details = details
             playback = PlaybackSession(source: source, details: details, context: context, autoplay: autoplay && isVisible)
             PlayQueue.shared.started(summary.id)
@@ -80,6 +103,10 @@ final class WatchModel {
             errorMessage = error.localizedDescription
         }
         extras = await extrasTask
+        #if !os(tvOS)
+        // Offline: what was saved with the download (no related videos or comments).
+        if extras == nil { extras = download?.extras }
+        #endif
         if let extras {
             playback?.setInfo(description: extras.description)
             playback?.setChapters(extras.chapters)
@@ -287,6 +314,7 @@ struct WatchView: View {
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 Menu { SaveMenuItems(video: model.shareSummary) } label: { Label("Save", systemImage: "bookmark") }
+                DownloadButton(video: model.shareSummary, details: model.details)
                 SharePlayButton(video: model.shareSummary)
                 ShareLink(item: model.summary.watchURL) { Label("Share", systemImage: "square.and.arrow.up") }
             }
@@ -549,8 +577,10 @@ struct WatchView: View {
     private var actionPills: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
-                Menu { SaveMenuItems(video: model.shareSummary) } label: { Label("Save", systemImage: "bookmark") }
-                    .modifier(ActionPill())
+                Menu { SaveMenuItems(video: model.shareSummary) } label: { Label("Save", systemImage: "bookmark").pillStyle() }
+                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+                DownloadButton(video: model.shareSummary, details: model.details, pill: true)
+                    .menuStyle(.button).buttonStyle(.plain)
                 SharePlayButton(video: model.shareSummary).modifier(ActionPill())
                 ShareLink(item: model.summary.watchURL) { Label("Share", systemImage: "square.and.arrow.up") }
                     .modifier(ActionPill())
@@ -707,14 +737,21 @@ struct RelatedRow: View {
 /// The iPhone watch page's action pills: 38 pt capsules on a quiet fill.
 private struct ActionPill: ViewModifier {
     func body(content: Content) -> some View {
-        content
+        content.pillStyle().buttonStyle(.plain)
+    }
+}
+
+extension View {
+    /// The look of an action pill: 38 pt capsule on a quiet fill. For menus, apply it to the label.
+    func pillStyle() -> some View {
+        self
             .labelStyle(.titleAndIcon)
             .font(.system(size: 13.5, weight: .semibold))
             .foregroundStyle(.white)
             .padding(.horizontal, 15)
             .frame(height: 38)
             .background(.white.opacity(0.1), in: .capsule)
-            .buttonStyle(.plain)
+            .contentShape(.capsule)
     }
 }
 #endif

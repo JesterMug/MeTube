@@ -1,0 +1,249 @@
+#if !os(tvOS)
+import SwiftUI
+
+/// "1.2 GB"
+func formatBytes(_ bytes: Int64) -> String {
+    ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+}
+
+/// Download on the watch page. Not downloaded: a menu asking which quality, with sizes. Downloading:
+/// a progress ring (menu to pause or cancel). Downloaded: a checkmark (menu to delete).
+struct DownloadButton: View {
+    let video: VideoSummary
+    /// Loaded details, for size estimates (nil while loading).
+    var details: VideoDetails?
+    private let downloads = DownloadManager.shared
+    /// iPhone watch page: draw the label as an action pill (inside the menu's label, where iOS keeps it).
+    var pill = false
+    @State private var sizes: [Int: Int64] = [:]
+
+    var body: some View {
+        let item = downloads.item(video.id)
+        Menu {
+            switch item?.state {
+            case .finished?:
+                if let item { Text(verbatim: "\(item.height)p · \(formatBytes(item.bytes))") }
+                Button("Delete Download", systemImage: "trash", role: .destructive) { downloads.remove(video.id) }
+            case .downloading?, .preparing?:
+                Button("Pause", systemImage: "pause") { downloads.pause(video.id) }
+                Button("Cancel Download", systemImage: "xmark", role: .destructive) { downloads.remove(video.id) }
+            case .paused?:
+                Button("Resume", systemImage: "arrow.down") { downloads.resume(video.id) }
+                Button("Cancel Download", systemImage: "xmark", role: .destructive) { downloads.remove(video.id) }
+            case .failed?:
+                if let error = item?.error { Text(error) }
+                Button("Try Again", systemImage: "arrow.clockwise") { downloads.resume(video.id) }
+                Button("Remove", systemImage: "trash", role: .destructive) { downloads.remove(video.id) }
+            case nil:
+                Section("Download Quality") {
+                    // The video's own qualities with sizes once known; the usual choices until then.
+                    ForEach(sizes.isEmpty ? DownloadManager.heights : sizes.keys.sorted(by: >), id: \.self) { height in
+                        Button { downloads.download(video, height: height) } label: {
+                            if let size = sizes[height] {
+                                Text(verbatim: "\(height)p  ·  ~\(formatBytes(size))")
+                            } else {
+                                Text(verbatim: "\(height)p")
+                            }
+                        }
+                    }
+                }
+            }
+        } label: {
+            #if os(iOS)
+            if pill { label(item).pillStyle() } else { label(item) }
+            #else
+            label(item)
+            #endif
+        }
+        .menuIndicator(.hidden)
+        .disabled(details?.isLive == true)
+        .task(id: details?.id) {
+            guard let details, sizes.isEmpty else { return }
+            sizes = await DownloadManager.estimatedSizes(for: details)
+        }
+        #if os(iOS)
+        .sensoryFeedback(.success, trigger: item?.state == .finished) { _, done in done }
+        #endif
+    }
+
+    @ViewBuilder private func label(_ item: DownloadManager.Item?) -> some View {
+        switch item?.state {
+        case .finished?:
+            Label("Downloaded", systemImage: "checkmark.circle.fill")
+        case .downloading?, .preparing?, .paused?:
+            Label {
+                Text(item?.state == .paused ? "Paused" : "\(Int((item?.progress ?? 0) * 100))%").monospacedDigit()
+            } icon: {
+                ProgressRing(progress: item?.progress ?? 0, paused: item?.state == .paused)
+            }
+        case .failed?:
+            Label("Retry", systemImage: "exclamationmark.arrow.circlepath")
+        case nil:
+            Label("Download", systemImage: "arrow.down.circle")
+        }
+    }
+}
+
+/// A small circular progress indicator for downloads.
+struct ProgressRing: View {
+    let progress: Double
+    var paused = false
+    var size: CGFloat = 16
+
+    var body: some View {
+        ZStack {
+            Circle().stroke(.secondary.opacity(0.35), lineWidth: 2.2)
+            Circle().trim(from: 0, to: max(progress, 0.02))
+                .stroke(paused ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color.metubeRed),
+                        style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .animation(.smooth, value: progress)
+        }
+        .frame(width: size, height: size)
+    }
+}
+
+/// "Download ▸ 1080p / 720p / …" for video menus (or Delete Download once it's saved).
+struct DownloadMenuItems: View {
+    let video: VideoSummary
+    private let downloads = DownloadManager.shared
+
+    var body: some View {
+        if let item = downloads.item(video.id) {
+            if item.state == .finished {
+                Button("Delete Download", systemImage: "trash", role: .destructive) { downloads.remove(video.id) }
+            } else {
+                Button("Cancel Download", systemImage: "xmark") { downloads.remove(video.id) }
+            }
+        } else {
+            Menu("Download", systemImage: "arrow.down.circle") {
+                ForEach(DownloadManager.heights, id: \.self) { height in
+                    Button { downloads.download(video, height: height) } label: { Text(verbatim: "\(height)p") }
+                }
+            }
+        }
+    }
+}
+
+/// A small "downloaded" mark in a thumbnail's corner.
+struct DownloadedBadge: View {
+    let id: String
+
+    var body: some View {
+        if DownloadManager.shared.isDownloaded(id) {
+            Image(systemName: "arrow.down.circle.fill")
+                .font(.system(size: 15, weight: .semibold))
+                .symbolRenderingMode(.palette)
+                .foregroundStyle(.white, Color.black.opacity(0.55))
+                .padding(6)
+                .accessibilityLabel("Downloaded")
+        }
+    }
+}
+
+// MARK: - Downloads page
+
+/// Everything downloaded (and downloading), with sizes, total space, and delete.
+struct DownloadsView: View {
+    private let downloads = DownloadManager.shared
+    @State private var confirmDeleteAll = false
+
+    var body: some View {
+        Group {
+            if downloads.items.isEmpty {
+                ContentUnavailableView("No Downloads", systemImage: "arrow.down.circle",
+                                       description: Text("Download videos from their page or menu to watch them offline."))
+            } else {
+                List {
+                    Section {
+                        ForEach(downloads.items) { item in
+                            row(item)
+                                .swipeActions {
+                                    Button(item.state == .finished ? "Delete" : "Cancel", role: .destructive) {
+                                        withAnimation(.smooth) { downloads.remove(item.id) }
+                                    }
+                                }
+                                .contextMenu {
+                                    if item.state == .downloading { Button("Pause", systemImage: "pause") { downloads.pause(item.id) } }
+                                    if item.state == .paused || item.state == .failed {
+                                        Button("Resume", systemImage: "arrow.down") { downloads.resume(item.id) }
+                                    }
+                                    Button(item.state == .finished ? "Delete Download" : "Cancel Download",
+                                           systemImage: "trash", role: .destructive) {
+                                        withAnimation(.smooth) { downloads.remove(item.id) }
+                                    }
+                                }
+                        }
+                    } footer: {
+                        Text("\(downloads.items.count) video\(downloads.items.count == 1 ? "" : "s") · \(formatBytes(downloads.totalBytes))"
+                             + (downloads.autoTidy ? " · Watched videos are removed automatically." : ""))
+                    }
+                }
+                #if os(macOS)
+                .listStyle(.inset)
+                #endif
+            }
+        }
+        .navigationTitle("Downloads")
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    Toggle("Remove When Watched", isOn: Binding(get: { downloads.autoTidy }, set: { downloads.autoTidy = $0 }))
+                    Button("Delete All Downloads…", systemImage: "trash", role: .destructive) { confirmDeleteAll = true }
+                        .disabled(downloads.items.isEmpty)
+                } label: {
+                    Label("Download Options", systemImage: "ellipsis")
+                }
+            }
+        }
+        .confirmationDialog("Delete all downloads?", isPresented: $confirmDeleteAll) {
+            Button("Delete \(formatBytes(downloads.totalBytes))", role: .destructive) {
+                withAnimation(.smooth) { downloads.removeAll() }
+            }
+        } message: {
+            Text("They're removed from this device only.")
+        }
+    }
+
+    private func row(_ item: DownloadManager.Item) -> some View {
+        NavigationLink(value: Route.video(item.summary)) {
+            HStack(spacing: 14) {
+                thumbnail(item)
+                    .frame(width: 128, height: 72)
+                    .clipShape(.rect(cornerRadius: 10, style: .continuous))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(item.summary.title.isEmpty ? (item.details?.title ?? "") : item.summary.title)
+                        .font(.system(size: 15, weight: .semibold)).lineLimit(2)
+                    Text(detail(item)).font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
+                    if item.state != .finished {
+                        ProgressView(value: item.progress)
+                            .tint(item.state == .downloading ? Color.metubeRed : .secondary)
+                    }
+                }
+            }
+            .padding(.vertical, 4)
+        }
+        .disabled(item.state != .finished)
+    }
+
+    @ViewBuilder private func thumbnail(_ item: DownloadManager.Item) -> some View {
+        let local = DownloadManager.thumbnailFile(for: item.id)
+        RemoteImage(url: FileManager.default.fileExists(atPath: local.path) ? local : item.summary.thumbnail.flatMap(URL.init(string:)),
+                    maxPixels: 400) {
+            Rectangle().fill(.quaternary)
+        }
+    }
+
+    private func detail(_ item: DownloadManager.Item) -> String {
+        let channel = item.summary.author ?? item.details?.author ?? ""
+        let state: String = switch item.state {
+        case .finished: "\(item.height)p · \(formatBytes(item.bytes))"
+        case .downloading: "Downloading \(Int(item.progress * 100))% · \(item.height)p"
+        case .preparing: "Preparing…"
+        case .paused: "Paused · \(Int(item.progress * 100))%"
+        case .failed: item.error ?? "Failed"
+        }
+        return channel.isEmpty ? state : "\(channel) · \(state)"
+    }
+}
+#endif

@@ -67,7 +67,11 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
         super.init()
     }
 
+    /// A downloaded copy to play instead of streaming.
+    var localPackage: URL?
+
     func makePlayerItem() -> AVPlayerItem {
+        if let localPackage { return AVPlayerItem(asset: AVURLAsset(url: localPackage)) }
         let asset = AVURLAsset(url: URL(string: "\(Self.scheme)://\(details.id)/master.m3u8")!)
         asset.resourceLoader.setDelegate(self, queue: queue)
         let item = AVPlayerItem(asset: asset)
@@ -171,12 +175,23 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
     }
 
     /// Downloads a caption track (json3) and turns it into cues.
-    static func captionCues(for track: CaptionTrack) async throws -> [Cue] {
+    static func captionCues(for track: CaptionTrack, videoId: String? = nil) async throws -> [Cue] {
+        #if !os(tvOS)
+        // Downloaded videos keep their captions on disk.
+        if let videoId, let data = try? Data(contentsOf: DownloadManager.captionFile(for: track, videoId: videoId)) {
+            return cues(fromJSON3: data)
+        }
+        #endif
+        return cues(fromJSON3: try await captionData(for: track))
+    }
+
+    /// A caption track as YouTube's json3.
+    static func captionData(for track: CaptionTrack) async throws -> Data {
         guard var components = URLComponents(string: track.url) else { throw URLError(.badURL) }
         components.queryItems = (components.queryItems ?? []).filter { $0.name != "fmt" } + [URLQueryItem(name: "fmt", value: "json3")]
         guard let url = components.url else { throw URLError(.badURL) }
         let (data, _) = try await URLSession.shared.data(from: url)
-        return cues(fromJSON3: data)
+        return data
     }
 
     // MARK: Stream timeline

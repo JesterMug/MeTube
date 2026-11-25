@@ -152,6 +152,9 @@ struct VideoThumbnail: View {
                     Rectangle().fill(.quaternary)
                 }
             }
+            #if !os(tvOS)
+            .overlay(alignment: .topTrailing) { DownloadedBadge(id: video.id) }
+            #endif
             .overlay(alignment: .bottomTrailing) {
                 if showsDuration, let duration = video.duration ?? DurationStore.shared.text(for: video.id) {
                     Text(duration)
@@ -197,6 +200,9 @@ struct VideoContextMenu: View {
         .disabled(PlayQueue.shared.contains(video.id))
         Divider()
         SaveMenuItems(video: video)
+        #if !os(tvOS)
+        DownloadMenuItems(video: video)
+        #endif
         Divider()
         if let channelId = video.channelId {
             NavigationLink(value: Route.channel(id: channelId, name: video.author)) {

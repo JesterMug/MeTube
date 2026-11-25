@@ -29,6 +29,12 @@ enum Orientation {
 }
 
 final class OrientationDelegate: NSObject, UIApplicationDelegate {
+    /// Downloads finished while MeTube wasn't running: hand the system's completion to the download manager.
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
+                      completionHandler: @escaping () -> Void) {
+        MainActor.assumeIsolated { DownloadManager.shared.backgroundCompletion = completionHandler }
+    }
+
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
         MainActor.assumeIsolated { Orientation.mask }
     }

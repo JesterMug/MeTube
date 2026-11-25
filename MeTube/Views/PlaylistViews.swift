@@ -104,6 +104,16 @@ struct PlaylistView: View {
                         for item in items.reversed() { PlayQueue.shared.add(item.summary) }
                     }
                     .disabled(items.isEmpty)
+                    #if !os(tvOS)
+                    Menu("Download All", systemImage: "arrow.down.circle") {
+                        ForEach(DownloadManager.heights, id: \.self) { height in
+                            Button { DownloadManager.shared.download(all: items.map(\.summary), height: height) } label: {
+                                Text(verbatim: "\(height)p")
+                            }
+                        }
+                    }
+                    .disabled(items.isEmpty)
+                    #endif
                     Divider()
                     Button("Remove Watched Videos", systemImage: "checkmark.circle") { confirmRemoveWatched = true }
                         .disabled(watchedIds.isDisjoint(with: items.map(\.videoId)))
@@ -180,6 +190,11 @@ struct LibraryView: View {
                     tile("History", "clock.arrow.circlepath", detail: history.isEmpty ? "Nothing yet" : "Pick up again",
                          colors: [Color(red: 0.12, green: 0.29, blue: 0.35), Color(red: 0.07, green: 0.15, blue: 0.18)],
                          route: .history)
+                    #if !os(tvOS)
+                    tile("Downloads", "arrow.down.circle", detail: downloadsDetail,
+                         colors: [Color(red: 0.36, green: 0.13, blue: 0.16), Color(red: 0.17, green: 0.07, blue: 0.09)],
+                         route: .downloads)
+                    #endif
                 }
                 VStack(alignment: .leading, spacing: 14) {
                     HStack {
@@ -236,6 +251,15 @@ struct LibraryView: View {
     private let rowThumbWidth: CGFloat = 224, rowThumbHeight: CGFloat = 126
     #else
     private let rowThumbWidth: CGFloat = 104, rowThumbHeight: CGFloat = 58
+    #endif
+
+    #if !os(tvOS)
+    private var downloadsDetail: String {
+        let downloads = DownloadManager.shared
+        if downloads.activeCount > 0 { return "Downloading \(downloads.activeCount)" }
+        let done = downloads.items.filter { $0.state == .finished }
+        return done.isEmpty ? "Watch offline" : "\(done.count) · \(formatBytes(downloads.totalBytes))"
+    }
     #endif
 
     private func count(_ id: String) -> Int { items.lazy.filter { $0.playlistId == id }.count }

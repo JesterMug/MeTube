@@ -35,6 +35,12 @@ extension View {
                 case .settings: SettingsView()
                 case .search(let query): SearchView(initialQuery: query)
                 case .playAll(let id, let shuffled): PlayAllView(playlistId: id, shuffled: shuffled)
+                case .downloads:
+                    #if os(tvOS)
+                    EmptyView()
+                    #else
+                    DownloadsView()
+                    #endif
                 }
             }
         }

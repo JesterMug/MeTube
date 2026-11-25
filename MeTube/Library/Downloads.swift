@@ -1,0 +1,350 @@
+#if !os(tvOS)
+import AVFoundation
+import Foundation
+import Observation
+
+/// Videos saved for offline watching (Mac, iPhone, iPad). Each download is Apple's HLS offline
+/// package (`AVAssetDownloadTask`), so it downloads in the background, survives the app quitting,
+/// and plays through the same player with no network. Downloads stay on the device that made them.
+///
+/// Alongside the package, MeTube keeps what the watch page needs offline: the video's details and
+/// extras (title, description, chapters), its caption tracks and its thumbnail.
+@MainActor @Observable
+final class DownloadManager: NSObject {
+    static let shared = DownloadManager()
+
+    enum State: String, Codable { case preparing, downloading, paused, finished, failed }
+
+    struct Item: Codable, Identifiable {
+        let summary: VideoSummary
+        /// The quality chosen: the best available at or below this height.
+        let height: Int
+        var state: State
+        var progress: Double = 0
+        var bytes: Int64 = 0
+        var addedAt: Date = .now
+        /// The offline package, relative to the home folder when it lives there (iOS moves containers).
+        var packagePath: String?
+        var details: VideoDetails?
+        var extras: WatchExtras?
+        var error: String?
+        var id: String { summary.id }
+    }
+
+    /// The choices offered when downloading, best first.
+    static let heights = [1080, 720, 480, 360]
+
+    /// Newest first.
+    private(set) var items: [Item] = []
+    /// Auto-tidy: delete a download once it has been watched to the end.
+    var autoTidy: Bool = UserDefaults.standard.bool(forKey: "downloads.autoTidy") {
+        didSet { UserDefaults.standard.set(autoTidy, forKey: "downloads.autoTidy") }
+    }
+
+    var totalBytes: Int64 { items.reduce(0) { $0 + $1.bytes } }
+    var activeCount: Int { items.filter { $0.state == .downloading || $0.state == .preparing }.count }
+
+    @ObservationIgnored private var session: AVAssetDownloadURLSession!
+    @ObservationIgnored private var tasks: [String: AVAssetDownloadTask] = [:]
+    /// iOS: the system's "background session finished" handler, called once our events are delivered.
+    @ObservationIgnored var backgroundCompletion: (() -> Void)?
+
+    private override init() {
+        super.init()
+        load()
+        let config = URLSessionConfiguration.background(withIdentifier: "dev.metube.downloads")
+        config.sessionSendsLaunchEvents = true
+        session = AVAssetDownloadURLSession(configuration: config, assetDownloadDelegate: self, delegateQueue: .main)
+        // Pick up downloads still running from a previous launch.
+        session.getAllTasks { [weak self] tasks in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                for case let task as AVAssetDownloadTask in tasks {
+                    guard let id = task.taskDescription, self.index(id) != nil else { task.cancel(); continue }
+                    self.tasks[id] = task
+                    self.update(id) { $0.state = task.state == .suspended ? .paused : .downloading }
+                }
+                // Anything that was "downloading" with no task left was lost (e.g. the system cleared it).
+                for item in self.items where (item.state == .downloading || item.state == .preparing) && self.tasks[item.id] == nil {
+                    self.update(item.id) { $0.state = .failed; $0.error = "The download was interrupted." }
+                }
+                self.tidyWatched()
+            }
+        }
+    }
+
+    // MARK: Lookups
+
+    func item(_ id: String) -> Item? { items.first { $0.id == id } }
+    func isDownloaded(_ id: String) -> Bool { item(id)?.state == .finished }
+
+    /// The offline package to play, when this video is fully downloaded and its files are still there.
+    func localPackage(for id: String) -> URL? {
+        guard let item = item(id), item.state == .finished, let path = item.packagePath else { return nil }
+        let url = Self.resolve(path)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    // MARK: Actions
+
+    /// Starts downloading `video` at the best quality at or below `height`.
+    func download(_ video: VideoSummary, height: Int) {
+        if let existing = item(video.id) {
+            if existing.state == .paused { resume(video.id); return }
+            if existing.state != .failed { return }
+            remove(video.id)
+        }
+        items.insert(Item(summary: video, height: height, state: .preparing), at: 0)
+        save()
+        Task { await start(video, height: height) }
+    }
+
+    private func start(_ video: VideoSummary, height: Int) async {
+        do {
+            async let extrasTask = try? YouTubeEngine.shared.watchExtras(video.id)
+            let details = try await YouTubeEngine.shared.video(video.id)
+            guard !details.isLive else { throw DownloadError.live }
+            guard let master = details.hlsManifestUrl.flatMap(URL.init(string:)) else { throw DownloadError.noStream }
+            let extras = await extrasTask
+            guard item(video.id) != nil else { return }  // cancelled while preparing
+
+            let asset = AVURLAsset(url: master)
+            let configuration = AVAssetDownloadConfiguration(asset: asset, title: details.title)
+            configuration.primaryContentConfiguration.variantQualifiers = [AVAssetVariantQualifier(
+                predicate: AVAssetVariantQualifier.predicate(forPresentationHeight: CGFloat(height), operatorType: .lessThanOrEqualTo))]
+            // The original soundtrack, not an auto-dubbed one picked by system language.
+            if let group = try? await asset.loadMediaSelectionGroup(for: .audible),
+               let original = group.options.first(where: { $0.displayName.localizedCaseInsensitiveContains("original") }) {
+                let selection = (try? await asset.load(.preferredMediaSelection))?.mutableCopy() as? AVMutableMediaSelection
+                if let selection {
+                    selection.select(original, in: group)
+                    configuration.primaryContentConfiguration.mediaSelections = [selection]
+                }
+            }
+            let task = session.makeAssetDownloadTask(downloadConfiguration: configuration)
+            task.taskDescription = video.id
+            tasks[video.id] = task
+            update(video.id) {
+                $0.details = details
+                $0.extras = extras
+                $0.state = .downloading
+                $0.error = nil
+            }
+            task.resume()
+            await Self.saveSideFiles(for: details)
+        } catch {
+            update(video.id) { $0.state = .failed; $0.error = error.localizedDescription }
+        }
+    }
+
+    func pause(_ id: String) {
+        tasks[id]?.suspend()
+        update(id) { $0.state = .paused }
+    }
+
+    func resume(_ id: String) {
+        guard let item = item(id) else { return }
+        if let task = tasks[id] {
+            task.resume()
+            update(id) { $0.state = .downloading }
+        } else {
+            // The task is gone (failed, or lost while the app was closed): start again.
+            remove(id)
+            download(item.summary, height: item.height)
+        }
+    }
+
+    /// Cancels a download in progress, or deletes a finished one (and its files).
+    func remove(_ id: String) {
+        tasks[id]?.cancel()
+        tasks[id] = nil
+        if let path = item(id)?.packagePath { try? FileManager.default.removeItem(at: Self.resolve(path)) }
+        try? FileManager.default.removeItem(at: Self.sideFolder(for: id))
+        items.removeAll { $0.id == id }
+        save()
+    }
+
+    func removeAll() {
+        for item in items { remove(item.id) }
+    }
+
+    /// Download every video in a list (Watch Later's "Download All").
+    func download(all videos: [VideoSummary], height: Int) {
+        for video in videos where item(video.id)?.state != .finished { download(video, height: height) }
+    }
+
+    /// A video was watched to the end: with auto-tidy on, its download goes.
+    func finishedWatching(_ id: String) {
+        guard autoTidy, isDownloaded(id) else { return }
+        remove(id)
+    }
+
+    /// Auto-tidy for videos finished while the app wasn't running (or on another device).
+    func tidyWatched(progress: [String: Double] = [:]) {
+        guard autoTidy else { return }
+        for item in items where item.state == .finished && (progress[item.id] ?? 0) >= 0.95 { remove(item.id) }
+    }
+
+    // MARK: Size estimates
+
+    /// Roughly how big each quality would be for this video, from the stream's bitrates.
+    static func estimatedSizes(for details: VideoDetails) async -> [Int: Int64] {
+        guard let url = details.hlsManifestUrl.flatMap(URL.init(string:)), let seconds = details.lengthSeconds,
+              let (data, _) = try? await URLSession.shared.data(from: url) else { return [:] }
+        var bandwidth: [Int: Int] = [:]  // height → best bandwidth (bits/s, includes audio)
+        for line in String(decoding: data, as: UTF8.self).split(separator: "\n") where line.hasPrefix("#EXT-X-STREAM-INF:") {
+            guard let res = line.range(of: #"RESOLUTION=\d+x(\d+)"#, options: .regularExpression),
+                  let height = Int(line[res].split(separator: "x").last ?? ""),
+                  let bw = line.range(of: #"(?<![A-Z-])BANDWIDTH=(\d+)"#, options: .regularExpression),
+                  let bits = Int(line[bw].split(separator: "=").last ?? "") else { continue }
+            if !line.contains("avc1") && bandwidth[height] != nil { continue }  // prefer H.264's figure
+            bandwidth[height] = line.contains("avc1") ? bits : max(bandwidth[height] ?? 0, bits)
+        }
+        // The video's own resolutions, up to 1080p, as offered choices (most videos: 1080/720/480/360).
+        var result: [Int: Int64] = [:]
+        for (height, bits) in bandwidth where height <= 1080 && height >= 144 {
+            result[height] = Int64(bits) * Int64(seconds) / 8
+        }
+        let kept = result.keys.sorted(by: >).prefix(5)
+        return result.filter { kept.contains($0.key) }
+    }
+
+    // MARK: Storage
+
+    private enum DownloadError: LocalizedError {
+        case noStream, live
+        var errorDescription: String? {
+            switch self {
+            case .noStream: "This video can't be downloaded."
+            case .live: "Live streams can't be downloaded."
+            }
+        }
+    }
+
+    private static var folder: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let url = base.appending(path: "MeTube/Downloads", directoryHint: .isDirectory)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    private static var indexURL: URL { folder.appending(path: "index.json") }
+
+    static func sideFolder(for id: String) -> URL { folder.appending(path: id, directoryHint: .isDirectory) }
+
+    private func load() {
+        guard let data = try? Data(contentsOf: Self.indexURL),
+              let saved = try? JSONDecoder().decode([Item].self, from: data) else { return }
+        items = saved
+    }
+
+    private func save() {
+        if let data = try? JSONEncoder().encode(items) { try? data.write(to: Self.indexURL, options: .atomic) }
+    }
+
+    private func index(_ id: String) -> Int? { items.firstIndex { $0.id == id } }
+
+    private func update(_ id: String, _ change: (inout Item) -> Void) {
+        guard let i = index(id) else { return }
+        change(&items[i])
+        save()
+    }
+
+    /// Paths are stored relative to the home folder when they're inside it (iOS changes the container
+    /// path between installs); otherwise absolute.
+    private static func storable(_ url: URL) -> String {
+        let path = url.path.replacingOccurrences(of: "/.nofollow", with: "")
+        let home = NSHomeDirectory()
+        return path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
+    }
+
+    static func resolve(_ path: String) -> URL {
+        path.hasPrefix("~/") ? URL(fileURLWithPath: NSHomeDirectory() + path.dropFirst()) : URL(fileURLWithPath: path)
+    }
+
+    private static func size(of url: URL) -> Int64 {
+        guard let walker = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.totalFileAllocatedSizeKey]) else { return 0 }
+        var total: Int64 = 0
+        for case let file as URL in walker {
+            total += Int64((try? file.resourceValues(forKeys: [.totalFileAllocatedSizeKey]).totalFileAllocatedSize) ?? 0)
+        }
+        return total
+    }
+
+    // MARK: Side files (captions, thumbnail)
+
+    /// Captions and the thumbnail, saved next to the package so the page is complete offline.
+    private static func saveSideFiles(for details: VideoDetails) async {
+        let folder = sideFolder(for: details.id)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        if let thumb = URL(string: "https://i.ytimg.com/vi/\(details.id)/hqdefault.jpg"),
+           let (data, _) = try? await URLSession.shared.data(from: thumb) {
+            try? data.write(to: folder.appending(path: "thumbnail.jpg"))
+        }
+        for track in details.captions {
+            guard let data = try? await HLSSource.captionData(for: track) else { continue }
+            try? data.write(to: captionFile(for: track, videoId: details.id))
+        }
+    }
+
+    nonisolated static func captionFile(for track: CaptionTrack, videoId: String) -> URL {
+        let safeName = String(track.name.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) ? Character($0) : "_" })
+        let name = "\(track.language)-\(track.isAuto ? "auto" : "manual")-\(safeName)"
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return base.appending(path: "MeTube/Downloads/\(videoId)/\(name).json")
+    }
+
+    /// The saved thumbnail, for the Downloads page when offline.
+    static func thumbnailFile(for id: String) -> URL { sideFolder(for: id).appending(path: "thumbnail.jpg") }
+}
+
+// MARK: - AVAssetDownloadDelegate
+
+extension DownloadManager: AVAssetDownloadDelegate {
+    nonisolated func urlSession(_ session: URLSession, assetDownloadTask: AVAssetDownloadTask, willDownloadTo location: URL) {
+        let id = assetDownloadTask.taskDescription
+        MainActor.assumeIsolated {
+            guard let id else { return }
+            update(id) { $0.packagePath = Self.storable(location) }
+        }
+    }
+
+    nonisolated func urlSession(_ session: URLSession, assetDownloadTask: AVAssetDownloadTask, didLoad timeRange: CMTimeRange,
+                                totalTimeRangesLoaded loadedTimeRanges: [NSValue], timeRangeExpectedToLoad: CMTimeRange) {
+        let loaded = loadedTimeRanges.map { $0.timeRangeValue.duration.seconds }.reduce(0, +)
+        let total = timeRangeExpectedToLoad.duration.seconds
+        let id = assetDownloadTask.taskDescription
+        MainActor.assumeIsolated {
+            guard let id, total > 0 else { return }
+            let fraction = min(max(loaded / total, 0), 1)
+            // Small steps aren't worth redrawing (or saving) for.
+            if let current = item(id)?.progress, fraction - current < 0.01, fraction < 1 { return }
+            update(id) { $0.progress = fraction; if $0.state == .preparing { $0.state = .downloading } }
+        }
+    }
+
+    nonisolated func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        let id = task.taskDescription
+        let cancelled = (error as? URLError)?.code == .cancelled
+        let message = error?.localizedDescription
+        MainActor.assumeIsolated {
+            guard let id else { return }
+            tasks[id] = nil
+            guard !cancelled else { return }  // removed by the user
+            if let message {
+                update(id) { $0.state = .failed; $0.error = message }
+            } else {
+                let size = item(id)?.packagePath.map { Self.size(of: Self.resolve($0)) } ?? 0
+                update(id) { $0.state = .finished; $0.progress = 1; $0.bytes = size }
+            }
+        }
+    }
+
+    nonisolated func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
+        MainActor.assumeIsolated {
+            backgroundCompletion?()
+            backgroundCompletion = nil
+        }
+    }
+}
+#endif

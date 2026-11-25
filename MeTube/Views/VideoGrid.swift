@@ -104,7 +104,7 @@ struct VideoCard: View {
 
     private var captions: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(video.title)
+            Text(video.displayTitle)
                 #if os(iOS)
                 .font(.system(size: 15.5, weight: .semibold))
                 .lineSpacing(2.5)
@@ -152,8 +152,15 @@ struct VideoThumbnail: View {
         Color.clear
             .aspectRatio(16 / 9, contentMode: .fit)
             .overlay {
-                RemoteImage(url: video.thumbnail.flatMap(URL.init(string:)), maxPixels: Self.maxPixels) {
+                let original = RemoteImage(url: video.thumbnail.flatMap(URL.init(string:)), maxPixels: Self.maxPixels) {
                     Rectangle().fill(.quaternary)
+                }
+                // DeArrow's frame when there is one (YouTube's shows until it has loaded).
+                if let better = DeArrow.shared.thumbnail(id: video.id) {
+                    RemoteImage(url: better, maxPixels: Self.maxPixels) { original }
+                        .transition(.opacity)
+                } else {
+                    original
                 }
             }
             #if !os(tvOS)

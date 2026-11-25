@@ -51,7 +51,7 @@ final class WatchModel {
     /// The video to follow this one: the queue, then (with Autoplay) the first of Up Next.
     var upNext: VideoSummary? { PlayQueue.shared.next(after: summary.id, related: extras?.related ?? []) }
 
-    var title: String { details?.title ?? summary.title }
+    var title: String { DeArrow.shared.title(id: summary.id, original: details?.title ?? summary.title) }
     var author: String { details?.author ?? summary.author ?? "" }
     var channelId: String? { details?.channelId ?? summary.channelId }
     var stats: String {
@@ -165,6 +165,7 @@ struct WatchView: View {
                     Group {
                         Button { play(fromStart: true) } label: { Label("Play from Beginning", systemImage: "backward.end.fill") }
                         WatchLaterButton(video: model.shareSummary)
+                        LikeButton(video: model.shareSummary, style: .tv)
                         SharePlayButton(video: model.shareSummary)
                     }
                     .buttonStyle(.glass)
@@ -330,6 +331,9 @@ struct WatchView: View {
         .toolbar {
             // With no title in the toolbar, keep the actions at the trailing edge (Back stays leading).
             ToolbarSpacer(.flexible)
+            ToolbarItemGroup(placement: .primaryAction) {
+                LikeButton(video: model.shareSummary, style: .toolbar)
+            }
             ToolbarItemGroup(placement: .primaryAction) {
                 Menu { SaveMenuItems(video: model.shareSummary) } label: { Label("Save", systemImage: "bookmark") }
                 DownloadButton(video: model.shareSummary, details: model.details)
@@ -638,6 +642,7 @@ struct WatchView: View {
             // One glass container: the pills share a lens and flow into each other as they move.
             GlassEffectContainer(spacing: 10) {
             HStack(spacing: 8) {
+                LikeButton(video: model.shareSummary)
                 Menu { SaveMenuItems(video: model.shareSummary) } label: { Label("Save", systemImage: "bookmark").pillStyle() }
                     .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
                 DownloadButton(video: model.shareSummary, details: model.details, pill: true)
@@ -787,7 +792,7 @@ struct RelatedRow: View {
         return row.layout {
             VideoThumbnail(video: video, cornerRadius: 14).frame(width: row.isStacked ? nil : 168)
             VStack(alignment: .leading, spacing: 5) {
-                Text(video.title).font(.subheadline.weight(.semibold)).lineLimit(3)
+                Text(video.displayTitle).font(.subheadline.weight(.semibold)).lineLimit(3)
                 Text(video.metadataLine).font(.caption).foregroundStyle(.muted).lineLimit(2)
             }
             .frame(maxWidth: .infinity, alignment: .leading)

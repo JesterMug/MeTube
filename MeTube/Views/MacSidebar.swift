@@ -26,6 +26,7 @@ struct MacSplitView: View {
                 Section {
                     row(.feed, "Subscriptions", "play.rectangle")
                     row(.watchLater, "Watch Later", "clock", count: itemCounts[Playlist.watchLaterId])
+                    row(.liked, "Liked Videos", "hand.thumbsup", count: itemCounts[Playlist.likedId])
                     row(.history, "History", "clock.arrow.circlepath")
                     row(.downloads, "Downloads", "arrow.down.circle",
                         count: DownloadManager.shared.finishedCount)
@@ -67,7 +68,7 @@ struct MacSplitView: View {
 
     // MARK: Rows
 
-    private var userPlaylists: [Playlist] { playlists.filter { !$0.isWatchLater } }
+    private var userPlaylists: [Playlist] { playlists.filter { !$0.isBuiltIn } }
 
     private func row(_ tab: AppTab, _ title: String, _ symbol: String, count: Int? = nil) -> some View {
         Label {
@@ -104,7 +105,7 @@ struct MacSplitView: View {
     /// Recounts with the database's own COUNT, one per playlist.
     private func refreshCounts() {
         var counts: [String: Int] = [:]
-        for id in [Playlist.watchLaterId] + playlists.map(\.playlistId) {
+        for id in [Playlist.watchLaterId, Playlist.likedId] + playlists.map(\.playlistId) {
             let descriptor = FetchDescriptor<PlaylistItem>(predicate: #Predicate { $0.playlistId == id })
             counts[id] = (try? context.fetchCount(descriptor)) ?? 0
         }
@@ -147,6 +148,8 @@ struct MacSplitView: View {
         switch selection {
         case .watchLater:
             PlaylistView(playlistId: Playlist.watchLaterId).id(selection)
+        case .liked:
+            PlaylistView(playlistId: Playlist.likedId).id(selection)
         case .history:
             HistoryView().id(selection)
         case .downloads:

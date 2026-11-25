@@ -21,7 +21,11 @@ final class Playlist {
     }
 
     static let watchLaterId = "watch-later"
+    /// Videos you've liked in KoTube (your own list, synced through iCloud; YouTube isn't told).
+    static let likedId = "liked"
     var isWatchLater: Bool { playlistId == Self.watchLaterId }
+    /// Watch Later and Liked: always there, never renamed or deleted, and listed on their own.
+    var isBuiltIn: Bool { playlistId == Self.watchLaterId || playlistId == Self.likedId }
 }
 
 /// One video in a playlist. Kept flat (no SwiftData relationship) so CloudKit sync stays simple.
@@ -85,6 +89,34 @@ extension ModelContext {
         let list = Playlist(playlistId: Playlist.watchLaterId, name: "Watch Later")
         insert(list)
         return list
+    }
+
+    /// Liked Videos always exists; created on first use. A list imported from Google Takeout as
+    /// "Liked videos" is folded into it.
+    func liked() -> Playlist {
+        if let existing = playlist(Playlist.likedId) { return existing }
+        let list = Playlist(playlistId: Playlist.likedId, name: "Liked Videos")
+        insert(list)
+        return list
+    }
+
+    func isLiked(_ videoId: String) -> Bool { contains(videoId, in: Playlist.likedId) }
+
+    func toggleLike(_ video: VideoSummary) {
+        let list = liked()
+        if contains(video.id, in: list.playlistId) { remove(video.id, from: list.playlistId) } else { add(video, to: list) }
+    }
+
+    /// A Takeout "Liked videos" playlist (imported before Liked existed) becomes Liked Videos.
+    func foldImportedLikes() {
+        guard let imported = playlist("takeout:Liked videos") else { return }
+        let list = liked()
+        var have = Set(items(in: list.playlistId).map(\.videoId))
+        for item in items(in: imported.playlistId) {
+            if have.insert(item.videoId).inserted { item.playlistId = list.playlistId } else { delete(item) }
+        }
+        delete(imported)
+        try? save()
     }
 
     func items(in playlistId: String) -> [PlaylistItem] {

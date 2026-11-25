@@ -324,7 +324,7 @@ private struct HistoryCard: View {
 
     private var captions: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(video.title)
+            Text(video.displayTitle)
                 #if os(iOS)
                 .font(.system(size: 15.5, weight: .semibold))
                 .lineSpacing(2.5)

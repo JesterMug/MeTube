@@ -135,7 +135,7 @@ struct UpNextOverlay: View {
                     VideoThumbnail(video: video, cornerRadius: 14, showsDuration: true)
                         .frame(width: 240)
                 }
-                Text(video.title).font(compact ? .subheadline.weight(.semibold) : .title3.weight(.semibold))
+                Text(video.displayTitle).font(compact ? .subheadline.weight(.semibold) : .title3.weight(.semibold))
                     .lineLimit(2).multilineTextAlignment(.center)
                     .frame(maxWidth: 420)
                 if let author = video.author, !compact {
@@ -204,7 +204,7 @@ struct QueueSection: View {
                         HStack(spacing: 12) {
                             VideoThumbnail(video: video, cornerRadius: 10, showsDuration: false).frame(width: 96)
                             VStack(alignment: .leading, spacing: 3) {
-                                Text(video.title).font(.system(size: 13.5, weight: .semibold)).lineLimit(3)
+                                Text(video.displayTitle).font(.system(size: 13.5, weight: .semibold)).lineLimit(3)
                                 if let author = video.author {
                                     Text(author).font(.system(size: 12)).foregroundStyle(.muted).lineLimit(2)
                                 }

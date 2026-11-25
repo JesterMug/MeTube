@@ -212,3 +212,6 @@ extension View {
     func scrollAwayTitle() -> some View { modifier(ScrollAwayTitle()) }
 }
 #endif
+
+/// "1 video", "12 videos"
+func videoCount(_ count: Int) -> String { count == 1 ? "1 video" : "\(count.formatted()) videos" }

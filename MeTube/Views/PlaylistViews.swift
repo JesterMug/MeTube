@@ -14,23 +14,28 @@ struct SaveMenuItems: View {
     @Environment(\.playlistContext) private var playlistContext
     @Query(sort: \Playlist.name) private var playlists: [Playlist]
     @Query private var inWatchLater: [PlaylistItem]
+    @Query private var inLiked: [PlaylistItem]
 
     init(video: VideoSummary) {
         self.video = video
-        let id = video.id, watchLater = Playlist.watchLaterId
+        let id = video.id, watchLater = Playlist.watchLaterId, liked = Playlist.likedId
         _inWatchLater = Query(filter: #Predicate<PlaylistItem> { $0.playlistId == watchLater && $0.videoId == id })
+        _inLiked = Query(filter: #Predicate<PlaylistItem> { $0.playlistId == liked && $0.videoId == id })
     }
 
     var body: some View {
         let saved = !inWatchLater.isEmpty
+        Button(inLiked.isEmpty ? "Like" : "Remove from Liked", systemImage: inLiked.isEmpty ? "hand.thumbsup" : "hand.thumbsup.slash") {
+            context.toggleLike(video)
+        }
         Button(saved ? "Remove from Watch Later" : "Save to Watch Later", systemImage: saved ? "clock.badge.checkmark" : "clock") {
             context.toggleWatchLater(video)
         }
         Menu("Add to Playlist", systemImage: "text.badge.plus") {
-            ForEach(playlists.filter { !$0.isWatchLater }) { list in
+            ForEach(playlists.filter { !$0.isBuiltIn }) { list in
                 Button(list.name) { context.add(video, to: list) }
             }
-            if playlists.contains(where: { !$0.isWatchLater }) { Divider() }
+            if playlists.contains(where: { !$0.isBuiltIn }) { Divider() }
             Button("New Playlist…", systemImage: "plus") { appState.requestNewPlaylist(adding: video) }
         }
         if let playlistContext, playlistContext != Playlist.watchLaterId || !saved {
@@ -64,7 +69,7 @@ struct PlaylistView: View {
     }
 
     private var playlist: Playlist? { lists.first }
-    private var pageTitle: String { playlist?.name ?? (isWatchLater ? "Watch Later" : "Playlist") }
+    private var pageTitle: String { playlist?.name ?? (isWatchLater ? "Watch Later" : isLiked ? "Liked Videos" : "Playlist") }
 
     @ViewBuilder private func playButtons(fill: Bool) -> some View {
         NavigationLink(value: Route.playAll(playlistId: playlistId, shuffled: false)) {
@@ -81,15 +86,17 @@ struct PlaylistView: View {
         .buttonStyle(.glass)
     }
     private var isWatchLater: Bool { playlistId == Playlist.watchLaterId }
+    private var isLiked: Bool { playlistId == Playlist.likedId }
     private var watchedIds: Set<String> { Set(progress.filter { $0.value >= 0.9 }.keys) }
 
     var body: some View {
         Group {
             if items.isEmpty {
-                ContentUnavailableView(isWatchLater ? "Nothing Saved Yet" : "Empty Playlist",
-                                       systemImage: isWatchLater ? "clock" : "list.and.film",
+                ContentUnavailableView(isWatchLater ? "Nothing Saved Yet" : isLiked ? "No Liked Videos" : "Empty Playlist",
+                                       systemImage: isWatchLater ? "clock" : isLiked ? "hand.thumbsup" : "list.and.film",
                                        description: Text(isWatchLater ? "Save videos from their menu to watch them later."
-                                                                      : "Add videos from their menu with Add to Playlist."))
+                                                         : isLiked ? "Tap Like on a video and it's kept here, on all your devices."
+                                                         : "Add videos from their menu with Add to Playlist."))
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
@@ -160,7 +167,7 @@ struct PlaylistView: View {
                         Button("Clear Watch Later…", systemImage: "trash", role: .destructive) { confirmClear = true }
                             .disabled(items.isEmpty)
                     }
-                    if !isWatchLater, let playlist {
+                    if !isWatchLater, !isLiked, let playlist {
                         Button("Rename…", systemImage: "pencil") { newName = playlist.name; renaming = true }
                         Button("Delete Playlist", systemImage: "trash", role: .destructive) { confirmDelete = true }
                     }
@@ -223,9 +230,12 @@ struct LibraryView: View {
             VStack(alignment: .leading, spacing: Layout.sectionSpacing) {
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: tileSpacing), GridItem(.flexible(), spacing: tileSpacing)],
                           spacing: tileSpacing) {
-                    tile("Watch Later", "clock", detail: "\(count(Playlist.watchLaterId)) videos",
+                    tile("Watch Later", "clock", detail: videoCount(count(Playlist.watchLaterId)),
                          colors: [Color(red: 0.23, green: 0.17, blue: 0.42), Color(red: 0.11, green: 0.09, blue: 0.21)],
                          route: .playlist(Playlist.watchLaterId))
+                    tile("Liked", "hand.thumbsup", detail: videoCount(count(Playlist.likedId)),
+                         colors: [Color(red: 0.42, green: 0.16, blue: 0.27), Color(red: 0.2, green: 0.08, blue: 0.13)],
+                         route: .playlist(Playlist.likedId))
                     tile("History", "clock.arrow.circlepath", detail: history.isEmpty ? "Nothing yet" : "Pick up again",
                          colors: [Color(red: 0.12, green: 0.29, blue: 0.35), Color(red: 0.07, green: 0.15, blue: 0.18)],
                          route: .history)
@@ -241,12 +251,12 @@ struct LibraryView: View {
                         Spacer()
                         Button("New") { appState.requestNewPlaylist(adding: nil) }.font(.headline)
                     }
-                    if !playlists.contains(where: { !$0.isWatchLater }) {
+                    if !playlists.contains(where: { !$0.isBuiltIn }) {
                         Text("No playlists yet. Use Add to Playlist on any video, or New to start one.")
                             .foregroundStyle(.muted)
                             .padding(.vertical, 8)
                     }
-                    ForEach(playlists.filter { !$0.isWatchLater }) { list in
+                    ForEach(playlists.filter { !$0.isBuiltIn }) { list in
                         NavigationLink(value: Route.playlist(list.playlistId)) { playlistRow(list) }
                             #if os(tvOS)
                             .buttonStyle(.borderless)

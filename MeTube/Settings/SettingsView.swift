@@ -10,6 +10,8 @@ struct SettingsView: View {
     @AppStorage(PlaybackPreferences.backgroundKey) private var backgroundPlayback = true
     @AppStorage(PlaybackPreferences.miniPlayerKey) private var keepsPlaying = true
     @AppStorage(PlaybackPreferences.showShortsKey) private var showShorts = false
+    @AppStorage(PlaybackPreferences.showDislikesKey) private var showDislikes = true
+    @AppStorage(PlaybackPreferences.deArrowKey) private var deArrow = true
     @Query private var channelSettings: [ChannelSettings]
     @Environment(\.modelContext) private var context
     @Environment(AppState.self) private var appState
@@ -76,10 +78,18 @@ struct SettingsView: View {
                         SearchCache.clear()
                         appState.requestFeedRefresh()
                     }
+                Toggle("Better Titles and Thumbnails", isOn: $deArrow)
+                    #if !os(tvOS)
+                    .tint(.metubeRed)
+                    #endif
+                Toggle("Show Like and Dislike Counts", isOn: $showDislikes)
+                    #if !os(tvOS)
+                    .tint(.metubeRed)
+                    #endif
             } header: {
                 Text("Content")
             } footer: {
-                Text("Shorts are hidden everywhere unless this is on. With it on, they show in your subscriptions and search, and channels get a Shorts section.")
+                Text("Shorts are hidden everywhere unless Show Shorts is on; then they appear in your subscriptions and search, and channels get a Shorts section. Better Titles and Thumbnails uses DeArrow's community-written titles and thumbnails in place of clickbait (lookups send a 4-character hash prefix, not the video ID). Like and dislike counts come from Return YouTube Dislike, which is sent the video's ID.")
             }
 
             Section {

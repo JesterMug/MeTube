@@ -284,7 +284,7 @@ struct ContinueWatchingRow: View {
             VideoThumbnail(video: record.summary, progress: record.progress, cornerRadius: 12)
                 .frame(width: row.isStacked ? 300 : 168)
             VStack(alignment: .leading, spacing: 6) {
-                Text(record.title).font(.headline).lineLimit(3)
+                Text(record.summary.displayTitle).font(.headline).lineLimit(3)
                 Text([record.author, remaining(record)].compactMap { $0 }.joined(separator: " · "))
                     .font(.subheadline).foregroundStyle(.muted).lineLimit(2)
             }
@@ -414,7 +414,7 @@ struct TVHomeHero: View {
                     Text([record.author, "Continue Watching"].compactMap { $0 }.joined(separator: " · "))
                         .font(.headline).foregroundStyle(.white.opacity(0.85))
                 }
-                Text(record.title).font(.system(size: 76, weight: .heavy)).lineLimit(2).frame(maxWidth: 1100, alignment: .leading)
+                Text(record.summary.displayTitle).font(.system(size: 76, weight: .heavy)).lineLimit(2).frame(maxWidth: 1100, alignment: .leading)
                 HStack(spacing: 24) {
                     NavigationLink(value: Route.video(record.summary)) {
                         Label("Resume", systemImage: "play.fill").foregroundStyle(.black)

@@ -73,6 +73,14 @@ enum PlaybackPreferences {
     static var showShorts: Bool { defaults.bool(forKey: showShortsKey) }
     static let showShortsKey = "content.showShorts"
 
+    /// Like and dislike counts from Return YouTube Dislike. On by default.
+    static var showDislikes: Bool { defaults.object(forKey: showDislikesKey) as? Bool ?? true }
+    static let showDislikesKey = "content.showDislikes"
+
+    /// Community titles and thumbnails from DeArrow instead of clickbait ones. On by default.
+    static var deArrow: Bool { defaults.object(forKey: deArrowKey) as? Bool ?? true }
+    static let deArrowKey = "content.deArrow"
+
     /// Player volume, 0...1, kept between videos.
     static var volume: Float {
         get { defaults.object(forKey: "playback.volume") as? Float ?? 1 }

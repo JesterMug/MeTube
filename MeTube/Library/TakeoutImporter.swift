@@ -114,6 +114,8 @@ enum TakeoutImporter {
         let playlist: Playlist
         if title.caseInsensitiveCompare("Watch later") == .orderedSame {
             playlist = context.watchLater()
+        } else if title.caseInsensitiveCompare("Liked videos") == .orderedSame {
+            playlist = context.liked()
         } else if let existing = context.playlist("takeout:\(title)") {
             playlist = existing
         } else {

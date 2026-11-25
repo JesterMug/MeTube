@@ -40,7 +40,7 @@ struct CommandPalette: View {
         }
         let places: [(String, String, AppTab)] = {
             #if os(macOS)
-            return [("Subscriptions", "play.square.stack", .feed), ("Watch Later", "clock", .watchLater), ("History", "clock.arrow.circlepath", .history)]
+            return [("Subscriptions", "play.square.stack", .feed), ("Watch Later", "clock", .watchLater), ("Liked Videos", "hand.thumbsup", .liked), ("History", "clock.arrow.circlepath", .history)]
             #else
             return [("Home", "play.square.stack", .feed), ("Library", "books.vertical", .library), ("Channels", "person.2", .channels)]
             #endif
@@ -53,7 +53,7 @@ struct CommandPalette: View {
             result.append(Item(id: "settings", title: "Settings", subtitle: nil, symbol: "gearshape", action: .route(.settings)))
         }
         #endif
-        for list in playlists where !list.isWatchLater && matches(list.name) {
+        for list in playlists where !list.isBuiltIn && matches(list.name) {
             #if os(macOS)
             let action = PaletteAction.tab(.playlist(list.playlistId))
             #else

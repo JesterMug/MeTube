@@ -2,7 +2,7 @@ import SwiftData
 import SwiftUI
 
 enum AppTab: Hashable {
-    case feed, channels, history, search, settings, library, watchLater
+    case feed, channels, history, search, settings, library, watchLater, liked
     case channel(String)
     case playlist(String)
     case downloads
@@ -67,6 +67,7 @@ struct RootView: View {
         .onAppear {
             refreshProgress()
             NowPlaying.shared.context = context
+            context.foldImportedLikes()
             #if !os(tvOS)
             // Reattach to downloads still running, and tidy any watched while the app was closed.
             DownloadManager.shared.tidyWatched(progress: progressByVideo)

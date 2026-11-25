@@ -45,7 +45,7 @@ final class BrowseModel {
         }
         generation += 1
         let mine = generation
-        let taste = await LibraryMaintenance(modelContainer: LibraryStore.shared).taste(profile: key.0)
+        let taste = await LibraryMaintenance.background().taste(profile: key.0)
         let interests = await Interests.current(for: taste)
         guard mine == generation, key.0 == Profiles.currentId else { return }
         let picks = ForYou.rank(feed, taste: taste, interests: interests, limit: 40).filter { (progress[$0.video.id] ?? 0) < 0.9 }
@@ -94,7 +94,7 @@ struct BrowseGrid: View {
                     #if os(tvOS)
                     .buttonStyle(.card)
                     #else
-                    .buttonStyle(.plain)
+                    .buttonStyle(.pressable)
                     .hoverLift()
                     #endif
             }

@@ -681,8 +681,7 @@ struct WatchView: View {
             GlassEffectContainer(spacing: 2) {
             HStack(spacing: 10) {
                 LikeButton(video: model.shareSummary)
-                Menu { SaveMenuItems(video: model.shareSummary) } label: { Label("Save", systemImage: "bookmark").pillStyle() }
-                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+                SavePill(video: model.shareSummary)
                 DownloadButton(video: model.shareSummary, details: model.details, pill: true)
                     .menuStyle(.button).buttonStyle(.plain)
                 SharePlayButton(video: model.shareSummary).modifier(ActionPill())
@@ -867,6 +866,35 @@ extension View {
             .frame(height: 38)
             .glassCapsule()
             .contentShape(.capsule)
+    }
+}
+#endif
+
+#if os(iOS)
+/// The watch page's Save menu. Fills in (and reads Saved) once the video is in Watch Later, with a light
+/// tap as it changes.
+private struct SavePill: View {
+    let video: VideoSummary
+    @Query private var saved: [PlaylistItem]
+
+    init(video: VideoSummary) {
+        self.video = video
+        let id = video.id, watchLater = Playlist.watchLaterId, profile = Profiles.currentId
+        _saved = Query(filter: #Predicate<PlaylistItem> { $0.playlistId == watchLater && $0.videoId == id && $0.profileId == profile })
+    }
+
+    var body: some View {
+        let isSaved = !saved.isEmpty
+        Menu { SaveMenuItems(video: video) } label: {
+            Label(isSaved ? "Saved" : "Save", systemImage: isSaved ? "bookmark.fill" : "bookmark")
+                .contentTransition(.symbolEffect(.replace))
+                .pillStyle()
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .animation(.smooth(duration: 0.25), value: isSaved)
+        .sensoryFeedback(.impact(weight: .light), trigger: isSaved)
     }
 }
 #endif

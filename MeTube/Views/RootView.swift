@@ -74,8 +74,8 @@ struct RootView: View {
         navigationRoot
         .firstLaunchWelcome()
         .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { _ in scheduleProgressRefresh() }
+        .task { await refreshProgress() }
         .onAppear {
-            refreshProgress()
             #if !os(tvOS)
             WidgetShelfWriter.update(from: context)
             #endif
@@ -298,9 +298,10 @@ struct RootView: View {
 
 
 
-    private func refreshProgress() {
-        let records = (try? context.fetch(FetchDescriptor<WatchRecord>(predicate: WatchRecord.inProfile))) ?? []
-        let progress = Dictionary(records.compactMap { record in record.progress.map { (record.videoId, $0) } }, uniquingKeysWith: max)
+    /// Read on the background worker: history can be thousands of videos, and this runs after saves
+    /// (every 15 s while playing).
+    private func refreshProgress() async {
+        let progress = await LibraryMaintenance.background().progressByVideo(profile: Profiles.currentId)
         if progress != progressByVideo { progressByVideo = progress }
     }
 
@@ -310,7 +311,7 @@ struct RootView: View {
         progressRefresh = Task {
             try? await Task.sleep(for: .milliseconds(400))
             guard !Task.isCancelled else { return }
-            refreshProgress()
+            await refreshProgress()
             #if !os(tvOS)
             WidgetShelfWriter.update(from: context)
             #endif
@@ -582,6 +583,9 @@ struct ChannelListView: View {
             }
         }
         .navigationTitle("Channels")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
     }
 }
 #endif

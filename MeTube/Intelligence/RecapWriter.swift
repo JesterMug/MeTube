@@ -110,7 +110,7 @@ final class RecapWriter {
         let key = "\(profile)/\(recap.period.id)/\(recap.fingerprint)"
         if let running = inFlight[key] { return await running.value }
         let task = Task<RecapCaptions?, Never> {
-            let maintenance = LibraryMaintenance(modelContainer: LibraryStore.shared)
+            let maintenance = await LibraryMaintenance.background()
             if let saved = await maintenance.savedCaptions(for: recap, profile: profile), !saved.isEmpty {
                 return saved.applied(to: rules)
             }
@@ -133,7 +133,7 @@ final class RecapWriter {
     func prepare(_ period: RecapPeriod, profile: String) {
         guard AppleIntelligence.isReady else { return }
         Task {
-            let recap = await LibraryMaintenance(modelContainer: LibraryStore.shared).recap(for: period, profile: profile)
+            let recap = await LibraryMaintenance.background().recap(for: period, profile: profile)
             _ = await captions(for: recap, rules: .rules(for: recap), profile: profile)
         }
     }

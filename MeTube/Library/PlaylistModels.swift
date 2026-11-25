@@ -196,3 +196,36 @@ extension ModelContext {
         try? save()
     }
 }
+
+/// A playlist at a glance, for the Library page.
+struct PlaylistStats: Sendable, Equatable {
+    var count = 0
+    /// Total length of the videos whose length is known.
+    var seconds = 0
+    /// The newest addition (the playlist's artwork).
+    var newest: VideoSummary?
+}
+
+extension LibraryMaintenance {
+    /// Every playlist's count, length and newest video, in one pass over the profile's saved videos.
+    func playlistStats(profile: String) -> [String: PlaylistStats] {
+        let items = (try? modelContext.fetch(FetchDescriptor<PlaylistItem>(
+            predicate: #Predicate { $0.profileId == profile },
+            sortBy: [SortDescriptor(\.addedAt, order: .reverse)]))) ?? []
+        var stats: [String: PlaylistStats] = [:]
+        for item in items {
+            var entry = stats[item.playlistId] ?? PlaylistStats()
+            if entry.newest == nil { entry.newest = item.summary }
+            entry.count += 1
+            entry.seconds += item.lengthSeconds ?? 0
+            stats[item.playlistId] = entry
+        }
+        return stats
+    }
+
+    func hasHistory(profile: String) -> Bool {
+        var descriptor = FetchDescriptor<WatchRecord>(predicate: #Predicate { $0.profileId == profile })
+        descriptor.fetchLimit = 1
+        return ((try? modelContext.fetchCount(descriptor)) ?? 0) > 0
+    }
+}

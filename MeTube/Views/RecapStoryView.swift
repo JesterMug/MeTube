@@ -228,7 +228,7 @@ struct RecapStoryView: View {
 
     private func load() async {
         guard recap == nil else { return }
-        let built = await LibraryMaintenance(modelContainer: LibraryStore.shared).recap(for: period, profile: Profiles.currentId)
+        let built = await LibraryMaintenance.background().recap(for: period, profile: Profiles.currentId)
         captions = .rules(for: built)
         cards = RecapCard.cards(for: built)
         #if DEBUG

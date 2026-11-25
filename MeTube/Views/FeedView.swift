@@ -63,7 +63,8 @@ struct FeedView: View {
         #else
         .navigationTitle(activeGroup?.name ?? "Home")
         #if os(iOS)
-        .navigationBarTitleDisplayMode(.large)
+        // Tab pages keep their title small, in the bar (as Search does).
+        .navigationBarTitleDisplayMode(.inline)
         // The saved feed shows at once; this says it's being brought up to date.
         .navigationSubtitle(subscriptions.isEmpty ? "" : (feed.statusText ?? ""))
         #endif
@@ -230,14 +231,18 @@ struct FeedView: View {
 
     /// Today / Yesterday / This Week / Earlier, so the feed reads like a timeline.
     private var sections: [(title: String, videos: [VideoSummary])] {
+        // Day boundaries worked out once, then plain date comparisons: this runs on every redraw (and
+        // redraws follow each save while a video plays), over hundreds of videos.
         let calendar = Calendar.current
         let now = Date.now
+        let today = calendar.startOfDay(for: now)
+        let yesterday = calendar.date(byAdding: .day, value: -1, to: today) ?? today
+        let weekAgo = now.addingTimeInterval(-7 * 86_400)
         func bucket(_ date: Date?) -> Int {
             guard let date else { return 3 }
-            if calendar.isDateInToday(date) { return 0 }
-            if calendar.isDateInYesterday(date) { return 1 }
-            if let days = calendar.dateComponents([.day], from: date, to: now).day, days < 7 { return 2 }
-            return 3
+            if date >= today { return 0 }
+            if date >= yesterday { return 1 }
+            return date > weekAgo ? 2 : 3
         }
         let titles = ["Today", "Yesterday", "This Week", "Earlier"]
         let grouped = Dictionary(grouping: visibleVideos) { bucket($0.publishedDate) }

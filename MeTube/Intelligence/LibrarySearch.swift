@@ -51,11 +51,11 @@ enum LibrarySearch {
         #if !os(tvOS)
         if AppleIntelligence.isReady, let understood = await understand(text) { filter = understood }
         #endif
-        let matches = await LibraryMaintenance(modelContainer: LibraryStore.shared).searchLibrary(filter, profile: Profiles.currentId)
+        let matches = await LibraryMaintenance.background().searchLibrary(filter, profile: Profiles.currentId)
         // Understood too narrowly (nothing found): fall back to the words themselves.
         if matches.isEmpty, filter.isWritten {
             let plain = Filter.words(of: text)
-            return (await LibraryMaintenance(modelContainer: LibraryStore.shared).searchLibrary(plain, profile: Profiles.currentId), plain)
+            return (await LibraryMaintenance.background().searchLibrary(plain, profile: Profiles.currentId), plain)
         }
         return (matches, filter)
     }

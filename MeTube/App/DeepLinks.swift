@@ -60,11 +60,16 @@ enum WidgetShelfWriter {
             WidgetShelf.Video(id: summary.id, title: summary.displayTitle, author: summary.author,
                               progress: progress.map { ($0 * 50).rounded() / 50 }, duration: summary.duration)
         }
-        let watchLater = context.items(in: Playlist.watchLaterId)  // newest first, as its page lists them
+        // Runs after saves (every 15 s while playing): only the four newest and a count, never the
+        // whole list.
+        let later = Playlist.watchLaterId, profile = Profiles.currentId
+        let inWatchLater = #Predicate<PlaylistItem> { $0.playlistId == later && $0.profileId == profile }
+        var newest = FetchDescriptor<PlaylistItem>(predicate: inWatchLater, sortBy: [SortDescriptor(\.addedAt, order: .reverse)])
+        newest.fetchLimit = 4
         let shelf = WidgetShelf(
             continueWatching: context.inProgressRecords(limit: 4).map { video($0.summary, progress: $0.progress) },
-            watchLater: watchLater.prefix(4).map { video($0.summary, progress: nil) },
-            watchLaterCount: watchLater.count)
+            watchLater: ((try? context.fetch(newest)) ?? []).map { video($0.summary, progress: nil) },
+            watchLaterCount: (try? context.fetchCount(FetchDescriptor<PlaylistItem>(predicate: inWatchLater))) ?? 0)
         let previous = WidgetShelf.load()
         guard shelf.save() else { return }
         if previous?.continueWatching != shelf.continueWatching {

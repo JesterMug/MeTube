@@ -240,7 +240,7 @@ struct PickForMeView: View {
         working = true
         message = nil
         defer { working = false }
-        let taste = await LibraryMaintenance(modelContainer: LibraryStore.shared).taste(profile: Profiles.currentId)
+        let taste = await LibraryMaintenance.background().taste(profile: Profiles.currentId)
         let candidates = items.map { PickForMe.Candidate(video: $0.summary, length: $0.lengthSeconds, addedAt: $0.addedAt) }
         var ranked = PickForMe.ranked(candidates, minutes: minutes, taste: taste, progress: progress)
         // A second press offers different ones.

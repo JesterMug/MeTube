@@ -69,7 +69,7 @@ struct RecapHubView: View {
     }
 
     private func load() async {
-        let maintenance = LibraryMaintenance(modelContainer: LibraryStore.shared)
+        let maintenance = await LibraryMaintenance.background()
         let found = await maintenance.recapAvailability(profile: Profiles.currentId)
         let everyone = await maintenance.recapHousehold(for: thisYear)
         guard found != availability || everyone != household else { return }
@@ -169,7 +169,7 @@ private extension View {
         #if os(tvOS)
         buttonStyle(.card)
         #else
-        buttonStyle(.plain).hoverLift()
+        buttonStyle(.pressable).hoverLift()
         #endif
     }
 }

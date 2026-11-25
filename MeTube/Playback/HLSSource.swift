@@ -45,7 +45,7 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
         self.startHeight = startHeight
         let mp4 = details.formats.filter { $0.isMP4 && $0.initRange != nil && $0.indexRange != nil }
 
-        let av1Supported = VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1)
+        let av1Supported = Self.av1Supported
         func isUsable(_ f: StreamFormat) -> Bool {
             guard f.hasVideo, !f.hasAudio, (f.height ?? 0) <= maxHeight else { return false }
             return f.codecs.hasPrefix("avc1") || (av1Supported && f.codecs.hasPrefix("av01"))
@@ -65,6 +65,15 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
         manifestURL = details.hlsManifestUrl.flatMap(URL.init(string:))
         guard manifestURL != nil || (audioFormat != nil && !videoFormats.isEmpty) else { throw SourceError.noPlayableStreams }
         super.init()
+    }
+
+    /// Whether this device decodes AV1 in hardware. Asked once: the check is slow, and it was being
+    /// repeated (on the main thread) for every video opened.
+    private static let av1Supported = VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1)
+
+    /// Asks it at launch, off the main thread, so the first video doesn't wait for the answer.
+    static func prepare() {
+        Task.detached(priority: .utility) { _ = av1Supported }
     }
 
     /// A downloaded copy to play instead of streaming.

@@ -217,3 +217,19 @@ extension View {
 
 /// "1 video", "12 videos"
 func videoCount(_ count: Int) -> String { count == 1 ? "1 video" : "\(count.formatted()) videos" }
+
+#if !os(tvOS)
+/// Large tiles (Browse, Library, Recap): they give a little under the finger, springing back on release.
+struct PressableButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .opacity(configuration.isPressed ? 0.9 : 1)
+            .animation(.spring(duration: 0.28, bounce: 0.35), value: configuration.isPressed)
+    }
+}
+
+extension ButtonStyle where Self == PressableButtonStyle {
+    static var pressable: PressableButtonStyle { PressableButtonStyle() }
+}
+#endif

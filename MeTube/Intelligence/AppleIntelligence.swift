@@ -1,4 +1,5 @@
 import Foundation
+import os
 #if !os(tvOS)
 import FoundationModels
 #endif
@@ -24,7 +25,21 @@ enum AppleIntelligence {
         case unsupportedLanguage
     }
 
+    /// Asked of the system at most every half minute: views read it while drawing, and the check isn't
+    /// free. (It changes rarely: the model finishing its download, or the system setting.)
     static var status: Status {
+        let now = ContinuousClock.now
+        return statusCache.withLock { cache in
+            if let cache = cache, now - cache.checked < .seconds(30) { return cache.status }
+            let status = checkStatus()
+            cache = (status, now)
+            return status
+        }
+    }
+
+    private static let statusCache = OSAllocatedUnfairLock<(status: Status, checked: ContinuousClock.Instant)?>(initialState: nil)
+
+    private static func checkStatus() -> Status {
         #if os(tvOS)
         return .notSupported
         #else

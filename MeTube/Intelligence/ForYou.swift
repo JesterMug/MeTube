@@ -53,7 +53,7 @@ extension ForYou {
     @MainActor
     static func picks(for videos: [VideoSummary], progress: [String: Double], limit: Int = 10) async -> [Pick] {
         guard !videos.isEmpty else { return [] }
-        let taste = await LibraryMaintenance(modelContainer: LibraryStore.shared).taste(profile: Profiles.currentId)
+        let taste = await LibraryMaintenance.background().taste(profile: Profiles.currentId)
         let interests = await Interests.current(for: taste)
         return rank(videos, taste: taste, interests: interests, limit: limit).filter { (progress[$0.video.id] ?? 0) < 0.9 }
     }

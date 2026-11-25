@@ -241,6 +241,38 @@ actor LibraryMaintenance {
     func mergeDuplicates() {
         LibraryStore.mergeDuplicates(in: modelContext)
     }
+
+    /// How far through each watched video the profile is (0...1), for progress bars everywhere.
+    func progressByVideo(profile: String) -> [String: Double] {
+        var descriptor = FetchDescriptor<WatchRecord>(predicate: #Predicate { $0.profileId == profile })
+        descriptor.propertiesToFetch = [\.videoId, \.position, \.lengthSeconds]
+        let records = (try? modelContext.fetch(descriptor)) ?? []
+        return Dictionary(records.compactMap { record in record.progress.map { (record.videoId, $0) } }, uniquingKeysWith: max)
+    }
+}
+
+extension LibraryMaintenance {
+    /// The app's one background library worker, for every read too big for the main thread (recaps,
+    /// taste, library search, merging iCloud copies). It must be created off the main thread: a model
+    /// actor made there runs all its work there, stalling scrolling and animations.
+    @MainActor
+    static func background() async -> LibraryMaintenance {
+        if let made = BackgroundLibrary.instance { return made }
+        if let making = BackgroundLibrary.making { return await making.value }
+        let container = LibraryStore.shared
+        let making = Task.detached(priority: .userInitiated) { LibraryMaintenance(modelContainer: container) }
+        BackgroundLibrary.making = making
+        let made = await making.value
+        BackgroundLibrary.instance = made
+        BackgroundLibrary.making = nil
+        return made
+    }
+}
+
+@MainActor
+private enum BackgroundLibrary {
+    static var instance: LibraryMaintenance?
+    static var making: Task<LibraryMaintenance, Never>?
 }
 
 extension ModelContext {

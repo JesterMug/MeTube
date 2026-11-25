@@ -109,7 +109,7 @@ struct PlaylistView: View {
         #if os(tvOS)
         .buttonStyle(.card)
         #else
-        .buttonStyle(.plain)
+        .buttonStyle(.pressable)
         .hoverLift()
         #endif
     }
@@ -259,8 +259,11 @@ struct PlaylistView: View {
 struct LibraryView: View {
     @Environment(AppState.self) private var appState
     @Query(filter: Playlist.inProfile, sort: \Playlist.name) private var playlists: [Playlist]
-    @Query(filter: PlaylistItem.inProfile, sort: \PlaylistItem.addedAt, order: .reverse) private var items: [PlaylistItem]
-    @Query(filter: WatchRecord.inProfile, sort: \WatchRecord.lastWatched, order: .reverse) private var history: [WatchRecord]
+    /// Counts, lengths and artwork per playlist, worked out on the background worker (a library can hold
+    /// thousands of saved videos, and the page would otherwise re-read them all after every save).
+    @State private var stats: [String: PlaylistStats] = [:]
+    @State private var hasHistory = false
+    @State private var statsRefresh: Task<Void, Never>?
 
     var body: some View {
         ScrollView {
@@ -269,7 +272,7 @@ struct LibraryView: View {
                     #if os(tvOS)
                     .buttonStyle(.card)
                     #else
-                    .buttonStyle(.plain)
+                    .buttonStyle(.pressable)
                     #endif
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: tileSpacing), GridItem(.flexible(), spacing: tileSpacing)],
                           spacing: tileSpacing) {
@@ -279,7 +282,7 @@ struct LibraryView: View {
                     tile("Liked", "hand.thumbsup", detail: videoCount(count(Playlist.likedId)),
                          colors: [Color(red: 0.42, green: 0.16, blue: 0.27), Color(red: 0.2, green: 0.08, blue: 0.13)],
                          route: .playlist(Playlist.likedId))
-                    tile("History", "clock.arrow.circlepath", detail: history.isEmpty ? "Nothing yet" : "Pick up again",
+                    tile("History", "clock.arrow.circlepath", detail: hasHistory ? "Pick up again" : "Nothing yet",
                          colors: [Color(red: 0.12, green: 0.29, blue: 0.35), Color(red: 0.07, green: 0.15, blue: 0.18)],
                          route: .history)
                     #if !os(tvOS)
@@ -313,6 +316,11 @@ struct LibraryView: View {
             .padding(Layout.pagePadding)
         }
         .navigationTitle("Library")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .task { await refreshStats() }
+        .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { _ in scheduleStatsRefresh() }
         #if os(iOS)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -369,7 +377,26 @@ struct LibraryView: View {
     private var rowBadgeFont: Font { .system(size: 11, weight: .bold) }
     #endif
 
-    private func count(_ id: String) -> Int { items.lazy.filter { $0.playlistId == id }.count }
+    private func count(_ id: String) -> Int { stats[id]?.count ?? 0 }
+
+    private func refreshStats() async {
+        let worker = await LibraryMaintenance.background()
+        let profile = Profiles.currentId
+        let (newStats, history) = (await worker.playlistStats(profile: profile), await worker.hasHistory(profile: profile))
+        guard !Task.isCancelled else { return }
+        if newStats != stats { stats = newStats }
+        if history != hasHistory { hasHistory = history }
+    }
+
+    /// Saves come in bursts (every 15 s while a video plays): one refresh per burst.
+    private func scheduleStatsRefresh() {
+        statsRefresh?.cancel()
+        statsRefresh = Task {
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled else { return }
+            await refreshStats()
+        }
+    }
 
     private func tile(_ title: String, _ symbol: String, detail: String, colors: [Color], route: Route) -> some View {
         NavigationLink(value: route) {
@@ -388,17 +415,17 @@ struct LibraryView: View {
         #if os(tvOS)
         .buttonStyle(.card)
         #else
-        .buttonStyle(.plain)
+        .buttonStyle(.pressable)
         #endif
     }
 
     private func playlistRow(_ list: Playlist) -> some View {
-        let listItems = items.filter { $0.playlistId == list.playlistId }
-        let total = listItems.compactMap(\.lengthSeconds).reduce(0, +)
+        let listStats = stats[list.playlistId] ?? PlaylistStats()
+        let total = listStats.seconds
         return HStack(spacing: 14) {
             Group {
-                if let first = listItems.first {
-                    VideoThumbnail(video: first.summary, cornerRadius: 12, showsDuration: false)
+                if let newest = listStats.newest {
+                    VideoThumbnail(video: newest, cornerRadius: 12, showsDuration: false)
                 } else {
                     RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.quaternary)
                         .aspectRatio(16 / 9, contentMode: .fit)
@@ -408,7 +435,7 @@ struct LibraryView: View {
             .frame(width: rowThumbWidth, height: rowThumbHeight)
             .clipShape(.rect(cornerRadius: 12, style: .continuous))
             .overlay(alignment: .bottomTrailing) {
-                Text("\(listItems.count)")
+                Text("\(listStats.count)")
                     .font(rowBadgeFont)
                     .foregroundStyle(.white)
                     .padding(.horizontal, 6).padding(.vertical, 2)
@@ -417,7 +444,7 @@ struct LibraryView: View {
             }
             VStack(alignment: .leading, spacing: 3) {
                 Text(list.name).font(rowTitleFont).lineLimit(2)
-                Text("\(listItems.count) videos" + (total > 0 ? " · \(total / 3600 > 0 ? "\(total / 3600) hr" : "\(total / 60) min")" : ""))
+                Text(videoCount(listStats.count) + (total > 0 ? " · \(total / 3600 > 0 ? "\(total / 3600) hr" : "\(total / 60) min")" : ""))
                     .font(rowDetailFont).foregroundStyle(.muted)
             }
             Spacer()

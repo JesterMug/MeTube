@@ -41,7 +41,7 @@ struct MeTubeApp: App {
                 .transition(.opacity)
                 .onChange(of: ProfileState.shared.currentId) { _, profile in
                     feed.profileChanged()
-                    Task { await LibraryMaintenance(modelContainer: container).backfillWatchLog(profile: profile) }
+                    Task { await LibraryMaintenance.background().backfillWatchLog(profile: profile) }
                 }
                 .modifier(AppearanceModifier())
                 #if os(macOS)
@@ -52,6 +52,7 @@ struct MeTubeApp: App {
                 .task { await watchForSyncedChanges() }
                 .task { await SharePlayModel.shared.observeSessions() }
                 .task { EngineUpdater.shared.start() }
+                .task { HLSSource.prepare() }
         }
         .modelContainer(container)
         #if os(iOS)
@@ -134,7 +135,7 @@ struct MeTubeApp: App {
     /// (it reports one after each of our own saves too, e.g. every 15 s while a video plays).
     @MainActor
     private func watchForSyncedChanges() async {
-        let maintenance = LibraryMaintenance(modelContainer: container)
+        let maintenance = await LibraryMaintenance.background()
         await maintenance.mergeDuplicates()
         await maintenance.backfillWatchLog(profile: Profiles.currentId)
         guard LibraryStore.isSyncing else { return }

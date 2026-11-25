@@ -65,6 +65,9 @@ final class PlaybackSession {
     @ObservationIgnored private var endObserver: NSObjectProtocol?
     /// Told when the video ends (not when looping), and when play state, rate or position jump changes.
     @ObservationIgnored var onFinished: (() -> Void)?
+    /// The stream itself failed (YouTube refused it): the page reloads the video on another route.
+    @ObservationIgnored var onStreamFailed: (() -> Void)?
+    @ObservationIgnored private var itemStatusObservation: NSKeyValueObservation?
     @ObservationIgnored var onStateChange: (() -> Void)?
     /// The length last reported, so the lock screen learns it once the stream has loaded.
     @ObservationIgnored private var reportedDuration: Double?
@@ -127,6 +130,13 @@ final class PlaybackSession {
         record.lengthSeconds = details.lengthSeconds ?? record.lengthSeconds
         self.record = record
         try? context.save()
+
+        itemStatusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
+            guard item.status == .failed else { return }
+            NSLog("[playback] stream failed: %@ %@", item.error?.localizedDescription ?? "?",
+                  (item.error as NSError?)?.userInfo.description ?? "")
+            Task { @MainActor in self?.onStreamFailed?() }
+        }
 
         // Resume automatically, without asking (HIG: Playing video), unless it was nearly finished.
         if !followsGroup, let length = details.lengthSeconds, record.position > 5, record.position < Double(length) - 15 {

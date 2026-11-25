@@ -37,6 +37,8 @@ struct GlassPlayer: View {
     @State private var flash: Flash?
     @FocusState private var focused: Bool
     @Environment(\.horizontalSizeClass) private var sizeClass
+    /// Full screen, pinched out: the picture fills the screen (cropped), as YouTube's "zoom to fill".
+    @State private var fillsScreen = false
     #if os(iOS)
     /// The vertical drag on the video, in points (negative is up).
     @State private var dragY: CGFloat = 0
@@ -68,6 +70,10 @@ struct GlassPlayer: View {
                     .transition(.opacity)
             }
             VideoSurface(host: host, player: session.player)
+                // Full screen: the whole picture inside the safe area (clear of the notch or Dynamic
+                // Island), unless pinched out to fill the screen.
+                .padding(isFullScreen && !fillsScreen ? safeInsets : EdgeInsets())
+                .animation(.smooth(duration: 0.3), value: fillsScreen)
             // Taps on the picture land on this layer, *under* the controls, so buttons always get
             // their own taps first (a gesture on the whole player could take them from the buttons).
             Color.clear
@@ -103,6 +109,19 @@ struct GlassPlayer: View {
                 // Faded-out buttons mustn't catch taps meant for the picture.
                 .allowsHitTesting(showControls)
                 .animation(.easeInOut(duration: 0.25), value: showControls)
+            #if os(iOS)
+            if let zoomNote {
+                Text(zoomNote)
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14).frame(height: 34)
+                    .glassEffect(.regular, in: .capsule)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .padding(.top, safeInsets.top + 16)
+                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                    .allowsHitTesting(false)
+            }
+            #endif
             SkipNotice(session: session)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                 .padding(.bottom, showControls ? controlsHeight : 0)
@@ -119,6 +138,12 @@ struct GlassPlayer: View {
         .scaleEffect(dragScale, anchor: .top)
         .offset(y: dragOffset)
         .sensoryFeedback(.selection, trigger: dragArmed)
+        .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.6), trigger: fillsScreen)
+        .simultaneousGesture(MagnifyGesture().onEnded { value in
+            guard isFullScreen else { return }
+            if value.magnification > 1.1, !fillsScreen { fillsScreen = true; host.setFills(true); flashZoom("Zoomed to Fill") }
+            else if value.magnification < 0.9, fillsScreen { fillsScreen = false; host.setFills(false); flashZoom("Original") }
+        })
         .simultaneousGesture(DragGesture(minimumDistance: 10)
             .onChanged { value in
                 if dragVertical == nil {
@@ -213,6 +238,17 @@ struct GlassPlayer: View {
 
     private var controlsHeight: CGFloat { isCompact ? 56 : 128 }
 
+    #if os(iOS)
+    @State private var zoomNote: String?
+    private func flashZoom(_ text: String) {
+        withAnimation(.smooth(duration: 0.2)) { zoomNote = text }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.2))
+            withAnimation(.smooth(duration: 0.3)) { if zoomNote == text { zoomNote = nil } }
+        }
+    }
+    #endif
+
     private static var isPhone: Bool {
         #if os(iOS)
         UIDevice.current.userInterfaceIdiom == .phone
@@ -234,7 +270,7 @@ struct GlassPlayer: View {
             }
             if isCompact { compactControls } else { regularControls.padding(safeInsets) }
             #if os(iOS)
-            if isFullScreen, Self.isPhone {
+            if isFullScreen, Self.isPhone, !session.isBuffering {
                 // As in YouTube's full screen: big back, play/pause and forward in the middle, within thumb reach.
                 HStack(spacing: 56) {
                     circleButton("gobackward.10", "Back 10 seconds", size: 60) { session.skip(by: -10) }
@@ -314,12 +350,16 @@ struct GlassPlayer: View {
     /// iPhone portrait: big centred transport, quality pill on top, scrubber along the bottom.
     private var compactControls: some View {
         ZStack {
+            // While loading, the spinner has the middle to itself.
+            if !session.isBuffering {
             HStack(spacing: 34) {
                 circleButton("gobackward.10", "Back 10 seconds", size: 48) { session.skip(by: -10) }
                 circleButton(session.isPlaying ? "pause.fill" : "play.fill", session.isPlaying ? "Pause" : "Play", size: 64) {
                     session.togglePlayPause()
                 }
                 circleButton("goforward.10", "Forward 10 seconds", size: 48) { session.skip(by: 10) }
+            }
+            .transition(.opacity)
             }
             VStack {
                 HStack(spacing: 8) {

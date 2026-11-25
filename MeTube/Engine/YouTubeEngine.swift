@@ -42,6 +42,10 @@ final class YouTubeEngine: @unchecked Sendable {
     private let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 30
+        // No cookies: the engine identifies itself only by the visitor ID it sends, which is what
+        // proof-of-origin tokens are bound to (a cookie could tie requests to a different visitor).
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
         return URLSession(configuration: config)
     }()
 
@@ -210,11 +214,30 @@ final class YouTubeEngine: @unchecked Sendable {
         }
     }
 
+    private func mintToken(_ message: [String: Any], url: String) async -> [String: Any] {
+        #if os(tvOS)
+        return ["status": 501, "url": url, "headers": [String: String](), "body": ""]
+        #else
+        do {
+            guard let body = message["body"] as? String, let data = Data(base64Encoded: body) else { throw URLError(.badURL) }
+            let challenge = try JSONDecoder().decode(PoTokenProvider.Challenge.self, from: data)
+            let token = try await PoTokenProvider.shared.token(for: challenge)
+            NSLog("[engine] proof-of-origin token minted (%d characters)", token.count)
+            return ["status": 200, "url": url, "headers": ["content-type": "text/plain"], "body": Data(token.utf8).base64EncodedString()]
+        } catch {
+            NSLog("[engine] proof-of-origin token failed: %@", error.localizedDescription)
+            return ["status": 503, "url": url, "headers": [String: String](), "body": ""]
+        }
+        #endif
+    }
+
     private func perform(_ json: String) async throws -> [String: Any] {
         guard let message = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any],
               let urlString = message["url"] as? String, let url = URL(string: urlString) else {
             throw URLError(.badURL)
         }
+        // The engine asking for a proof-of-origin token (its backup playback route).
+        if url.host == "potoken.kotube.invalid" { return await mintToken(message, url: urlString) }
         var request = URLRequest(url: url)
         request.httpMethod = message["method"] as? String ?? "GET"
         for (name, value) in message["headers"] as? [String: String] ?? [:]

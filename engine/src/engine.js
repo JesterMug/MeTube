@@ -158,7 +158,8 @@ function mapLockup(l) {
     channelId,
     duration,
     thumbnail: thumb(l.content_image?.image),
-    views: stats[0] ?? null,
+    // Channel tabs say just "1M"; everywhere else it's "1M views".
+    views: stats[0] ? (/view|watching/i.test(stats[0]) ? stats[0] : `${stats[0]} views`) : null,
     published: stats[1] ?? null,
     ...(short ? { isShort: true } : {}),
   };
@@ -262,7 +263,34 @@ const ytWithPlayer = () => (ytWithPlayerPromise ??= (async () => {
 //  - hls: the visionOS client's own HLS manifest (all qualities, all audio tracks).
 //  - ios: the iOS client: its HLS manifest, plus direct streams.
 //  - tv:  the TV embedded player: direct streams, deciphered with YouTube's player script.
+//  - pot: the TV embedded player with a proof-of-origin token, minted by the app (BotGuard in a hidden
+//         web view, Mac and iPhone) for this session's visitor ID. Its streams play in full.
+// 'pot' isn't in the automatic order yet: YouTube accepts tokens minted in Node (the engine test passes)
+// but not yet ones minted in the app's web view, so it's only tried when asked for (`route: 'pot'`).
 const ROUTES = ['hls', 'ios', 'tv'];
+
+// The token route's Innertube: made with the token and the visitor ID it's bound to, and remade after
+// six hours (tokens last twelve).
+let potState;
+async function potTube() {
+  if (potState && Date.now() - potState.at < 6 * 3600 * 1000) return potState.tube;
+  const base = await yt();
+  const visitorData = base.session.context.client.visitorData;
+  const challenge = (await base.getAttestationChallenge('ENGAGEMENT_TYPE_UNBOUND'))?.bg_challenge;
+  const interpreterUrl = challenge?.interpreter_url?.private_do_not_access_or_else_trusted_resource_url_wrapped_value;
+  if (!challenge?.program || !interpreterUrl) throw new Error('No BotGuard challenge');
+  // Answered by the app (see YouTubeEngine.perform), which runs BotGuard and mints the token.
+  const r = await nativeFetch('https://potoken.kotube.invalid/mint', {
+    method: 'POST',
+    body: JSON.stringify({ visitorData, program: challenge.program, globalName: challenge.global_name, interpreterUrl }),
+  });
+  if (r.status !== 200) throw new Error(`No proof-of-origin token (${r.status})`);
+  const token = await r.text();
+  await ytWithPlayer();  // sets up deciphering
+  const tube = await library().Innertube.create({ fetch: nativeFetch, retrieve_player: true, po_token: token, visitor_data: visitorData });
+  potState = { tube, at: Date.now() };
+  return tube;
+}
 
 async function infoFor(id, route) {
   if (route === 'hls') {
@@ -271,12 +299,13 @@ async function infoFor(id, route) {
     return info;
   }
   if (route === 'ios') return (await yt()).getBasicInfo(id, { client: 'IOS' });
-  const tube = await ytWithPlayer();
+  const tube = route === 'pot' ? await potTube() : await ytWithPlayer();
   const info = await tube.getBasicInfo(id, { client: 'TV_SIMPLY' });
   const sd = info.streaming_data;
   if (sd) {
+    // Always through the player: it also unscrambles the `n` parameter and adds the token (`pot`).
     for (const f of [...(sd.formats || []), ...(sd.adaptive_formats || [])]) {
-      if (!f.url) { try { f.url = await f.decipher(tube.session.player); } catch { f.url = undefined; } }
+      try { f.url = await f.decipher(tube.session.player); } catch { f.url = undefined; }
     }
   }
   return info;

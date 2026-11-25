@@ -435,7 +435,6 @@ struct ChannelView: View {
                 }
                 HStack(spacing: 10) {
                     SubscribeButton(channelId: page.id, name: page.name, avatarURL: page.avatar)
-                    ChannelGroupsMenu(channelId: page.id).buttonStyle(.glass).fixedSize()
                     Spacer(minLength: 0)
                 }
                 if let description = page.description, !description.isEmpty {
@@ -453,12 +452,6 @@ struct ChannelView: View {
                         .lineLimit(2)
                 }
                 Spacer(minLength: 12)
-                #if !os(tvOS)
-                ChannelGroupsMenu(channelId: page.id)
-                    .buttonStyle(.glass)
-                    .controlSize(.large)
-                    .fixedSize()
-                #endif
                 SubscribeButton(channelId: page.id, name: page.name, avatarURL: page.avatar)
             }
             .padding(.horizontal, Layout.pagePadding)

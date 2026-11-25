@@ -144,15 +144,21 @@ struct VideoThumbnail: View {
 
     #if os(tvOS)
     private static let maxPixels = 1000
+    #elseif os(iOS)
+    private static let maxPixels = 1100  // a full-width card on iPhone, at 3× (Retina)
     #else
     private static let maxPixels = 720
     #endif
+
+    /// YouTube's 1280×720 thumbnail; the one the list gave (often 320×180) if a video has none.
+    private var sharp: URL? { video.isShort == true ? nil : URL(string: "https://i.ytimg.com/vi/\(video.id)/hq720.jpg") }
+    private var given: URL? { video.thumbnail.flatMap(URL.init(string:)) ?? URL(string: "https://i.ytimg.com/vi/\(video.id)/hqdefault.jpg") }
 
     var body: some View {
         Color.clear
             .aspectRatio(16 / 9, contentMode: .fit)
             .overlay {
-                let original = RemoteImage(url: video.thumbnail.flatMap(URL.init(string:)), maxPixels: Self.maxPixels) {
+                let original = RemoteImage(url: sharp ?? given, maxPixels: Self.maxPixels, fallback: sharp == nil ? nil : given) {
                     Rectangle().fill(.quaternary)
                 }
                 // DeArrow's frame when there is one (YouTube's shows until it has loaded).

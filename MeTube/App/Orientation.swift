@@ -11,10 +11,10 @@ enum Orientation {
         UIDevice.current.userInterfaceIdiom == .pad ? .all : .portrait
     }
 
-    /// Full screen on: landscape. Off: back to the app's normal orientation.
-    static func setFullScreen(_ on: Bool) {
+    /// Full screen on: landscape (upright for a vertical video, like a Short). Off: back to normal.
+    static func setFullScreen(_ on: Bool, vertical: Bool = false) {
         guard UIDevice.current.userInterfaceIdiom == .phone else { return }
-        mask = on ? .landscape : defaultMask
+        mask = on ? (vertical ? .portrait : .landscape) : defaultMask
         guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
         // Every controller in the chain re-reads what it supports, then the scene turns.
         for window in scene.windows {

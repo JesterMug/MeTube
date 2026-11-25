@@ -8,7 +8,33 @@ const bundle = await readFile(new URL('../../MeTube/Resources/engine.js', import
 const libraryPath = process.env.METUBE_LIBRARY || new URL('../../MeTube/Resources/youtubei.js', import.meta.url);
 const library = await readFile(libraryPath, 'utf8');
 
+// The app answers the engine's token requests by running BotGuard in a web view; here jsdom stands in
+// for the web view and runs the same potoken.js.
+const potokenScript = await readFile(new URL('../../MeTube/Resources/potoken.js', import.meta.url), 'utf8');
+let mintReady;
+async function mint(request) {
+  mintReady ??= (async () => {
+    const { JSDOM } = await import('jsdom');
+    const dom = new JSDOM('<!DOCTYPE html><html><head></head><body></body></html>', { url: 'https://www.youtube.com/' });
+    for (const key of ['document', 'location', 'navigator', 'HTMLElement', 'HTMLCanvasElement']) {
+      if (!(key in globalThis)) Object.defineProperty(globalThis, key, { value: dom.window[key], configurable: true });
+    }
+    globalThis.window = globalThis;
+    globalThis.webkit = { messageHandlers: { kotubeFetch: { postMessage: async ({ url, method, headers, body }) => {
+      const r = await fetch(url, { method, headers, body: body ?? undefined });
+      return { status: r.status, text: await r.text() };
+    } } } };
+    (0, eval)(potokenScript);
+  })();
+  await mintReady;
+  return globalThis.__kotubeMint(JSON.parse(Buffer.from(request.body, 'base64').toString()));
+}
+
 async function bridge(msg) {
+  if (new URL(msg.url).host === 'potoken.kotube.invalid') {
+    const token = await mint(msg);
+    return { status: 200, url: msg.url, headers: { 'content-type': 'text/plain' }, body: Buffer.from(token).toString('base64') };
+  }
   const r = await fetch(msg.url, {
     method: msg.method,
     headers: msg.headers,
@@ -80,9 +106,10 @@ await check('video HLS plays past the first minute', async () => {
 // The backup routes, for information (not counted as failures): YouTube now asks most videos' direct
 // streams for a proof-of-origin token, so these only play past the first minute for a few exempt
 // videos. They're tried only when the HLS route fails.
-for (const route of ['ios', 'tv']) {
+for (const route of ['pot', 'ios', 'tv']) {
   const before = failed;
-  await check(`backup route "${route}" (info) plays past the first minute`, async () => {
+  await check(route === 'pot' ? 'backup route "pot" (BotGuard token) plays past the first minute'
+                              : `backup route "${route}" (info) plays past the first minute`, async () => {
     const v = await engine.video({ id: videoId, route });
     assert(v.route === route, `got route ${v.route}`);
     const f = v.formats.find((x) => x.hasVideo && !x.hasAudio && x.mimeType.includes('mp4') && x.contentLength);
@@ -90,9 +117,12 @@ for (const route of ['ios', 'tv']) {
     const start = Math.floor(f.contentLength * 0.9);
     const r = await fetch(`${f.url}&range=${start}-${start + 20000}`);
     assert(r.status === 200, `bytes at 90% returned ${r.status}`);
+    // AVPlayer asks with a Range header (byte-range HLS), not the &range parameter.
+    const h = await fetch(f.url, { headers: { Range: `bytes=${start}-${start + 20000}` } });
+    assert(h.status === 206 || h.status === 200, `Range header at 90% returned ${h.status}`);
     return `${v.formats.length} streams, 90% 200${v.hlsManifestUrl ? ', HLS too' : ''}`;
   });
-  failed = before;
+  if (route !== 'pot') failed = before;  // the token route must work; the others are information
 }
 await check('watch extras', async () => {
   const x = await engine.watchExtras({ id: videoId });

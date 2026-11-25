@@ -63,11 +63,37 @@ final class WatchModel {
         [extras?.subscriberCount, details?.viewCount.map(compactViews), extras?.published].compactMap { $0 }.joined(separator: " · ")
     }
 
+    /// DEBUG `--demo-route <name>`: play every video through that route only.
+    private static var forcedRoute: String? {
+        #if DEBUG
+        DemoLaunch.value("--demo-route")
+        #else
+        nil
+        #endif
+    }
+
     /// Playing a downloaded copy (works with no network).
     private(set) var isOffline = false
 
+    /// Playback routes that failed for this video (YouTube refused their streams); reloading avoids them.
+    private var failedRoutes: [String] = []
+    @ObservationIgnored private var loadContext: ModelContext?
+
+    /// The stream failed while playing: reload on the next route, carrying on from the same point.
+    private func streamFailed() {
+        guard !isOffline, let route = details?.route, !failedRoutes.contains(route), let context = loadContext else { return }
+        NSLog("[playback] route %@ failed for %@; trying the next one", route, summary.id)
+        failedRoutes.append(route)
+        let wasPlaying = playback?.isPlaying ?? true
+        playback?.stop()  // saves the position, which the new session resumes from
+        playback = nil
+        details = nil
+        Task { await load(context: context, autoplay: wasPlaying) }
+    }
+
     func load(context: ModelContext, autoplay: Bool) async {
         guard details == nil else { return }
+        loadContext = context
         #if !os(tvOS)
         let download = DownloadManager.shared.item(summary.id)
         let package = DownloadManager.shared.localPackage(for: summary.id)
@@ -83,10 +109,10 @@ final class WatchModel {
                 print("[downloads] playing offline copy at \(package.lastPathComponent)")
                 #endif
             } else {
-                details = try await YouTubeEngine.shared.video(summary.id)
+                details = try await YouTubeEngine.shared.video(summary.id, avoid: failedRoutes, route: Self.forcedRoute)
             }
             #else
-            details = try await YouTubeEngine.shared.video(summary.id)
+            details = try await YouTubeEngine.shared.video(summary.id, avoid: failedRoutes, route: Self.forcedRoute)
             #endif
             let quality = PlaybackPreferences.quality
             let source = try HLSSource(details: details, startHeight: quality == .auto ? 1080 : quality.rawValue)
@@ -95,6 +121,10 @@ final class WatchModel {
             #endif
             self.details = details
             playback = PlaybackSession(source: source, details: details, context: context, autoplay: autoplay && isVisible)
+            playback?.onStreamFailed = { [weak self] in self?.streamFailed() }
+            #if DEBUG
+            NSLog("[playback] %@ via route %@", summary.id, details.route ?? "?")
+            #endif
             #if !os(tvOS)
             playback?.setStoryboard(details.storyboard)
             #endif
@@ -381,8 +411,10 @@ struct WatchView: View {
                 if landscape || UIDevice.current.userInterfaceIdiom != .phone { fullScreenTurned = true }
             }
             .onAppear {
-                fullScreenTurned = UIDevice.current.userInterfaceIdiom != .phone
-                Orientation.setFullScreen(true)
+                // A vertical video (a Short) fills the screen upright; nothing to turn.
+                let vertical = (model.playback?.aspectRatio ?? 16.0 / 9.0) < 1
+                fullScreenTurned = vertical || UIDevice.current.userInterfaceIdiom != .phone
+                Orientation.setFullScreen(true, vertical: vertical)
                 // If the turn never reports (it should), don't leave the picture hidden.
                 Task { try? await Task.sleep(for: .milliseconds(800)); fullScreenTurned = true }
             }

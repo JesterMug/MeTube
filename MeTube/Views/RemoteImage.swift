@@ -70,6 +70,8 @@ struct RemoteImage<Placeholder: View>: View {
     let url: URL?
     /// Longest side to decode at, in pixels (about the largest size it's shown at, times screen scale).
     var maxPixels: Int = 720
+    /// Tried when `url` doesn't load (a sharper size a video may not have, then the size it surely has).
+    var fallback: URL? = nil
     @ViewBuilder var placeholder: () -> Placeholder
 
     @State private var loaded: CGImage?
@@ -90,7 +92,8 @@ struct RemoteImage<Placeholder: View>: View {
         .animation(.easeOut(duration: 0.18), value: image == nil)
         .task(id: url) {
             guard let url, current == nil else { return }
-            let image = await ImageCache.shared.image(for: url, maxPixels: maxPixels)
+            var image = await ImageCache.shared.image(for: url, maxPixels: maxPixels)
+            if image == nil, let fallback { image = await ImageCache.shared.image(for: fallback, maxPixels: maxPixels) }
             guard !Task.isCancelled else { return }
             loaded = image
             loadedURL = url
@@ -102,6 +105,6 @@ struct RemoteImage<Placeholder: View>: View {
     private var current: CGImage? {
         guard let url else { return nil }
         if loadedURL == url, let loaded { return loaded }
-        return ImageCache.shared.cached(url, maxPixels: maxPixels)
+        return ImageCache.shared.cached(url, maxPixels: maxPixels) ?? fallback.flatMap { ImageCache.shared.cached($0, maxPixels: maxPixels) }
     }
 }

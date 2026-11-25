@@ -73,12 +73,14 @@ struct VideoDetails: Codable {
     let isLive: Bool
     let hlsManifestUrl: String?
     let formats: [StreamFormat]
+    /// Which of the engine's playback routes these streams came from ("hls", "pot", "ios", "tv").
+    var route: String? = nil
     var captions: [CaptionTrack] = []
     /// Preview frames for scrubbing.
     var storyboard: Storyboard?
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, author, channelId, description, lengthSeconds, viewCount, isLive, hlsManifestUrl, formats, captions, storyboard
+        case id, title, author, channelId, description, lengthSeconds, viewCount, isLive, hlsManifestUrl, formats, captions, storyboard, route
     }
 
     init(from decoder: Decoder) throws {
@@ -95,6 +97,7 @@ struct VideoDetails: Codable {
         formats = try c.decode([StreamFormat].self, forKey: .formats)
         captions = try c.decodeIfPresent([CaptionTrack].self, forKey: .captions) ?? []
         storyboard = try c.decodeIfPresent(Storyboard.self, forKey: .storyboard)
+        route = try c.decodeIfPresent(String.self, forKey: .route)
     }
 }
 
@@ -323,8 +326,13 @@ extension YouTubeEngine {
         try await call("suggestions", ["query": query], as: SearchSuggestions.self).suggestions
     }
 
-    func video(_ id: String) async throws -> VideoDetails {
-        try await call("video", ["id": id])
+    /// - Parameters:
+    ///   - avoid: routes that already failed for this video.
+    ///   - route: only this route (debugging).
+    func video(_ id: String, avoid: [String] = [], route: String? = nil) async throws -> VideoDetails {
+        var args: [String: Any] = ["id": id, "avoid": avoid]
+        if let route { args["route"] = route }
+        return try await call("video", args)
     }
 
     func watchExtras(_ id: String) async throws -> WatchExtras {

@@ -67,7 +67,7 @@ struct FeedView: View {
         .navigationSubtitle(subscriptions.isEmpty ? "" : (feed.statusText ?? ""))
         #endif
         #endif
-        .sheet(isPresented: $editingGroups) { GroupsEditor() }
+        .sheet(isPresented: $editingGroups) { GroupsEditor(startsNewGroup: groupList.isEmpty) }
         #if os(macOS)
         // The page draws its own large header (title, chips, search); keep the window toolbar clear.
         // Once the big header has scrolled away, the window title ("Home", or the group) takes over.

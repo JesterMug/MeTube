@@ -100,16 +100,19 @@ struct AnyPrimitiveButtonStyle: PrimitiveButtonStyle {
 
 /// Create, rename, delete groups and pick their channels.
 struct GroupsEditor: View {
+    /// Open straight on a new group (the feed's New Group chip, when there are none yet).
+    var startsNewGroup = false
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @Query(sort: \ChannelGroup.name) private var groups: [ChannelGroup]
+    @State private var creating = false
 
     var body: some View {
         NavigationStack {
             List {
                 if groups.isEmpty {
                     ContentUnavailableView("No Groups Yet", systemImage: "folder",
-                                           description: Text("Groups let you filter the subscription feed, like “Music” or “Tech”."))
+                                           description: Text("Filter Home by groups of channels, like “Music” or “Tech”."))
                 }
                 ForEach(groups) { group in
                     NavigationLink {
@@ -122,20 +125,63 @@ struct GroupsEditor: View {
                     offsets.map { groups[$0] }.forEach(context.delete)
                     try? context.save()
                 }
-                Button("New Group", systemImage: "plus") {
-                    let group = ChannelGroup(name: "New Group")
-                    context.insert(group)
-                    try? context.save()
-                }
+                Button("New Group", systemImage: "plus") { creating = true }
             }
             .navigationTitle("Groups")
+            .navigationDestination(isPresented: $creating) {
+                NewGroupForm { name, channels in
+                    context.insert(ChannelGroup(name: name, channelIds: channels))
+                    try? context.save()
+                    creating = false
+                    if startsNewGroup { dismiss() }
+                }
+            }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
+            .onAppear { if startsNewGroup, groups.isEmpty { creating = true } }
         }
         #if os(macOS)
         .frame(minWidth: 420, minHeight: 480)
         #endif
+    }
+}
+
+/// A new group: its name and channels first, and only saved on Create.
+private struct NewGroupForm: View {
+    let onCreate: (_ name: String, _ channelIds: [String]) -> Void
+    @Query(sort: \Subscription.name) private var subscriptions: [Subscription]
+    @State private var name = ""
+    @State private var chosen: Set<String> = []
+    @FocusState private var nameFocused: Bool
+
+    private var trimmed: String { name.trimmingCharacters(in: .whitespaces) }
+
+    var body: some View {
+        Form {
+            Section {
+                TextField("Group Name", text: $name)
+                    .focused($nameFocused)
+                    .submitLabel(.done)
+            }
+            Section("Channels") {
+                ForEach(subscriptions) { sub in
+                    Toggle(isOn: Binding(get: { chosen.contains(sub.channelId) },
+                                         set: { on in if on { chosen.insert(sub.channelId) } else { chosen.remove(sub.channelId) } })) {
+                        Label { Text(sub.name) } icon: { AvatarView(url: sub.avatarURL, size: 24) }
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle("New Group")
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Create") { onCreate(trimmed, subscriptions.map(\.channelId).filter(chosen.contains)) }
+                    .disabled(trimmed.isEmpty)
+            }
+        }
+        .onAppear { nameFocused = true }
     }
 }
 

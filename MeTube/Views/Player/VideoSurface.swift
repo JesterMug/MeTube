@@ -42,6 +42,16 @@ final class PlayerLayerHost: NSObject, AVPictureInPictureControllerDelegate {
 
     func detach() { layer.player = nil }
 
+    /// Crop to fill the frame (pinch out in full screen), or fit the whole picture.
+    func setFills(_ fills: Bool) {
+        let gravity: AVLayerVideoGravity = fills ? .resizeAspectFill : self.gravity
+        guard layer.videoGravity != gravity else { return }
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(0.3)
+        layer.videoGravity = gravity
+        CATransaction.commit()
+    }
+
     /// Whether leaving the app turns this layer into Picture in Picture. Only the player on top (see
     /// `PictureInPictureOwner`) may: with two candidates, iOS can pick a hidden one, which fails and
     /// leaves the video playing as sound only.

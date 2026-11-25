@@ -12,7 +12,7 @@ enum EngineCheck {
         if CommandLine.arguments.contains("--feed-check") { feedCheckAndExit() }
         if CommandLine.arguments.contains("--engine-update") { updateAndExit() }
         if CommandLine.arguments.contains("--hls-dump") { hlsDumpAndExit() }
-        #if !os(tvOS)
+        #if DEBUG && !os(tvOS)
         if CommandLine.arguments.contains("--download-test") { DownloadTest.run() }
         #endif
         #if !os(tvOS)

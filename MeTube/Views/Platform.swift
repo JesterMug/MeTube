@@ -36,6 +36,7 @@ extension View {
                 case .search(let query): SearchView(initialQuery: query)
                 case .playAll(let id, let shuffled): PlayAllView(playlistId: id, shuffled: shuffled)
                 case .recap: RecapHubView()
+                case .browse(let destination): BrowsePage(destination: destination)
                 case .downloads:
                     #if os(tvOS)
                     EmptyView()

@@ -4,6 +4,8 @@ import SwiftUI
 struct SearchView: View {
     var initialQuery: String? = nil
     @Environment(AppState.self) private var appState
+    @Environment(FeedModel.self) private var feed
+    @Environment(\.watchProgress) private var progress
     @State private var handledSearch = 0
     @State private var handledFocus = 0
 
@@ -70,22 +72,26 @@ struct SearchView: View {
             .searchDictationBehavior(.inline(activation: .onSelect))
             .onChange(of: appState.searchResetSerial) { reset() }
             .onChange(of: appState.searchFocusSerial) { openField() }
-            .task { openField() }  // the tab was just picked: the page is only now being built
+            .task { openField() }  // asked for before the page was built (a link, a second tap on the tab)
             #endif
             .onChange(of: filters) {
                 if !submitted.isEmpty { submit(submitted) }
             }
+            // The browse tiles, worked out again when the feed changes.
+            .task(id: feed.videos.count) { await BrowseModel.shared.refresh(feed: feed.videos, progress: progress) }
     }
 
     /// Filter chips over the results.
     private var resultsPage: some View {
         VStack(alignment: .leading, spacing: 0) {
-            filterBar
-                .padding(.horizontal, Layout.pagePadding)
-                #if os(macOS)
-                .padding(.top, 18)
-                #endif
-                .padding(.bottom, 8)
+            if !showsStartPage {
+                filterBar
+                    .padding(.horizontal, Layout.pagePadding)
+                    #if os(macOS)
+                    .padding(.top, 18)
+                    #endif
+                    .padding(.bottom, 8)
+            }
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -115,10 +121,10 @@ struct SearchView: View {
         #endif
     }
 
-    /// The recent-searches list replaces the page: before any search, and (iPhone) whenever the field is
-    /// open and empty.
-    private var showsRecents: Bool {
-        guard !recents.items.isEmpty, query.isEmpty else { return false }
+    /// Recent searches and the browse tiles: before any search, and (iPhone) whenever the field is open
+    /// and empty, as in Apple Music.
+    private var showsStartPage: Bool {
+        guard query.isEmpty else { return false }
         #if os(iOS)
         return submitted.isEmpty || searchActive
         #else
@@ -127,8 +133,8 @@ struct SearchView: View {
     }
 
     @ViewBuilder private var content: some View {
-        if showsRecents {
-            recentList
+        if showsStartPage {
+            startPage
         } else if isLoading && results.isEmpty {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let errorMessage {
@@ -139,8 +145,6 @@ struct SearchView: View {
             } actions: {
                 Button("Try Again") { submit(submitted) }.buttonStyle(.glass)
             }
-        } else if submitted.isEmpty {
-            ContentUnavailableView("Search YouTube", systemImage: "magnifyingglass")
         } else if results.isEmpty {
             ScrollView {
                 LibraryMatchesSection(query: submitted)
@@ -170,57 +174,89 @@ struct SearchView: View {
         }
     }
 
-    /// Before searching: the recent searches, tap to search again, swipe (or Delete) to remove one.
-    private var recentList: some View {
-        List {
-            Section {
-                ForEach(recents.items, id: \.self) { text in
-                    Button { submit(text) } label: {
-                        Label {
-                            Text(text).foregroundStyle(.primary)
-                        } icon: {
-                            Image(systemName: "clock.arrow.circlepath").foregroundStyle(.muted)
-                        }
-                    }
-                    #if !os(tvOS)
-                    .swipeActions {
-                        Button("Delete", systemImage: "trash", role: .destructive) {
-                            withAnimation(.smooth) { recents.remove(text) }
-                        }
-                    }
-                    #endif
-                    .contextMenu {
-                        Button("Remove from Recent Searches", systemImage: "trash", role: .destructive) {
-                            withAnimation(.smooth) { recents.remove(text) }
-                        }
+    /// Before searching, as in Apple Music: the browse tiles; on iPhone, while the field is open and
+    /// empty, your recent searches instead (tap to search again, swipe to remove). Mac and Apple TV
+    /// offer recent searches in the field's suggestions.
+    @ViewBuilder private var startPage: some View {
+        #if os(iOS)
+        if searchActive && !recents.items.isEmpty {
+            List { recentSection }
+                .listStyle(.plain)
+                .scrollDismissesKeyboard(.immediately)
+        } else {
+            browsePage
+        }
+        #else
+        browsePage
+        #endif
+    }
+
+    @ViewBuilder private var browsePage: some View {
+        let browse = BrowseModel.shared
+        if browse.tiles.isEmpty {
+            if browse.isLoaded {
+                ContentUnavailableView("Search YouTube", systemImage: "magnifyingglass")
+            } else {
+                Color.clear
+            }
+        } else {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("Browse").font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
+                    BrowseGrid()
+                }
+                .padding(.horizontal, Layout.pagePadding)
+                .padding(.vertical, 12)
+            }
+            #if os(iOS)
+            .scrollDismissesKeyboard(.immediately)
+            #endif
+        }
+    }
+
+    #if os(iOS)
+    private var recentSection: some View {
+        Section {
+            ForEach(recents.items, id: \.self) { text in
+                Button { submit(text) } label: {
+                    Label {
+                        Text(text).foregroundStyle(.primary)
+                    } icon: {
+                        Image(systemName: "clock.arrow.circlepath").foregroundStyle(.muted)
                     }
                 }
                 #if !os(tvOS)
-                .onDelete { offsets in
-                    let gone = offsets.map { recents.items[$0] }
-                    withAnimation(.smooth) { gone.forEach(recents.remove) }
+                .swipeActions {
+                    Button("Delete", systemImage: "trash", role: .destructive) {
+                        withAnimation(.smooth) { recents.remove(text) }
+                    }
                 }
                 #endif
-            } header: {
-                HStack {
-                    Text("Recent Searches")
-                    Spacer()
-                    Button("Clear") { withAnimation(.smooth) { recents.clear() } }
-                        #if os(macOS)
-                        .buttonStyle(.link)
-                        #endif
-                        .accessibilityLabel("Clear recent searches")
+                .contextMenu {
+                    Button("Remove from Recent Searches", systemImage: "trash", role: .destructive) {
+                        withAnimation(.smooth) { recents.remove(text) }
+                    }
                 }
             }
+            #if !os(tvOS)
+            .onDelete { offsets in
+                let gone = offsets.map { recents.items[$0] }
+                withAnimation(.smooth) { gone.forEach(recents.remove) }
+            }
+            #endif
+        } header: {
+            HStack {
+                Text("Recent Searches")
+                Spacer()
+                Button("Clear") { withAnimation(.smooth) { recents.clear() } }
+                    #if os(macOS)
+                    .buttonStyle(.link)
+                    #endif
+                    .accessibilityLabel("Clear recent searches")
+            }
         }
-        #if os(macOS)
-        .listStyle(.inset)
-        .scrollContentBackground(.hidden)
-        #elseif os(iOS)
-        .listStyle(.plain)
-        .scrollDismissesKeyboard(.immediately)
-        #endif
     }
+    #endif
 
     // MARK: Filter chips
 

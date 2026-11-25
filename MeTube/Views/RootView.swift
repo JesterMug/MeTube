@@ -20,6 +20,8 @@ enum Route: Hashable {
     case playAll(playlistId: String, shuffled: Bool)
     case downloads
     case recap
+    /// A browse tile on the Search page.
+    case browse(BrowseDestination)
 
     /// A watch page (a video, or a playlist playing from the top).
     var isVideoPage: Bool {
@@ -226,8 +228,8 @@ struct RootView: View {
 
     private var tabView: some View {
         TabView(selection: Binding(get: { selection }, set: { new in
-            // Picking Search, or tapping it again while on it, opens the field with the keyboard.
-            if new == .search { appState.focusSearch() }
+            // Picking Search shows the page (recent searches and the browse tiles); the keyboard waits
+            // for a tap in the field, or a second tap on the tab (see `TabBarTapWatcher` below).
             NowPlaying.shared.tabBarCollapsed = false
             selection = new
         })) {
@@ -251,8 +253,6 @@ struct RootView: View {
         }
         #if os(iOS)
         .modifier(AdaptiveTabStyle())
-        // Picking Search (or tapping it again) opens the field with the keyboard.
-        .tabViewSearchActivation(.searchTabSelection)
         // Tapping Search again while on it: the system doesn't say, so watch the bar. The detached
         // search button sits at the bar's right end.
         .background(TabBarTapWatcher { fraction in

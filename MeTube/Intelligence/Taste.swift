@@ -11,8 +11,10 @@ struct Taste: Sendable {
     var channels: [String: Double] = [:]
     /// Videos already in history (so nothing seen is suggested again).
     var watched: Set<String> = []
-    /// Titles of recently watched videos, newest first (for finding interests).
-    var recentTitles: [String] = []
+    /// Recently watched videos, newest first (for finding interests, and artwork for them).
+    var recentVideos: [VideoSummary] = []
+
+    var recentTitles: [String] { recentVideos.map(\.title).filter { !$0.isEmpty } }
 
     func affinity(_ channelId: String?) -> Double { channelId.flatMap { channels[$0] } ?? 0 }
 }
@@ -32,12 +34,10 @@ extension LibraryMaintenance {
         let most = seconds.values.max() ?? 1
         let channels = seconds.mapValues { ($0 / most).squareRoot() }
 
-        var history = FetchDescriptor<WatchRecord>(predicate: #Predicate { $0.profileId == profile },
+        let history = FetchDescriptor<WatchRecord>(predicate: #Predicate { $0.profileId == profile },
                                                    sortBy: [SortDescriptor(\.lastWatched, order: .reverse)])
-        history.propertiesToFetch = [\.videoId, \.title]
         let records = (try? modelContext.fetch(history)) ?? []
-        return Taste(channels: channels, watched: Set(records.map(\.videoId)),
-                     recentTitles: Array(records.prefix(80).map(\.title).filter { !$0.isEmpty }))
+        return Taste(channels: channels, watched: Set(records.map(\.videoId)), recentVideos: records.prefix(80).map(\.summary))
     }
 }
 
@@ -61,7 +61,7 @@ enum Interests {
     }
 
     /// Versioned: interests saved by an earlier way of finding them are found again.
-    private static var key: String { "interests.v2.\(Profiles.currentId.isEmpty ? "main" : Profiles.currentId)" }
+    private static var key: String { "interests.v3.\(Profiles.currentId.isEmpty ? "main" : Profiles.currentId)" }
 
     /// Saved ones while fresh; otherwise found again (by Apple Intelligence when it's ready).
     static func current(for taste: Taste) async -> [Interest] {
@@ -170,6 +170,7 @@ enum TitleWords {
         "watched", "watch", "saw", "seen", "one", "some", "thing", "things", "find", "show", "me", "my", "i",
         "a", "an", "of", "to", "in", "on", "is", "it", "at", "by", "or", "be", "was", "are", "did", "do",
         "that's", "there", "here", "have", "has", "had", "will", "can", "get", "got", "make", "made", "really",
-        "recap", "highlight", "react", "reaction", "trailer", "live", "short",
+        "recap", "highlight", "react", "reaction", "trailer", "live", "short", "game", "play", "playing",
+        "funny", "moments", "update", "news", "vlog",
     ]
 }

@@ -215,7 +215,7 @@ private struct AppleIntelligenceSection: View {
             Text("Apple Intelligence")
         } footer: {
             Text(status == .ready
-                 ? "Writes your Recap, suggests videos For You, finds things in your library and picks from Watch Later. \(AppleIntelligence.statusDescription)"
+                 ? "Writes your Recap, finds your interests for Search, understands what you're looking for in your library and picks from Watch Later. \(AppleIntelligence.statusDescription)"
                  : AppleIntelligence.statusDescription)
         }
     }

@@ -265,6 +265,7 @@ struct SubscribeButton: View {
                     .contentTransition(.interpolate)
             }
             .font(.system(size: 14.5, weight: .semibold))
+            .noSquish()
             .foregroundStyle(.white)
             .padding(.horizontal, 16)
             .frame(height: 38)

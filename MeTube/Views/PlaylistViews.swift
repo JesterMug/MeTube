@@ -61,6 +61,21 @@ struct PlaylistView: View {
     }
 
     private var playlist: Playlist? { lists.first }
+
+    @ViewBuilder private func playButtons(fill: Bool) -> some View {
+        NavigationLink(value: Route.playAll(playlistId: playlistId, shuffled: false)) {
+            Label("Play All", systemImage: "play.fill")
+                .lineLimit(1).fixedSize()
+                .frame(maxWidth: fill ? .infinity : nil)
+        }
+        .buttonStyle(.glassProminent)
+        NavigationLink(value: Route.playAll(playlistId: playlistId, shuffled: true)) {
+            Label("Shuffle", systemImage: "shuffle")
+                .lineLimit(1).fixedSize()
+                .frame(maxWidth: fill ? .infinity : nil)
+        }
+        .buttonStyle(.glass)
+    }
     private var isWatchLater: Bool { playlistId == Playlist.watchLaterId }
     private var watchedIds: Set<String> { Set(progress.filter { $0.value >= 0.9 }.keys) }
 
@@ -74,17 +89,18 @@ struct PlaylistView: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
-                        HStack(spacing: 12) {
-                            Text(summaryLine).foregroundStyle(.muted)
-                            Spacer()
-                            NavigationLink(value: Route.playAll(playlistId: playlistId, shuffled: false)) {
-                                Label("Play All", systemImage: "play.fill")
+                        // One row when it fits; otherwise the count goes above and the buttons share the
+                        // width. Buttons never shrink or wrap their labels.
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 12) {
+                                Text(summaryLine).foregroundStyle(.muted).lineLimit(1).fixedSize()
+                                Spacer(minLength: 12)
+                                playButtons(fill: false)
                             }
-                            .buttonStyle(.glassProminent)
-                            NavigationLink(value: Route.playAll(playlistId: playlistId, shuffled: true)) {
-                                Label("Shuffle", systemImage: "shuffle")
+                            VStack(alignment: .leading, spacing: 12) {
+                                Text(summaryLine).foregroundStyle(.muted)
+                                HStack(spacing: 12) { playButtons(fill: true) }
                             }
-                            .buttonStyle(.glass)
                         }
                         #if !os(tvOS)
                         .controlSize(.large)

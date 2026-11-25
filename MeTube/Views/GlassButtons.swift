@@ -28,6 +28,12 @@ extension View {
     /// A capsule of interactive Liquid Glass (it squashes and shimmers under your finger), optionally
     /// tinted. Because it is one glass shape whose tint and width change with state, a state change
     /// morphs instead of swapping.
+    /// A button label at its natural width on one line: rows of buttons never squeeze a label into
+    /// "Shu / ffle". When a row runs out of room, its layout should change instead (see `ViewThatFits`).
+    func noSquish() -> some View {
+        lineLimit(1).fixedSize(horizontal: true, vertical: false)
+    }
+
     func glassCapsule(tint: Color? = nil, interactive: Bool = true) -> some View {
         glassEffect(glassStyle(tint: tint, interactive: interactive), in: .capsule)
     }

@@ -74,7 +74,7 @@ struct SearchView: View {
                 Button("Not Now", role: .cancel) {}
                 Button("Open Settings") { openURL(URL(string: UIApplication.openSettingsURLString)!) }
             } message: {
-                Text("Allow the microphone and speech recognition for MeTube in Settings to search by voice.")
+                Text("Allow the microphone and speech recognition for KoTube in Settings to search by voice.")
             }
             .onChange(of: appState.searchFocusSerial) { openField() }
             .task { openField() }  // the tab was just picked: the page is only now being built

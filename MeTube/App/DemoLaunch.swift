@@ -54,8 +54,28 @@ enum DemoLaunch {
         }
     }
 
+    /// `--demo-watch-later N`: fills Watch Later with N videos (real thumbnails, distinct ids), to test
+    /// a big library's layout and speed. Only when Watch Later is empty.
+    @MainActor
+    static func seedWatchLater(_ context: ModelContext) {
+        guard let count = value("--demo-watch-later").flatMap(Int.init), count > 0 else { return }
+        let list = context.watchLater()
+        guard context.items(in: list.playlistId).isEmpty else { return }
+        let real = ["dQw4w9WgXcQ", "jNQXAC9IVRw", "9bZkp7q19f0", "kJQP7kiw5Fk", "w6uX9jamcwQ", "fJ9rUzIMcZQ"]
+        for i in 0..<count {
+            let source = real[i % real.count]
+            let video = VideoSummary(id: "seed\(i)_\(source)", title: i % 7 == 0 ? "An unusually long video title that goes on and on to check wrapping across several lines \(i)" : "Seeded video \(i)",
+                                     author: "Seed Channel", channelId: nil, duration: "\(3 + i % 40):\(String(format: "%02d", i % 60))",
+                                     thumbnail: "https://i.ytimg.com/vi/\(source)/hqdefault.jpg", views: "\(i)K views", published: "1 day ago")
+            context.insert(PlaylistItem(playlistId: list.playlistId, video: video, lengthSeconds: 180 + i * 7,
+                                        addedAt: Date.now.addingTimeInterval(-Double(i))))
+        }
+        try? context.save()
+    }
+
     @MainActor
     static func seedIfNeeded(_ context: ModelContext) {
+        seedWatchLater(context)
         guard wantsSeed, ((try? context.fetchCount(FetchDescriptor<Subscription>())) ?? 0) == 0 else { return }
         let samples = [
             ("UC6nSFpj9HTCZ5t-N3Rm3-HA", "Vsauce"),

@@ -796,6 +796,7 @@ extension View {
     /// The look of an action pill: 38 pt capsule on a quiet fill. For menus, apply it to the label.
     func pillStyle() -> some View {
         self
+            .noSquish()
             .labelStyle(.titleAndIcon)
             .font(.system(size: 13.5, weight: .semibold))
             .foregroundStyle(.white)

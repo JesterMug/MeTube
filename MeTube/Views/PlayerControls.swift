@@ -142,7 +142,7 @@ struct UpNextOverlay: View {
                     Text(author).font(.callout).foregroundStyle(.white.opacity(0.7))
                 }
                 HStack(spacing: 12) {
-                    Button("Cancel", action: onCancel)
+                    Button(action: onCancel) { Text("Cancel").noSquish() }
                         .buttonStyle(.glass)
                     Button(action: onPlay) {
                         HStack(spacing: 8) {
@@ -156,6 +156,7 @@ struct UpNextOverlay: View {
                             .frame(width: 20, height: 20)
                             Text("Play Now")
                         }
+                        .noSquish()
                     }
                     .buttonStyle(.glassProminent)
                 }

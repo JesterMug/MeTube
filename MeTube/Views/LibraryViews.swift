@@ -193,10 +193,12 @@ struct HistoryView: View {
     private var selectionBar: some View {
         GlassEffectContainer {
             HStack(spacing: 12) {
-                Button(allSelected ? "Deselect All" : "Select All") {
+                Button {
                     withAnimation(.smooth(duration: 0.25)) {
                         selection = allSelected ? [] : Set(visibleRecords.map(\.persistentModelID))
                     }
+                } label: {
+                    Text(allSelected ? "Deselect All" : "Select All").noSquish()
                 }
                 .buttonStyle(.glass)
                 Button(role: .destructive) {
@@ -206,6 +208,7 @@ struct HistoryView: View {
                 } label: {
                     Label(selectedRecords.isEmpty ? "Remove" : "Remove \(selectedRecords.count)", systemImage: "trash")
                         .contentTransition(.numericText())
+                        .noSquish()
                 }
                 .buttonStyle(.glassProminent)
                 .tint(.red)

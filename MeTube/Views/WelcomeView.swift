@@ -51,7 +51,7 @@ struct WelcomeView: View {
         HStack(alignment: .center, spacing: 120) {
             VStack(spacing: 40) {
                 AppMark().frame(width: 280, height: 280).shadow(color: .black.opacity(0.5), radius: 30, y: 14)
-                Text("Welcome to MeTube").font(.system(size: 68, weight: .bold)).multilineTextAlignment(.center)
+                Text("Welcome to KoTube").font(.system(size: 68, weight: .bold)).multilineTextAlignment(.center)
             }
             .frame(maxWidth: 640)
             VStack(alignment: .leading, spacing: 44) {
@@ -105,7 +105,7 @@ struct WelcomeView: View {
                         AppMark()
                             .frame(width: iconSize, height: iconSize)
                             .shadow(color: .black.opacity(0.35), radius: 16, y: 8)
-                        Text("Welcome to MeTube")
+                        Text("Welcome to KoTube")
                             .font(.system(size: titleSize, weight: .bold))
                             .multilineTextAlignment(.center)
                     }

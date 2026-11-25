@@ -102,15 +102,15 @@ step "Building the signed Mac app"
 xcodebuild -project MeTube.xcodeproj -scheme MeTube -configuration Release -destination "platform=macOS" \
   -derivedDataPath "$DERIVED" -allowProvisioningUpdates build -quiet \
   || { restore_engine; fail "The Mac app didn't build with youtubei.js $LATEST; kept $CURRENT"; }
-APP="$DERIVED/Build/Products/Release/MeTube.app"
+APP="$DERIVED/Build/Products/Release/KoTube.app"
 
 step "Engine check inside the app (JavaScriptCore)"
-"$APP/Contents/MacOS/MeTube" --engine-check || { restore_engine; fail "youtubei.js $LATEST failed inside the app; kept $CURRENT"; }
+"$APP/Contents/MacOS/KoTube" --engine-check || { restore_engine; fail "youtubei.js $LATEST failed inside the app; kept $CURRENT"; }
 
 if (( INSTALL )); then
   step "Installing to /Applications"
-  osascript -e 'quit app "MeTube"' >/dev/null 2>&1; sleep 1
-  rm -rf /Applications/MeTube.app && cp -R "$APP" /Applications/ && codesign --verify --deep --strict /Applications/MeTube.app \
+  osascript -e 'quit app "KoTube"'; osascript -e 'quit app "MeTube"' >/dev/null 2>&1; sleep 1
+  rm -rf /Applications/MeTube.app /Applications/KoTube.app && cp -R "$APP" /Applications/ && codesign --verify --deep --strict /Applications/KoTube.app \
     && echo "  Mac: installed" || echo "  Mac: install failed"
 
   # iPhone and Apple TV, if they're reachable (cable, or the same network once paired).
@@ -121,7 +121,7 @@ if (( INSTALL )); then
     name=$(echo "$line" | awk -F'  +' '{print $1}')
     if xcodebuild -project MeTube.xcodeproj -scheme MeTube -configuration Release -destination "id=$udid" \
          -derivedDataPath "$DERIVED" -allowProvisioningUpdates -allowProvisioningDeviceRegistration build -quiet \
-       && xcrun devicectl device install app --device "$udid" "$DERIVED/Build/Products/$products/MeTube.app" >/dev/null 2>&1; then
+       && xcrun devicectl device install app --device "$udid" "$DERIVED/Build/Products/$products/KoTube.app" >/dev/null 2>&1; then
       echo "  $name: installed"
     else
       echo "  $name: skipped (not reachable or build failed)"

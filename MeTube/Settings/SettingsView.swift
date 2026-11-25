@@ -173,7 +173,7 @@ private struct EngineSection: View {
         } header: {
             Text("YouTube Engine")
         } footer: {
-            Text("MeTube checks for a new youtubei.js twice a day and switches to it only after it passes checks against YouTube: search, playback past the first minute, watch pages and channels. If YouTube breaks something, a fix usually arrives this way without a new app build.")
+            Text("KoTube checks for a new youtubei.js twice a day and switches to it only after it passes checks against YouTube: search, playback past the first minute, watch pages and channels. If YouTube breaks something, a fix usually arrives this way without a new app build.")
         }
         .task { await updater.refreshRunning() }
     }

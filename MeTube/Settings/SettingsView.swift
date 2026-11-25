@@ -40,8 +40,6 @@ struct SettingsView: View {
                 }
             } header: {
                 Text("Playback")
-            } footer: {
-                Text("Videos play at the speed you last chose for their channel; other channels use the default speed. Quality adapts to your connection up to the maximum.")
             }
 
             #if !os(tvOS)
@@ -59,12 +57,6 @@ struct SettingsView: View {
                 #endif
             } header: {
                 Text("Mini Player")
-            } footer: {
-                #if os(iOS)
-                Text("With Mini Player, a video keeps playing in a bar above the tabs while you browse; tap it to go back, swipe it away to stop. Background Playback keeps the sound going when you lock your iPhone or switch apps, with controls on the Lock Screen.")
-                #else
-                Text("With Mini Player, a video keeps playing in a bar at the bottom of the window while you browse. Media keys and Control Center control it too.")
-                #endif
             }
             #endif
 
@@ -88,8 +80,6 @@ struct SettingsView: View {
                     #endif
             } header: {
                 Text("Content")
-            } footer: {
-                Text("Shorts are hidden everywhere unless Show Shorts is on; then they appear in your subscriptions and search, and channels get a Shorts section. Better Titles and Thumbnails uses DeArrow's community-written titles and thumbnails in place of clickbait (lookups send a 4-character hash prefix, not the video ID). Like and dislike counts come from Return YouTube Dislike, which is sent the video's ID.")
             }
 
             Section {
@@ -99,8 +89,6 @@ struct SettingsView: View {
                 }
             } header: {
                 Text("SponsorBlock")
-            } footer: {
-                Text("Segments are submitted by the SponsorBlock community (sponsor.ajay.app). Lookups send only a 4-character hash prefix, never the video ID. After a skip, choose Undo to watch the segment.")
             }
 
             #if !os(tvOS)
@@ -108,8 +96,6 @@ struct SettingsView: View {
                 Button("Import from YouTube…", systemImage: "square.and.arrow.down") { choosingTakeout = true }
             } header: {
                 Text("Import")
-            } footer: {
-                Text("Bring in subscriptions, playlists (with Watch Later and Liked videos) and watch history from a Google Takeout export: takeout.google.com → YouTube and YouTube Music, with history as JSON. Choose the unzipped Takeout folder.")
             }
             .fileImporter(isPresented: $choosingTakeout, allowedContentTypes: takeoutTypes) { result in
                 if case .success(let url) = result { appState.importFromTakeout(at: url, into: context) }
@@ -199,8 +185,6 @@ private struct EngineSection: View {
             }
         } header: {
             Text("YouTube Engine")
-        } footer: {
-            Text("KoTube checks for a new youtubei.js twice a day and switches to it only after it passes checks against YouTube: search, playback past the first minute, watch pages and channels. If YouTube breaks something, a fix usually arrives this way without a new app build.")
         }
         .task { await updater.refreshRunning() }
     }
@@ -221,8 +205,6 @@ private struct DownloadsSettingsSection: View {
                 .disabled(downloads.items.isEmpty)
         } header: {
             Text("Downloads")
-        } footer: {
-            Text("Downloads stay on this device. With Remove Watched Downloads on, a download is deleted once you've watched it to the end.")
         }
         .confirmationDialog("Delete all downloads?", isPresented: $confirmDeleteAll) {
             Button("Delete \(formatBytes(downloads.totalBytes))", role: .destructive) { downloads.removeAll() }

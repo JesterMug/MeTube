@@ -83,7 +83,7 @@ struct CommandPalette: View {
         let list = items
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                Image(systemName: "magnifyingglass").foregroundStyle(.muted)
                 TextField("Go to channel, playlist, group, video, or search YouTube", text: $query)
                     .textFieldStyle(.plain)
                     .font(.title3)

@@ -67,7 +67,7 @@ struct ChipLabel: View {
     var chevron = false
 
     #if os(tvOS)
-    private let height: CGFloat = 64, fontSize: CGFloat = 26, inset: CGFloat = 28
+    private let height: CGFloat = 72, fontSize: CGFloat = 30, inset: CGFloat = 32
     #else
     private let height: CGFloat = 34, fontSize: CGFloat = 13.5, inset: CGFloat = 14
     #endif
@@ -82,15 +82,11 @@ struct ChipLabel: View {
         .foregroundStyle(selected ? Color(white: 0.067) : Color.white.opacity(0.85))
         .padding(.horizontal, inset)
         .frame(height: height)
-        .background {
-            if selected {
-                Capsule().fill(.white)
-            } else {
-                Capsule().fill(.white.opacity(0.09))
-            }
-        }
-        .glassEffect(selected ? .identity : .regular, in: .capsule)
+        // One interactive glass capsule whose tint flips when selected: it morphs (and squashes under
+        // the finger) instead of swapping fills.
+        .glassCapsule(tint: selected ? Color.white.opacity(0.92) : nil)
         .contentShape(Capsule())
+        .animation(.morph, value: selected)
     }
 }
 

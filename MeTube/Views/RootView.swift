@@ -33,6 +33,7 @@ enum Route: Hashable {
 struct RootView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.modelContext) private var context
+    @Environment(\.openURL) private var openURL
     @Query(sort: \Subscription.name) private var subscriptions: [Subscription]
     /// How far through each watched video you are, for progress bars everywhere. Kept in state and
     /// refreshed when the library saves, so switching tabs never re-reads the whole history.
@@ -119,13 +120,13 @@ struct RootView: View {
     private var tabView: some View {
         TabView(selection: $selection) {
             Tab("Home", systemImage: "play.rectangle", value: AppTab.feed) {
-                NavigationStack(path: $feedPath) { FeedView().withRoutes() }
+                NavigationStack(path: $feedPath) { FeedView().withRoutes() }.miniPlayerInset(open: openNowPlaying)
             }
             Tab("Library", systemImage: "books.vertical", value: AppTab.library) {
-                NavigationStack(path: $libraryPath) { LibraryView().withRoutes() }
+                NavigationStack(path: $libraryPath) { LibraryView().withRoutes() }.miniPlayerInset(open: openNowPlaying)
             }
             Tab("Channels", systemImage: "person.2", value: AppTab.channels) {
-                NavigationStack(path: $channelsPath) { ChannelListView().withRoutes() }
+                NavigationStack(path: $channelsPath) { ChannelListView().withRoutes() }.miniPlayerInset(open: openNowPlaying)
             }
             #if os(tvOS)
             Tab("Settings", systemImage: "gearshape", value: AppTab.settings) {
@@ -133,16 +134,14 @@ struct RootView: View {
             }
             #endif
             Tab(value: AppTab.search, role: .search) {
-                NavigationStack(path: $searchPath) { SearchView(initialQuery: demoSearch).withRoutes() }
+                NavigationStack(path: $searchPath) { SearchView(initialQuery: demoSearch).withRoutes() }.miniPlayerInset(open: openNowPlaying)
             }
         }
         #if os(iOS)
         .modifier(AdaptiveTabStyle())
-        // The mini player, just above the tab bar (it shrinks inline beside the bar on scroll).
-        .tabViewBottomAccessory(isEnabled: NowPlaying.shared.showsMiniPlayer) {
-            MiniPlayer(onOpen: openNowPlaying)
-        }
-        .tabBarMinimizeBehavior(.onScrollDown)
+        // The mini player is drawn by each tab (see `miniPlayerInset`), not the system accessory slot,
+        // which is fixed at about 47 pt and too small to show the video properly.
+        .tabBarMinimizeBehavior(NowPlaying.shared.showsMiniPlayer ? .never : .onScrollDown)
         #endif
     }
     #endif

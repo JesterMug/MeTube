@@ -72,9 +72,11 @@ struct VideoDetails: Codable {
     let hlsManifestUrl: String?
     let formats: [StreamFormat]
     var captions: [CaptionTrack] = []
+    /// Preview frames for scrubbing.
+    var storyboard: Storyboard?
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, author, channelId, description, lengthSeconds, viewCount, isLive, hlsManifestUrl, formats, captions
+        case id, title, author, channelId, description, lengthSeconds, viewCount, isLive, hlsManifestUrl, formats, captions, storyboard
     }
 
     init(from decoder: Decoder) throws {
@@ -90,6 +92,7 @@ struct VideoDetails: Codable {
         hlsManifestUrl = try c.decodeIfPresent(String.self, forKey: .hlsManifestUrl)
         formats = try c.decode([StreamFormat].self, forKey: .formats)
         captions = try c.decodeIfPresent([CaptionTrack].self, forKey: .captions) ?? []
+        storyboard = try c.decodeIfPresent(Storyboard.self, forKey: .storyboard)
     }
 }
 
@@ -121,6 +124,29 @@ struct WatchExtras: Codable {
         related = try c.decode([VideoSummary].self, forKey: .related)
         chapters = try c.decodeIfPresent([Chapter].self, forKey: .chapters) ?? []
     }
+}
+
+/// YouTube's preview frames for scrubbing: sheets of small thumbnails, `columns` × `rows` per sheet,
+/// one frame every `interval` milliseconds. `url` has `$M` where the sheet number goes.
+struct Storyboard: Codable, Hashable {
+    let url: String
+    let width: Int
+    let height: Int
+    let count: Int
+    let columns: Int
+    let rows: Int
+    let interval: Int
+    let sheets: Int
+
+    var framesPerSheet: Int { max(columns * rows, 1) }
+
+    /// The frame for `seconds` into a video that is `duration` seconds long.
+    func frameIndex(at seconds: Double, duration: Double) -> Int {
+        let step = interval > 0 ? Double(interval) / 1000 : max(duration / Double(max(count, 1)), 0.1)
+        return min(max(Int(seconds / step), 0), max(count - 1, 0))
+    }
+
+    func sheetURL(_ sheet: Int) -> URL? { URL(string: url.replacingOccurrences(of: "$M", with: String(sheet))) }
 }
 
 struct Chapter: Codable, Hashable, Identifiable {

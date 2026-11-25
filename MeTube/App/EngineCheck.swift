@@ -5,13 +5,17 @@ import SwiftData
 /// HLS index, related, comments, channel) and exits. Used after engine updates and in CI-style runs.
 enum EngineCheck {
     static var isRequested: Bool {
-        ["--engine-check", "--feed-check", "--engine-update", "--takeout-check", "--hls-dump", "--download-test"].contains { CommandLine.arguments.contains($0) }
+        ["--engine-check", "--feed-check", "--engine-update", "--takeout-check", "--hls-dump", "--download-test", "--find-in-info", "--license-check"].contains { CommandLine.arguments.contains($0) }
     }
 
     static func runAndExit() -> Never {
         if CommandLine.arguments.contains("--feed-check") { feedCheckAndExit() }
         if CommandLine.arguments.contains("--engine-update") { updateAndExit() }
         if CommandLine.arguments.contains("--hls-dump") { hlsDumpAndExit() }
+        if CommandLine.arguments.contains("--find-in-info") { findInInfoAndExit() }
+        #if !os(tvOS)
+        if CommandLine.arguments.contains("--license-check") { licenseCheckAndExit() }
+        #endif
         #if DEBUG && !os(tvOS)
         if CommandLine.arguments.contains("--download-test") { DownloadTest.run() }
         #endif
@@ -200,4 +204,38 @@ enum EngineCheck {
         while !finished { RunLoop.main.run(until: .now + 0.1) }
         exit(0)
     }
+
+    /// `--find-in-info <id> <phrase>`: where a phrase occurs in the watch response (debugging).
+    static func findInInfoAndExit() -> Never {
+        let args = CommandLine.arguments
+        let i = args.firstIndex(of: "--find-in-info")!
+        let id = args[i + 1], phrase = args[i + 2]
+        var finished = false
+        Task {
+            struct Result: Decodable { let hits: [String] }
+            do {
+                let r = try await YouTubeEngine.shared.call("findInInfo", ["id": id, "phrase": phrase, "client": args.count > i + 3 ? args[i + 3] : ""], as: Result.self)
+                r.hits.forEach { print($0) }
+                if r.hits.isEmpty { print("no hits") }
+            } catch { print("error: \(error)") }
+            finished = true
+        }
+        while !finished { RunLoop.main.run(until: .now + 0.1) }
+        exit(0)
+    }
+
+    #if !os(tvOS)
+    /// `--license-check <id>...`: what MeTube concludes about each video's licence.
+    static func licenseCheckAndExit() -> Never {
+        let args = CommandLine.arguments
+        let ids = Array(args[(args.firstIndex(of: "--license-check")! + 1)...])
+        var finished = false
+        Task { @MainActor in
+            for id in ids { print(id, await VideoLicense.fetch(id)) }
+            finished = true
+        }
+        while !finished { RunLoop.main.run(until: .now + 0.1) }
+        exit(0)
+    }
+    #endif
 }

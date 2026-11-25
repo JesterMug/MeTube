@@ -26,6 +26,9 @@ final class PlaybackSession {
     private(set) var qualityOptions: [HLSSource.QualityOption] = []
     /// The height actually playing right now.
     private(set) var playingHeight: Int = 0
+    /// Width ÷ height of the picture: from the stream's formats at first, then from the playing video.
+    /// (A 4:3 video shouldn't sit in a 16:9 box with black bars.)
+    private(set) var aspectRatio: Double = 16.0 / 9.0
     private(set) var speed: Double
     private(set) var isMuted = false
     /// 0...1, remembered across videos.
@@ -92,6 +95,10 @@ final class PlaybackSession {
         self.details = details
         videoId = details.id
         channelId = details.channelId
+        if let format = details.formats.first(where: { $0.hasVideo && ($0.width ?? 0) > 0 && ($0.height ?? 0) > 0 }),
+           let width = format.width, let height = format.height {
+            aspectRatio = Double(width) / Double(height)
+        }
         captionTracks = details.captions
         let cap = PlaybackPreferences.quality.rawValue
         // In a SharePlay session for this video the group decides position, play state and speed.
@@ -290,6 +297,11 @@ final class PlaybackSession {
         if let item = player.currentItem {
             let height = Int(item.presentationSize.height.rounded())
             if playingHeight != height { playingHeight = height }
+            let size = item.presentationSize
+            if size.width > 0, size.height > 0 {
+                let ratio = (Double(size.width) / Double(size.height) * 100).rounded() / 100
+                if abs(ratio - aspectRatio) > 0.01 { aspectRatio = ratio }
+            }
             if let range = item.loadedTimeRanges.last?.timeRangeValue {
                 let until = (range.start + range.duration).seconds.rounded()
                 if loadedUntil != until { loadedUntil = until }
@@ -459,6 +471,44 @@ final class PlaybackSession {
     }
 
     // MARK: Chapters
+
+    // MARK: Scrubbing
+
+    /// Preview frames for the scrubber (nil when the video has none).
+    private(set) var previewFrames: StoryboardFrames?
+    private(set) var isScrubbing = false
+    @ObservationIgnored private var resumeAfterScrub = false
+    @ObservationIgnored private var lastScrubSeek = Date.distantPast
+
+    func setStoryboard(_ storyboard: Storyboard?) {
+        previewFrames = storyboard.map(StoryboardFrames.init)
+    }
+
+    /// Dragging the bar: the picture follows your finger (while paused, so it doesn't run on under it),
+    /// and playback resumes where you let go. In SharePlay nothing is paused or moved until you let go,
+    /// so the group isn't pushed around by every step of the drag.
+    func beginScrub() {
+        guard !isScrubbing else { return }
+        isScrubbing = true
+        resumeAfterScrub = player.rate != 0
+        if resumeAfterScrub && !followsGroup { player.pause() }
+    }
+
+    func scrub(to seconds: Double) {
+        guard isScrubbing, !followsGroup, Date.now.timeIntervalSince(lastScrubSeek) > 0.07 else { return }
+        lastScrubSeek = .now
+        let target = CMTime(seconds: max(0, min(seconds, (duration ?? seconds) - 1)), preferredTimescale: 600)
+        let tolerance = CMTime(seconds: 1.5, preferredTimescale: 600)  // nearest keyframe: fast enough to follow a finger
+        player.seek(to: target, toleranceBefore: tolerance, toleranceAfter: tolerance)
+    }
+
+    func endScrub(at seconds: Double) {
+        guard isScrubbing else { return }
+        isScrubbing = false
+        seek(to: seconds)
+        if resumeAfterScrub && !followsGroup { player.play() }
+        resumeAfterScrub = false
+    }
 
     func setChapters(_ chapters: [Chapter]) {
         self.chapters = chapters

@@ -95,6 +95,9 @@ final class WatchModel {
             #endif
             self.details = details
             playback = PlaybackSession(source: source, details: details, context: context, autoplay: autoplay && isVisible)
+            #if !os(tvOS)
+            playback?.setStoryboard(details.storyboard)
+            #endif
             PlayQueue.shared.started(summary.id)
             #if !os(tvOS)
             if isVisible { NowPlaying.shared.adopt(self) }
@@ -110,6 +113,7 @@ final class WatchModel {
         if let extras {
             playback?.setInfo(description: extras.description)
             playback?.setChapters(extras.chapters)
+
         }
         // Collaboration videos come without an owner avatar; use the saved one for followed channels.
         if let channelId, let saved = context.subscription(for: channelId) { fallbackAvatar = saved.avatarURL }
@@ -151,9 +155,9 @@ struct WatchView: View {
             VStack(alignment: .leading, spacing: 40) {
                 Spacer(minLength: 240)
                 VStack(alignment: .leading, spacing: 12) {
-                    Text(model.title).font(.title2.weight(.bold)).lineLimit(2)
+                    Text(model.title).font(.title2.weight(.bold)).lineLimit(3)
                     Text([model.author, model.stats].filter { !$0.isEmpty }.joined(separator: " · "))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.muted)
                 }
                 HStack(spacing: 28) {
                     Button { play(fromStart: false) } label: { Label(resumeTitle, systemImage: "play.fill") }
@@ -170,7 +174,7 @@ struct WatchView: View {
                     }
                 }
                 if let description = model.extras?.description, !description.isEmpty {
-                    Text(description).lineLimit(3).foregroundStyle(.secondary).frame(maxWidth: 1200, alignment: .leading)
+                    Text(description).lineLimit(3).foregroundStyle(.muted).frame(maxWidth: 1200, alignment: .leading)
                 }
                 if model.details?.isLive != true {
                     TVCommentsShelf(videoId: model.summary.id).id(model.summary.id)
@@ -245,6 +249,10 @@ struct WatchView: View {
     @State private var model: WatchModel
     @State private var showUpNext = false
     @State private var counted = false
+    #if os(iOS)
+    /// How far the page has been pulled down past its top (iPhone), for pull-down-to-minimise.
+    @State private var pullDistance: CGFloat = 0
+    #endif
     /// Bumped to load the page again (after a SharePlay hand-off stopped its player).
     @State private var reloads = 0
     #if os(iOS)
@@ -407,6 +415,15 @@ struct WatchView: View {
                     .padding(.bottom, 32)
                 }
                 .scrollIndicators(.hidden)
+                #if os(iOS)
+                // Pulling the page down past its top (the video stays pinned above) also shrinks the video.
+                .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, offset in
+                    pullDistance = -offset
+                }
+                .onScrollPhaseChange { old, new in
+                    if old == .interacting, new != .interacting, pullDistance > 70 { minimizeVideo?() }
+                }
+                #endif
             }
         } else {
             regularPage
@@ -527,7 +544,10 @@ struct WatchView: View {
             }
         }
         .overlay { upNextOverlay }
-        .aspectRatio(16 / 9, contentMode: .fit)
+        // The video's own shape, so there are no black bars at the sides when not full screen. Kept
+        // between 4:5 and 2.4:1 so very tall or very wide videos don't take over (or vanish from) the page.
+        .aspectRatio(min(max(model.playback?.aspectRatio ?? 16.0 / 9.0, 0.8), 2.4), contentMode: .fit)
+        .animation(.smooth(duration: 0.3), value: model.playback?.aspectRatio)
         .clipShape(.rect(cornerRadius: isCompact || isTheatre ? 0 : 26, style: .continuous))
         .shadow(color: .black.opacity(isCompact || isTheatre ? 0 : 0.5), radius: 40, y: 20)
     }
@@ -556,10 +576,10 @@ struct WatchView: View {
                     HStack(spacing: 14) {
                         AvatarView(url: model.channelAvatar, name: model.author, size: isCompact ? 38 : 44)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(model.author).font(.system(size: 15, weight: .semibold)).lineLimit(1)
+                            Text(model.author).font(.system(size: 15, weight: .semibold)).lineLimit(2)
                             if !model.channelMeta.isEmpty {
                                 Text(isCompact ? (model.extras?.subscriberCount ?? "") : model.channelMeta)
-                                    .font(.system(size: isCompact ? 12.5 : 13)).foregroundStyle(.secondary).lineLimit(1)
+                                    .font(.system(size: isCompact ? 12.5 : 13)).foregroundStyle(.muted).lineLimit(2)
                             }
                         }
                     }
@@ -576,6 +596,8 @@ struct WatchView: View {
     /// Save, SharePlay and Share as pills under the channel (the iPhone page has no toolbar).
     private var actionPills: some View {
         ScrollView(.horizontal) {
+            // One glass container: the pills share a lens and flow into each other as they move.
+            GlassEffectContainer(spacing: 10) {
             HStack(spacing: 8) {
                 Menu { SaveMenuItems(video: model.shareSummary) } label: { Label("Save", systemImage: "bookmark").pillStyle() }
                     .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
@@ -584,6 +606,7 @@ struct WatchView: View {
                 SharePlayButton(video: model.shareSummary).modifier(ActionPill())
                 ShareLink(item: model.summary.watchURL) { Label("Share", systemImage: "square.and.arrow.up") }
                     .modifier(ActionPill())
+            }
             }
         }
         .scrollIndicators(.hidden)
@@ -601,7 +624,7 @@ struct WatchView: View {
             hint(["?"], "all")
         }
         .font(.system(size: 12.5))
-        .foregroundStyle(.secondary)
+        .foregroundStyle(.muted)
         .accessibilityElement(children: .combine)
     }
 
@@ -640,21 +663,21 @@ struct WatchView: View {
                     .toggleStyle(.switch)
                     .controlSize(.small)
                     .font(.callout.weight(.medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
                     .fixedSize()
                 #else
                 // A small capsule on iPhone: a full-size switch would outweigh the heading.
-                Button { queue.autoplay.toggle() } label: {
+                Button { withAnimation(.morph) { queue.autoplay.toggle() } } label: {
                     Label("Autoplay", systemImage: queue.autoplay ? "play.circle.fill" : "play.circle")
                         .contentTransition(.symbolEffect(.replace))
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(queue.autoplay ? Color.white : .secondary)
+                        .padding(.horizontal, 12)
+                        .frame(height: 30)
+                        .glassCapsule(tint: queue.autoplay ? Color.metubeRed : nil)
                 }
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(queue.autoplay ? Color.white : .secondary)
-                .padding(.horizontal, 12)
-                .frame(height: 30)
-                .background(queue.autoplay ? AnyShapeStyle(Color.metubeRed.opacity(0.85)) : AnyShapeStyle(.white.opacity(0.1)),
-                            in: .capsule)
                 .buttonStyle(.plain)
+                .animation(.morph, value: queue.autoplay)
                 .sensoryFeedback(.selection, trigger: queue.autoplay)
                 .accessibilityAddTraits(queue.autoplay ? .isSelected : [])
                 #endif
@@ -722,8 +745,8 @@ struct RelatedRow: View {
             HStack(alignment: .top, spacing: 14) {
                 VideoThumbnail(video: video, cornerRadius: 14).frame(width: 168)
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(video.title).font(.system(size: 14, weight: .semibold)).lineLimit(2)
-                    Text(video.metadataLine).font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(2)
+                    Text(video.title).font(.system(size: 14, weight: .semibold)).lineLimit(3)
+                    Text(video.metadataLine).font(.system(size: 12.5)).foregroundStyle(.muted).lineLimit(2)
                 }
                 Spacer(minLength: 0)
             }
@@ -750,7 +773,7 @@ extension View {
             .foregroundStyle(.white)
             .padding(.horizontal, 15)
             .frame(height: 38)
-            .background(.white.opacity(0.1), in: .capsule)
+            .glassCapsule()
             .contentShape(.capsule)
     }
 }

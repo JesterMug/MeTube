@@ -133,3 +133,25 @@ struct PlayerView: UIViewControllerRepresentable {
     }
 }
 #endif
+
+// MARK: - Legible secondary text
+
+#if os(tvOS)
+extension ShapeStyle where Self == Color {
+    /// Secondary text: on Apple TV, seen from across the room over artwork, the system's grey is too
+    /// dim, so it's brighter.
+    static var muted: Color { Color.white.opacity(0.8) }
+}
+#else
+extension ShapeStyle where Self == HierarchicalShapeStyle {
+    /// Secondary text (the system's own on Mac and iPhone).
+    static var muted: HierarchicalShapeStyle { .secondary }
+}
+#endif
+
+#if os(tvOS)
+extension View {
+    /// Apple TV has no mini player (the system player handles playback).
+    func miniPlayerInset(open: @escaping () -> Void) -> some View { self }
+}
+#endif

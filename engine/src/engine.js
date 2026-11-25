@@ -238,6 +238,7 @@ async function video({ id }) {
     viewCount: b.view_count ?? null,
     isLive: !!b.is_live,
     hlsManifestUrl: sd.hls_manifest_url ?? null,
+    storyboard: storyboardOf(info),
     captions: (info.captions?.caption_tracks ?? []).filter((t) => t.base_url).map((t) => ({
       url: t.base_url,
       language: t.language_code ?? 'und',
@@ -268,6 +269,16 @@ async function more(token) {
   if (!feed) throw new Error('This list has expired. Reload the page.');
   continuations.delete(token);
   return feed.getContinuation();
+}
+
+// The sprite sheets of small preview frames (for scrubbing): the board whose frames are about 160-360 px wide.
+function storyboardOf(info) {
+  const boards = info.storyboards?.boards || [];
+  if (!boards.length) return null;
+  const fit = boards.filter((b) => b.thumbnail_width >= 140 && b.thumbnail_width <= 360).sort((a, b) => a.thumbnail_width - b.thumbnail_width);
+  const b = fit[0] || boards[boards.length - 1];
+  return { url: b.template_url, width: b.thumbnail_width, height: b.thumbnail_height, count: b.thumbnail_count,
+           columns: b.columns, rows: b.rows, interval: b.interval, sheets: b.storyboard_count };
 }
 
 async function watchExtras({ id }) {
@@ -386,7 +397,22 @@ async function channelVideos({ token }) {
 }
 
 const info = async () => ({ youtubei: globalThis.__youtubei?.version ?? null });
-const engine = { info, search, suggestions, video, duration, watchExtras, comments, replies, channel, channelVideos };
+// Debug: where in the raw watch response does a phrase occur?
+async function findInInfo({ id, phrase, client }) {
+  const info = client && client.length ? await (await yt()).getBasicInfo(id, { client }) : await (await yt()).getInfo(id);
+  const hits = [];
+  const walk = (node, path, depth) => {
+    if (hits.length > 12 || depth > 40 || node == null) return;
+    if (typeof node === 'string') { if (node.includes(phrase)) hits.push(path + ' = ' + node.slice(0, 120)); return; }
+    if (typeof node !== 'object') return;
+    for (const k of Object.keys(node)) walk(node[k], path + '.' + k, depth + 1);
+  };
+  walk(info.page, 'page', 0);
+  walk({ secondary: info.secondary_info, primary: info.primary_info }, 'parsed', 0);
+  return { hits };
+}
+
+const engine = { findInInfo, info, search, suggestions, video, duration, watchExtras, comments, replies, channel, channelVideos };
 globalThis.engine = engine;
 
 globalThis.__engineCall = (callId, fn, jsonArgs) => {

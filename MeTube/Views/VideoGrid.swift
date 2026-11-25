@@ -111,7 +111,7 @@ struct VideoCard: View {
                 #else
                 .font(.headline)
                 #endif
-                .lineLimit(2)
+                .lineLimit(3)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
             Text(video.metadataLine)
@@ -120,8 +120,8 @@ struct VideoCard: View {
                 #else
                 .font(.subheadline)
                 #endif
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+                .foregroundStyle(.muted)
+                .lineLimit(2)
         }
     }
 }
@@ -194,7 +194,7 @@ struct VideoContextMenu: View {
 
     var body: some View {
         Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { PlayQueue.shared.playNext(video) }
-        Button(PlayQueue.shared.contains(video.id) ? "In Queue" : "Add to Queue", systemImage: "text.badge.plus.ltr") {
+        Button(PlayQueue.shared.contains(video.id) ? "In Queue" : "Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") {
             PlayQueue.shared.add(video)
         }
         .disabled(PlayQueue.shared.contains(video.id))
@@ -249,39 +249,38 @@ struct SubscribeButton: View {
     var body: some View {
         let isSubscribed = !matches.isEmpty
         Button {
-            withAnimation(.smooth) {
+            withAnimation(.morph) {
                 context.toggleSubscription(channelId: channelId, name: name, avatarURL: avatarURL)
             }
         } label: {
+            #if os(tvOS)
             Label(isSubscribed ? "Subscribed" : "Subscribe", systemImage: isSubscribed ? "checkmark" : "plus")
-                .contentTransition(.symbolEffect(.replace))
+            #else
+            // One glass capsule: red-tinted to subscribe, clear once subscribed. The tint, the symbol and
+            // the width all animate, so it reads as the same piece of glass changing, not two buttons.
+            HStack(spacing: 6) {
+                Image(systemName: isSubscribed ? "checkmark" : "plus")
+                    .contentTransition(.symbolEffect(.replace))
+                Text(isSubscribed ? "Subscribed" : "Subscribe")
+                    .contentTransition(.interpolate)
+            }
+            .font(.system(size: 14.5, weight: .semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 16)
+            .frame(height: 38)
+            .glassCapsule(tint: isSubscribed ? nil : Color.metubeRed)
+            .contentShape(Capsule())
+            #endif
         }
-        .buttonStyle(SubscribeStyle(isSubscribed: isSubscribed))
-        .animation(.smooth, value: isSubscribed)
-        .sensoryFeedback(.success, trigger: isSubscribed) { _, now in now }
-        .fontWeight(.semibold)
-        #if os(iOS)
-        // Same height and type size as the action pills beside it on iPhone.
-        .controlSize(.regular)
-        .font(.system(size: 14.5, weight: .semibold))
-        #elseif os(macOS)
-        .controlSize(.large)
+        #if os(tvOS)
+        .buttonStyle(.glassProminent)
+        .tint(isSubscribed ? .white : .metubeRed)
+        #else
+        .buttonStyle(.plain)
         #endif
-    }
-}
-
-private struct SubscribeStyle: PrimitiveButtonStyle {
-    let isSubscribed: Bool
-    func makeBody(configuration: Configuration) -> some View {
-        if isSubscribed {
-            Button(role: configuration.role, action: configuration.trigger) { configuration.label }
-                .buttonStyle(.glass)
-                .tint(.primary)  // a neutral pill once subscribed; red is for the call to action
-        } else {
-            Button(role: configuration.role, action: configuration.trigger) { configuration.label }
-                .buttonStyle(.glassProminent)
-                .tint(.metubeRed)
-        }
+        .animation(.morph, value: isSubscribed)
+        .sensoryFeedback(.success, trigger: isSubscribed) { _, now in now }
+        .accessibilityValue(isSubscribed ? "Subscribed" : "Not subscribed")
     }
 }
 

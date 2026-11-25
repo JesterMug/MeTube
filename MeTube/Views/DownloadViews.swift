@@ -23,6 +23,7 @@ struct DownloadButton: View {
             switch item?.state {
             case .finished?:
                 if let item { Text(verbatim: "\(item.height)p · \(formatBytes(item.bytes))") }
+                if let credit = item?.license { Text(credit) }
                 Button("Delete Download", systemImage: "trash", role: .destructive) { downloads.remove(video.id) }
             case .downloading?, .preparing?:
                 Button("Pause", systemImage: "pause") { downloads.pause(video.id) }
@@ -58,9 +59,13 @@ struct DownloadButton: View {
         .menuIndicator(.hidden)
         .disabled(details?.isLive == true)
         .task(id: details?.id) {
-            guard let details, sizes.isEmpty else { return }
+            // Once the video has loaded: is it downloadable at all, and how big would each quality be?
+            guard let details else { return }
+            guard sizes.isEmpty else { return }
             sizes = await DownloadManager.estimatedSizes(for: details)
         }
+        // Download → ring → check: the symbol and width animate between states.
+        .animation(.morph, value: item?.state)
         #if os(iOS)
         .sensoryFeedback(.success, trigger: item?.state == .finished) { _, done in done }
         #endif
@@ -70,6 +75,7 @@ struct DownloadButton: View {
         switch item?.state {
         case .finished?:
             Label("Downloaded", systemImage: "checkmark.circle.fill")
+                .contentTransition(.symbolEffect(.replace))
         case .downloading?, .preparing?, .paused?:
             Label {
                 Text(item?.state == .paused ? "Paused" : "\(Int((item?.progress ?? 0) * 100))%").monospacedDigit()
@@ -152,7 +158,7 @@ struct DownloadsView: View {
         Group {
             if downloads.items.isEmpty {
                 ContentUnavailableView("No Downloads", systemImage: "arrow.down.circle",
-                                       description: Text("Download videos from their page or menu to watch them offline."))
+                                       description: Text("Download a video from its page or menu to watch it offline."))
             } else {
                 List {
                     Section {
@@ -213,8 +219,8 @@ struct DownloadsView: View {
                     .clipShape(.rect(cornerRadius: 10, style: .continuous))
                 VStack(alignment: .leading, spacing: 4) {
                     Text(item.summary.title.isEmpty ? (item.details?.title ?? "") : item.summary.title)
-                        .font(.system(size: 15, weight: .semibold)).lineLimit(2)
-                    Text(detail(item)).font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
+                        .font(.system(size: 15, weight: .semibold)).lineLimit(3)
+                    Text(detail(item)).font(.system(size: 12.5)).foregroundStyle(.muted).lineLimit(2)
                     if item.state != .finished {
                         ProgressView(value: item.progress)
                             .tint(item.state == .downloading ? Color.metubeRed : .secondary)
@@ -237,7 +243,7 @@ struct DownloadsView: View {
     private func detail(_ item: DownloadManager.Item) -> String {
         let channel = item.summary.author ?? item.details?.author ?? ""
         let state: String = switch item.state {
-        case .finished: "\(item.height)p · \(formatBytes(item.bytes))"
+        case .finished: "\(item.height)p · \(formatBytes(item.bytes))" + (item.license != nil ? " · CC BY" : "")
         case .downloading: "Downloading \(Int(item.progress * 100))% · \(item.height)p"
         case .preparing: "Preparing…"
         case .paused: "Paused · \(Int(item.progress * 100))%"

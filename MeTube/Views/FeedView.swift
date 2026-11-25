@@ -116,7 +116,7 @@ struct FeedView: View {
                 if !feed.failedChannels.isEmpty {
                     Label("Couldn't load \(feed.failedChannels.count) channel(s): \(feed.failedChannels.prefix(3).joined(separator: ", "))",
                           systemImage: "exclamationmark.triangle")
-                        .font(.callout).foregroundStyle(.secondary)
+                        .font(.callout).foregroundStyle(.muted)
                 }
             }
             .padding(.horizontal, Layout.pagePadding)
@@ -138,7 +138,7 @@ struct FeedView: View {
                     .font(.system(size: 34, weight: .bold))
                     .accessibilityAddTraits(.isHeader)
                 Text(feed.lastRefresh.map { "\(subscriptions.count) channels · updated \(relativeDate($0))" } ?? "\(subscriptions.count) channels")
-                    .font(.callout).foregroundStyle(.secondary)
+                    .font(.callout).foregroundStyle(.muted)
             }
             Spacer(minLength: 16)
             FeedFilterBar(groupId: $groupId, hideWatched: $hideWatched, compact: true) { editingGroups = true }
@@ -165,7 +165,7 @@ struct FeedView: View {
                         .padding(.horizontal, 6).padding(.vertical, 2)
                         .background(.white.opacity(0.1), in: .rect(cornerRadius: 5))
                 }
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.muted)
                 .padding(.horizontal, 14)
                 .frame(width: 240, height: 40)
                 .contentShape(Capsule())
@@ -257,9 +257,9 @@ struct ContinueWatchingRow: View {
             VideoThumbnail(video: record.summary, progress: record.progress, cornerRadius: 12)
                 .frame(width: 168)
             VStack(alignment: .leading, spacing: 6) {
-                Text(record.title).font(.headline).lineLimit(2)
+                Text(record.title).font(.headline).lineLimit(3)
                 Text([record.author, remaining(record)].compactMap { $0 }.joined(separator: " · "))
-                    .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    .font(.subheadline).foregroundStyle(.muted).lineLimit(2)
             }
             #if os(macOS)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -293,13 +293,15 @@ struct ChannelStrip: View {
 
     #if os(tvOS)
     private let size: CGFloat = 120
+    private var strideSpacing: CGFloat { 56 }
     #else
     private let size: CGFloat = 62
+    private var strideSpacing: CGFloat { size * 0.28 }
     #endif
 
     var body: some View {
         ScrollView(.horizontal) {
-            LazyHStack(alignment: .top, spacing: size * 0.28) {
+            LazyHStack(alignment: .top, spacing: strideSpacing) {
                 ForEach(ordered) { sub in
                     NavigationLink(value: Route.channel(id: sub.channelId, name: sub.name)) {
                         VStack(spacing: 8) {
@@ -311,10 +313,18 @@ struct ChannelStrip: View {
                                                           : AnyShapeStyle(.white.opacity(0.12)), lineWidth: 3)
                                 }
                             Text(sub.name)
+                                #if os(tvOS)
+                                .font(.system(size: 26, weight: .medium))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
+                                .multilineTextAlignment(.center)
+                                .frame(width: size + 70)
+                                #else
                                 .font(.system(size: 11.5))
-                                .foregroundStyle(.secondary)
                                 .lineLimit(1)
                                 .frame(width: size + 6)
+                                #endif
+                                .foregroundStyle(.muted)
                         }
                     }
                     #if os(tvOS)
@@ -363,7 +373,7 @@ struct TVHomeHero: View {
             }
             // Softened, so lettering in the artwork never competes with the title over it.
             .blur(radius: 8)
-            .frame(height: 760)
+            .frame(height: 700)
             .frame(maxWidth: .infinity)
             .clipped()
             .overlay {

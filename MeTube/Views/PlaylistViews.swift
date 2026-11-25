@@ -23,7 +23,7 @@ struct SaveMenuItems: View {
 
     var body: some View {
         let saved = !inWatchLater.isEmpty
-        Button(saved ? "Remove from Watch Later" : "Save to Watch Later", systemImage: saved ? "clock.badge.xmark" : "clock.badge.plus") {
+        Button(saved ? "Remove from Watch Later" : "Save to Watch Later", systemImage: saved ? "clock.badge.checkmark" : "clock") {
             context.toggleWatchLater(video)
         }
         Menu("Add to Playlist", systemImage: "text.badge.plus") {
@@ -75,7 +75,7 @@ struct PlaylistView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         HStack(spacing: 12) {
-                            Text(summaryLine).foregroundStyle(.secondary)
+                            Text(summaryLine).foregroundStyle(.muted)
                             Spacer()
                             NavigationLink(value: Route.playAll(playlistId: playlistId, shuffled: false)) {
                                 Label("Play All", systemImage: "play.fill")
@@ -203,7 +203,7 @@ struct LibraryView: View {
                     }
                     if !playlists.contains(where: { !$0.isWatchLater }) {
                         Text("No playlists yet. Use Add to Playlist on any video, or New to start one.")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.muted)
                             .padding(.vertical, 8)
                     }
                     ForEach(playlists.filter { !$0.isWatchLater }) { list in
@@ -235,7 +235,7 @@ struct LibraryView: View {
     #endif
 
     #if os(tvOS)
-    private let tileScale: CGFloat = 1.9  // read from across the room
+    private let tileScale: CGFloat = 2.5  // read from across the room
     #else
     private let tileScale: CGFloat = 1
     #endif
@@ -259,6 +259,20 @@ struct LibraryView: View {
         let done = downloads.items.filter { $0.state == .finished }
         return done.isEmpty ? "Watch offline" : "\(done.count) · \(formatBytes(downloads.totalBytes))"
     }
+    #endif
+
+    #if os(tvOS)
+    private var rowTitleFont: Font { .title3.weight(.semibold) }
+    private var rowDetailFont: Font { .callout }
+    #else
+    private var rowTitleFont: Font { .system(size: 15.5, weight: .semibold) }
+    private var rowDetailFont: Font { .system(size: 13) }
+    #endif
+
+    #if os(tvOS)
+    private var rowBadgeFont: Font { .system(size: 24, weight: .bold) }
+    #else
+    private var rowBadgeFont: Font { .system(size: 11, weight: .bold) }
     #endif
 
     private func count(_ id: String) -> Int { items.lazy.filter { $0.playlistId == id }.count }
@@ -294,23 +308,23 @@ struct LibraryView: View {
                 } else {
                     RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.quaternary)
                         .aspectRatio(16 / 9, contentMode: .fit)
-                        .overlay { Image(systemName: "list.and.film").foregroundStyle(.secondary) }
+                        .overlay { Image(systemName: "list.and.film").foregroundStyle(.muted) }
                 }
             }
             .frame(width: rowThumbWidth, height: rowThumbHeight)
             .clipShape(.rect(cornerRadius: 12, style: .continuous))
             .overlay(alignment: .bottomTrailing) {
                 Text("\(listItems.count)")
-                    .font(.system(size: 11, weight: .bold))
+                    .font(rowBadgeFont)
                     .foregroundStyle(.white)
                     .padding(.horizontal, 6).padding(.vertical, 2)
                     .background(.black.opacity(0.55), in: .rect(cornerRadius: 6, style: .continuous))
                     .padding(5)
             }
             VStack(alignment: .leading, spacing: 3) {
-                Text(list.name).font(.system(size: 15.5, weight: .semibold)).lineLimit(1)
+                Text(list.name).font(rowTitleFont).lineLimit(2)
                 Text("\(listItems.count) videos" + (total > 0 ? " · \(total / 3600 > 0 ? "\(total / 3600) hr" : "\(total / 60) min")" : ""))
-                    .font(.system(size: 13)).foregroundStyle(.secondary)
+                    .font(rowDetailFont).foregroundStyle(.muted)
             }
             Spacer()
             Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)

@@ -49,7 +49,7 @@ struct SearchView: View {
                     Label {
                         Text(text)
                     } icon: {
-                        Image(systemName: query.isEmpty ? "clock.arrow.circlepath" : "magnifyingglass").foregroundStyle(.secondary)
+                        Image(systemName: query.isEmpty ? "clock.arrow.circlepath" : "magnifyingglass").foregroundStyle(.muted)
                     }
                     .searchCompletion(text)
                     .tint(.primary)

@@ -26,7 +26,7 @@ struct SettingsView: View {
                 LabeledContent("Channel Speeds") {
                     HStack {
                         Text(channelSettings.isEmpty ? "None" : "\(channelSettings.count) channel\(channelSettings.count == 1 ? "" : "s")")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.muted)
                         if !channelSettings.isEmpty {
                             Button("Reset") {
                                 channelSettings.forEach(context.delete)
@@ -120,7 +120,7 @@ struct SettingsView: View {
     #endif
 
     private func shortcut(_ title: String, _ keys: String) -> some View {
-        LabeledContent(title) { Text(keys).monospaced().foregroundStyle(.secondary) }
+        LabeledContent(title) { Text(keys).monospaced().foregroundStyle(.muted) }
     }
 }
 
@@ -157,7 +157,7 @@ private struct EngineSection: View {
                 Text(updater.lastChecked.map { relativeDate($0) } ?? "Never")
             }
             if let message = updater.message {
-                Text(message).foregroundStyle(.secondary)
+                Text(message).foregroundStyle(.muted)
             }
             HStack {
                 Button(updater.isChecking ? "Checking…" : "Check for Update") {

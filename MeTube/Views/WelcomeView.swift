@@ -37,6 +37,67 @@ struct WelcomeView: View {
     }
 
     var body: some View {
+        #if os(tvOS)
+        tvBody
+        #else
+        standardBody
+        #endif
+    }
+
+    #if os(tvOS)
+    /// Apple TV: a full-screen, two-column layout read from across the room — icon and title on the
+    /// left, the features and Continue on the right — on its own solid background.
+    private var tvBody: some View {
+        HStack(alignment: .center, spacing: 120) {
+            VStack(spacing: 40) {
+                AppMark().frame(width: 280, height: 280).shadow(color: .black.opacity(0.5), radius: 30, y: 14)
+                Text("Welcome to MeTube").font(.system(size: 68, weight: .bold)).multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: 640)
+            VStack(alignment: .leading, spacing: 44) {
+                ForEach(Array(features.enumerated()), id: \.element.id) { index, feature in
+                    HStack(alignment: .top, spacing: 28) {
+                        Image(systemName: feature.symbol)
+                            .font(.system(size: 52, weight: .medium))
+                            .foregroundStyle(feature.color)
+                            .frame(width: 84)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(feature.title).font(.system(size: 40, weight: .semibold))
+                            Text(feature.detail).font(.system(size: 31)).foregroundStyle(.white.opacity(0.82))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .opacity(appeared ? 1 : 0)
+                    .offset(y: appeared ? 0 : 16)
+                    .animation(.smooth(duration: 0.5).delay(0.15 + Double(index) * 0.08), value: appeared)
+                }
+                Button {
+                    UserDefaults.standard.set(true, forKey: "welcome.seen")
+                    dismiss()
+                } label: {
+                    Text("Continue").font(.system(size: 36, weight: .semibold)).frame(minWidth: 360).padding(.vertical, 6)
+                }
+                .buttonStyle(.glassProminent)
+                .tint(.metubeRed)
+                .padding(.top, 12)
+            }
+        }
+        .padding(.horizontal, 100)
+        .padding(.vertical, 60)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // Solid, edge to edge: nothing of the page underneath shows through.
+        .background {
+            LinearGradient(colors: [Color(red: 0.11, green: 0.12, blue: 0.27), Color(red: 0.04, green: 0.04, blue: 0.1)],
+                           startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea()
+        }
+        .preferredColorScheme(.dark)
+        .onAppear { appeared = true }
+    }
+    #endif
+
+    #if !os(tvOS)
+    private var standardBody: some View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(spacing: 30) {
@@ -59,7 +120,7 @@ struct WelcomeView: View {
                                     .frame(width: symbolSize * 1.6)
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(feature.title).font(.headline)
-                                    Text(feature.detail).font(.subheadline).foregroundStyle(.secondary)
+                                    Text(feature.detail).font(.subheadline).foregroundStyle(.muted)
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
                             }
@@ -110,6 +171,7 @@ struct WelcomeView: View {
         }
         #endif
     }
+    #endif
 
     #if !os(tvOS)
     private func importFromYouTube() {

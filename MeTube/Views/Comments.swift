@@ -157,12 +157,12 @@ private struct CommentHeader: View {
                 .background(comment.isOwner ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear), in: .capsule)
                 .accessibilityLabel(comment.isOwner ? "\(comment.author), creator" : comment.author)
             if let published = comment.published {
-                Text(published).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(published).font(.caption).foregroundStyle(.muted).lineLimit(1)
             }
             if comment.isPinned {
                 Image(systemName: "pin.fill")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
                     .accessibilityLabel("Pinned")
             }
         }
@@ -172,7 +172,7 @@ private struct CommentHeader: View {
 #if !os(tvOS)
 
 /// Text that stops at `lineLimit` lines and offers "Read more" only when it actually overflows.
-private struct ExpandableText: View {
+struct ExpandableText: View {
     let text: String
     var lineLimit = 5
     var font: Font = .body
@@ -203,7 +203,7 @@ private struct ExpandableText: View {
                 }
                 .buttonStyle(.borderless)
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.muted)
             }
         }
     }
@@ -225,7 +225,7 @@ private struct CommentRow: View {
                 if let likes = comment.likes {
                     Label(likes, systemImage: "hand.thumbsup")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.muted)
                         .accessibilityLabel("\(likes) likes")
                 }
             }
@@ -296,7 +296,7 @@ private struct CommentThreadView: View {
                 Button("Replies couldn't be loaded. Try Again") { Task { await thread.retry() } }
                     .buttonStyle(.borderless)
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
             } else if thread.next != nil {
                 Button {
                     Task {
@@ -341,7 +341,7 @@ private struct CommentsList: View {
                     .buttonStyle(.glass)
             }
         } else if feed.comments.isEmpty {
-            Text("No comments yet.").foregroundStyle(.secondary)
+            Text("No comments yet.").foregroundStyle(.muted)
         } else if feed.next != nil {
             if loadsMoreOnScroll {
                 ProgressView()
@@ -366,7 +366,7 @@ private struct CommentsTitle: View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text("Comments").font(font.weight(.semibold))
             if let count {
-                Text(count).font(font).foregroundStyle(.secondary)
+                Text(count).font(font).foregroundStyle(.muted)
                     .contentTransition(.numericText())
             }
         }
@@ -428,7 +428,7 @@ struct CommentsPreview: View {
                 if first != nil {
                     Image(systemName: "chevron.up.chevron.down")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.muted)
                         .accessibilityHidden(true)
                 }
             }
@@ -444,14 +444,14 @@ struct CommentsPreview: View {
                 .transition(.opacity)
             } else if feed?.failed == true {
                 HStack {
-                    Text("Comments couldn't be loaded.").font(.subheadline).foregroundStyle(.secondary)
+                    Text("Comments couldn't be loaded.").font(.subheadline).foregroundStyle(.muted)
                     Spacer()
                     Button("Try Again") { Task { await feed?.loadMore(retry: true) } }
                         .font(.subheadline.weight(.semibold))
                         .buttonStyle(.borderless)
                 }
             } else if feed?.loaded == true && feed?.isLoading == false {
-                Text("No comments yet.").font(.subheadline).foregroundStyle(.secondary)
+                Text("No comments yet.").font(.subheadline).foregroundStyle(.muted)
             } else {
                 // Placeholder lines while the first page loads.
                 HStack(alignment: .top, spacing: 10) {
@@ -521,7 +521,7 @@ struct TVCommentsShelf: View {
         VStack(alignment: .leading, spacing: 24) {
             HStack(alignment: .firstTextBaseline, spacing: 14) {
                 Text("Comments").font(.title3.weight(.semibold))
-                if let count = feed?.count { Text(count).font(.title3).foregroundStyle(.secondary) }
+                if let count = feed?.count { Text(count).font(.title3).foregroundStyle(.muted) }
             }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
@@ -546,7 +546,7 @@ struct TVCommentsShelf: View {
             } else if feed?.failed == true {
                 Button("Comments couldn't be loaded. Try Again") { Task { await feed?.loadMore(retry: true) } }
             } else if feed?.loaded == true && feed?.isLoading == false {
-                Text("No comments yet.").foregroundStyle(.secondary)
+                Text("No comments yet.").foregroundStyle(.muted)
             } else {
                 ProgressView().frame(maxWidth: .infinity, minHeight: 260)
             }
@@ -582,7 +582,7 @@ private struct TVCommentCard: View {
                 }
             }
             .font(.caption)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.muted)
         }
         .padding(28)
         .frame(width: 560, height: 300, alignment: .topLeading)
@@ -601,7 +601,7 @@ private struct TVCommentDetail: View {
                 if let thread {
                     Text(comment.repliesLabel ?? "Replies")
                         .font(.headline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.muted)
                         .padding(.top, 10)
                     ForEach(thread.replies) { reply in
                         TVFocusRow { TVCommentBody(comment: reply, avatarSize: 48, font: .callout) }
@@ -642,7 +642,7 @@ private struct TVCommentBody: View {
                 if let likes = comment.likes {
                     Label(likes, systemImage: "hand.thumbsup")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.muted)
                         .accessibilityLabel("\(likes) likes")
                 }
             }

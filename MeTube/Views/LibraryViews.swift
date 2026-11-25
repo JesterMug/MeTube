@@ -322,7 +322,7 @@ private struct HistoryCard: View {
                 #else
                 .font(.headline)
                 #endif
-                .lineLimit(2)
+                .lineLimit(3)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
             Text(metadata)
@@ -331,8 +331,8 @@ private struct HistoryCard: View {
                 #else
                 .font(.subheadline)
                 #endif
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+                .foregroundStyle(.muted)
+                .lineLimit(2)
         }
     }
 
@@ -377,6 +377,10 @@ struct ChannelView: View {
             }
         }
         .navigationTitle(page?.name ?? fallbackName ?? "Channel")
+        #if os(iOS)
+        // The name is in the header below the banner; a large title on top of the artwork only clashes with it.
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
         .task(id: channelId) { await load() }
     }
 
@@ -384,27 +388,38 @@ struct ChannelView: View {
     /// identity and the one prominent action sit below it in the content layer.
     private func hero(_ page: ChannelPage) -> some View {
         VStack(alignment: .leading, spacing: 20) {
-            // A fixed-size frame with the image as an overlay, so a fill-mode image can't widen the page.
-            Color.clear
-                .frame(maxWidth: .infinity)
-                .frame(height: bannerHeight)
-                .overlay {
-                    if let banner = page.banner, let url = URL(string: banner) {
-                        RemoteImage(url: url, maxPixels: 2560) { Rectangle().fill(.quaternary) }
-                    } else {
-                        LinearGradient(colors: [.red.opacity(0.35), .clear], startPoint: .topLeading, endPoint: .bottomTrailing)
+            banner(page)
+            #if os(iOS)
+            // iPhone: identity on its own rows, buttons below it. (One row for avatar, name, Groups and
+            // Subscribe leaves each a sliver.)
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(alignment: .center, spacing: 14) {
+                    AvatarView(url: page.avatar, name: page.name, size: avatarSize)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(page.name).font(.title2.weight(.bold)).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                        Text([page.handle, page.subscriberCount, page.videoCount].compactMap { $0 }.joined(separator: " · "))
+                            .font(.subheadline).foregroundStyle(.muted)
+                            .lineLimit(3).fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                .clipped()
-                .backgroundExtensionEffect()
-
+                HStack(spacing: 10) {
+                    SubscribeButton(channelId: page.id, name: page.name, avatarURL: page.avatar)
+                    ChannelGroupsMenu(channelId: page.id).buttonStyle(.glass).fixedSize()
+                    Spacer(minLength: 0)
+                }
+                if let description = page.description, !description.isEmpty {
+                    ExpandableText(text: description, lineLimit: 3).foregroundStyle(.muted)
+                }
+            }
+            .padding(.horizontal, Layout.pagePadding)
+            #else
             HStack(alignment: .center, spacing: 18) {
                 AvatarView(url: page.avatar, size: avatarSize)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(page.name).font(.largeTitle.weight(.bold)).lineLimit(1)
+                    Text(page.name).font(.largeTitle.weight(.bold)).lineLimit(2)
                     Text([page.handle, page.subscriberCount, page.videoCount].compactMap { $0 }.joined(separator: " · "))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .foregroundStyle(.muted)
+                        .lineLimit(2)
                 }
                 Spacer(minLength: 12)
                 #if !os(tvOS)
@@ -418,19 +433,54 @@ struct ChannelView: View {
             .padding(.horizontal, Layout.pagePadding)
 
             if let description = page.description, !description.isEmpty {
+                #if os(tvOS)
                 Text(description)
-                    .lineLimit(2)
-                    .foregroundStyle(.secondary)
+                    .lineLimit(3)
+                    .foregroundStyle(.muted)
+                    .frame(maxWidth: Layout.readableWidth, alignment: .leading)
+                    .padding(.horizontal, Layout.pagePadding)
+                #else
+                ExpandableText(text: description, lineLimit: 2)
+                    .foregroundStyle(.muted)
                     .frame(maxWidth: Layout.readableWidth, alignment: .leading)
                     .padding(.horizontal, Layout.pagePadding)
                     .selectableText()
+                #endif
             }
+            #endif
         }
+    }
+
+    /// The channel's banner, edge to edge. A fixed-size frame with the image as an overlay, so a
+    /// fill-mode image can't widen the page; fading into the page below so nothing sits on a hard edge.
+    private func banner(_ page: ChannelPage) -> some View {
+        Color.clear
+            .frame(maxWidth: .infinity)
+            .frame(height: bannerHeight)
+            .overlay {
+                if let banner = page.banner, let url = URL(string: banner) {
+                    RemoteImage(url: url, maxPixels: 2560) { Rectangle().fill(.quaternary) }
+                } else {
+                    LinearGradient(colors: [.red.opacity(0.35), .clear], startPoint: .topLeading, endPoint: .bottomTrailing)
+                }
+            }
+            .overlay {
+                #if os(iOS)
+                // The status bar and back button sit on the banner: keep them legible on any artwork.
+                LinearGradient(colors: [.black.opacity(0.55), .clear, .clear, .black.opacity(0.35)],
+                               startPoint: .top, endPoint: .bottom)
+                #endif
+            }
+            .clipped()
+            .backgroundExtensionEffect()
     }
 
     #if os(tvOS)
     private let bannerHeight: CGFloat = 320
     private let avatarSize: CGFloat = 120
+    #elseif os(iOS)
+    private let bannerHeight: CGFloat = 170
+    private let avatarSize: CGFloat = 64
     #else
     private let bannerHeight: CGFloat = 220
     private let avatarSize: CGFloat = 76

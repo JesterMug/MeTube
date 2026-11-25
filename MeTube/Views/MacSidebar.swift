@@ -75,7 +75,7 @@ struct MacSplitView: View {
                 Text(title).lineLimit(1)
                 Spacer(minLength: 6)
                 if let count, count > 0 {
-                    Text(count.formatted()).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                    Text(count.formatted()).font(.caption).foregroundStyle(.muted).monospacedDigit()
                 }
             }
         } icon: {

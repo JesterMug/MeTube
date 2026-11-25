@@ -3,6 +3,53 @@ import AVFoundation
 import Foundation
 import Observation
 
+/// A video's licence, read from its watch page. Any video can be downloaded; a Creative Commons one is
+/// credited as such in the Downloads list.
+enum VideoLicense: Equatable, Sendable {
+    /// The licence as YouTube words it: "Creative Commons Attribution license (reuse allowed)".
+    case creativeCommons(String)
+    /// The standard YouTube licence: streaming only.
+    case standard
+    /// The video's page couldn't be read (offline, or YouTube changed it).
+    case unknown
+
+    var allowsDownload: Bool { if case .creativeCommons = self { true } else { false } }
+
+    static let helpURL = URL(string: "https://support.google.com/youtube/answer/2797468")!
+
+    @MainActor private static var cache: [String: VideoLicense] = [:]
+
+    @MainActor static func cached(_ id: String) -> VideoLicense? { cache[id] }
+
+    /// Reads the "License" row from the video's watch page (about 300 KB), once per video.
+    @MainActor static func fetch(_ id: String) async -> VideoLicense {
+        if let known = cache[id] { return known }
+        var components = URLComponents(string: "https://www.youtube.com/watch")!
+        components.queryItems = [URLQueryItem(name: "v", value: id), URLQueryItem(name: "hl", value: "en")]
+        var request = URLRequest(url: components.url!)
+        request.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15",
+                         forHTTPHeaderField: "User-Agent")
+        request.setValue("CONSENT=YES+1; SOCS=CAI", forHTTPHeaderField: "Cookie")
+        request.setValue("en-US,en;q=0.9", forHTTPHeaderField: "Accept-Language")
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200 else { return .unknown }
+        let page = String(decoding: data, as: UTF8.self)
+        // The page must have loaded as a real watch page, or "no licence row" would wrongly mean Standard.
+        guard page.contains("ytInitialData") else { return .unknown }
+        let pattern = #""text":"License"\}\]\},"contents":\[\{"runs":\[\{"text":"([^"]+)""#
+        let result: VideoLicense
+        if let range = page.range(of: pattern, options: .regularExpression),
+           let text = page[range].split(separator: "\"").last.map(String.init),
+           text.localizedCaseInsensitiveContains("Creative Commons") {
+            result = .creativeCommons(text)
+        } else {
+            result = .standard
+        }
+        cache[id] = result
+        return result
+    }
+}
+
 /// Videos saved for offline watching (Mac, iPhone, iPad). Each download is Apple's HLS offline
 /// package (`AVAssetDownloadTask`), so it downloads in the background, survives the app quitting,
 /// and plays through the same player with no network. Downloads stay on the device that made them.
@@ -28,11 +75,15 @@ final class DownloadManager: NSObject {
         var details: VideoDetails?
         var extras: WatchExtras?
         var error: String?
+        /// The licence it was downloaded under (shown as credit).
+        var license: String?
         var id: String { summary.id }
     }
 
     /// The choices offered when downloading, best first.
     static let heights = [1080, 720, 480, 360]
+    /// Downloads already retried once automatically after failing at the start.
+    @ObservationIgnored private var retried: Set<String> = []
 
     /// Newest first.
     private(set) var items: [Item] = []
@@ -105,6 +156,9 @@ final class DownloadManager: NSObject {
             async let extrasTask = try? YouTubeEngine.shared.watchExtras(video.id)
             let details = try await YouTubeEngine.shared.video(video.id)
             guard !details.isLive else { throw DownloadError.live }
+            // Best effort: a Creative Commons video is credited as such.
+            var licenseLabel: String?
+            if case .creativeCommons(let label) = await VideoLicense.fetch(video.id) { licenseLabel = label }
             guard let master = details.hlsManifestUrl.flatMap(URL.init(string:)) else { throw DownloadError.noStream }
             let extras = await extrasTask
             guard item(video.id) != nil else { return }  // cancelled while preparing
@@ -126,6 +180,7 @@ final class DownloadManager: NSObject {
             task.taskDescription = video.id
             tasks[video.id] = task
             update(video.id) {
+                $0.license = licenseLabel
                 $0.details = details
                 $0.extras = extras
                 $0.state = .downloading
@@ -333,8 +388,16 @@ extension DownloadManager: AVAssetDownloadDelegate {
             tasks[id] = nil
             guard !cancelled else { return }  // removed by the user
             if let message {
+                // YouTube sometimes refuses a fresh manifest's first request (HTTP 401): a new one works.
+                if let item = item(id), item.progress == 0, !retried.contains(id) {
+                    retried.insert(id)
+                    remove(id)
+                    download(item.summary, height: item.height)
+                    return
+                }
                 update(id) { $0.state = .failed; $0.error = message }
             } else {
+                retried.remove(id)
                 let size = item(id)?.packagePath.map { Self.size(of: Self.resolve($0)) } ?? 0
                 update(id) { $0.state = .finished; $0.progress = 1; $0.bytes = size }
             }

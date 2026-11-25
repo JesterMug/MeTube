@@ -78,6 +78,15 @@ struct GlassPlayer: View {
         }
         .clipShape(.rect(cornerRadius: isFullScreen ? 0 : cornerRadius, style: .continuous))
         #if os(iOS)
+        // Pull the video down to shrink it to the mini player, playing or paused, controls showing or
+        // not. A short quick flick counts as well as a long drag, and some sideways drift is fine; taps,
+        // the scrubber and buttons keep their own gestures.
+        .simultaneousGesture(DragGesture(minimumDistance: 12).onEnded { value in
+            let down = max(value.translation.height, value.predictedEndTranslation.height * 0.45)
+            guard let onClose, !isFullScreen, down > 60,
+                  value.translation.height > 0, value.translation.height > abs(value.translation.width) * 1.1 else { return }
+            onClose()
+        })
 
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { playerWidth = $0 }
         .sensoryFeedback(.impact(weight: .light), trigger: flash?.id)
@@ -123,7 +132,12 @@ struct GlassPlayer: View {
         #endif
     }
 
-    private var showControls: Bool { controlsVisible || !session.isPlaying || showingSettings }
+    private var showControls: Bool {
+        #if DEBUG
+        if CommandLine.arguments.contains("--demo-scrub") { return true }
+        #endif
+        return controlsVisible || !session.isPlaying || showingSettings
+    }
 
     private var isCompact: Bool {
         #if os(iOS)
@@ -166,9 +180,11 @@ struct GlassPlayer: View {
                     .padding(.leading, 8)
                     Spacer(minLength: 12)
                     if !session.captionTracks.isEmpty {
-                        iconButton(session.selectedCaption == nil ? "captions.bubble" : "captions.bubble.fill", "Captions") {
+                        iconButton(session.selectedCaption == nil ? "captions.bubble" : "captions.bubble.fill",
+                                   session.selectedCaption == nil ? "Captions On (C)" : "Captions Off (C)") {
                             session.toggleCaptions()
                         }
+                        .foregroundStyle(session.selectedCaption == nil ? Color.white : Color.metubeRed)
                     }
                     settingsButton
                     if !narrowBar {
@@ -214,6 +230,19 @@ struct GlassPlayer: View {
                             .frame(width: 36, height: 36)
                             .glassEffect(.regular.interactive(), in: .circle)
                     }
+                    if !session.captionTracks.isEmpty {
+                        // On/off at a glance: filled and red when captions are showing.
+                        Button { session.toggleCaptions(); revealControls() } label: {
+                            Image(systemName: session.selectedCaption == nil ? "captions.bubble" : "captions.bubble.fill")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(session.selectedCaption == nil ? Color.white : Color.metubeRed)
+                                .frame(width: 36, height: 36)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.bouncy)
+                        .glassEffect(.regular.interactive(), in: .circle)
+                        .accessibilityLabel(session.selectedCaption == nil ? "Turn captions on" : "Turn captions off")
+                    }
                     settingsButton
                         .padding(.horizontal, 2)
                         .frame(height: 36)
@@ -234,7 +263,7 @@ struct GlassPlayer: View {
                                 .frame(width: 44, height: 44)  // a full-size touch target
                                 .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.bouncy)
                         .padding(-12)  // keep the visible layout where it was
                         .accessibilityLabel("Full Screen")
                     }
@@ -274,7 +303,7 @@ struct GlassPlayer: View {
             .frame(minHeight: 32)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.bouncy)
         .accessibilityLabel(session.isAtLiveEdge ? "Live" : "Go to live")
     }
 
@@ -301,7 +330,7 @@ struct GlassPlayer: View {
             .frame(height: 36)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.bouncy)
         .accessibilityLabel("Playback settings, \(session.qualityLabel)")
         #if os(macOS)
         .popover(isPresented: $showingSettings, arrowEdge: .bottom) {
@@ -313,11 +342,12 @@ struct GlassPlayer: View {
     private func iconButton(_ symbol: String, _ label: String, size: CGFloat = 17, action: @escaping () -> Void) -> some View {
         Button(action: { action(); revealControls() }) {
             Image(systemName: symbol)
+                .contentTransition(.symbolEffect(.replace))
                 .font(.system(size: size, weight: .semibold))
                 .frame(width: 40, height: 40)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.bouncy)
         .accessibilityLabel(label)
         .help(label)
     }
@@ -325,10 +355,11 @@ struct GlassPlayer: View {
     private func circleButton(_ symbol: String, _ label: String, size: CGFloat, action: @escaping () -> Void) -> some View {
         Button(action: { action(); revealControls() }) {
             Image(systemName: symbol)
+                .contentTransition(.symbolEffect(.replace))
                 .font(.system(size: size * 0.4, weight: .semibold))
                 .frame(width: size, height: size)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.bouncy)
         .glassEffect(.regular.interactive(), in: .circle)
         .accessibilityLabel(label)
     }
@@ -471,7 +502,7 @@ struct VolumeControl: View {
                     .frame(width: 40, height: 40)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.bouncy)
             .accessibilityLabel(level == 0 ? "Unmute" : "Mute")
             .help(level == 0 ? "Unmute (M)" : "Mute (M)")
             if hovering || dragging {
@@ -559,23 +590,26 @@ struct PlayerScrubber: View {
                     .shadow(color: .black.opacity(0.4), radius: 4, y: 1)
                     .offset(x: width * shown / duration - (compact ? 6 : 8))
                 if let label = previewLabel(width: width, duration: duration) {
-                    Text(label.text)
-                        .font(.caption.weight(.semibold).monospacedDigit())
-                        .padding(.horizontal, 8).padding(.vertical, 4)
-                        .glassEffect(.regular, in: .capsule)
-                        .fixedSize()
-                        .position(x: min(max(label.x, 50), width - 50), y: -18)
+                    let size = bubbleSize
+                    let half = size.width / 2 + 8
+                    previewBubble(label, duration: duration)
+                        .position(x: min(max(label.x, half), max(width - half, half)), y: -(size.height / 2) - 12)
+                        .allowsHitTesting(false)
+                        .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .bottom)))
                 }
             }
             .frame(maxHeight: .infinity)
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { value in
-                    dragTime = min(max(value.location.x / width, 0), 1) * duration
+                    let time = min(max(value.location.x / width, 0), 1) * duration
+                    dragTime = time
+                    session.beginScrub()
+                    session.scrub(to: time)  // the picture follows the drag
                     onScrub()
                 }
                 .onEnded { value in
-                    session.seek(to: min(max(value.location.x / width, 0), 1) * duration)
+                    session.endScrub(at: min(max(value.location.x / width, 0), 1) * duration)
                     dragTime = nil
                 })
             #if os(macOS)
@@ -586,6 +620,14 @@ struct PlayerScrubber: View {
         }
         .frame(height: compact ? 16 : 20)
         .animation(.easeOut(duration: 0.15), value: hoverX != nil)
+        #if DEBUG
+        // `--demo-scrub`: hold the preview open at 40% (for checking its look).
+        .onAppear {
+            if CommandLine.arguments.contains("--demo-scrub") {
+                Task { try? await Task.sleep(for: .seconds(6)); dragTime = (session.duration ?? 10) * 0.4 }
+            }
+        }
+        #endif
         .accessibilityElement()
         .accessibilityLabel("Playback position")
         .accessibilityValue("\(formatDuration(Int(session.time))) of \(formatDuration(Int(session.duration ?? 0)))")
@@ -610,13 +652,47 @@ struct PlayerScrubber: View {
         CGFloat(min(max((time - segment.start) / segment.length, 0), 1))
     }
 
-    private func previewLabel(width: CGFloat, duration: Double) -> (text: String, x: CGFloat)? {
-        if let dragTime { return (formatDuration(Int(dragTime)), width * dragTime / duration) }
-        guard let hoverX else { return nil }
-        let time = Double(hoverX / width) * duration
+    private func previewLabel(width: CGFloat, duration: Double) -> (text: String, x: CGFloat, seconds: Double)? {
+        let time: Double
+        let x: CGFloat
+        if let dragTime { time = dragTime; x = width * dragTime / duration } else if let hoverX { time = Double(hoverX / width) * duration; x = hoverX } else { return nil }
         let chapter = session.chapters.last { $0.start <= time }
-        let text = formatDuration(Int(time)) + (chapter.map { " · \($0.title)" } ?? "")
-        return (text, hoverX)
+        return (formatDuration(Int(time)) + (chapter.map { " · \($0.title)" } ?? ""), x, time)
+    }
+
+    /// Width and height of the preview bubble (the frame, its time line and padding).
+    private var bubbleSize: CGSize {
+        guard let board = session.previewFrames?.storyboard else { return CGSize(width: 120, height: 30) }
+        let width: CGFloat = compact ? 150 : 210
+        return CGSize(width: width + 12, height: width * CGFloat(board.height) / CGFloat(board.width) + 12 + 30)
+    }
+
+    /// The frame under your finger (or pointer) with its time (and chapter), in glass over the video.
+    private func previewBubble(_ label: (text: String, x: CGFloat, seconds: Double), duration: Double) -> some View {
+        VStack(spacing: 6) {
+            if let frames = session.previewFrames {
+                let _ = frames.loaded  // redraw when another sheet arrives
+                let width: CGFloat = compact ? 150 : 210
+                let height = width * CGFloat(frames.storyboard.height) / CGFloat(frames.storyboard.width)
+                Group {
+                    if let image = frames.frame(at: label.seconds, duration: duration) {
+                        Image(decorative: image, scale: 1).resizable().aspectRatio(contentMode: .fill)
+                    } else {
+                        Rectangle().fill(.black.opacity(0.45))
+                    }
+                }
+                .frame(width: width, height: height)
+                .clipShape(.rect(cornerRadius: 10, style: .continuous))
+            }
+            Text(label.text)
+                .font(.caption.weight(.semibold).monospacedDigit())
+                .lineLimit(1)
+                .padding(.horizontal, 6)
+        }
+        .padding(6)
+        .frame(maxWidth: session.previewFrames == nil ? nil : bubbleSize.width)
+        .glassEffect(.regular, in: .rect(cornerRadius: 16, style: .continuous))
+        .fixedSize()
     }
 }
 
@@ -647,7 +723,7 @@ struct PlaybackSettingsPanel: View {
                         Button(speed == 1 ? "1×" : speed.formatted(.number.precision(.fractionLength(0...2)))) {
                             session.setSpeed(speed)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.bouncy)
                         .font(.callout.weight(.semibold).monospacedDigit())
                         .frame(maxWidth: .infinity, minHeight: 32)
                         .background(abs(session.speed - speed) < 0.01 ? AnyShapeStyle(.white) : AnyShapeStyle(.white.opacity(0.1)),
@@ -658,19 +734,25 @@ struct PlaybackSettingsPanel: View {
                 .padding(.horizontal, 6)
                 Divider().padding(.vertical, 6)
 
-                if session.audioOptions.count > 1 {
-                    Picker("Audio", selection: Binding(get: { session.selectedAudio }, set: { if let option = $0 { session.selectAudio(option) } })) {
-                        ForEach(session.audioOptions, id: \.self) { Text($0.displayName).tag(Optional($0)) }
-                    }
-                    .padding(.horizontal, 10)
-                }
                 if !session.captionTracks.isEmpty {
-                    Picker("Captions", selection: Binding(get: { session.selectedCaption }, set: { session.selectCaption($0) })) {
-                        Text("Off").tag(CaptionTrack?.none)
-                        ForEach(session.captionTracks, id: \.self) { Text($0.name).tag(Optional($0)) }
+                    // Rows with a checkmark, like Quality: it's obvious whether captions are on, and which.
+                    Divider().padding(.vertical, 6)
+                    header(session.selectedCaption == nil ? "Captions · Off" : "Captions · On")
+                    qualityRow("Off", note: nil, selected: session.selectedCaption == nil) { session.selectCaption(nil) }
+                    ForEach(session.captionTracks, id: \.self) { track in
+                        qualityRow(track.name, note: track.isAuto ? "Auto-generated" : nil, selected: session.selectedCaption == track) {
+                            session.selectCaption(track)
+                        }
                     }
-                    .padding(.horizontal, 10)
                 }
+                if session.audioOptions.count > 1 {
+                    Divider().padding(.vertical, 6)
+                    header("Audio")
+                    ForEach(session.audioOptions, id: \.self) { option in
+                        qualityRow(option.displayName, note: nil, selected: session.selectedAudio == option) { session.selectAudio(option) }
+                    }
+                }
+                Divider().padding(.vertical, 6)
                 Toggle("Loop this video", isOn: Binding(get: { session.loops }, set: { session.loops = $0 }))
                     .padding(.horizontal, 10)
                 Toggle("Skip sponsors", isOn: $skipSponsors)
@@ -703,7 +785,7 @@ struct PlaybackSettingsPanel: View {
             .background(selected ? AnyShapeStyle(.white.opacity(0.12)) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 9))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.bouncy)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

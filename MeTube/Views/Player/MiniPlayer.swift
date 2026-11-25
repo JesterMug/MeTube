@@ -10,7 +10,6 @@ struct MiniPlayer: View {
     private let nowPlaying = NowPlaying.shared
     @State private var dragX: CGFloat = 0
     #if os(iOS)
-    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
     @Environment(\.videoTransition) private var transition
     #endif
 
@@ -55,24 +54,19 @@ struct MiniPlayer: View {
         }
     }
 
-    private var isInline: Bool {
-        #if os(iOS)
-        placement == .inline
-        #else
-        false
-        #endif
-    }
+    private var isInline: Bool { false }
 
     @ViewBuilder
     private func content(_ model: WatchModel, _ session: PlaybackSession) -> some View {
         HStack(spacing: 12) {
             if !isInline {
+                // The video is the point of the mini player: as large as the bar allows.
                 MiniVideo(player: session.player)
-                    .frame(width: 64, height: 36)
-                    .clipShape(.rect(cornerRadius: 8, style: .continuous))
+                    .frame(width: 112, height: 63)
+                    .clipShape(.rect(cornerRadius: 10, style: .continuous))
             }
             VStack(alignment: .leading, spacing: 1) {
-                Text(model.title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+                Text(model.title).font(.system(size: 14, weight: .semibold)).lineLimit(2)
                 if !isInline, !model.author.isEmpty {
                     Text(model.author).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -85,7 +79,7 @@ struct MiniPlayer: View {
                     .frame(width: 40, height: 40)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.bouncy)
             .accessibilityLabel(session.isPlaying ? "Pause" : "Play")
             if !isInline, model.upNext != nil {
                 Button { nowPlaying.playNext() } label: {
@@ -94,12 +88,16 @@ struct MiniPlayer: View {
                         .frame(width: 40, height: 40)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.bouncy)
                 .accessibilityLabel("Next video")
             }
         }
-        .padding(.leading, isInline ? 14 : 8)
+        .padding(.leading, 8)
         .padding(.trailing, 6)
+        .frame(height: 78)
+        #if os(iOS)
+        .glassEffect(.regular, in: .rect(cornerRadius: 26, style: .continuous))
+        #endif
         .overlay(alignment: .bottom) { progress(session) }
         #if os(iOS)
         .sensoryFeedback(.impact(weight: .light), trigger: session.isPlaying)
@@ -131,8 +129,8 @@ struct MacMiniPlayerBar: View {
         if let model = nowPlaying.model, let session = model.playback {
             HStack(spacing: 14) {
                 MiniVideo(player: session.player)
-                    .frame(width: 80, height: 45)
-                    .clipShape(.rect(cornerRadius: 9, style: .continuous))
+                    .frame(width: 112, height: 63)
+                    .clipShape(.rect(cornerRadius: 10, style: .continuous))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(model.title).font(.system(size: 13.5, weight: .semibold)).lineLimit(1)
                     Text(model.author).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
@@ -164,7 +162,7 @@ struct MacMiniPlayerBar: View {
                 barButton("xmark", "Stop") { nowPlaying.stop() }
             }
             .padding(.horizontal, 12)
-            .frame(height: 64)
+            .frame(height: 80)
             .overlay(alignment: .bottom) {
                 GeometryReader { geo in
                     let fraction = session.isLive ? 1 : min(max(session.time / max(session.duration ?? 1, 1), 0), 1)
@@ -190,7 +188,7 @@ struct MacMiniPlayerBar: View {
                 .frame(width: 34, height: 34)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.bouncy)
         .accessibilityLabel(label)
         .help(label)
     }
@@ -249,4 +247,20 @@ struct MiniVideo: View {
     }
     #endif
 }
+#if os(iOS)
+extension View {
+    /// Draws the mini player just above the tab bar (iPhone and iPad) while a video is playing and no
+    /// watch page is showing. Part of the tab's content, so it moves with the bar and above its safe area.
+    func miniPlayerInset(open: @escaping () -> Void) -> some View {
+        safeAreaInset(edge: .bottom, spacing: 8) {
+            if NowPlaying.shared.showsMiniPlayer {
+                MiniPlayer(onOpen: open)
+                    .padding(.horizontal, 16)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.smooth(duration: 0.3), value: NowPlaying.shared.showsMiniPlayer)
+    }
+}
+#endif
 #endif

@@ -9,7 +9,7 @@ struct SkipNotice: View {
     var body: some View {
         if let skip = session.lastSkip {
             HStack(spacing: 10) {
-                Image(systemName: "forward.end.fill").foregroundStyle(.secondary)
+                Image(systemName: "forward.end.fill").foregroundStyle(.muted)
                 Text("Skipped \(skip.category.label)").font(.callout.weight(.semibold))
                 Button("Undo") { session.undoSkip() }
                     .buttonStyle(.borderless)
@@ -37,7 +37,7 @@ struct ChaptersRow: View {
                 HStack(spacing: 6) {
                     Text("Chapters").font(.headline)
                     if let current = session.currentChapter {
-                        Text("· \(current.title)").foregroundStyle(.secondary).lineLimit(1)
+                        Text("· \(current.title)").foregroundStyle(.muted).lineLimit(1)
                     }
                 }
                 .accessibilityAddTraits(.isHeader)
@@ -98,14 +98,14 @@ private struct ChapterCard: View {
                     .foregroundStyle(isCurrent ? Color.accentColor : .secondary)
                 Text(chapter.title)
                     .font(.caption)
-                    .lineLimit(2)
+                    .lineLimit(3)
                     .multilineTextAlignment(.leading)
             }
             .frame(width: Self.width, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.bouncy)
         .hoverLift()
         .accessibilityLabel("\(chapter.title), \(formatDuration(Int(chapter.start)))")
         .accessibilityAddTraits(isCurrent ? .isSelected : [])
@@ -188,7 +188,7 @@ struct QueueSection: View {
             HStack {
                 Label("Queue", systemImage: "list.bullet.rectangle.portrait")
                     .font(.system(size: 17, weight: .semibold))
-                Text("\(queue.items.count)").font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                Text("\(queue.items.count)").font(.callout.monospacedDigit()).foregroundStyle(.muted)
                 Spacer()
                 Button("Clear") { withAnimation(.smooth) { queue.clear() } }
                     .buttonStyle(.borderless)
@@ -198,26 +198,26 @@ struct QueueSection: View {
             ForEach(Array(shown.enumerated()), id: \.element.id) { index, video in
                 HStack(spacing: 12) {
                     Text("\(index + 1)").font(.caption.monospacedDigit().weight(.semibold))
-                        .foregroundStyle(.secondary).frame(width: 16)
+                        .foregroundStyle(.muted).frame(width: 16)
                     Button { onPlay(video) } label: {
                         HStack(spacing: 12) {
                             VideoThumbnail(video: video, cornerRadius: 10, showsDuration: false).frame(width: 96)
                             VStack(alignment: .leading, spacing: 3) {
-                                Text(video.title).font(.system(size: 13.5, weight: .semibold)).lineLimit(2)
+                                Text(video.title).font(.system(size: 13.5, weight: .semibold)).lineLimit(3)
                                 if let author = video.author {
-                                    Text(author).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+                                    Text(author).font(.system(size: 12)).foregroundStyle(.muted).lineLimit(2)
                                 }
                             }
                             Spacer(minLength: 0)
                         }
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.bouncy)
                     Button { withAnimation(.smooth) { queue.remove(video.id) } } label: {
                         Image(systemName: "xmark").font(.caption.weight(.bold)).frame(width: 28, height: 28)
                     }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
+                    .buttonStyle(.bouncy)
+                    .foregroundStyle(.muted)
                     .accessibilityLabel("Remove from Queue")
                 }
                 .transition(.asymmetric(insertion: .move(edge: .top).combined(with: .opacity), removal: .opacity))

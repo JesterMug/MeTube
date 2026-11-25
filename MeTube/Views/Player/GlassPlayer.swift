@@ -225,13 +225,6 @@ struct GlassPlayer: View {
                         circleButton("chevron.down", "Close", size: 36, action: onClose)
                     }
                     Spacer()
-                    if let video {
-                        SharePlayButton(video: video)
-                            .labelStyle(.iconOnly)
-                            .font(.system(size: 15, weight: .semibold))
-                            .frame(width: 36, height: 36)
-                            .glassEffect(.regular.interactive(), in: .circle)
-                    }
                     if !session.captionTracks.isEmpty {
                         // On/off at a glance: filled and red when captions are showing.
                         Button { session.toggleCaptions(); revealControls() } label: {

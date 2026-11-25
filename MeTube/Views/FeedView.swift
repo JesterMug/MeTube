@@ -103,6 +103,8 @@ struct FeedView: View {
                     Text("New from your channels").font(.title3.weight(.bold)).accessibilityAddTraits(.isHeader)
                     ChannelStrip(subscriptions: subscriptions, videos: feed.videos, watched: watchedIds)
                 }
+                // With no hero artwork above, start below the tab bar instead of under it.
+                .padding(.top, inProgress.isEmpty ? 150 : 0)
                 FeedFilterBar(groupId: $groupId, hideWatched: $hideWatched) { editingGroups = true }
                 #else
                 ChannelStrip(subscriptions: subscriptions, videos: feed.videos, watched: watchedIds)
@@ -329,7 +331,6 @@ struct ChannelStrip: View {
                                 #if os(tvOS)
                                 .font(.system(size: 26, weight: .medium))
                                 .lineLimit(1)
-                                .minimumScaleFactor(0.7)
                                 .multilineTextAlignment(.center)
                                 .frame(width: size + 70)
                                 #else

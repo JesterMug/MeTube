@@ -6,10 +6,7 @@ struct SearchView: View {
     @Environment(AppState.self) private var appState
     @State private var handledSearch = 0
     @State private var handledFocus = 0
-    #if os(iOS)
-    @State private var dictation = Dictation()
-    @Environment(\.openURL) private var openURL
-    #endif
+
     @State private var query = ""
     @State private var submitted = ""
     @State private var results: [VideoSummary] = []
@@ -68,14 +65,8 @@ struct SearchView: View {
             }
             .onChange(of: appState.searchRequest?.serial) { runPendingSearch() }
             #if os(iOS)
-            // The microphone sits inside the search field, at its trailing end.
-            .background(SearchFieldMic(isListening: dictation.isListening, text: query, searchActive: searchActive) { toggleDictation() })
-            .alert("Microphone Access Needed", isPresented: $dictation.needsPermission) {
-                Button("Not Now", role: .cancel) {}
-                Button("Open Settings") { openURL(URL(string: UIApplication.openSettingsURLString)!) }
-            } message: {
-                Text("Allow the microphone and speech recognition for KoTube in Settings to search by voice.")
-            }
+            // Apple's own dictation in the search field: no permission prompt, the system handles it.
+            .searchDictationBehavior(.inline(activation: .onSelect))
             .onChange(of: appState.searchFocusSerial) { openField() }
             .task { openField() }  // the tab was just picked: the page is only now being built
             #endif
@@ -217,14 +208,6 @@ struct SearchView: View {
     }
 
     #if os(iOS)
-    /// Search by voice: the words fill the field as they're spoken, and the search runs when it stops.
-    private func toggleDictation() {
-        dictation.toggle(onText: { query = $0 }, onFinish: { text in
-            let spoken = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !spoken.isEmpty { submit(spoken) }
-        })
-    }
-
     /// Puts the cursor in the field (and the keyboard up) once per request from the tab bar.
     private func openField() {
         guard appState.searchFocusSerial != handledFocus else { return }
@@ -325,65 +308,3 @@ enum RecentSearches {
         return trimmed
     }
 }
-
-#if os(iOS)
-import UIKit
-
-/// A microphone inside the system search field (SwiftUI has no slot for one): found in the view tree and
-/// given as the field's trailing view, red and filled while listening.
-private struct SearchFieldMic: UIViewRepresentable {
-    let isListening: Bool
-    /// The field's text and active state only prompt a re-check: the system rebuilds the field's views.
-    let text: String
-    let searchActive: Bool
-    let action: () -> Void
-
-    func makeUIView(context: Context) -> Probe { Probe() }
-
-    func updateUIView(_ view: Probe, context: Context) {
-        view.action = action
-        view.isListening = isListening
-        for delay in [0.0, 0.2, 0.6] {
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak view] in view?.install() }
-        }
-    }
-
-    final class Probe: UIView {
-        var action: () -> Void = {}
-        var isListening = false
-        private var button: UIButton?
-
-        override init(frame: CGRect) {
-            super.init(frame: frame)
-            isUserInteractionEnabled = false
-        }
-        required init?(coder: NSCoder) { fatalError() }
-
-        func install() {
-            guard let window, let field = Self.searchField(in: window) else { return }
-            let mic: UIButton
-            if let button, field.rightView === button {
-                mic = button
-            } else {
-                mic = UIButton(type: .system)
-                mic.frame = CGRect(x: 0, y: 0, width: 34, height: 34)
-                mic.addAction(UIAction { [weak self] _ in self?.action() }, for: .touchUpInside)
-                mic.accessibilityLabel = "Search by Voice"
-                button = mic
-                field.rightView = mic
-                field.rightViewMode = .always
-            }
-            let symbol = UIImage.SymbolConfiguration(pointSize: 16, weight: .medium)
-            mic.setImage(UIImage(systemName: isListening ? "mic.fill" : "mic", withConfiguration: symbol), for: .normal)
-            mic.tintColor = isListening ? UIColor(named: "AccentColor") ?? .systemRed : .secondaryLabel
-            mic.accessibilityLabel = isListening ? "Stop Listening" : "Search by Voice"
-        }
-
-        private static func searchField(in view: UIView) -> UISearchTextField? {
-            if let field = view as? UISearchTextField { return field }
-            for sub in view.subviews { if let found = searchField(in: sub) { return found } }
-            return nil
-        }
-    }
-}
-#endif

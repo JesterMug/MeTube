@@ -46,7 +46,7 @@ enum AppleIntelligence {
     /// The line under the Settings switch.
     static var statusDescription: String {
         switch status {
-        case .ready: "Runs on this device. What you watch never leaves it."
+        case .ready: "Runs on device."
         case .notSupported: "This device doesn't support Apple Intelligence. Recaps use their standard captions."
         case .turnedOff: "Turn on Apple Intelligence in System Settings to use it in KoTube."
         case .preparing: "Apple Intelligence is still getting ready on this device. Try again soon."

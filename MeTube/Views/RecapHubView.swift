@@ -38,7 +38,14 @@ struct RecapHubView: View {
         .scrollAwayTitle()
         #endif
         .navigationTitle("Recap")
-        .task { await load() }
+        .task {
+            await load()
+            // Once per visit (not on the reloads below): this year's captions start being written
+            // while you look at the page, so the story has them when it's played.
+            if availability?.contains(where: { $0.period == thisYear }) == true {
+                RecapWriter.shared.prepare(thisYear, profile: Profiles.currentId)
+            }
+        }
         // Saves while this page is up (a video finishing in the mini player, iCloud) refresh the figures.
         .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave).debounce(for: .seconds(2), scheduler: RunLoop.main)) { _ in
             Task { await load() }

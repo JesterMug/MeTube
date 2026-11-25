@@ -7,6 +7,8 @@ enum AppTab: Hashable {
     case playlist(String)
     case downloads
     case recap
+    /// The Mac's Browse page (elsewhere the tiles are on the Search page).
+    case browse
 }
 
 enum Route: Hashable {
@@ -515,6 +517,7 @@ struct RootView: View {
         if DemoLaunch.value("--demo-palette") != nil { appState.showPalette = true }
         switch DemoLaunch.value("--demo-tab") {
         #if os(macOS)
+        case "browse": selection = .browse
         case "history": selection = .history
         case "watchlater": selection = .watchLater
         #else

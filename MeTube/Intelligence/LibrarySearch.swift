@@ -220,8 +220,12 @@ extension LibraryMaintenance {
             }
             let words = Set(TitleWords.of(candidate.summary.title + " " + author))
             let hits = filter.keywords.filter { keyword in words.contains(keyword) || words.contains { $0.hasPrefix(keyword) } }.count
-            // Words asked for: most of them must be there.
-            if !filter.keywords.isEmpty, hits * 2 < filter.keywords.count || hits == 0 { continue }
+            // Typed words must all be there, as in any search. Words Apple Intelligence picked out of a
+            // request are looser guesses (synonyms, extra topic words), so most of them is enough.
+            if !filter.keywords.isEmpty {
+                let needed = filter.isWritten ? (filter.keywords.count + 1) / 2 : filter.keywords.count
+                guard hits >= max(1, needed) else { continue }
+            }
             let match = LibrarySearch.Match(video: candidate.summary, place: candidate.place, date: candidate.date)
             if let existing = best[candidate.summary.id], (existing.score, existing.match.date) >= (hits, candidate.date) { continue }
             best[candidate.summary.id] = (match, hits)

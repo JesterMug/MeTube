@@ -13,6 +13,7 @@ import SwiftData
 ///   --demo-at <seconds>    after a few seconds, seek there and log the playhead for 16s (SponsorBlock checks)
 ///   --demo-recap-seed      fill an empty watch log with a year of sample viewings
 ///   --demo-recap-card <n>  open this year's recap at card n, held still (with --demo-tab recap)
+///   --demo-interests <a,b> use these words as the profile's interests (Search's browse tiles)
 enum DemoLaunch {
     static func value(_ key: String) -> String? {
         let args = CommandLine.arguments
@@ -21,6 +22,16 @@ enum DemoLaunch {
     }
 
     static var wantsSeed: Bool { CommandLine.arguments.contains("--demo-seed") }
+
+    /// `--demo-interests chess,science`: interests to use instead of finding them.
+    static var interests: [Interest]? {
+        value("--demo-interests").map { list in
+            list.split(separator: ",").map { word in
+                let word = word.trimmingCharacters(in: .whitespaces).lowercased()
+                return Interest(name: word.capitalized, keywords: [word])
+            }
+        }
+    }
 
     /// Seeks (twice, far apart) and prints the playhead every 2s, so a stall shows up in the log.
     @MainActor

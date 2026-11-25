@@ -26,13 +26,28 @@ final class BrowseModel {
     private(set) var tiles: [Tile] = []
     private(set) var isLoaded = false
     private var builtFor: (profile: String, feed: Int)?
+    private var builtAt = Date.distantPast
+    /// Interests are found again every few days; a few hours' old tiles are rebuilt so they follow.
+    private static let maxAge: TimeInterval = 4 * 3600
+    private var profileShown: String?
+    /// Bumped per refresh, so a slower earlier one never replaces a newer result.
+    private var generation = 0
 
     /// Rebuilds when the profile or the feed has changed since the last time.
     func refresh(feed: [VideoSummary], progress: [String: Double]) async {
         let key = (Profiles.currentId, feed.count)
-        if let builtFor, builtFor == key { return }
+        if let builtFor, builtFor == key, Date.now.timeIntervalSince(builtAt) < Self.maxAge { return }
+        // Another profile: its tiles must never show the previous profile's.
+        if profileShown != key.0 {
+            tiles = []
+            isLoaded = false
+            profileShown = key.0
+        }
+        generation += 1
+        let mine = generation
         let taste = await LibraryMaintenance(modelContainer: LibraryStore.shared).taste(profile: key.0)
         let interests = await Interests.current(for: taste)
+        guard mine == generation, key.0 == Profiles.currentId else { return }
         let picks = ForYou.rank(feed, taste: taste, interests: interests, limit: 40).filter { (progress[$0.video.id] ?? 0) < 0.9 }
 
         var tiles: [Tile] = []
@@ -40,7 +55,9 @@ final class BrowseModel {
             tiles.append(Tile(destination: .forYou, title: "For You", artwork: picks.first?.video, color: Self.palette[0]))
         }
         var usedArt = Set(tiles.compactMap(\.artwork?.id))
-        for interest in interests.prefix(9) {
+        var usedNames = Set(tiles.map { $0.title.lowercased() })
+        for interest in interests where usedNames.insert(interest.name.lowercased()).inserted {
+            guard tiles.count < 10 else { break }
             let fits = { (video: VideoSummary) in !Set(TitleWords.of(video.title)).isDisjoint(with: interest.keywords) }
             // Artwork: something new about it, else something you watched about it.
             let art = feed.first { fits($0) && !usedArt.contains($0.id) } ?? taste.recentVideos.first { fits($0) && !usedArt.contains($0.id) }
@@ -49,6 +66,7 @@ final class BrowseModel {
                               title: interest.name, artwork: art, color: Self.palette[(tiles.count) % Self.palette.count]))
         }
         builtFor = key
+        builtAt = .now
         withAnimation(.smooth(duration: 0.35)) {
             self.tiles = tiles
             isLoaded = true
@@ -172,9 +190,20 @@ struct BrowsePage: View {
                     }
                     if !fromYouTube.isEmpty {
                         VideoSection(title: "More on YouTube", videos: fromYouTube)
-                    } else if fromChannels.isEmpty && (youTubeFailed || isForYou) {
-                        ContentUnavailableView("Nothing New Yet", systemImage: "sparkles",
-                                               description: Text("Check back once your channels have posted something new."))
+                    }
+                    if fromChannels.isEmpty && fromYouTube.isEmpty {
+                        if youTubeFailed {
+                            ContentUnavailableView {
+                                Label("Couldn't Load Videos", systemImage: "wifi.exclamationmark")
+                            } description: {
+                                Text("Check your connection and try again.")
+                            } actions: {
+                                Button("Try Again") { Task { await load(force: true) } }
+                            }
+                        } else {
+                            ContentUnavailableView("Nothing New Yet", systemImage: "sparkles",
+                                                   description: Text("Check back once your channels have posted something new."))
+                        }
                     }
                 } else {
                     ProgressView().frame(maxWidth: .infinity, minHeight: 200)
@@ -201,23 +230,63 @@ struct BrowsePage: View {
         }
     }
 
-    private func load() async {
-        guard fromChannels == nil else { return }
+    /// Both sections appear together, so the page never flashes "Nothing New" while YouTube answers.
+    private func load(force: Bool = false) async {
+        guard fromChannels == nil || force else { return }
         let watched = { (id: String) in (progress[id] ?? 0) >= 0.9 }
         switch destination {
         case .forYou:
             fromChannels = await ForYou.picks(for: feed.videos, progress: progress, limit: 40).map(\.video)
         case .topic(let name, let keywords, _):
             let fits = { (video: VideoSummary) in !Set(TitleWords.of(video.title)).isDisjoint(with: keywords) }
-            fromChannels = feed.videos.filter { fits($0) && !watched($0.id) && $0.isShort != true }
+            let channels = Array(feed.videos.filter { fits($0) && !watched($0.id) && $0.isShort != true }
                 .sorted { ($0.publishedDate ?? .distantPast) > ($1.publishedDate ?? .distantPast) }
-                .prefix(12).map { $0 }
+                .prefix(12))
+            let shown = Set(channels.map(\.id))
+            var more: [VideoSummary] = []
+            var failed = false
             do {
-                let shown = Set(fromChannels?.map(\.id) ?? [])
-                fromYouTube = try await YouTubeEngine.shared.search(name).videos.filter { !shown.contains($0.id) && !watched($0.id) }
+                more = try await YouTubeEngine.shared.search(name).videos.filter { !shown.contains($0.id) && !watched($0.id) }
             } catch {
-                youTubeFailed = true
+                failed = true
             }
+            guard !Task.isCancelled else { return }
+            fromYouTube = more
+            youTubeFailed = failed
+            fromChannels = channels
         }
     }
 }
+
+#if os(macOS)
+/// The Mac's Browse page, from the sidebar (the Mac searches from the toolbar, so it has no empty
+/// Search page to hold the tiles).
+struct BrowseHome: View {
+    @Environment(FeedModel.self) private var feed
+    @Environment(\.watchProgress) private var progress
+    private let model = BrowseModel.shared
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                MacPageHeader(title: "Browse", subtitle: "Picked by what you watch")
+                if model.tiles.isEmpty {
+                    if model.isLoaded {
+                        ContentUnavailableView("Nothing to Browse Yet", systemImage: "square.grid.2x2",
+                                               description: Text("Tiles appear here as you watch: new uploads for you, and the topics you like."))
+                            .frame(maxWidth: .infinity, minHeight: 300)
+                    } else {
+                        ProgressView().frame(maxWidth: .infinity, minHeight: 300)
+                    }
+                } else {
+                    BrowseGrid()
+                }
+            }
+            .padding(Layout.pagePadding)
+        }
+        .scrollAwayTitle()
+        .navigationTitle("Browse")
+        .task(id: feed.videos.count) { await model.refresh(feed: feed.videos, progress: progress) }
+    }
+}
+#endif

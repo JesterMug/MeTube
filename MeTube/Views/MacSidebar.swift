@@ -25,6 +25,7 @@ struct MacSplitView: View {
             List(selection: Binding<AppTab?>(get: { selection }, set: { if let new = $0 { selection = new } })) {
                 Section {
                     row(.feed, "Home", "play.rectangle")
+                    row(.browse, "Browse", "square.grid.2x2")
                     row(.watchLater, "Watch Later", "clock", count: itemCounts[Playlist.watchLaterId])
                     row(.liked, "Liked Videos", "hand.thumbsup", count: itemCounts[Playlist.likedId])
                     row(.history, "History", "clock.arrow.circlepath")
@@ -159,6 +160,8 @@ struct MacSplitView: View {
             DownloadsView().id(selection)
         case .recap:
             RecapHubView().id(selection)
+        case .browse:
+            BrowseHome().id(selection)
         case .playlist(let id):
             PlaylistView(playlistId: id).id(selection)
         case .channel(let id):

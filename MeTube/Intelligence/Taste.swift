@@ -57,28 +57,48 @@ enum Interests {
     private struct Saved: Codable {
         let interests: [Interest]
         let foundAt: Date
-        let titles: Int
+        /// Apple Intelligence was asked (whether or not it managed), so a failure isn't retried until
+        /// the next refresh.
+        let triedWriting: Bool
     }
 
     /// Versioned: interests saved by an earlier way of finding them are found again.
-    private static var key: String { "interests.v3.\(Profiles.currentId.isEmpty ? "main" : Profiles.currentId)" }
+    private nonisolated static func key(for profile: String) -> String { "interests.v4.\(profile.isEmpty ? "main" : profile)" }
+
+    /// A deleted profile's interests go with it.
+    nonisolated static func forget(profile: String) {
+        UserDefaults.standard.removeObject(forKey: key(for: profile))
+    }
+
+    /// One search per profile at a time (the Search page and a tile's page can ask together).
+    private static var inFlight: [String: Task<[Interest], Never>] = [:]
 
     /// Saved ones while fresh; otherwise found again (by Apple Intelligence when it's ready).
     static func current(for taste: Taste) async -> [Interest] {
+        #if DEBUG
+        if let demo = DemoLaunch.interests { return demo }
+        #endif
+        let storeKey = key(for: Profiles.currentId)
         let wantsWritten = AppleIntelligence.isReady
-        if let data = UserDefaults.standard.data(forKey: key), let saved = try? JSONDecoder().decode(Saved.self, from: data),
-           Date.now.timeIntervalSince(saved.foundAt) < refreshAfter,
-           saved.interests.contains(where: \.isWritten) == wantsWritten || !wantsWritten {
+        if let data = UserDefaults.standard.data(forKey: storeKey), let saved = try? JSONDecoder().decode(Saved.self, from: data),
+           Date.now.timeIntervalSince(saved.foundAt) < refreshAfter, saved.triedWriting || !wantsWritten {
             return saved.interests
         }
         guard taste.recentTitles.count >= 5 else { return [] }
-        var interests = Self.rules(from: taste.recentTitles)
-        #if !os(tvOS)
-        if wantsWritten, let written = await written(from: taste.recentTitles), !written.isEmpty { interests = written }
-        #endif
-        if let data = try? JSONEncoder().encode(Saved(interests: interests, foundAt: .now, titles: taste.recentTitles.count)) {
-            UserDefaults.standard.set(data, forKey: key)
+        if let running = inFlight[storeKey] { return await running.value }
+        let task = Task<[Interest], Never> {
+            var interests = rules(from: taste.recentTitles)
+            #if !os(tvOS)
+            if wantsWritten, let written = await written(from: taste.recentTitles), !written.isEmpty { interests = written }
+            #endif
+            if let data = try? JSONEncoder().encode(Saved(interests: interests, foundAt: .now, triedWriting: wantsWritten)) {
+                UserDefaults.standard.set(data, forKey: storeKey)
+            }
+            return interests
         }
+        inFlight[storeKey] = task
+        let interests = await task.value
+        inFlight[storeKey] = nil
         return interests
     }
 

@@ -37,13 +37,14 @@ enum ForYou {
             scored.append((Pick(video: video, reason: reason, isWritten: interest?.isWritten ?? false), score))
         }
         var perChannel: [String: Int] = [:]
-        return scored.sorted { $0.score > $1.score }.compactMap { entry in
-            let channel = entry.pick.video.channelId ?? entry.pick.video.author ?? ""
-            perChannel[channel, default: 0] += 1
-            return perChannel[channel]! <= 2 ? entry.pick : nil
+        var picks: [Pick] = []
+        for entry in scored.sorted(by: { $0.score > $1.score }) where picks.count < limit {
+            let channel = entry.pick.video.channelId ?? entry.pick.video.author ?? entry.pick.video.id
+            let count = perChannel[channel, default: 0] + 1
+            perChannel[channel] = count
+            if count <= 2 { picks.append(entry.pick) }
         }
-        .prefix(limit)
-        .map { $0 }
+        return picks
     }
 }
 

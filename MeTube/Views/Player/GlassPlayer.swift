@@ -34,6 +34,23 @@ struct GlassPlayer: View {
     @State private var flash: Flash?
     @FocusState private var focused: Bool
     @Environment(\.horizontalSizeClass) private var sizeClass
+    #if os(iOS)
+    /// The vertical drag on the video, in points (negative is up).
+    @State private var dragY: CGFloat = 0
+    @State private var dragVertical: Bool?
+    /// Past the point where letting go completes it (a light tick when crossed).
+    @State private var dragArmed = false
+    private static let dragThreshold: CGFloat = 70
+
+    private var dragDown: CGFloat { min(max(dragY, 0) / 300, 1) }
+    private var dragUp: CGFloat { min(max(-dragY, 0) / 220, 1) }
+    private var dragScale: CGFloat {
+        if dragY < 0 { return 1 + dragUp * 0.12 }                  // growing toward full screen
+        return 1 - dragDown * (isFullScreen ? 0.2 : 0.32)           // shrinking away
+    }
+    private var dragOffset: CGFloat { dragY > 0 ? dragY * (isFullScreen ? 0.55 : 0.6) : dragY * 0.15 }
+    private var dragCorner: CGFloat { dragDown * 28 }
+    #endif
 
     var body: some View {
         ZStack {
@@ -91,23 +108,40 @@ struct GlassPlayer: View {
         // The controls sit on the picture at a fixed scale: large text sizes mustn't push them into each other.
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
         #if os(iOS)
-        // Pull the video down: out of full screen if it's full screen, otherwise shrink it to the mini
-        // player. Push it up: full screen. Playing or paused, controls showing or not. A short quick flick counts as well as a
-        // long drag, and some sideways drift is fine; taps, the scrubber and buttons keep their own gestures.
-        .simultaneousGesture(DragGesture(minimumDistance: 12).onEnded { value in
-            let dy = value.translation.height
-            guard abs(dy) > abs(value.translation.width) * 1.1 else { return }
-            if dy > 0 {
-                let down = max(dy, value.predictedEndTranslation.height * 0.45)
-                guard down > 60 else { return }
-                if isFullScreen { onExitFullScreen?() } else { onClose?() }
-            } else {
-                // Swipe up: full screen (as in YouTube's app).
-                let up = max(-dy, -value.predictedEndTranslation.height * 0.45)
-                guard up > 60, !isFullScreen else { return }
-                onToggleFullScreen?()
+        // The video follows the finger: up grows it toward full screen; down shrinks it toward the mini
+        // player (or out of full screen). Let go past the point and it goes; short of it, it springs back.
+        .clipShape(.rect(cornerRadius: dragCorner, style: .continuous))
+        .scaleEffect(dragScale, anchor: .top)
+        .offset(y: dragOffset)
+        .sensoryFeedback(.selection, trigger: dragArmed)
+        .simultaneousGesture(DragGesture(minimumDistance: 10)
+            .onChanged { value in
+                if dragVertical == nil {
+                    dragVertical = abs(value.translation.height) > abs(value.translation.width) * 1.1
+                }
+                guard dragVertical == true else { return }
+                let dy = value.translation.height
+                // Only directions that do something move the video.
+                if dy < 0, isFullScreen || onToggleFullScreen == nil { dragY = 0; return }
+                if dy > 0, !isFullScreen, onClose == nil { dragY = 0; return }
+                dragY = dy
+                let armed = abs(dy) > Self.dragThreshold
+                if armed != dragArmed { dragArmed = armed }
             }
-        })
+            .onEnded { value in
+                defer { dragVertical = nil; dragArmed = false }
+                let dy = value.translation.height
+                let predicted = value.predictedEndTranslation.height
+                let goes = dragVertical == true && dy != 0
+                    && max(abs(dy), abs(predicted) * 0.45) > Self.dragThreshold
+                    && (dy > 0) == (predicted > 0 || abs(predicted) < abs(dy))
+                if goes, dy > 0 {
+                    if isFullScreen { onExitFullScreen?() } else { onClose?() }
+                } else if goes, dy < 0, !isFullScreen {
+                    onToggleFullScreen?()
+                }
+                withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) { dragY = 0 }
+            })
 
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { playerWidth = $0 }
         .sensoryFeedback(.impact(weight: .light), trigger: flash?.id)

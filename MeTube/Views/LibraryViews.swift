@@ -486,9 +486,8 @@ struct ChannelView: View {
                 #endif
             }
             #if os(iOS)
-            // Below the navigation bar, as a card within the page margins.
-            .clipShape(.rect(cornerRadius: Layout.thumbnailRadius, style: .continuous))
-            .padding(.horizontal, Layout.pagePadding)
+            // Edge to edge, starting below the navigation bar.
+            .clipped()
             #else
             .clipped()
             .backgroundExtensionEffect()
@@ -499,7 +498,7 @@ struct ChannelView: View {
     private let bannerHeight: CGFloat = 320
     private let avatarSize: CGFloat = 120
     #elseif os(iOS)
-    private let bannerHeight: CGFloat = 120
+    private let bannerHeight: CGFloat = 110
     private let avatarSize: CGFloat = 64
     #else
     private let bannerHeight: CGFloat = 220

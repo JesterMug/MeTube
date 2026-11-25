@@ -59,6 +59,19 @@ final class CommentsFeed {
     }
 }
 
+extension CommentsFeed {
+    /// "Try Again" after the first page failed.
+    func loadMore(retry: Bool) async {
+        if comments.isEmpty {
+            loaded = false
+            failed = false
+            await loadFirst()
+        } else {
+            await loadMore()
+        }
+    }
+}
+
 /// The replies under one comment: collapsed until asked for, then paged with "Show more replies".
 @MainActor @Observable
 final class ReplyThread {
@@ -343,18 +356,6 @@ private struct CommentsList: View {
     }
 }
 
-extension CommentsFeed {
-    /// "Try Again" after the first page failed.
-    fileprivate func loadMore(retry: Bool) async {
-        if comments.isEmpty {
-            loaded = false
-            failed = false
-            await loadFirst()
-        } else {
-            await loadMore()
-        }
-    }
-}
 
 /// "Comments" with the total beside it.
 private struct CommentsTitle: View {
@@ -408,9 +409,9 @@ struct CommentsPreview: View {
     private var first: Comment? { feed?.comments.first }
 
     var body: some View {
-        Button { showsAll = true } label: { card }
+        // Not `.disabled`: that would also grey out Try Again inside the card.
+        Button { if first != nil { showsAll = true } } label: { card }
             .buttonStyle(.plain)
-            .disabled(first == nil)
             .accessibilityHint("Opens all comments")
             .sensoryFeedback(.impact(weight: .light), trigger: showsAll) { _, isShowing in isShowing }
             .sheet(isPresented: $showsAll) {
@@ -442,7 +443,13 @@ struct CommentsPreview: View {
                 }
                 .transition(.opacity)
             } else if feed?.failed == true {
-                Text("Comments couldn't be loaded.").font(.subheadline).foregroundStyle(.secondary)
+                HStack {
+                    Text("Comments couldn't be loaded.").font(.subheadline).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Try Again") { Task { await feed?.loadMore(retry: true) } }
+                        .font(.subheadline.weight(.semibold))
+                        .buttonStyle(.borderless)
+                }
             } else if feed?.loaded == true && feed?.isLoading == false {
                 Text("No comments yet.").font(.subheadline).foregroundStyle(.secondary)
             } else {
@@ -537,7 +544,7 @@ struct TVCommentsShelf: View {
                 }
                 .scrollClipDisabled()
             } else if feed?.failed == true {
-                Text("Comments couldn't be loaded.").foregroundStyle(.secondary)
+                Button("Comments couldn't be loaded. Try Again") { Task { await feed?.loadMore(retry: true) } }
             } else if feed?.loaded == true && feed?.isLoading == false {
                 Text("No comments yet.").foregroundStyle(.secondary)
             } else {

@@ -37,15 +37,7 @@ extension View {
                 case .playAll(let id, let shuffled): PlayAllView(playlistId: id, shuffled: shuffled)
                 }
             }
-            #if os(iOS)
-            .hidesSystemTabBarOnPhone()
-            .clearsPhoneTabBar()
-            #endif
         }
-        #if os(iOS)
-        .hidesSystemTabBarOnPhone()
-        .clearsPhoneTabBar()
-        #endif
     }
 }
 

@@ -221,6 +221,12 @@ struct LibraryView: View {
     #endif
 
     #if os(tvOS)
+    private let tileScale: CGFloat = 1.9  // read from across the room
+    #else
+    private let tileScale: CGFloat = 1
+    #endif
+
+    #if os(tvOS)
     private let tileHeight: CGFloat = 220
     #else
     private let tileHeight: CGFloat = 120
@@ -237,10 +243,10 @@ struct LibraryView: View {
     private func tile(_ title: String, _ symbol: String, detail: String, colors: [Color], route: Route) -> some View {
         NavigationLink(value: route) {
             VStack(alignment: .leading) {
-                Image(systemName: symbol).font(.system(size: 26, weight: .semibold))
+                Image(systemName: symbol).font(.system(size: tileScale * 26, weight: .semibold))
                 Spacer(minLength: 24)
-                Text(title).font(.system(size: 16, weight: .bold))
-                Text(detail).font(.system(size: 13)).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
+                Text(title).font(.system(size: tileScale * 16, weight: .bold))
+                Text(detail).font(.system(size: tileScale * 13)).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
             }
             .foregroundStyle(.white)
             .padding(16)

@@ -164,7 +164,28 @@ final class PlaybackSession {
         return t.isFinite ? t : record.position
     }
 
+    /// A live stream: the scrubber covers the rewindable window and the time shows LIVE.
+    var isLive: Bool { details.isLive }
+
+    /// Within a few seconds of the live edge.
+    var isAtLiveEdge: Bool {
+        guard isLive, let range = player.currentItem?.seekableTimeRanges.last?.timeRangeValue else { return true }
+        return (range.start + range.duration).seconds - time < 12
+    }
+
+    /// Back to the live edge.
+    func goLive() {
+        guard let range = player.currentItem?.seekableTimeRanges.last?.timeRangeValue else { return }
+        player.seek(to: range.start + range.duration)
+        resume()
+    }
+
     var duration: Double? {
+        // Live: the end of what can be played so far (the bar fills up to the live edge).
+        if isLive, let range = player.currentItem?.seekableTimeRanges.last?.timeRangeValue {
+            let end = (range.start + range.duration).seconds
+            return end.isFinite && end > 0 ? end : nil
+        }
         let d = player.currentItem?.duration.seconds ?? .nan
         return d.isFinite && d > 0 ? d : details.lengthSeconds.map(Double.init)
     }

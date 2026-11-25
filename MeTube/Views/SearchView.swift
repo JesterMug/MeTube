@@ -18,92 +18,53 @@ struct SearchView: View {
     @State private var generation = 0
     @State private var searchTask: Task<Void, Never>?
     @State private var recents = RecentSearches.load()
-    #if os(iOS)
+    /// Whether the search field has the keyboard; a search puts it away so the results are visible.
     @FocusState private var fieldFocused: Bool
+    /// The field's active (editing) state; see `submit`.
+    @State private var searchActive = false
+
+    #if os(iOS)
+    /// Always showing on iPhone: this page is for searching, so the field shouldn't hide until pulled down.
+    private static let fieldPlacement = SearchFieldPlacement.navigationBarDrawer(displayMode: .always)
+    #else
+    private static let fieldPlacement = SearchFieldPlacement.automatic
     #endif
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        resultsPage
+            .navigationTitle(submitted.isEmpty ? "Search" : submitted)
             #if os(iOS)
-            searchField
-                .padding(.horizontal, Layout.pagePadding)
-                .padding(.bottom, 14)
+            .navigationBarTitleDisplayMode(.inline)  // the field is the header; a large title only adds a gap
             #endif
-            #if os(iOS)
-            if showsSuggestions {
-                suggestionList
-            } else {
-                resultsPage
-            }
+            // The system search field: under the title on iPhone, in the toolbar on Mac, the keyboard on TV.
+            #if os(tvOS)
+            .searchable(text: $query, prompt: "Search YouTube")
             #else
-            resultsPage
+            .searchable(text: $query, isPresented: $searchActive, placement: Self.fieldPlacement, prompt: "Search YouTube")
+            .searchFocused($fieldFocused)
             #endif
-        }
-        #if os(iOS)
-        .padding(.top, 4)
-        .toolbar(.hidden, for: .navigationBar)
-        .animation(.smooth(duration: 0.25), value: showsSuggestions)
-        #else
-        .navigationTitle(submitted.isEmpty ? "Search" : submitted)
-        .searchable(text: $query, prompt: "Search YouTube")
-        .searchSuggestions {
-            ForEach(query.isEmpty ? recents : suggestions, id: \.self) { text in
-                Label(text, systemImage: query.isEmpty ? "clock.arrow.circlepath" : "magnifyingglass")
+            .searchSuggestions {
+                ForEach(query.isEmpty ? recents : suggestions, id: \.self) { text in
+                    // Plain rows: the accent tint would otherwise paint every suggestion red.
+                    Label {
+                        Text(text)
+                    } icon: {
+                        Image(systemName: query.isEmpty ? "clock.arrow.circlepath" : "magnifyingglass").foregroundStyle(.secondary)
+                    }
                     .searchCompletion(text)
-            }
-        }
-        .onSubmit(of: .search) { submit(query) }
-        #endif
-        .task(id: query) { await loadSuggestions() }
-        .task {
-            if let initialQuery, submitted.isEmpty { submit(initialQuery) }
-            runPendingSearch()  // the palette may have asked before this tab first appeared
-            #if os(iOS)
-            if submitted.isEmpty { fieldFocused = true }
-            #endif
-        }
-        .onChange(of: appState.searchRequest?.serial) { runPendingSearch() }
-        .onChange(of: filters) {
-            if !submitted.isEmpty { submit(submitted) }
-        }
-    }
-
-    // MARK: Field and suggestions
-
-    #if os(iOS)
-    /// iPhone: MeTube hides the system tab bar (where Search's field would live), so the field is here.
-    private var searchField: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Search YouTube", text: $query)
-                .focused($fieldFocused)
-                .submitLabel(.search)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .onSubmit { submit(query) }
-            if !query.isEmpty {
-                Button { query = ""; fieldFocused = true } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                    .tint(.primary)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Clear")
-                .transition(.opacity)
             }
-        }
-        .font(.system(size: 17))
-        .padding(.horizontal, 16)
-        .frame(height: 48)
-        .glassEffect(.regular.interactive(), in: .capsule)
-        .animation(.smooth(duration: 0.2), value: query.isEmpty)
-    }
-    #endif
-
-    private var showsSuggestions: Bool {
-        #if os(iOS)
-        fieldFocused && (query.isEmpty ? !recents.isEmpty : query != submitted || results.isEmpty)
-        #else
-        false
-        #endif
+            .onSubmit(of: .search) { submit(query) }
+            .task(id: query) { await loadSuggestions() }
+            .task {
+                if let initialQuery, submitted.isEmpty { submit(initialQuery) }
+                runPendingSearch()  // the palette may have asked before this tab first appeared
+            }
+            .onChange(of: appState.searchRequest?.serial) { runPendingSearch() }
+            .onChange(of: filters) {
+                if !submitted.isEmpty { submit(submitted) }
+            }
     }
 
     /// Filter chips over the results.
@@ -116,61 +77,19 @@ struct SearchView: View {
                 #endif
                 .padding(.bottom, 8)
             content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
-    #if os(iOS)
-    /// iPhone: YouTube's suggestions while typing, recent searches before.
-    private var suggestionList: some View {
-        let showingRecents = query.isEmpty
-        return List {
-            ForEach(showingRecents ? recents : suggestions, id: \.self) { text in
-                Button { submit(text) } label: {
-                    HStack(spacing: 14) {
-                        Image(systemName: showingRecents ? "clock.arrow.circlepath" : "magnifyingglass")
-                            .foregroundStyle(.secondary)
-                            .frame(width: 20)
-                        Text(text).lineLimit(1)
-                        Spacer()
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .overlay(alignment: .trailing) {
-                    // Like YouTube: the arrow copies the suggestion into the field to keep typing.
-                    Button { query = text + " " } label: {
-                        Image(systemName: "arrow.up.left").font(.footnote.weight(.semibold))
-                            .foregroundStyle(.tertiary)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Edit \(text)")
-                }
-                .swipeActions {
-                    if showingRecents {
-                        Button("Remove", role: .destructive) { recents = RecentSearches.remove(text) }
-                    }
-                }
-            }
-            if showingRecents {
-                Button("Clear Recent Searches") { withAnimation(.smooth) { recents = RecentSearches.clear() } }
-                    .foregroundStyle(Color.metubeRed)
-            }
-        }
-        .listStyle(.plain)
-        .scrollDismissesKeyboard(.immediately)
-        .transition(.opacity)
-    }
-    #endif
-
+    /// YouTube's suggestions while typing (recent searches show before typing).
     private func loadSuggestions() async {
         let text = query.trimmingCharacters(in: .whitespaces)
         guard !text.isEmpty, text != submitted else { suggestions = []; return }
         try? await Task.sleep(for: .milliseconds(120))  // wait for a pause in typing
         guard !Task.isCancelled else { return }
         let list = (try? await YouTubeEngine.shared.searchSuggestions(text)) ?? []
-        guard !Task.isCancelled else { return }
+        // Searched meanwhile: late suggestions mustn't pop up over the results.
+        guard !Task.isCancelled, text != submitted else { return }
         suggestions = list
     }
 
@@ -284,12 +203,19 @@ struct SearchView: View {
     private func submit(_ text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        query = trimmed
         submitted = trimmed
         suggestions = []
-        #if os(iOS)
+        #if !os(tvOS)
         fieldFocused = false
         #endif
+        // End the field's search session (it holds the navigation bar open over any video opened from
+        // the results). Ending it clears the text, so the query is put back once it has settled.
+        searchActive = false
+        query = trimmed
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(350))
+            if query.isEmpty, submitted == trimmed { query = trimmed }
+        }
         recents = RecentSearches.add(trimmed)
         generation += 1
         let mine = generation

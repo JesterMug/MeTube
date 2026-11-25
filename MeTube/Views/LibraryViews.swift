@@ -73,6 +73,10 @@ struct HistoryView: View {
         }
         .animation(.smooth, value: isSelecting)
         .onChange(of: records.isEmpty) { _, empty in if empty { endSelecting() } }
+        #if os(iOS)
+        // While selecting, the tab bar steps aside so the selection bar takes its place (like Photos).
+        .toolbar(isSelecting ? .hidden : .visible, for: .tabBar)
+        #endif
         .onChange(of: query) { selection = selection.intersection(visibleRecords.map(\.persistentModelID)) }
         #endif
         #if os(iOS)

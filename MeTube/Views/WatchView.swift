@@ -134,7 +134,9 @@ struct WatchView: View {
                 if let description = model.extras?.description, !description.isEmpty {
                     Text(description).lineLimit(3).foregroundStyle(.secondary).frame(maxWidth: 1200, alignment: .leading)
                 }
-                TVCommentsShelf(videoId: model.summary.id).id(model.summary.id)
+                if model.details?.isLive != true {
+                    TVCommentsShelf(videoId: model.summary.id).id(model.summary.id)
+                }
                 if let related = model.extras?.related, !related.isEmpty {
                     VStack(alignment: .leading, spacing: 20) {
                         Text("Up Next").font(.title3.weight(.semibold))
@@ -246,6 +248,7 @@ struct WatchView: View {
         #if os(iOS)
         // The video and its title are the page: no bars. Back, SharePlay and quality float over the video.
         .toolbar(.hidden, for: .navigationBar)
+        .toolbar(.hidden, for: .tabBar)
         .zoomDestination(id: summary.id, in: videoTransition)
         #else
         .navigationTitle(model.title)
@@ -437,7 +440,10 @@ struct WatchView: View {
                 #endif
                 if let playback = model.playback { ChaptersRow(session: playback) }
                 DescriptionBox(stats: model.stats, text: model.extras?.description ?? model.details?.description)
-                if isCompact {
+                // Live streams have live chat instead of comments.
+                if model.details?.isLive == true {
+                    EmptyView()
+                } else if isCompact {
                     CommentsPreview(videoId: model.summary.id).id(model.summary.id)
                 } else {
                     CommentsSection(videoId: model.summary.id).id(model.summary.id)

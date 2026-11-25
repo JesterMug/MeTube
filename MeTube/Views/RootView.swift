@@ -29,9 +29,6 @@ struct RootView: View {
     @Namespace private var videoTransition
     @State private var newPlaylistName = ""
     @State private var feedPath: [Route] = []
-    #if os(iOS)
-    @State private var keyboardShown = false
-    #endif
 
     var body: some View {
         @Bindable var appState = appState
@@ -39,7 +36,11 @@ struct RootView: View {
         .environment(\.channelAvatars, avatarsByChannel)
         .environment(\.watchProgress, progressByVideo)
         .environment(\.videoTransition, videoTransition)
+        #if os(tvOS)
+        .tint(.white)  // Apple TV controls are white; focus does the highlighting
+        #else
         .tint(.metubeRed)
+        #endif
         .onChange(of: SharePlayModel.shared.openRequests) {
             // Someone in the SharePlay session picked a video: open it here too.
             guard let video = SharePlayModel.shared.sharedVideo else { return }
@@ -101,24 +102,10 @@ struct RootView: View {
         #if os(iOS)
         .modifier(AdaptiveTabStyle())
         .tabBarMinimizeBehavior(.onScrollDown)
-        .overlay(alignment: .bottom) {
-            if isPhone && !appState.hidesTabBar && !keyboardShown {
-                PhoneTabBar(selection: $selection)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-        }
-        // Out of the way while typing (it would otherwise ride up on top of the keyboard).
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardShown = true }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardShown = false }
-        .animation(.smooth(duration: 0.25), value: keyboardShown)
-        .animation(.smooth, value: appState.hidesTabBar)
         #endif
     }
     #endif
 
-    #if os(iOS)
-    private var isPhone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
-    #endif
 
 
     private var progressByVideo: [String: Double] {
@@ -218,6 +205,11 @@ struct RootView: View {
 /// iPhone, iPad and Apple TV: subscriptions as a list (the Mac shows them in the sidebar).
 struct ChannelListView: View {
     @Query(sort: \Subscription.name) private var subscriptions: [Subscription]
+    #if os(tvOS)
+    static let avatarSize: CGFloat = 60
+    #else
+    static let avatarSize: CGFloat = 32
+    #endif
 
     var body: some View {
         Group {
@@ -227,7 +219,10 @@ struct ChannelListView: View {
             } else {
                 List(subscriptions) { sub in
                     NavigationLink(value: Route.channel(id: sub.channelId, name: sub.name)) {
-                        Label { Text(sub.name) } icon: { AvatarView(url: sub.avatarURL, size: 32) }
+                        HStack(spacing: Self.avatarSize * 0.4) {
+                            AvatarView(url: sub.avatarURL, name: sub.name, size: Self.avatarSize)
+                            Text(sub.name)
+                        }
                     }
                 }
             }
@@ -238,86 +233,8 @@ struct ChannelListView: View {
 #endif
 
 #if os(iOS)
-/// iPhone: MeTube's own floating glass tab bar — Home, Library and Channels in one capsule, Search in
-/// its own circle beside it (the system bar keeps Search inside the capsule with these tabs).
-struct PhoneTabBar: View {
-    @Binding var selection: AppTab
-    @Namespace private var glass
-
-    var body: some View {
-        GlassEffectContainer(spacing: 12) {
-            HStack(spacing: 12) {
-                HStack(spacing: 2) {
-                    item(.feed, "Home", "play.square.stack")
-                    item(.library, "Library", "books.vertical")
-                    item(.channels, "Channels", "person.2")
-                }
-                .padding(4)
-                .glassEffect(.regular.interactive(), in: .capsule)
-                .glassEffectID("tabs", in: glass)
-
-                Button { selection = .search } label: {
-                    Image(systemName: "magnifyingglass")
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(selection == .search ? Color.metubeRed : .primary)
-                        .frame(width: 62, height: 62)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(), in: .circle)
-                .glassEffectID("search", in: glass)
-                .accessibilityLabel("Search")
-                .accessibilityAddTraits(selection == .search ? .isSelected : [])
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.bottom, 4)
-        .sensoryFeedback(.selection, trigger: selection)
-        .animation(.smooth(duration: 0.3), value: selection)
-    }
-
-    private func item(_ tab: AppTab, _ title: String, _ symbol: String) -> some View {
-        let selected = selection == tab
-        return Button { selection = tab } label: {
-            VStack(spacing: 3) {
-                Image(systemName: symbol).font(.title3.weight(.semibold))
-                    .frame(height: 26)
-                    .symbolEffect(.bounce, value: selected)
-                Text(title).font(.caption2.weight(.semibold))
-            }
-            // White on a solid red pill: readable over any thumbnail scrolling underneath.
-            .foregroundStyle(selected ? Color.white : .primary)
-            .frame(maxWidth: .infinity, minHeight: 54)
-            .background(selected ? AnyShapeStyle(Color.metubeRed.gradient) : AnyShapeStyle(.clear), in: .capsule)
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-}
-
-extension View {
-    /// Room at the bottom of every scrolling page for `PhoneTabBar`, which floats over the content, so
-    /// the last row can scroll clear of it. Not on pages that hide the bar (the watch page).
-    func clearsPhoneTabBar() -> some View { modifier(PhoneTabBarInset()) }
-
-    /// Hides the system tab bar on iPhone, where `PhoneTabBar` replaces it.
-    @ViewBuilder func hidesSystemTabBarOnPhone() -> some View {
-        if UIDevice.current.userInterfaceIdiom == .phone { toolbar(.hidden, for: .tabBar) } else { self }
-    }
-}
-
-private struct PhoneTabBarInset: ViewModifier {
-    @Environment(AppState.self) private var appState
-
-    func body(content: Content) -> some View {
-        let isPhone = UIDevice.current.userInterfaceIdiom == .phone
-        content.safeAreaPadding(.bottom, isPhone && !appState.hidesTabBar ? 66 : 0)
-    }
-}
-
-/// iPad gets a sidebar; iPhone uses the standard style with its bar hidden. (Apple TV keeps its
-/// default top tab bar.)
+/// iPad gets a sidebar; iPhone gets the system Liquid Glass tab bar, with Search in its own circle
+/// at the trailing edge (the `.search` role). Apple TV keeps its default top tab bar.
 private struct AdaptiveTabStyle: ViewModifier {
     func body(content: Content) -> some View {
         if UIDevice.current.userInterfaceIdiom == .pad {
@@ -326,12 +243,5 @@ private struct AdaptiveTabStyle: ViewModifier {
             content.tabViewStyle(.automatic)
         }
     }
-}
-#endif
-
-#if os(tvOS)
-extension View {
-    /// Apple TV's tab bar sits at the top; nothing to clear.
-    func clearsPhoneTabBar() -> some View { self }
 }
 #endif

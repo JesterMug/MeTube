@@ -352,6 +352,8 @@ struct TVHomeHero: View {
             RemoteImage(url: URL(string: "https://i.ytimg.com/vi/\(record.videoId)/maxresdefault.jpg"), maxPixels: 1920) {
                 Color.black
             }
+            // Softened, so lettering in the artwork never competes with the title over it.
+            .blur(radius: 8)
             .frame(height: 760)
             .frame(maxWidth: .infinity)
             .clipped()

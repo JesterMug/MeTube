@@ -158,7 +158,10 @@ struct GlassPlayer: View {
                     iconButton("gobackward.10", "Back 10 seconds") { session.skip(by: -10) }
                     iconButton("goforward.10", "Forward 10 seconds") { session.skip(by: 10) }
                     VolumeControl(session: session, onChange: revealControls)
-                    timeLabel(short: narrowBar).padding(.leading, 8)
+                    Group {
+                        if session.isLive { liveBadge } else { timeLabel(short: narrowBar) }
+                    }
+                    .padding(.leading, 8)
                     Spacer(minLength: 12)
                     if !session.captionTracks.isEmpty {
                         iconButton(session.selectedCaption == nil ? "captions.bubble" : "captions.bubble.fill", "Captions") {
@@ -218,7 +221,11 @@ struct GlassPlayer: View {
                 VStack(spacing: 6) {
                     PlayerScrubber(session: session, compact: true, onScrub: revealControls)
                     HStack {
-                        Text(compactTimeText).font(.caption.weight(.semibold).monospacedDigit())
+                        if session.isLive {
+                            liveBadge
+                        } else {
+                            Text(compactTimeText).font(.caption.weight(.semibold).monospacedDigit())
+                        }
                         Spacer()
                         Button { toggleFullScreen() } label: {
                             Image(systemName: "arrow.up.left.and.arrow.down.right").font(.footnote.weight(.semibold))
@@ -252,6 +259,21 @@ struct GlassPlayer: View {
             .font(.callout.weight(.semibold).monospacedDigit())
             .lineLimit(1)
             .fixedSize()
+    }
+
+    /// Live streams: a red dot when at the live edge; tap to jump back to it when behind.
+    private var liveBadge: some View {
+        Button { session.goLive(); revealControls() } label: {
+            HStack(spacing: 6) {
+                Circle().fill(session.isAtLiveEdge ? Color.metubeRed : .white.opacity(0.5)).frame(width: 8, height: 8)
+                Text("LIVE").font(.caption.weight(.heavy))
+            }
+            .padding(.horizontal, 6)
+            .frame(minHeight: 32)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(session.isAtLiveEdge ? "Live" : "Go to live")
     }
 
     private var compactTimeText: String {

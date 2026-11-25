@@ -138,7 +138,6 @@ final class AppState {
     var theatreMode = false
     /// Mac: the window is full screen showing only the player.
     var playerFullScreen = false
-    var hidesTabBar: Bool { immersiveScreens > 0 }
     /// Mac: the player has the window to itself (full screen, or theatre while a video is showing).
     var hidesSidebar: Bool { playerFullScreen || (theatreMode && immersiveScreens > 0) }
     /// A query for the Search tab to run (set by the palette).

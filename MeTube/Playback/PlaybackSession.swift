@@ -94,7 +94,11 @@ final class PlaybackSession {
         channelId = details.channelId
         captionTracks = details.captions
         let cap = PlaybackPreferences.quality.rawValue
-        let speed = details.channelId.flatMap { context.channelSettings(for: $0)?.speed } ?? PlaybackPreferences.defaultSpeed
+        // In a SharePlay session for this video the group decides position, play state and speed.
+        let followsGroup = SharePlayModel.shared.isWatching(details.id)
+        // Everyone starts at normal speed: a remembered per-channel speed on one device would otherwise
+        // become the whole group's speed (and be saved on everyone else's).
+        let speed = followsGroup ? 1.0 : (details.channelId.flatMap { context.channelSettings(for: $0)?.speed } ?? PlaybackPreferences.defaultSpeed)
         qualityCap = cap
         self.speed = speed
 
@@ -116,9 +120,6 @@ final class PlaybackSession {
         record.lengthSeconds = details.lengthSeconds ?? record.lengthSeconds
         self.record = record
         try? context.save()
-
-        // In a SharePlay session for this video the group decides position and play state.
-        let followsGroup = SharePlayModel.shared.isWatching(details.id)
 
         // Resume automatically, without asking (HIG: Playing video), unless it was nearly finished.
         if !followsGroup, let length = details.lengthSeconds, record.position > 5, record.position < Double(length) - 15 {
@@ -222,14 +223,18 @@ final class PlaybackSession {
         player.pause()
     }
 
+    /// Watching together: the group's position, play state and speed come from SharePlay.
+    private var followsGroup: Bool { SharePlayModel.shared.isWatching(videoId) }
+
     func seek(to seconds: Double) {
         let clamped = max(0, min(seconds, (duration ?? seconds) - 1))
         time = clamped
         updateCurrentChapter()
         defer { onStateChange?() }
         // A little tolerance lets AVPlayer start from a nearby keyframe instead of decoding up to the
-        // exact frame: seeks land almost instantly and are still within a fraction of a second.
-        let tolerance = CMTime(seconds: 0.4, preferredTimescale: 600)
+        // exact frame: seeks land almost instantly and are still within a fraction of a second. Not in
+        // SharePlay, where everyone must land on exactly the same moment.
+        let tolerance = followsGroup ? CMTime.zero : CMTime(seconds: 0.4, preferredTimescale: 600)
         player.seek(to: CMTime(seconds: clamped, preferredTimescale: 600), toleranceBefore: tolerance, toleranceAfter: tolerance)
     }
 
@@ -418,10 +423,12 @@ final class PlaybackSession {
             player.seek(to: .zero)
             player.play()
         } else {
-            finishedCount += 1
             #if !os(tvOS)
             DownloadManager.shared.finishedWatching(videoId)  // auto-tidy
             #endif
+            // Together, nobody moves on alone (each device would pick a different next video).
+            guard !followsGroup else { return }
+            finishedCount += 1
             onFinished?()
         }
     }
@@ -430,7 +437,7 @@ final class PlaybackSession {
         self.speed = speed
         player.defaultRate = Float(speed)
         if player.rate != 0 { player.rate = Float(speed) }
-        if let channelId { context.setSpeed(speed, forChannel: channelId) }
+        if let channelId, !followsGroup { context.setSpeed(speed, forChannel: channelId) }
         refreshTVControls()
     }
 
@@ -446,7 +453,8 @@ final class PlaybackSession {
         guard rate > 0, abs(rate - speed) > 0.01 else { return }
         speed = rate
         player.defaultRate = Float(rate)
-        if let channelId { context.setSpeed(rate, forChannel: channelId) }
+        // A speed someone else chose for the group isn't this device's preference for the channel.
+        if let channelId, !followsGroup { context.setSpeed(rate, forChannel: channelId) }
         refreshTVControls()
     }
 
@@ -486,7 +494,8 @@ final class PlaybackSession {
     }
 
     private func skipSponsorSegmentIfNeeded(at seconds: Double) {
-        guard player.rate != 0,
+        // Not in SharePlay: every device would seek on its own and fight over the group's position.
+        guard player.rate != 0, !followsGroup,
               let segment = skipSegments.first(where: { !skipped.contains($0.id) && seconds >= $0.start && seconds < $0.end - 0.5 })
         else { return }
         skipped.insert(segment.id)

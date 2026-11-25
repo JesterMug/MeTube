@@ -80,6 +80,8 @@ struct RootView: View {
             // Someone in the SharePlay session picked a video: open it here too.
             guard let video = SharePlayModel.shared.sharedVideo else { return }
             if case .video(let current) = feedPath.last, current.id == video.id { return }
+            // Already on screen (a video played in place keeps the page's old route): don't stack a copy.
+            if NowPlaying.shared.visiblePages > 0, NowPlaying.shared.model?.summary.id == video.id { return }
             show(.video(video))
         }
         #if !os(tvOS)

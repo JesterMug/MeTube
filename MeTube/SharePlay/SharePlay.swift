@@ -2,7 +2,10 @@ import AVFoundation
 import Combine
 import CoreTransferable
 import GroupActivities
+import OSLog
 import SwiftUI
+
+private let log = Logger(subsystem: "dev.metube.app", category: "shareplay")
 
 /// Watching one video together over FaceTime. Only the video's ID travels through SharePlay;
 /// every device streams on its own and `AVPlayerPlaybackCoordinator` keeps play, pause and seeks in step.
@@ -66,6 +69,12 @@ final class SharePlayModel {
     @ObservationIgnored private weak var player: AVPlayer?
     @ObservationIgnored private var playerVideoId: String?
     @ObservationIgnored private var coordinatorDelegate: CoordinatorDelegate?
+    /// What the coordinator is attached to now, so it's set up once (setting it up again mid-playback
+    /// resets the group's state and shows as a glitch).
+    @ObservationIgnored private var coordinated: (player: ObjectIdentifier, session: ObjectIdentifier, videoId: String)?
+    @ObservationIgnored private var joinTask: Task<Void, Never>?
+    /// True from receiving a session until this device has joined it (its player is ready).
+    private(set) var isJoining = false
 
     var isActive: Bool { session != nil }
 
@@ -116,6 +125,7 @@ final class SharePlayModel {
         guard self.player === player else { return }
         self.player = nil
         playerVideoId = nil
+        coordinated = nil
     }
 
     /// Whether a new player for `videoId` should hold off on resuming/playing and follow the group instead.
@@ -125,16 +135,23 @@ final class SharePlayModel {
 
     private func configure(_ session: GroupSession<WatchTogether>) {
         sessionSubscriptions.removeAll()
+        joinTask?.cancel()
+        coordinated = nil
         self.session = session
+        log.info("session received for \(session.activity.videoId, privacy: .public)")
 
         session.$state
             .receive(on: DispatchQueue.main)
             .sink { [weak self] state in
                 guard let self, case .invalidated = state else { return }
                 if self.session === session {
+                    log.info("session invalidated")
+                    self.joinTask?.cancel()
                     self.session = nil
                     self.participantCount = 0
                     self.sharedVideo = nil
+                    self.isJoining = false
+                    self.coordinated = nil
                 }
             }
             .store(in: &sessionSubscriptions)
@@ -156,15 +173,45 @@ final class SharePlayModel {
             }
             .store(in: &sessionSubscriptions)
 
-        session.join()
+        joinWhenReady(session)
+    }
+
+    /// Joins once this device's player for the video exists, is attached to the coordinator and has
+    /// loaded. Apple's order is: coordinate, then join. Joining first (while the video page was still
+    /// opening and loading) meant the group's current position and play state arrived before this device
+    /// could use them, and it started out of step. Gives up waiting after 20 s and joins anyway.
+    private func joinWhenReady(_ session: GroupSession<WatchTogether>) {
+        isJoining = true
+        joinTask = Task { [weak self] in
+            let started = Date.now
+            while let self, !Task.isCancelled, self.session === session {
+                if self.isPlayerReady(for: session) { break }
+                if Date.now.timeIntervalSince(started) > 20 { log.error("player not ready after 20 s; joining anyway"); break }
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+            guard let self, !Task.isCancelled, self.session === session else { return }
+            self.coordinateIfMatching()
+            log.info("joining after \(Date.now.timeIntervalSince(started), format: .fixed(precision: 1)) s")
+            session.join()
+            self.isJoining = false
+        }
+    }
+
+    private func isPlayerReady(for session: GroupSession<WatchTogether>) -> Bool {
+        guard let player, playerVideoId == session.activity.videoId, let item = player.currentItem else { return false }
+        return item.status == .readyToPlay
     }
 
     private func coordinateIfMatching() {
         guard let session, let player, playerVideoId == session.activity.videoId else { return }
+        let key = (ObjectIdentifier(player), ObjectIdentifier(session), session.activity.videoId)
+        if let coordinated, coordinated == key { return }
+        coordinated = key
         let delegate = CoordinatorDelegate(videoId: session.activity.videoId)
         coordinatorDelegate = delegate
         player.playbackCoordinator.delegate = delegate
         player.playbackCoordinator.coordinateWithSession(session)
+        log.info("coordinating \(session.activity.videoId, privacy: .public)")
     }
 }
 
@@ -186,7 +233,8 @@ struct SharePlayButton: View {
     var body: some View {
         if sharePlay.isActive {
             Menu {
-                Text(sharePlay.participantCount == 1 ? "Just you so far" : "\(sharePlay.participantCount) people watching")
+                Text(sharePlay.isJoining ? "Joining…"
+                     : sharePlay.participantCount == 1 ? "Just you so far" : "\(sharePlay.participantCount) people watching")
                 if !sharePlay.isWatching(video.id) {
                     Button("Watch This Together", systemImage: "play.rectangle.on.rectangle") {
                         Task { await sharePlay.start(video) }

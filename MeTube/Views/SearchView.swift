@@ -141,8 +141,8 @@ struct SearchView: View {
 
     private var filterBar: some View {
         ScrollView(.horizontal) {
-            GlassEffectContainer {
-                HStack(spacing: 8) {
+            GlassEffectContainer(spacing: 2) {
+                HStack(spacing: 10) {
                     menuChip("Upload date", value: filters.uploadDate?.label) {
                         optionButton("Any", selected: filters.uploadDate == nil) { filters.uploadDate = nil }
                         ForEach(SearchFilters.UploadDate.allCases) { option in

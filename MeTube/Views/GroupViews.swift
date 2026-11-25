@@ -21,8 +21,8 @@ struct FeedFilterBar: View {
     var body: some View {
         if !compact || !groups.isEmpty {
             ScrollView(.horizontal) {
-                GlassEffectContainer {
-                    HStack(spacing: 8) {
+                GlassEffectContainer(spacing: 2) {
+                    HStack(spacing: 10) {
                         if !groups.isEmpty {
                             // A stale group ID (group deleted on another device) reads as All.
                             chip("All", selected: !groups.contains { $0.groupId == groupId }) { groupId = "" }

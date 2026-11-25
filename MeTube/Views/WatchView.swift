@@ -644,9 +644,10 @@ struct WatchView: View {
     /// Save, SharePlay and Share as pills under the channel (the iPhone page has no toolbar).
     private var actionPills: some View {
         ScrollView(.horizontal) {
-            // One glass container: the pills share a lens and flow into each other as they move.
-            GlassEffectContainer(spacing: 10) {
-            HStack(spacing: 8) {
+            // One glass container so pressed pills share a lens, but with less blending distance than the
+            // gap between them: they stay separate pills instead of melting together.
+            GlassEffectContainer(spacing: 2) {
+            HStack(spacing: 10) {
                 LikeButton(video: model.shareSummary)
                 Menu { SaveMenuItems(video: model.shareSummary) } label: { Label("Save", systemImage: "bookmark").pillStyle() }
                     .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
@@ -656,9 +657,15 @@ struct WatchView: View {
                 ShareLink(item: model.summary.watchURL) { Label("Share", systemImage: "square.and.arrow.up") }
                     .modifier(ActionPill())
             }
+            // Room for a pressed pill to grow without being cut off by the scroll view's edges.
+            .padding(.vertical, 8)
+            .padding(.horizontal, Layout.pagePadding)
             }
         }
         .scrollIndicators(.hidden)
+        .scrollClipDisabled()
+        .padding(.vertical, -8)
+        .padding(.horizontal, -Layout.pagePadding)
     }
     #else
     /// A quiet reminder of the main player keys (all of them: ? or Playback › Keyboard Shortcuts).

@@ -300,6 +300,9 @@ struct WatchView: View {
         // The video and its title are the page: no bars. Back, SharePlay and quality float over the video.
         .toolbar(.hidden, for: .navigationBar)
         .toolbar(.hidden, for: .tabBar)
+        // Opening from the mini player: the page fades in around the video as it grows into place.
+        .opacity(NowPlaying.shared.expanding && !NowPlaying.shared.collapsed ? 0 : 1)
+        .animation(.easeOut(duration: 0.22), value: NowPlaying.shared.collapsed)
         .zoomDestination(id: summary.id, in: videoTransition)
         #else
         .navigationTitle(model.title)

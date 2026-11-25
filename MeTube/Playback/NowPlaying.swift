@@ -22,15 +22,21 @@ final class NowPlaying {
     var minimizing = false
     /// The shrink itself (animated): the page scales down and fades while the mini player fades in.
     var collapsed = false
+    /// The reverse: the mini player's video is growing into a watch page that's opening.
+    var expanding = false
     /// Where the watch page's video is, and where the mini player's video will be, in window
     /// coordinates: the two ends of the shrink. Read when it starts, so not observed.
     @ObservationIgnored var playerFrame: CGRect = .zero
     @ObservationIgnored var miniVideoFrame: CGRect = .zero
 
+    /// The tab bar has collapsed (the list is being scrolled down): the mini player moves into it, between
+    /// the current tab and the search button, as the tab bar's accessory. Tracked from the lists' scrolling.
+    var tabBarCollapsed = false
+
     /// Lists leave room for the mini player when it's on screen with no watch page over it.
     var reservesMiniSpace: Bool { model?.playback != nil && visiblePages == 0 }
 
-    var showsMiniPlayer: Bool { model?.playback != nil && (visiblePages == 0 || minimizing) }
+    var showsMiniPlayer: Bool { model?.playback != nil && (visiblePages == 0 || minimizing || expanding) }
 
     // MARK: Pages
 

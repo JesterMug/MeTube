@@ -248,6 +248,27 @@ struct SearchFilters: Equatable {
     var isEmpty: Bool { uploadDate == nil && duration == nil && sortBy == nil }
 }
 
+/// Searches already run, kept for a few minutes: running one again (a recent search, going back and forth
+/// between filters) shows at once instead of waiting on the network.
+@MainActor
+enum SearchCache {
+    private static var entries: [String: (date: Date, results: SearchResults)] = [:]
+
+    private static func key(_ query: String, _ filters: SearchFilters) -> String {
+        "\(query.lowercased())|\(filters.uploadDate?.rawValue ?? "")|\(filters.duration?.rawValue ?? "")|\(filters.sortBy?.rawValue ?? "")"
+    }
+
+    static func results(for query: String, _ filters: SearchFilters) -> SearchResults? {
+        guard let entry = entries[key(query, filters)], Date.now.timeIntervalSince(entry.date) < 300 else { return nil }
+        return entry.results
+    }
+
+    static func store(_ results: SearchResults, for query: String, _ filters: SearchFilters) {
+        if entries.count > 30 { entries = entries.filter { Date.now.timeIntervalSince($0.value.date) < 300 } }
+        entries[key(query, filters)] = (.now, results)
+    }
+}
+
 extension YouTubeEngine {
     func search(_ query: String, filters: SearchFilters = SearchFilters()) async throws -> SearchResults {
         var args: [String: Any] = ["query": query]

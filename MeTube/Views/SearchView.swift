@@ -102,7 +102,7 @@ struct SearchView: View {
     private func loadSuggestions() async {
         let text = query.trimmingCharacters(in: .whitespaces)
         guard !text.isEmpty, text != submitted else { suggestions = []; return }
-        try? await Task.sleep(for: .milliseconds(120))  // wait for a pause in typing
+        try? await Task.sleep(for: .milliseconds(70))  // wait for a pause in typing
         guard !Task.isCancelled else { return }
         let list = (try? await YouTubeEngine.shared.searchSuggestions(text)) ?? []
         // Searched meanwhile: late suggestions mustn't pop up over the results.
@@ -259,14 +259,22 @@ struct SearchView: View {
         let mine = generation
         let filters = filters
         searchTask?.cancel()
-        isLoading = true
         isLoadingMore = false  // a page still loading for the old search must not block paging
         errorMessage = nil
+        // Seen a moment ago: show it straight away.
+        if let cached = SearchCache.results(for: trimmed, filters) {
+            results = cached.videos
+            next = cached.next
+            isLoading = false
+            return
+        }
+        isLoading = true
         next = nil
         searchTask = Task {
             do {
                 let page = try await YouTubeEngine.shared.search(trimmed, filters: filters)
                 guard mine == generation else { return }
+                SearchCache.store(page, for: trimmed, filters)
                 results = page.videos
                 next = page.next
             } catch {

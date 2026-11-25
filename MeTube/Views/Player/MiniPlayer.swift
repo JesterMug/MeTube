@@ -7,6 +7,8 @@ import SwiftUI
 struct MiniPlayer: View {
     /// Opens the video's page.
     let onOpen: () -> Void
+    /// Drawn inside the tab bar's accessory, which supplies the glass and the shape.
+    var insideAccessory = false
     private let nowPlaying = NowPlaying.shared
     @State private var dragX: CGFloat = 0
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -76,10 +78,10 @@ struct MiniPlayer: View {
                 MiniVideo(player: session.player)
                     .frame(width: Self.videoSize.width, height: Self.videoSize.height)
                     // While the page's video is flying in, this slot stays empty: it's the same picture.
-                    .opacity(nowPlaying.minimizing ? 0 : 1)
+                    .opacity(nowPlaying.minimizing || nowPlaying.expanding ? 0 : 1)
                     #if os(iOS)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
-                        if nowPlaying.minimizing { nowPlaying.miniVideoFrame = frame }
+                        nowPlaying.miniVideoFrame = frame
                     }
                     #endif
             }
@@ -126,8 +128,7 @@ struct MiniPlayer: View {
         .padding(.trailing, 4)
         .frame(height: Self.videoSize.height)
         #if os(iOS)
-        .clipShape(Self.shape)
-        .glassEffect(.regular, in: Self.shape)
+        .modifier(MiniChrome(insideAccessory: insideAccessory))
         #endif
         .overlay(alignment: .bottom) { progress(session) }
         #if os(iOS)
@@ -279,15 +280,83 @@ struct MiniVideo: View {
     #endif
 }
 #if os(iOS)
+private struct MiniChrome: ViewModifier {
+    let insideAccessory: Bool
+    func body(content: Content) -> some View {
+        if insideAccessory {
+            content.clipShape(.capsule)
+        } else {
+            content.clipShape(MiniPlayer.shape).glassEffect(.regular, in: MiniPlayer.shape)
+        }
+    }
+}
+
+/// The mini player as the tab bar's own accessory, used while the bar is collapsed (the list is scrolled
+/// down): the system puts it inline, between the current tab and the search button. With the bar full
+/// size the big mini player is drawn over the content instead.
+struct MiniPlayerAccessory: View {
+    let onOpen: () -> Void
+    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
+    private let nowPlaying = NowPlaying.shared
+
+    var body: some View {
+        if placement == .inline, let model = nowPlaying.model, let session = model.playback {
+            // The collapsed bar is only so tall: the video fills its left end edge to edge, as in the
+            // full-size mini player, with the title and play button beside it.
+            HStack(spacing: 10) {
+                MiniVideo(player: session.player)
+                    .frame(width: 76, height: 43)
+                    .clipShape(.rect(cornerRadius: 8, style: .continuous))
+                Text(model.title).font(.system(size: 12, weight: .semibold)).lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button { session.togglePlayPause() } label: {
+                    Image(systemName: session.isPlaying ? "pause.fill" : "play.fill")
+                        .font(.system(size: 17, weight: .semibold))
+                        .contentTransition(.symbolEffect(.replace))
+                        .frame(width: 40, height: 40)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.bouncy)
+                .accessibilityLabel(session.isPlaying ? "Pause" : "Play")
+            }
+            .padding(.horizontal, 6)
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onOpen)
+        } else if let model = nowPlaying.model, model.playback != nil {
+            // The system's size for the bar didn't match what scrolling suggested: still show it.
+            MiniPlayer(onOpen: onOpen, insideAccessory: true)
+        }
+    }
+}
+
+/// Follows list scrolling to know when the tab bar collapses (down) and expands (up, or back at the top).
+struct TabBarCollapseTracker: ViewModifier {
+    func body(content: Content) -> some View {
+        content.onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { old, new in
+            let now = NowPlaying.shared
+            if new <= 4 {
+                if now.tabBarCollapsed { now.tabBarCollapsed = false }
+            } else if new - old > 8 {
+                if !now.tabBarCollapsed { now.tabBarCollapsed = true }
+            } else if new - old < -8 {
+                if now.tabBarCollapsed { now.tabBarCollapsed = false }
+            }
+        }
+    }
+}
+
 /// The video travelling from the watch page's player to the mini player's video, over everything,
 /// while a page minimises: the picture itself shrinks into place.
 struct MinimizeFlight: View {
     private let nowPlaying = NowPlaying.shared
 
     var body: some View {
-        if nowPlaying.minimizing, let player = nowPlaying.model?.playback?.player {
-            let from = nowPlaying.playerFrame
-            let to = nowPlaying.miniVideoFrame == .zero ? from : nowPlaying.miniVideoFrame
+        if nowPlaying.minimizing || nowPlaying.expanding, let player = nowPlaying.model?.playback?.player {
+            let page = nowPlaying.playerFrame
+            let mini = nowPlaying.miniVideoFrame == .zero ? page : nowPlaying.miniVideoFrame
+            // Minimising: page → mini. Opening: mini → page.
+            let from = nowPlaying.expanding ? mini : page
+            let to = nowPlaying.expanding ? page : mini
             let frame = nowPlaying.collapsed ? to : from
             MiniVideo(player: player)
                 .frame(width: frame.width, height: frame.height)
@@ -313,13 +382,17 @@ extension View {
         // ...which is drawn over it, always as this same view: while a page shrinks into it, and after,
         // so the video never has a second copy to hand over to (which showed as a snap).
         .overlay(alignment: .bottom) {
-            if NowPlaying.shared.showsMiniPlayer {
+            if NowPlaying.shared.showsMiniPlayer, !NowPlaying.shared.tabBarCollapsed || NowPlaying.shared.minimizing || NowPlaying.shared.expanding {
                 MiniPlayer(onOpen: open)
                     .padding(.horizontal, 16)
                     .padding(.bottom, MiniPlayer.bottomGap)
-                    .opacity(NowPlaying.shared.minimizing && !NowPlaying.shared.collapsed ? 0 : 1)
+                    // Fades in as a page shrinks into it, and out as one grows out of it.
+                    .opacity(NowPlaying.shared.minimizing ? (NowPlaying.shared.collapsed ? 1 : 0)
+                             : NowPlaying.shared.expanding ? (NowPlaying.shared.collapsed ? 0 : 1) : 1)
                     .animation(.easeOut(duration: 0.3), value: NowPlaying.shared.collapsed)
-                    .transition(NowPlaying.shared.minimizing ? .identity : .move(edge: .bottom).combined(with: .opacity))
+                    // Appears and leaves in place when a page comes or goes; slides when it just starts or stops.
+                    .transition(NowPlaying.shared.minimizing || NowPlaying.shared.expanding || NowPlaying.shared.visiblePages > 0
+                                ? .identity : .move(edge: .bottom).combined(with: .opacity))
             }
         }
         .animation(.smooth(duration: 0.3), value: NowPlaying.shared.showsMiniPlayer)

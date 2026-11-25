@@ -130,16 +130,17 @@ struct RootView: View {
         TabView(selection: Binding(get: { selection }, set: { new in
             // Picking Search, or tapping it again while on it, opens the field with the keyboard.
             if new == .search { appState.focusSearch() }
+            NowPlaying.shared.tabBarCollapsed = false
             selection = new
         })) {
             Tab("Home", systemImage: "play.rectangle", value: AppTab.feed) {
-                NavigationStack(path: $feedPath) { FeedView().withRoutes() }.miniPlayerInset(open: openNowPlaying)
+                NavigationStack(path: $feedPath) { FeedView().withRoutes().modifier(TabBarCollapseTracker()) }.miniPlayerInset(open: openNowPlaying)
             }
             Tab("Library", systemImage: "books.vertical", value: AppTab.library) {
-                NavigationStack(path: $libraryPath) { LibraryView().withRoutes() }.miniPlayerInset(open: openNowPlaying)
+                NavigationStack(path: $libraryPath) { LibraryView().withRoutes().modifier(TabBarCollapseTracker()) }.miniPlayerInset(open: openNowPlaying)
             }
             Tab("Channels", systemImage: "person.2", value: AppTab.channels) {
-                NavigationStack(path: $channelsPath) { ChannelListView().withRoutes() }.miniPlayerInset(open: openNowPlaying)
+                NavigationStack(path: $channelsPath) { ChannelListView().withRoutes().modifier(TabBarCollapseTracker()) }.miniPlayerInset(open: openNowPlaying)
             }
             #if os(tvOS)
             Tab("Settings", systemImage: "gearshape", value: AppTab.settings) {
@@ -147,7 +148,7 @@ struct RootView: View {
             }
             #endif
             Tab("Search", systemImage: "magnifyingglass", value: AppTab.search, role: Self.searchRole) {
-                NavigationStack(path: $searchPath) { SearchView(initialQuery: demoSearch).withRoutes() }.miniPlayerInset(open: openNowPlaying)
+                NavigationStack(path: $searchPath) { SearchView(initialQuery: demoSearch).withRoutes().modifier(TabBarCollapseTracker()) }.miniPlayerInset(open: openNowPlaying)
             }
         }
         #if os(iOS)
@@ -162,7 +163,10 @@ struct RootView: View {
         .overlay { MinimizeFlight() }
         // The mini player is drawn by each tab (see `miniPlayerInset`), not the system accessory slot,
         // which is fixed at about 47 pt and too small to show the video properly.
-        .tabBarMinimizeBehavior(NowPlaying.shared.showsMiniPlayer ? .never : .onScrollDown)
+        .tabBarMinimizeBehavior(.onScrollDown)
+        .tabViewBottomAccessory(isEnabled: NowPlaying.shared.showsMiniPlayer && NowPlaying.shared.tabBarCollapsed) {
+            MiniPlayerAccessory(onOpen: openNowPlaying)
+        }
         #endif
     }
     #endif
@@ -263,6 +267,29 @@ struct RootView: View {
         #if os(macOS)
         feedPath.append(route)
         #else
+        // From the full-size mini player, the video grows into the page as it opens.
+        if NowPlaying.shared.showsMiniPlayer, !NowPlaying.shared.tabBarCollapsed, NowPlaying.shared.miniVideoFrame != .zero {
+            NowPlaying.shared.expanding = true
+            Task { @MainActor in
+                var instant = Transaction(animation: nil)
+                instant.disablesAnimations = true
+                withTransaction(instant) { push(route) }
+                try? await Task.sleep(for: .milliseconds(40))  // its player's place is known from the last page
+                withAnimation(.smooth(duration: 0.45)) { NowPlaying.shared.collapsed = true }
+                try? await Task.sleep(for: .milliseconds(470))
+                withTransaction(instant) {
+                    NowPlaying.shared.expanding = false
+                    NowPlaying.shared.collapsed = false
+                }
+            }
+            return
+        }
+        push(route)
+        #endif
+    }
+
+    #if !os(macOS)
+    private func push(_ route: Route) {
         switch selection {
         case .library: libraryPath.append(route)
         case .channels: channelsPath.append(route)
@@ -271,8 +298,8 @@ struct RootView: View {
             selection = .feed
             feedPath.append(route)
         }
-        #endif
     }
+    #endif
 
     private func createPlaylist() {
         let name = newPlaylistName.trimmingCharacters(in: .whitespaces)

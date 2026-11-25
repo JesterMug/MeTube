@@ -1,0 +1,298 @@
+import Combine
+import SwiftData
+import SwiftUI
+
+/// Recap: this year's story up top, then each month, earlier years, and (with more than one profile)
+/// how everyone's year compares. Each one opens as a story.
+struct RecapHubView: View {
+    @Query(sort: \Profile.createdAt) private var profiles: [Profile]
+    @State private var availability: [RecapAvailability]?
+    @State private var household: [RecapHouseholdEntry] = []
+    @State private var presented: RecapPeriod?
+    /// A video picked on a card, played once the story has closed.
+    @State private var pendingVideo: RecapVideo?
+    @AppStorage(WatchLog.enabledKey) private var recording = true
+
+    private var thisYear: RecapPeriod { .year(of: .now) }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Layout.sectionSpacing) {
+                #if os(macOS)
+                MacPageHeader(title: "Recap", subtitle: "Your watching, looked back on")
+                #endif
+                if let availability {
+                    if availability.isEmpty {
+                        empty
+                    } else {
+                        sections(availability)
+                    }
+                } else {
+                    ProgressView().frame(maxWidth: .infinity, minHeight: 240)
+                }
+                footer
+            }
+            .padding(Layout.pagePadding)
+        }
+        #if os(macOS)
+        .scrollAwayTitle()
+        #endif
+        .navigationTitle("Recap")
+        .task { await load() }
+        // Saves while this page is up (a video finishing in the mini player, iCloud) refresh the figures.
+        .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave).debounce(for: .seconds(2), scheduler: RunLoop.main)) { _ in
+            Task { await load() }
+        }
+        #if os(macOS)
+        .sheet(item: $presented, onDismiss: playPending) { period in
+            story(period).frame(width: 460, height: 820)
+        }
+        #else
+        .fullScreenCover(item: $presented, onDismiss: playPending) { period in story(period) }
+        #endif
+    }
+
+    private func story(_ period: RecapPeriod) -> some View {
+        RecapStoryView(period: period, owner: RecapOwner(currentProfile)) { pendingVideo = $0 }
+    }
+
+    private var currentProfile: Profile? {
+        let id = Profiles.currentId
+        return profiles.first { $0.profileId == id }
+    }
+
+    private func load() async {
+        let maintenance = LibraryMaintenance(modelContainer: LibraryStore.shared)
+        let found = await maintenance.recapAvailability(profile: Profiles.currentId)
+        let everyone = await maintenance.recapHousehold(for: thisYear)
+        guard found != availability || everyone != household else { return }
+        withAnimation(.smooth(duration: 0.3)) {
+            availability = found
+            household = everyone
+        }
+        #if DEBUG
+        if DemoLaunch.value("--demo-recap-card") != nil, presented == nil, found.contains(where: { $0.period == thisYear }) {
+            presented = thisYear
+        }
+        #endif
+    }
+
+    private func playPending() {
+        guard let video = pendingVideo else { return }
+        pendingVideo = nil
+        DeepLinkRouter.shared.open(.video(id: video.id, title: video.title))
+    }
+
+    // MARK: Sections
+
+    @ViewBuilder private func sections(_ availability: [RecapAvailability]) -> some View {
+        let years = availability.filter(\.period.isYear)
+        let months = availability.filter { !$0.period.isYear }
+        let featured = years.first { $0.period == thisYear } ?? years.first
+
+        if let featured {
+            Button { presented = featured.period } label: { RecapHero(entry: featured, isCurrent: featured.period == thisYear) }
+                .recapTileStyle()
+        }
+        if !months.isEmpty {
+            section("Months") {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: Self.tileMinimum), spacing: Self.tileSpacing)], spacing: Self.tileSpacing) {
+                    ForEach(months) { entry in
+                        Button { presented = entry.period } label: { RecapTile(entry: entry) }
+                            .recapTileStyle()
+                    }
+                }
+            }
+        }
+        let earlier = years.filter { $0.period != featured?.period }
+        if !earlier.isEmpty {
+            section("Earlier Years") {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: Self.tileMinimum), spacing: Self.tileSpacing)], spacing: Self.tileSpacing) {
+                    ForEach(earlier) { entry in
+                        Button { presented = entry.period } label: { RecapTile(entry: entry) }
+                            .recapTileStyle()
+                    }
+                }
+            }
+        }
+        if household.count > 1 {
+            section("Everyone in \(thisYear.title)") { HouseholdChart(entries: household, profiles: profiles) }
+        }
+    }
+
+    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(title).font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
+            content()
+        }
+    }
+
+    private var empty: some View {
+        ContentUnavailableView {
+            Label("No Recap Yet", systemImage: "sparkles")
+        } description: {
+            Text("Your recap fills in as you watch: your top channels and videos, when you watch, and more.")
+        }
+        .frame(maxWidth: .infinity, minHeight: 320)
+    }
+
+    private var footer: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if !recording {
+                Label("Record Watch Time is off in Settings › History, so nothing new is being added.", systemImage: "pause.circle")
+                    .font(.footnote.weight(.semibold))
+            }
+            Text("Recaps are worked out on this device from your watch history. Nothing is sent anywhere.")
+                .font(.footnote)
+                .foregroundStyle(.muted)
+        }
+    }
+
+    #if os(tvOS)
+    private static let tileMinimum: CGFloat = 300
+    private static let tileSpacing: CGFloat = 48
+    #else
+    private static let tileMinimum: CGFloat = 150
+    private static let tileSpacing: CGFloat = 12
+    #endif
+}
+
+private extension View {
+    @ViewBuilder func recapTileStyle() -> some View {
+        #if os(tvOS)
+        buttonStyle(.card)
+        #else
+        buttonStyle(.plain).hoverLift()
+        #endif
+    }
+}
+
+/// The year's big card.
+private struct RecapHero: View {
+    let entry: RecapAvailability
+    let isCurrent: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6 * RecapMetrics.scale) {
+            HStack {
+                Label("Recap", systemImage: "sparkles").font(RecapMetrics.font(14, .bold)).opacity(0.85)
+                Spacer()
+                Image(systemName: "play.fill")
+                    .font(RecapMetrics.font(16, .bold))
+                    .padding(12 * RecapMetrics.scale)
+                    .background(.white.opacity(0.2), in: .circle)
+            }
+            Spacer(minLength: 28 * RecapMetrics.scale)
+            Text("Your").font(RecapMetrics.font(26, .bold))
+            Text(entry.period.title).font(RecapMetrics.font(72, .black, rounded: true)).lineLimit(1).minimumScaleFactor(0.5)
+            Text((isCurrent ? "So far: " : "") + detail)
+                .font(RecapMetrics.font(15, .semibold))
+                .opacity(0.85)
+        }
+        .foregroundStyle(.white)
+        .padding(22 * RecapMetrics.scale)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background { RecapBackground(theme: RecapCard.intro.theme, animated: false) }
+        .clipShape(.rect(cornerRadius: 28, style: .continuous))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Your \(entry.period.title) Recap. \(detail)")
+        .accessibilityHint("Plays the story")
+    }
+
+    private var detail: String {
+        entry.seconds >= 60
+            ? "\(RecapFormat.duration(entry.seconds)) watched"
+            : RecapFormat.count(entry.viewings, "video")
+    }
+}
+
+/// A month or an earlier year.
+private struct RecapTile: View {
+    let entry: RecapAvailability
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Spacer(minLength: 34 * RecapMetrics.scale)
+            if case .month(let year, _) = entry.period {
+                Text(entry.period.shortTitle).font(RecapMetrics.font(19, .heavy)).lineLimit(1).minimumScaleFactor(0.7)
+                Text(String(year)).font(RecapMetrics.font(13, .semibold)).opacity(0.75)
+            } else {
+                Text(entry.period.title).font(RecapMetrics.font(30, .black, rounded: true))
+            }
+            Text(entry.seconds >= 60 ? RecapFormat.duration(entry.seconds) : RecapFormat.count(entry.viewings, "video"))
+                .font(RecapMetrics.font(13, .semibold))
+                .opacity(0.85)
+        }
+        .foregroundStyle(.white)
+        .padding(16 * RecapMetrics.scale)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(theme.linear, in: .rect(cornerRadius: 22, style: .continuous))
+        .accessibilityElement(children: .combine)
+    }
+
+    /// Each month in its own colour.
+    private var theme: RecapTheme {
+        let cards: [RecapCard] = [.time, .topChannel, .channels, .videos, .clock, .rhythm, .finish, .discoveries, .personality, .intro, .koTube, .summary]
+        switch entry.period {
+        case .month(_, let month): return cards[(month - 1) % cards.count].theme
+        case .year(let year): return cards[year % cards.count].theme
+        }
+    }
+}
+
+/// Each profile's time this year, side by side.
+private struct HouseholdChart: View {
+    let entries: [RecapHouseholdEntry]
+    let profiles: [Profile]
+
+    var body: some View {
+        let most = max(entries.first?.seconds ?? 1, 1)
+        VStack(spacing: 14) {
+            ForEach(entries) { entry in
+                let profile = profiles.first { $0.profileId == entry.profileId }
+                HStack(spacing: 12) {
+                    ProfileAvatar(profile: profile, size: 36 * RecapMetrics.scale)
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(profile?.name ?? Profiles.mainDefaultName).font(.headline)
+                            Spacer()
+                            Text(RecapFormat.duration(entry.seconds)).font(.subheadline.weight(.semibold)).foregroundStyle(.muted)
+                        }
+                        GeometryReader { geometry in
+                            Capsule()
+                                .fill((profile?.color ?? Profiles.color(0)).gradient)
+                                .frame(width: max(6, geometry.size.width * entry.seconds / most))
+                        }
+                        .frame(height: 8)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
+}
+
+/// Library's way in: a wide card above Watch Later and the rest.
+struct RecapBanner: View {
+    var body: some View {
+        HStack(spacing: 14 * RecapMetrics.scale) {
+            Image(systemName: "sparkles")
+                .font(RecapMetrics.font(26, .semibold))
+                .symbolEffect(.pulse, options: .repeat(2))
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Your \(RecapPeriod.year(of: .now).title) Recap").font(RecapMetrics.font(17, .bold))
+                Text("Top channels, favourite videos, your viewing personality and more")
+                    .font(RecapMetrics.font(13))
+                    .opacity(0.8)
+                    .lineLimit(2)
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right").font(RecapMetrics.font(14, .semibold)).opacity(0.7)
+        }
+        .foregroundStyle(.white)
+        .padding(16 * RecapMetrics.scale)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background { RecapBackground(theme: RecapCard.intro.theme, animated: false) }
+        .clipShape(.rect(cornerRadius: 24, style: .continuous))
+    }
+}

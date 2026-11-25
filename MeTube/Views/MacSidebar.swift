@@ -28,6 +28,7 @@ struct MacSplitView: View {
                     row(.watchLater, "Watch Later", "clock", count: itemCounts[Playlist.watchLaterId])
                     row(.liked, "Liked Videos", "hand.thumbsup", count: itemCounts[Playlist.likedId])
                     row(.history, "History", "clock.arrow.circlepath")
+                    row(.recap, "Recap", "sparkles")
                     row(.downloads, "Downloads", "arrow.down.circle",
                         count: DownloadManager.shared.finishedCount)
                 }
@@ -156,6 +157,8 @@ struct MacSplitView: View {
             HistoryView().id(selection)
         case .downloads:
             DownloadsView().id(selection)
+        case .recap:
+            RecapHubView().id(selection)
         case .playlist(let id):
             PlaylistView(playlistId: id).id(selection)
         case .channel(let id):

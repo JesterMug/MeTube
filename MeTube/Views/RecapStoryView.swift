@@ -1,0 +1,1293 @@
+import SwiftUI
+
+/// Whose recap it is, for the first and last cards.
+struct RecapOwner {
+    let name: String
+    let photo: Data?
+    let color: Color
+
+    init(_ profile: Profile?) {
+        name = profile?.name ?? Profiles.mainDefaultName
+        photo = profile?.photo
+        color = profile?.color ?? Profiles.color(0)
+    }
+}
+
+/// The cards of a recap, in the order they're told. Cards with nothing to say are left out.
+enum RecapCard: Int, CaseIterable, Identifiable {
+    case intro, time, topChannel, channels, videos, clock, rhythm, finish, koTube, discoveries, personality, summary
+
+    var id: Int { rawValue }
+
+    static func cards(for recap: Recap) -> [RecapCard] {
+        allCases.filter { card in
+            switch card {
+            case .topChannel: !recap.topChannels.isEmpty
+            case .channels: recap.topChannels.count >= 3
+            case .videos: !recap.topVideos.isEmpty
+            case .clock: recap.sittings >= 5
+            case .rhythm: recap.totalSeconds > 0
+            case .finish: recap.finishRate != nil || recap.longestSitting != nil
+            case .discoveries: !recap.newChannels.isEmpty || recap.likes > 0 || recap.watchLaterAdded > 0
+            default: true
+            }
+        }
+    }
+
+    /// How long the card stays before moving on by itself.
+    var duration: TimeInterval {
+        switch self {
+        case .intro: 5
+        case .channels, .videos, .clock, .personality: 9
+        default: 7
+        }
+    }
+
+    /// What Select plays on Apple TV (elsewhere every video on a card can be tapped).
+    func featuredVideo(in recap: Recap) -> RecapVideo? {
+        switch self {
+        case .videos: recap.topVideos.first
+        case .finish: recap.longestSitting
+        default: nil
+        }
+    }
+
+    var theme: RecapTheme {
+        switch self {
+        case .intro: RecapTheme(1, 0.27, 0.23, 0.55, 0.1, 0.45, 0.12, 0.05, 0.25)
+        case .time: RecapTheme(0.1, 0.35, 0.95, 0.1, 0.65, 0.75, 0.05, 0.1, 0.35)
+        case .topChannel: RecapTheme(1, 0.55, 0.15, 0.95, 0.25, 0.45, 0.35, 0.05, 0.25)
+        case .channels: RecapTheme(0.55, 0.3, 0.95, 0.25, 0.2, 0.75, 0.08, 0.06, 0.3)
+        case .videos: RecapTheme(0.95, 0.2, 0.25, 0.95, 0.5, 0.15, 0.3, 0.05, 0.1)
+        case .clock: RecapTheme(0.2, 0.2, 0.6, 0.45, 0.25, 0.85, 0.05, 0.05, 0.2)
+        case .rhythm: RecapTheme(0.1, 0.7, 0.45, 0.1, 0.5, 0.6, 0.03, 0.2, 0.2)
+        case .finish: RecapTheme(0.1, 0.6, 0.8, 0.2, 0.35, 0.9, 0.04, 0.12, 0.3)
+        case .koTube: RecapTheme(1, 0.27, 0.23, 0.45, 0.05, 0.08, 0.08, 0.02, 0.04)
+        case .discoveries: RecapTheme(0.95, 0.35, 0.65, 0.6, 0.25, 0.9, 0.2, 0.05, 0.3)
+        case .personality: RecapTheme(1, 0.75, 0.2, 0.95, 0.35, 0.3, 0.4, 0.1, 0.35)
+        case .summary: RecapTheme(0.3, 0.12, 0.35, 0.12, 0.12, 0.3, 0.05, 0.03, 0.1)
+        }
+    }
+}
+
+/// A recap, told as full-screen cards: they move on by themselves, tap (or click, or press →) to go
+/// on, tap the left edge to go back, hold to pause, swipe down to close. Videos on the cards play when
+/// tapped.
+struct RecapStoryView: View {
+    let period: RecapPeriod
+    let owner: RecapOwner
+    /// A video on a card was picked: the story closes and the caller plays it.
+    var onPlay: (RecapVideo) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @State private var recap: Recap?
+    @State private var captions: RecapCaptions?
+    @State private var cards: [RecapCard] = []
+    @State private var index = 0
+    /// A finger (or the mouse button) held down on the card.
+    @GestureState private var pressing = false
+    /// Paused with Space on the Mac or Play/Pause on the Apple TV remote.
+    @State private var pausedByUser = false
+    /// Time already shown of the current card before the latest pause.
+    @State private var elapsed: TimeInterval = 0
+    @State private var runStart = Date.now
+    #if os(macOS) || os(tvOS)
+    @FocusState private var focused: Bool
+    #endif
+
+    private var card: RecapCard? { cards.indices.contains(index) ? cards[index] : nil }
+
+    /// Not moving on: held, in the background, with VoiceOver (it reads at its own pace), or at the end.
+    private var paused: Bool {
+        pressing || pausedByUser || scenePhase != .active || voiceOver || card == nil || card == .summary
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack {
+                RecapBackground(theme: card?.theme ?? RecapCard.intro.theme)
+                    .ignoresSafeArea()
+                    .id(card)
+                    .transition(.opacity)
+                content
+                    .frame(maxWidth: RecapMetrics.columnWidth)
+                    .padding(.horizontal, RecapMetrics.sidePadding)
+                    .padding(.top, RecapMetrics.topPadding)
+                    .padding(.bottom, RecapMetrics.bottomPadding)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .contentShape(Rectangle())
+            #if !os(tvOS)
+            .storyGestures(width: geometry.size.width, pressing: $pressing, next: next, previous: previous, close: { dismiss() })
+            #endif
+            .overlay(alignment: .top) { topBar }
+        }
+        .foregroundStyle(.white)
+        .environment(\.colorScheme, .dark)
+        .background(.black)
+        #if os(iOS)
+        .statusBarHidden()
+        #endif
+        .task { await load() }
+        .task(id: AdvanceKey(index: index, paused: paused)) { await autoAdvance() }
+        .onChange(of: paused) { _, nowPaused in
+            if nowPaused { elapsed += Date.now.timeIntervalSince(runStart) } else { runStart = .now }
+        }
+        .onChange(of: index) {
+            elapsed = 0
+            runStart = .now
+        }
+        .storyHaptics(index: index)
+        #if os(macOS)
+        .focusable()
+        .focused($focused)
+        .focusEffectDisabled()
+        .onKeyPress(.rightArrow) { next(); return .handled }
+        .onKeyPress(.leftArrow) { previous(); return .handled }
+        .onKeyPress(.space) { pausedByUser.toggle(); return .handled }
+        .onAppear { focused = true }
+        #elseif os(tvOS)
+        .focusable()
+        .focused($focused)
+        .focusEffectDisabled()
+        .onMoveCommand { direction in
+            switch direction {
+            case .left: previous()
+            case .right: next()
+            default: break
+            }
+        }
+        .onPlayPauseCommand { pausedByUser.toggle() }
+        .onExitCommand { dismiss() }
+        .onTapGesture { select() }
+        .onAppear { focused = true }
+        #endif
+    }
+
+    @ViewBuilder private var content: some View {
+        if let recap, let captions, let card {
+            if recap.hasEnough {
+                RecapCardView(card: card, recap: recap, captions: captions, owner: owner,
+                              onPlay: play, onReplay: replay, onDone: { dismiss() })
+                    .id(card)
+                    .transition(.asymmetric(insertion: .opacity.combined(with: .scale(scale: 1.04)),
+                                            removal: .opacity.combined(with: .scale(scale: 0.97))))
+            } else {
+                NotEnoughCard(period: period, onDone: { dismiss() })
+            }
+        } else {
+            ProgressView().controlSize(.large).tint(.white)
+        }
+    }
+
+    // MARK: Top bar
+
+    private var topBar: some View {
+        VStack(spacing: 12) {
+            if cards.count > 1, recap?.hasEnough == true {
+                TimelineView(.animation(minimumInterval: 1 / 30, paused: paused)) { context in
+                    StoryProgress(count: cards.count, index: index, fraction: fraction(at: context.date))
+                }
+            }
+            #if !os(tvOS)
+            HStack {
+                if recap?.hasEnough == true {
+                    Text(period.isYear ? "\(period.title) Recap" : period.title)
+                        .font(.subheadline.weight(.semibold))
+                        .opacity(0.85)
+                }
+                Spacer()
+                Button("Close", systemImage: "xmark") { dismiss() }
+                    .labelStyle(.iconOnly)
+                    .font(.body.weight(.semibold))
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.circle)
+                    .keyboardShortcut(.cancelAction)
+            }
+            #endif
+        }
+        .padding(.horizontal, RecapMetrics.barPadding)
+        .padding(.top, RecapMetrics.barTop)
+    }
+
+    private func fraction(at date: Date) -> Double {
+        guard let card else { return 0 }
+        if card == .summary { return 1 }
+        let shown = elapsed + (paused ? 0 : date.timeIntervalSince(runStart))
+        return min(1, max(0, shown / card.duration))
+    }
+
+    // MARK: Moving between cards
+
+    private struct AdvanceKey: Equatable {
+        let index: Int
+        let paused: Bool
+    }
+
+    private func load() async {
+        guard recap == nil else { return }
+        let built = await LibraryMaintenance(modelContainer: LibraryStore.shared).recap(for: period, profile: Profiles.currentId)
+        captions = .rules(for: built)
+        cards = RecapCard.cards(for: built)
+        #if DEBUG
+        if let card = DemoLaunch.value("--demo-recap-card").flatMap(Int.init) {
+            index = min(max(card, 0), cards.count - 1)
+            pausedByUser = true
+        }
+        #endif
+        withAnimation(.smooth(duration: 0.4)) { recap = built }
+        runStart = .now
+    }
+
+    private func autoAdvance() async {
+        guard !paused, let card, recap?.hasEnough == true else { return }
+        try? await Task.sleep(for: .seconds(max(0.05, card.duration - elapsed)))
+        guard !Task.isCancelled else { return }
+        next()
+    }
+
+    private func next() {
+        guard index < cards.count - 1 else { return }
+        withAnimation(.smooth(duration: 0.45)) { index += 1 }
+    }
+
+    private func previous() {
+        guard index > 0 else {
+            // At the first card: start it again.
+            elapsed = 0
+            runStart = .now
+            return
+        }
+        withAnimation(.smooth(duration: 0.45)) { index -= 1 }
+    }
+
+    private func replay() {
+        withAnimation(.smooth(duration: 0.6)) { index = 0 }
+    }
+
+    private func play(_ video: RecapVideo) {
+        onPlay(video)
+        dismiss()
+    }
+
+    #if os(tvOS)
+    /// Apple TV's Select: plays the card's video, closes at the end, otherwise moves on.
+    private func select() {
+        guard let recap, let card else { return }
+        if let video = card.featuredVideo(in: recap) {
+            play(video)
+        } else if card == .summary || !recap.hasEnough {
+            dismiss()
+        } else {
+            next()
+        }
+    }
+    #endif
+}
+
+#if !os(tvOS)
+private extension View {
+    /// Tap the right two-thirds to go on, the left third to go back; hold to pause; swipe sideways to
+    /// move, down to close. Buttons on the cards (videos, Share) take their own taps first, and the
+    /// hold resets itself however the touch ends.
+    func storyGestures(width: CGFloat, pressing: GestureState<Bool>, next: @escaping () -> Void,
+                       previous: @escaping () -> Void, close: @escaping () -> Void) -> some View {
+        onTapGesture(coordinateSpace: .local) { location in
+            location.x < width / 3 ? previous() : next()
+        }
+        .simultaneousGesture(
+            LongPressGesture(minimumDuration: .infinity, maximumDistance: 24)
+                .updating(pressing) { isPressing, state, _ in state = isPressing }
+        )
+        // Ahead of the cards' buttons, so a swipe that ends on a video moves on instead of playing it.
+        .highPriorityGesture(
+            DragGesture(minimumDistance: 30).onEnded { value in
+                let dx = value.translation.width, dy = value.translation.height
+                if abs(dx) > 60, abs(dx) > abs(dy) {
+                    dx < 0 ? next() : previous()
+                } else if dy > 120, dy > abs(dx) {
+                    close()
+                }
+            }
+        )
+    }
+}
+#endif
+
+private extension View {
+    /// A light tick as each card arrives (iPhone and iPad).
+    @ViewBuilder func storyHaptics(index: Int) -> some View {
+        #if os(iOS)
+        sensoryFeedback(.selection, trigger: index)
+        #else
+        self
+        #endif
+    }
+}
+
+/// The segmented bar along the top: one segment per card, the current one filling up.
+private struct StoryProgress: View {
+    let count: Int
+    let index: Int
+    let fraction: Double
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(0..<count, id: \.self) { segment in
+                Capsule()
+                    .fill(.white.opacity(0.28))
+                    .overlay(alignment: .leading) {
+                        GeometryReader { geometry in
+                            Capsule()
+                                .fill(.white)
+                                .frame(width: geometry.size.width * fill(segment))
+                        }
+                    }
+                    .clipShape(.capsule)
+            }
+        }
+        .frame(height: RecapMetrics.progressHeight)
+        .accessibilityElement()
+        .accessibilityLabel("Card \(index + 1) of \(count)")
+    }
+
+    private func fill(_ segment: Int) -> Double {
+        segment < index ? 1 : segment == index ? fraction : 0
+    }
+}
+
+// MARK: Look
+
+/// Sizes that read on a phone, in a Mac sheet, and across the room.
+enum RecapMetrics {
+    #if os(tvOS)
+    static let scale: CGFloat = 1.5
+    static let columnWidth: CGFloat = 1240
+    static let sidePadding: CGFloat = 80
+    static let topPadding: CGFloat = 110
+    static let bottomPadding: CGFloat = 70
+    static let barPadding: CGFloat = 90
+    static let barTop: CGFloat = 50
+    static let progressHeight: CGFloat = 6
+    #else
+    static let scale: CGFloat = 1
+    static let columnWidth: CGFloat = 520
+    static let sidePadding: CGFloat = 26
+    static let topPadding: CGFloat = 96
+    static let bottomPadding: CGFloat = 36
+    static let barPadding: CGFloat = 16
+    #if os(macOS)
+    static let barTop: CGFloat = 16
+    #else
+    static let barTop: CGFloat = 8
+    #endif
+    static let progressHeight: CGFloat = 3
+    #endif
+
+    static func font(_ size: CGFloat, _ weight: Font.Weight = .regular, rounded: Bool = false) -> Font {
+        .system(size: size * scale, weight: weight, design: rounded ? .rounded : .default)
+    }
+}
+
+/// Three colours, from bright to deep, for a card's background.
+struct RecapTheme: Hashable {
+    let bright: Color
+    let middle: Color
+    let deep: Color
+
+    init(_ r1: Double, _ g1: Double, _ b1: Double, _ r2: Double, _ g2: Double, _ b2: Double, _ r3: Double, _ g3: Double, _ b3: Double) {
+        bright = Color(red: r1, green: g1, blue: b1)
+        middle = Color(red: r2, green: g2, blue: b2)
+        deep = Color(red: r3, green: g3, blue: b3)
+    }
+
+    var linear: LinearGradient {
+        LinearGradient(colors: [bright, middle, deep], startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+}
+
+/// A slowly drifting mesh of the card's colours (still with Reduce Motion, or when `animated` is off).
+struct RecapBackground: View {
+    let theme: RecapTheme
+    var animated = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Group {
+            if animated, !reduceMotion {
+                TimelineView(.animation(minimumInterval: 1 / 30)) { context in
+                    mesh(at: context.date.timeIntervalSinceReferenceDate)
+                }
+            } else {
+                mesh(at: 0)
+            }
+        }
+    }
+
+    private func mesh(at time: Double) -> some View {
+        let t = Float(time * 0.35)
+        let points: [SIMD2<Float>] = [
+            [0, 0], [0.5 + 0.12 * sin(t), 0], [1, 0],
+            [0, 0.5 + 0.1 * cos(t * 0.8)], [0.5 + 0.14 * sin(t * 1.3), 0.5 + 0.14 * cos(t)], [1, 0.5 + 0.1 * sin(t * 0.9)],
+            [0, 1], [0.5 + 0.12 * cos(t * 1.1), 1], [1, 1],
+        ]
+        let colors = [theme.bright, theme.bright, theme.middle,
+                      theme.bright, theme.middle, theme.deep,
+                      theme.middle, theme.deep, theme.deep]
+        return MeshGradient(width: 3, height: 3, points: points, colors: colors)
+            .overlay(.black.opacity(0.12))
+    }
+}
+
+// MARK: Shared pieces
+
+/// Fades and rises into place, in order, as a card arrives.
+private struct Entrance: ViewModifier {
+    let order: Int
+    @State private var shown = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(shown ? 1 : 0)
+            .offset(y: shown || reduceMotion ? 0 : 22)
+            .blur(radius: shown || reduceMotion ? 0 : 8)
+            .onAppear {
+                withAnimation(.smooth(duration: 0.7).delay(0.1 + 0.12 * Double(order))) { shown = true }
+            }
+    }
+}
+
+extension View {
+    fileprivate func entrance(_ order: Int) -> some View { modifier(Entrance(order: order)) }
+}
+
+/// A number that counts up to its value when animated.
+private struct CountingText: View, Animatable {
+    var value: Double
+    var format: (Double) -> String
+
+    var animatableData: Double {
+        get { value }
+        set { value = newValue }
+    }
+
+    var body: some View {
+        Text(format(value)).monospacedDigit()
+    }
+}
+
+/// Counts from zero to `target` once the card is up.
+private struct CountUp: View {
+    let target: Double
+    var delay: Double = 0.35
+    var format: (Double) -> String = { Int($0.rounded()).formatted() }
+    @State private var shown: Double = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        CountingText(value: shown, format: format)
+            .accessibilityLabel(format(target))
+            .onAppear {
+                if reduceMotion { shown = target; return }
+                withAnimation(.easeOut(duration: 1.3).delay(delay)) { shown = target }
+            }
+    }
+}
+
+/// Eyebrow, the card's own content, then its caption.
+private struct CardLayout<Content: View>: View {
+    let eyebrow: String
+    let caption: String
+    var hint: String? = nil
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 22 * RecapMetrics.scale) {
+            Spacer(minLength: 0)
+            Text(eyebrow.uppercased())
+                .font(RecapMetrics.font(13, .bold))
+                .tracking(1.6)
+                .opacity(0.78)
+                .entrance(0)
+                .accessibilityAddTraits(.isHeader)
+            content
+            if !caption.isEmpty {
+                Text(caption)
+                    .font(RecapMetrics.font(20, .semibold))
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .entrance(6)
+            }
+            Spacer(minLength: 0)
+            if let hint {
+                Text(hint)
+                    .font(RecapMetrics.font(13, .medium))
+                    .opacity(0.6)
+                    .frame(maxWidth: .infinity)
+                    .entrance(8)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+}
+
+/// A video's thumbnail, title and detail; tapping it plays the video (Apple TV plays with Select).
+private struct RecapVideoRow: View {
+    let video: RecapVideo
+    let detail: String
+    var rank: Int? = nil
+    let onPlay: (RecapVideo) -> Void
+
+    var body: some View {
+        #if os(tvOS)
+        label
+        #else
+        Button { onPlay(video) } label: { label }
+            .buttonStyle(.plain)
+            .accessibilityHint("Plays the video")
+        #endif
+    }
+
+    private var label: some View {
+        HStack(spacing: 14 * RecapMetrics.scale) {
+            if let rank {
+                Text("\(rank)")
+                    .font(RecapMetrics.font(17, .heavy, rounded: true))
+                    .frame(width: 20 * RecapMetrics.scale)
+                    .opacity(0.7)
+            }
+            RemoteImage(url: URL(string: thumbnailURL(for: video.id)), maxPixels: 360) {
+                Rectangle().fill(.white.opacity(0.12))
+            }
+            .frame(width: 112 * RecapMetrics.scale, height: 63 * RecapMetrics.scale)
+            .clipShape(.rect(cornerRadius: 10 * RecapMetrics.scale, style: .continuous))
+            .overlay(alignment: .center) {
+                Image(systemName: "play.fill")
+                    .font(RecapMetrics.font(14, .bold))
+                    .padding(8 * RecapMetrics.scale)
+                    .background(.black.opacity(0.35), in: .circle)
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(video.title)
+                    .font(RecapMetrics.font(15, .semibold))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(detail)
+                    .font(RecapMetrics.font(13))
+                    .opacity(0.75)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .contentShape(.rect)
+    }
+}
+
+private struct StatTile: View {
+    let value: String
+    let label: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(value).font(RecapMetrics.font(24, .heavy, rounded: true)).lineLimit(1).minimumScaleFactor(0.6)
+            Text(label).font(RecapMetrics.font(12, .semibold)).opacity(0.75).lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14 * RecapMetrics.scale)
+        .background(.white.opacity(0.12), in: .rect(cornerRadius: 16 * RecapMetrics.scale, style: .continuous))
+    }
+}
+
+private var continueHint: String {
+    #if os(tvOS)
+    "Swipe right to continue"
+    #elseif os(macOS)
+    "Click or press → to continue"
+    #else
+    "Tap to continue · Hold to pause"
+    #endif
+}
+
+// MARK: Cards
+
+private struct RecapCardView: View {
+    let card: RecapCard
+    let recap: Recap
+    let captions: RecapCaptions
+    let owner: RecapOwner
+    let onPlay: (RecapVideo) -> Void
+    let onReplay: () -> Void
+    let onDone: () -> Void
+
+    var body: some View {
+        switch card {
+        case .intro: IntroCard(recap: recap, caption: captions.intro, owner: owner)
+        case .time: TimeCard(recap: recap, caption: captions.time)
+        case .topChannel: TopChannelCard(recap: recap, caption: captions.topChannel)
+        case .channels: ChannelsCard(recap: recap, caption: captions.channels)
+        case .videos: VideosCard(recap: recap, caption: captions.videos, onPlay: onPlay)
+        case .clock: ClockCard(recap: recap, caption: captions.clock)
+        case .rhythm: RhythmCard(recap: recap, caption: captions.rhythm)
+        case .finish: FinishCard(recap: recap, caption: captions.finish, onPlay: onPlay)
+        case .koTube: KoTubeCard(recap: recap, caption: captions.koTube)
+        case .discoveries: DiscoveriesCard(recap: recap, caption: captions.discoveries)
+        case .personality: PersonalityCard(recap: recap, caption: captions.personality)
+        case .summary: SummaryCard(recap: recap, captions: captions, owner: owner, onPlay: onPlay, onReplay: onReplay, onDone: onDone)
+        }
+    }
+}
+
+private struct IntroCard: View {
+    let recap: Recap
+    let caption: String
+    let owner: RecapOwner
+
+    var body: some View {
+        CardLayout(eyebrow: "KoTube Recap", caption: caption, hint: continueHint) {
+            HStack(spacing: 10) {
+                ProfileAvatar(photo: owner.photo, color: owner.color, name: owner.name, size: 34 * RecapMetrics.scale)
+                Text(owner.name).font(RecapMetrics.font(17, .semibold))
+            }
+            .entrance(1)
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Your").font(RecapMetrics.font(40, .bold))
+                Text(recap.period.isYear ? recap.period.title : recap.period.shortTitle)
+                    .font(RecapMetrics.font(recap.period.isYear ? 120 : 72, .black, rounded: true))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+                if !recap.period.isYear {
+                    Text(String(recap.period.year)).font(RecapMetrics.font(40, .bold)).opacity(0.8)
+                }
+            }
+            .entrance(2)
+        }
+    }
+}
+
+private struct TimeCard: View {
+    let recap: Recap
+    let caption: String
+
+    var body: some View {
+        let headline = RecapFormat.headline(recap.totalSeconds)
+        CardLayout(eyebrow: "Time watched", caption: caption) {
+            Text("You watched").font(RecapMetrics.font(30, .bold)).entrance(1)
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                CountUp(target: headline.value) { RecapFormat.number($0, digits: headline.digits) }
+                    .font(RecapMetrics.font(110, .black, rounded: true))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.4)
+                Text(headline.unit).font(RecapMetrics.font(34, .heavy)).fixedSize()
+            }
+            .entrance(2)
+            if let change = recap.change, abs(change) >= 0.05 {
+                Label(changeText(change), systemImage: change > 0 ? "arrow.up.right" : "arrow.down.right")
+                    .font(RecapMetrics.font(15, .semibold))
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .background(.white.opacity(0.16), in: .capsule)
+                    .entrance(3)
+            }
+            HStack(spacing: 10) {
+                StatTile(value: recap.videoCount.formatted(), label: recap.videoCount == 1 ? "video" : "videos")
+                StatTile(value: recap.channelCount.formatted(), label: recap.channelCount == 1 ? "channel" : "channels")
+                StatTile(value: recap.daysWatched.formatted(), label: recap.daysWatched == 1 ? "day" : "days")
+            }
+            .entrance(4)
+        }
+    }
+
+    private func changeText(_ change: Double) -> String {
+        let previous = recap.period.previous
+        let name = previous.isYear ? previous.title : previous.shortTitle
+        return "\(RecapFormat.percent(abs(change))) \(change > 0 ? "more" : "less") than \(name)"
+    }
+}
+
+private struct TopChannelCard: View {
+    let recap: Recap
+    let caption: String
+
+    var body: some View {
+        if let top = recap.topChannels.first {
+            CardLayout(eyebrow: "Your number one", caption: caption) {
+                AvatarView(url: top.avatarURL, name: top.name, size: 150 * RecapMetrics.scale)
+                    .shadow(color: .black.opacity(0.35), radius: 24, y: 10)
+                    .entrance(1)
+                Text(top.name)
+                    .font(RecapMetrics.font(44, .black))
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.6)
+                    .entrance(2)
+                Text("\(RecapFormat.duration(top.seconds)) · \(RecapFormat.count(top.videos, "video"))")
+                    .font(RecapMetrics.font(18, .semibold))
+                    .opacity(0.85)
+                    .entrance(3)
+            }
+        }
+    }
+}
+
+private struct ChannelsCard: View {
+    let recap: Recap
+    let caption: String
+    @State private var grown = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let most = max(recap.topChannels.first?.seconds ?? 1, 1)
+        CardLayout(eyebrow: "Top channels", caption: caption) {
+            VStack(alignment: .leading, spacing: 16 * RecapMetrics.scale) {
+                ForEach(Array(recap.topChannels.enumerated()), id: \.element.id) { offset, channel in
+                    HStack(spacing: 12 * RecapMetrics.scale) {
+                        Text("\(offset + 1)")
+                            .font(RecapMetrics.font(17, .heavy, rounded: true))
+                            .frame(width: 20 * RecapMetrics.scale)
+                            .opacity(0.7)
+                        AvatarView(url: channel.avatarURL, name: channel.name, size: 44 * RecapMetrics.scale)
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text(channel.name).font(RecapMetrics.font(16, .semibold)).lineLimit(1)
+                                Spacer(minLength: 8)
+                                Text(RecapFormat.duration(channel.seconds)).font(RecapMetrics.font(13, .semibold)).opacity(0.8)
+                            }
+                            GeometryReader { geometry in
+                                Capsule()
+                                    .fill(.white.opacity(offset == 0 ? 0.95 : 0.55))
+                                    .frame(width: max(6, geometry.size.width * (grown ? channel.seconds / most : 0)))
+                            }
+                            .frame(height: 6 * RecapMetrics.scale)
+                        }
+                    }
+                    .entrance(offset + 1)
+                }
+            }
+        }
+        .onAppear {
+            if reduceMotion { grown = true; return }
+            withAnimation(.spring(duration: 1, bounce: 0.15).delay(0.45)) { grown = true }
+        }
+    }
+}
+
+private struct VideosCard: View {
+    let recap: Recap
+    let caption: String
+    let onPlay: (RecapVideo) -> Void
+
+    var body: some View {
+        CardLayout(eyebrow: "Most watched", caption: caption, hint: hint) {
+            VStack(alignment: .leading, spacing: 14 * RecapMetrics.scale) {
+                ForEach(Array(recap.topVideos.enumerated()), id: \.element.id) { offset, video in
+                    RecapVideoRow(video: video, detail: detail(video), rank: offset + 1, onPlay: onPlay)
+                        .entrance(offset + 1)
+                }
+            }
+        }
+    }
+
+    private func detail(_ video: RecapVideo) -> String {
+        var parts: [String] = []
+        if let channel = video.channelName { parts.append(channel) }
+        if video.sittings > 1 { parts.append("\(video.sittings)×") }
+        if video.seconds >= 60 { parts.append(RecapFormat.duration(video.seconds)) }
+        return parts.joined(separator: " · ")
+    }
+
+    private var hint: String {
+        #if os(tvOS)
+        "Press Select to play the top one"
+        #elseif os(macOS)
+        "Click a video to play it"
+        #else
+        "Tap a video to play it"
+        #endif
+    }
+}
+
+private struct ClockCard: View {
+    let recap: Recap
+    let caption: String
+    @State private var shown = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// Weekdays in the order this calendar starts its week.
+    private var weekdays: [Int] {
+        let first = Calendar.current.firstWeekday
+        return (0..<7).map { (first - 1 + $0) % 7 + 1 }
+    }
+
+    var body: some View {
+        let most = Double(max(recap.clock.max() ?? 1, 1))
+        CardLayout(eyebrow: "When you watch", caption: caption) {
+            if let hour = recap.peakHour, let weekday = recap.peakWeekday {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(RecapFormat.weekdayPlural(weekday)).font(RecapMetrics.font(46, .black))
+                    Text("around \(RecapFormat.hour(hour))").font(RecapMetrics.font(30, .bold)).opacity(0.85)
+                }
+                .entrance(1)
+            }
+            Grid(horizontalSpacing: 2.5 * RecapMetrics.scale, verticalSpacing: 2.5 * RecapMetrics.scale) {
+                ForEach(weekdays, id: \.self) { weekday in
+                    GridRow {
+                        Text(RecapFormat.weekdayInitial(weekday))
+                            .font(RecapMetrics.font(10, .bold))
+                            .opacity(0.7)
+                            .frame(width: 14 * RecapMetrics.scale)
+                        ForEach(0..<24, id: \.self) { hour in
+                            let level = Double(recap.clock[(weekday - 1) * 24 + hour]) / most
+                            RoundedRectangle(cornerRadius: 2.5 * RecapMetrics.scale, style: .continuous)
+                                .fill(.white.opacity(level > 0 ? 0.22 + 0.78 * level : 0.08))
+                                .aspectRatio(1, contentMode: .fit)
+                                .opacity(shown ? 1 : 0)
+                                .scaleEffect(shown ? 1 : 0.3)
+                                .animation(reduceMotion ? nil : .smooth(duration: 0.5).delay(0.3 + Double(hour) * 0.025), value: shown)
+                        }
+                    }
+                }
+                GridRow {
+                    Color.clear.frame(width: 1, height: 1)
+                    ForEach([0, 6, 12, 18], id: \.self) { hour in
+                        Text(RecapFormat.hour(hour))
+                            .font(RecapMetrics.font(10, .semibold))
+                            .opacity(0.7)
+                            .gridCellColumns(6)
+                            .gridCellAnchor(.leading)
+                    }
+                }
+            }
+            .accessibilityElement()
+            .accessibilityLabel("A grid of when you started videos, by weekday and hour")
+        }
+        .onAppear { shown = true }
+    }
+}
+
+private struct RhythmCard: View {
+    let recap: Recap
+    let caption: String
+    @State private var grown = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let most = max(recap.buckets.map(\.seconds).max() ?? 1, 1)
+        let busiest = recap.buckets.max { $0.seconds < $1.seconds }?.id
+        CardLayout(eyebrow: recap.period.isYear ? "Month by month" : "Day by day", caption: caption) {
+            HStack(alignment: .bottom, spacing: (recap.period.isYear ? 6 : 2.5) * RecapMetrics.scale) {
+                ForEach(recap.buckets) { bucket in
+                    VStack(spacing: 6) {
+                        Capsule()
+                            .fill(.white.opacity(bucket.id == busiest ? 1 : 0.5))
+                            .frame(height: max(4, 170 * RecapMetrics.scale * (grown ? bucket.seconds / most : 0)))
+                            .animation(reduceMotion ? nil : .spring(duration: 0.9, bounce: 0.2)
+                                .delay(0.3 + Double(bucket.id) * (recap.period.isYear ? 0.05 : 0.018)), value: grown)
+                        // Every month; every fifth day (the rest keep the row's height).
+                        // Centred under its bar without widening it (two-digit days are wider than a bar).
+                        Text(bucket.label)
+                            .font(RecapMetrics.font(10, .bold))
+                            .opacity(recap.period.isYear || bucket.id % 5 == 0 ? 0.75 : 0)
+                            .fixedSize()
+                            .frame(width: 1)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            }
+            .frame(height: 200 * RecapMetrics.scale, alignment: .bottom)
+            .entrance(1)
+            .accessibilityElement()
+            .accessibilityLabel("A chart of your watching across \(recap.period.isYear ? "the year" : "the month")")
+            HStack(spacing: 10) {
+                StatTile(value: recap.longestStreak == 1 ? "1 day" : "\(recap.longestStreak) days", label: "longest streak")
+                if let day = recap.biggestDay, day.seconds > 0 {
+                    StatTile(value: day.date.formatted(.dateTime.month(.abbreviated).day()),
+                             label: "biggest day · \(RecapFormat.duration(day.seconds))")
+                }
+            }
+            .entrance(2)
+        }
+        .onAppear { grown = true }
+    }
+}
+
+private struct FinishCard: View {
+    let recap: Recap
+    let caption: String
+    let onPlay: (RecapVideo) -> Void
+    @State private var filled = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        CardLayout(eyebrow: "Seeing it through", caption: caption, hint: tvHint) {
+            if let rate = recap.finishRate {
+                ZStack {
+                    Circle().stroke(.white.opacity(0.18), lineWidth: 18 * RecapMetrics.scale)
+                    Circle()
+                        .trim(from: 0, to: filled ? rate : 0)
+                        .stroke(.white, style: StrokeStyle(lineWidth: 18 * RecapMetrics.scale, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                    VStack(spacing: 0) {
+                        CountUp(target: rate * 100, delay: 0.4) { "\(Int($0.rounded()))%" }
+                            .font(RecapMetrics.font(50, .black, rounded: true))
+                        Text("finished").font(RecapMetrics.font(14, .semibold)).opacity(0.8)
+                    }
+                }
+                .frame(width: 190 * RecapMetrics.scale, height: 190 * RecapMetrics.scale)
+                .frame(maxWidth: .infinity)
+                .entrance(1)
+            }
+            if let longest = recap.longestSitting {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Longest sitting · \(RecapFormat.duration(longest.seconds))")
+                        .font(RecapMetrics.font(15, .bold))
+                        .opacity(0.85)
+                    RecapVideoRow(video: longest, detail: longest.channelName ?? "", onPlay: onPlay)
+                }
+                .entrance(2)
+            }
+        }
+        .onAppear {
+            if reduceMotion { filled = true; return }
+            withAnimation(.easeOut(duration: 1.3).delay(0.4)) { filled = true }
+        }
+    }
+
+    private var tvHint: String? {
+        #if os(tvOS)
+        recap.longestSitting == nil ? nil : "Press Select to play your longest sitting"
+        #else
+        nil
+        #endif
+    }
+}
+
+private struct KoTubeCard: View {
+    let recap: Recap
+    let caption: String
+
+    var body: some View {
+        CardLayout(eyebrow: "Only on KoTube", caption: caption) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text("0").font(RecapMetrics.font(120, .black, rounded: true))
+                Text("ads watched").font(RecapMetrics.font(30, .heavy))
+            }
+            .entrance(1)
+            VStack(spacing: 10) {
+                row("xmark.octagon.fill", "About \(recap.estimatedAds.formatted()) ads", "you'd likely have seen on YouTube", order: 2)
+                if recap.skippedSeconds >= 60 {
+                    row("forward.end.fill", RecapFormat.duration(recap.skippedSeconds), "of sponsor segments skipped for you", order: 3)
+                }
+                if recap.shortsHidden {
+                    row("rectangle.portrait.slash", "No Shorts", "only what you chose to watch", order: 4)
+                }
+                row("lock.fill", "Private", "this recap was worked out on your device", order: 5)
+            }
+        }
+    }
+
+    private func row(_ symbol: String, _ title: String, _ detail: String, order: Int) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: symbol)
+                .font(RecapMetrics.font(20, .semibold))
+                .frame(width: 30 * RecapMetrics.scale)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(RecapMetrics.font(17, .bold))
+                Text(detail).font(RecapMetrics.font(13)).opacity(0.75)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14 * RecapMetrics.scale)
+        .background(.white.opacity(0.1), in: .rect(cornerRadius: 16 * RecapMetrics.scale, style: .continuous))
+        .entrance(order)
+    }
+}
+
+private struct DiscoveriesCard: View {
+    let recap: Recap
+    let caption: String
+
+    var body: some View {
+        CardLayout(eyebrow: "New finds", caption: caption) {
+            if !recap.newChannels.isEmpty {
+                HStack(spacing: -14 * RecapMetrics.scale) {
+                    ForEach(Array(recap.newChannels.prefix(7))) { channel in
+                        AvatarView(url: channel.avatarURL, name: channel.name, size: 58 * RecapMetrics.scale)
+                            .overlay(Circle().stroke(.white.opacity(0.9), lineWidth: 2.5))
+                    }
+                    if recap.newChannels.count > 7 {
+                        Text("+\(recap.newChannels.count - 7)")
+                            .font(RecapMetrics.font(16, .bold))
+                            .frame(width: 58 * RecapMetrics.scale, height: 58 * RecapMetrics.scale)
+                            .background(.white.opacity(0.2), in: .circle)
+                            .padding(.leading, 20 * RecapMetrics.scale)
+                    }
+                }
+                .entrance(1)
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    CountUp(target: Double(recap.newChannels.count)).font(RecapMetrics.font(84, .black, rounded: true))
+                    Text(recap.newChannels.count == 1 ? "new channel" : "new channels").font(RecapMetrics.font(26, .heavy))
+                }
+                .entrance(2)
+            }
+            HStack(spacing: 10) {
+                if recap.likes > 0 {
+                    StatTile(value: recap.likes.formatted(), label: "liked")
+                }
+                if recap.watchLaterAdded > 0 {
+                    StatTile(value: recap.watchLaterAdded.formatted(), label: "saved for later")
+                }
+                if recap.watchLaterBacklog > 0 {
+                    StatTile(value: recap.watchLaterBacklog.formatted(), label: "still waiting")
+                }
+            }
+            .entrance(3)
+        }
+    }
+}
+
+private struct PersonalityCard: View {
+    let recap: Recap
+    let caption: String
+    @State private var revealed = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        CardLayout(eyebrow: "Your viewing personality", caption: caption) {
+            ZStack {
+                Circle()
+                    .fill(.white.opacity(0.16))
+                    .frame(width: 190 * RecapMetrics.scale, height: 190 * RecapMetrics.scale)
+                    .scaleEffect(revealed ? 1 : 0.6)
+                Circle()
+                    .fill(.white.opacity(0.1))
+                    .frame(width: 250 * RecapMetrics.scale, height: 250 * RecapMetrics.scale)
+                    .scaleEffect(revealed ? 1 : 0.4)
+                    .opacity(revealed ? 1 : 0)
+                Image(systemName: recap.personality.symbol)
+                    .font(.system(size: 84 * RecapMetrics.scale, weight: .bold))
+                    .symbolRenderingMode(.hierarchical)
+                    .scaleEffect(revealed ? 1 : 0.3)
+                    .rotationEffect(.degrees(revealed || reduceMotion ? 0 : -25))
+                    .blur(radius: revealed ? 0 : 12)
+            }
+            .frame(maxWidth: .infinity)
+            .accessibilityHidden(true)
+            Text(recap.personality.title)
+                .font(RecapMetrics.font(46, .black))
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .entrance(4)
+            if let runnerUp = recap.runnerUp {
+                Text("with \(runnerUp.trait)")
+                    .font(RecapMetrics.font(15, .semibold))
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .background(.white.opacity(0.16), in: .capsule)
+                    .entrance(5)
+            }
+        }
+        .onAppear {
+            withAnimation(reduceMotion ? .easeOut(duration: 0.3) : .spring(duration: 1.1, bounce: 0.35).delay(0.35)) { revealed = true }
+        }
+        .revealHaptic(revealed)
+    }
+}
+
+private extension View {
+    @ViewBuilder func revealHaptic(_ trigger: Bool) -> some View {
+        #if os(iOS)
+        sensoryFeedback(.success, trigger: trigger) { _, new in new }
+        #else
+        self
+        #endif
+    }
+}
+
+private struct SummaryCard: View {
+    let recap: Recap
+    let captions: RecapCaptions
+    let owner: RecapOwner
+    let onPlay: (RecapVideo) -> Void
+    let onReplay: () -> Void
+    let onDone: () -> Void
+    #if !os(tvOS)
+    @State private var shareImage: Image?
+    #endif
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18 * RecapMetrics.scale) {
+            Spacer(minLength: 0)
+            RecapSummaryContent(recap: recap, owner: owner, showsThumbnails: true)
+                .entrance(0)
+            if let video = recap.topVideos.first {
+                RecapVideoRow(video: video, detail: "Your most-watched video", onPlay: onPlay)
+                    .entrance(1)
+            }
+            Spacer(minLength: 0)
+            actions.entrance(2)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        #if !os(tvOS)
+        .task { shareImage = RecapShareImage.render(recap: recap, owner: owner, caption: captions.personality) }
+        #endif
+    }
+
+    @ViewBuilder private var actions: some View {
+        #if os(tvOS)
+        Text("Press Select to finish · ◀︎ to look back")
+            .font(RecapMetrics.font(13, .medium))
+            .opacity(0.6)
+            .frame(maxWidth: .infinity)
+        #else
+        VStack(spacing: 10) {
+            if let shareImage {
+                ShareLink(item: shareImage, preview: SharePreview("My \(recap.period.title) on KoTube", image: shareImage)) {
+                    Label("Share", systemImage: "square.and.arrow.up")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                }
+                .buttonStyle(.glassProminent)
+                .tint(.white.opacity(0.25))
+            }
+            HStack(spacing: 10) {
+                Button { onReplay() } label: {
+                    Label("Watch Again", systemImage: "arrow.counterclockwise").frame(maxWidth: .infinity).padding(.vertical, 4)
+                }
+                Button { onDone() } label: {
+                    Text("Done").frame(maxWidth: .infinity).padding(.vertical, 4)
+                }
+            }
+            .font(.headline)
+            .buttonStyle(.glass)
+        }
+        #endif
+    }
+}
+
+/// The recap at a glance: on the last card, and (without remote pictures) in the shared image.
+struct RecapSummaryContent: View {
+    let recap: Recap
+    let owner: RecapOwner
+    /// Channel pictures load from the network, which a rendered image can't wait for.
+    let showsThumbnails: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14 * RecapMetrics.scale) {
+            HStack(spacing: 12) {
+                ProfileAvatar(photo: owner.photo, color: owner.color, name: owner.name, size: 46 * RecapMetrics.scale)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(recap.period.isYear ? "\(recap.period.title) Recap" : "\(recap.period.title)")
+                        .font(RecapMetrics.font(26, .black))
+                    Text("\(owner.name) on KoTube").font(RecapMetrics.font(14, .semibold)).opacity(0.8)
+                }
+            }
+            Grid(horizontalSpacing: 10, verticalSpacing: 10) {
+                GridRow {
+                    tile("Watched") {
+                        let headline = RecapFormat.headline(recap.totalSeconds)
+                        Text("\(RecapFormat.number(headline.value, digits: headline.digits)) \(headline.unit)")
+                    }
+                    tile("Personality") {
+                        Label(recap.personality.title.replacingOccurrences(of: "The ", with: ""), systemImage: recap.personality.symbol)
+                    }
+                }
+                GridRow {
+                    tile("Top channel") {
+                        HStack(spacing: 8) {
+                            if showsThumbnails, let top = recap.topChannels.first {
+                                AvatarView(url: top.avatarURL, name: top.name, size: 24 * RecapMetrics.scale)
+                            }
+                            Text(recap.topChannels.first?.name ?? "—")
+                        }
+                    }
+                    tile("Prime time") {
+                        if let weekday = recap.peakWeekday, let hour = recap.peakHour {
+                            Text("\(Calendar.current.shortWeekdaySymbols[(weekday - 1) % 7]) \(RecapFormat.hour(hour))")
+                        } else {
+                            Text("—")
+                        }
+                    }
+                }
+                GridRow {
+                    tile("Videos") { Text(recap.videoCount.formatted()) }
+                    tile("Ads watched") { Text("0") }
+                }
+            }
+        }
+    }
+
+    private func tile<Value: View>(_ label: String, @ViewBuilder value: () -> Value) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label.uppercased()).font(RecapMetrics.font(11, .bold)).tracking(1).opacity(0.7)
+            value()
+                .font(RecapMetrics.font(18, .heavy))
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14 * RecapMetrics.scale)
+        .background(.white.opacity(0.12), in: .rect(cornerRadius: 16 * RecapMetrics.scale, style: .continuous))
+    }
+}
+
+#if !os(tvOS)
+/// The picture shared from the last card: a 1080 × 1920 story-sized card.
+enum RecapShareImage {
+    @MainActor
+    static func render(recap: Recap, owner: RecapOwner, caption: String) -> Image? {
+        let card = ZStack {
+            RecapCard.summary.theme.linear
+            VStack(alignment: .leading, spacing: 22) {
+                Spacer(minLength: 0)
+                RecapSummaryContent(recap: recap, owner: owner, showsThumbnails: false)
+                Text(caption)
+                    .font(.system(size: 15, weight: .semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                HStack(spacing: 6) {
+                    Image(systemName: "play.rectangle.fill")
+                    Text("KoTube").fontWeight(.bold)
+                }
+                .font(.system(size: 14))
+                .opacity(0.8)
+                .frame(maxWidth: .infinity)
+            }
+            .padding(26)
+        }
+        .foregroundStyle(.white)
+        .environment(\.colorScheme, .dark)
+        .frame(width: 360, height: 640)
+
+        let renderer = ImageRenderer(content: card)
+        renderer.scale = 3
+        guard let image = renderer.cgImage else { return nil }
+        return Image(decorative: image, scale: 3)
+    }
+}
+#endif
+
+/// Too little logged yet for a story.
+private struct NotEnoughCard: View {
+    let period: RecapPeriod
+    let onDone: () -> Void
+
+    var body: some View {
+        VStack(spacing: 18) {
+            Spacer()
+            Image(systemName: "sparkles").font(.system(size: 64 * RecapMetrics.scale, weight: .semibold))
+            Text("Not Much to Recap Yet").font(RecapMetrics.font(28, .heavy)).multilineTextAlignment(.center)
+            Text("Your recap for \(period.title) fills in as you watch. Come back after a few more videos.")
+                .font(RecapMetrics.font(17, .medium))
+                .multilineTextAlignment(.center)
+                .opacity(0.85)
+            Spacer()
+            #if !os(tvOS)
+            Button("Done") { onDone() }
+                .font(.headline)
+                .buttonStyle(.glass)
+            #endif
+        }
+    }
+}

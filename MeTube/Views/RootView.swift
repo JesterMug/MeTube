@@ -6,6 +6,7 @@ enum AppTab: Hashable {
     case channel(String)
     case playlist(String)
     case downloads
+    case recap
 }
 
 enum Route: Hashable {
@@ -18,6 +19,7 @@ enum Route: Hashable {
     /// A playlist from the top: the first video plays and the rest wait in the queue.
     case playAll(playlistId: String, shuffled: Bool)
     case downloads
+    case recap
 
     /// A watch page (a video, or a playlist playing from the top).
     var isVideoPage: Bool {
@@ -520,6 +522,13 @@ struct RootView: View {
         #endif
         case "channels": selection = .channels
         case "search": selection = .search
+        case "recap":
+            #if os(macOS)
+            selection = .recap
+            #else
+            selection = .library
+            libraryPath = [.recap]
+            #endif
         case "settings":
             #if os(iOS)
             selection = .library

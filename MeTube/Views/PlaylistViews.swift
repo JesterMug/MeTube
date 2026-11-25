@@ -225,6 +225,12 @@ struct LibraryView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Layout.sectionSpacing) {
+                NavigationLink(value: Route.recap) { RecapBanner() }
+                    #if os(tvOS)
+                    .buttonStyle(.card)
+                    #else
+                    .buttonStyle(.plain)
+                    #endif
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: tileSpacing), GridItem(.flexible(), spacing: tileSpacing)],
                           spacing: tileSpacing) {
                     tile("Watch Later", "clock", detail: videoCount(count(Playlist.watchLaterId)),

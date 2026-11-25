@@ -11,6 +11,8 @@ import SwiftData
 ///   --demo-palette <query> open the ⌘K palette with a query typed in
 ///   --demo-seek <fraction> after a few seconds, seek to that fraction of the video and log progress
 ///   --demo-at <seconds>    after a few seconds, seek there and log the playhead for 16s (SponsorBlock checks)
+///   --demo-recap-seed      fill an empty watch log with a year of sample viewings
+///   --demo-recap-card <n>  open this year's recap at card n, held still (with --demo-tab recap)
 enum DemoLaunch {
     static func value(_ key: String) -> String? {
         let args = CommandLine.arguments
@@ -73,9 +75,41 @@ enum DemoLaunch {
         try? context.save()
     }
 
+    /// `--demo-recap-seed`: a year of sample viewings (real video IDs, so thumbnails load) spread across
+    /// months, weekdays and hours, so every recap card has something to show. Only when the log is empty.
+    @MainActor
+    static func seedWatchLog(_ context: ModelContext) {
+        guard CommandLine.arguments.contains("--demo-recap-seed"),
+              ((try? context.fetchCount(FetchDescriptor<WatchSession>(predicate: WatchSession.inProfile))) ?? 0) == 0 else { return }
+        let videos: [(id: String, title: String, channel: String, channelName: String, length: Int)] = [
+            ("aqz-KE-bpKQ", "Big Buck Bunny 60fps 4K", "UCSMOQeBJ2RAnuFungnQOxLg", "Blender", 635),
+            ("jNQXAC9IVRw", "Me at the zoo", "UC4QobU6STFB0P71PMvOGN5A", "jawed", 19),
+            ("dQw4w9WgXcQ", "Rick Astley - Never Gonna Give You Up", "UCuAXFkgsw1L7xaCfnd5JJOw", "Rick Astley", 213),
+            ("9bZkp7q19f0", "PSY - GANGNAM STYLE", "UCrDkAvwZum-UTjHmzDI2iIw", "officialpsy", 253),
+            ("kJQP7kiw5Fk", "Luis Fonsi - Despacito ft. Daddy Yankee", "UCLp8RBhQHu9wSsq62j_Md6A", "Luis Fonsi", 282),
+            ("fJ9rUzIMcZQ", "Queen – Bohemian Rhapsody", "UCiMhD4jzUqG-IgPzUmmytRQ", "Queen Official", 359),
+        ]
+        let calendar = Calendar.current
+        let year = calendar.component(.year, from: .now)
+        var generator = SystemRandomNumberGenerator()
+        for day in stride(from: 0, to: 330, by: 3) {
+            guard let date = calendar.date(from: DateComponents(year: year, month: 1, day: 1 + day,
+                                                                 hour: [20, 21, 22, 7, 13, 23][(day / 3) % 6])),
+                  date < .now else { continue }
+            let video = videos[(day / 3) % videos.count]
+            let seconds = Double(video.length) * Double.random(in: 0.4...1, using: &generator)
+            let session = WatchSession(videoId: video.id, title: video.title, channelId: video.channel, channelName: video.channelName,
+                                       startedAt: date, seconds: seconds.rounded(), lengthSeconds: video.length)
+            session.skippedSeconds = day % 4 == 0 ? 45 : 0
+            context.insert(session)
+        }
+        try? context.save()
+    }
+
     @MainActor
     static func seedIfNeeded(_ context: ModelContext) {
         seedWatchLater(context)
+        seedWatchLog(context)
         guard wantsSeed, ((try? context.fetchCount(FetchDescriptor<Subscription>())) ?? 0) == 0 else { return }
         let samples = [
             ("UC6nSFpj9HTCZ5t-N3Rm3-HA", "Vsauce"),

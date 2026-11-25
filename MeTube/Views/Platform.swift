@@ -154,4 +154,9 @@ extension View {
     /// Apple TV has no mini player (the system player handles playback).
     func miniPlayerInset(open: @escaping () -> Void) -> some View { self }
 }
+
+/// Only the iPhone's collapsing tab bar needs this (see `TabBarCollapseTracker` in MiniPlayer.swift).
+struct TabBarCollapseTracker: ViewModifier {
+    func body(content: Content) -> some View { content }
+}
 #endif

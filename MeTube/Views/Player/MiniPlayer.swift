@@ -301,14 +301,15 @@ struct MiniPlayerAccessory: View {
 
     var body: some View {
         if placement == .inline, let model = nowPlaying.model, let session = model.playback {
-            // The collapsed bar is only so tall: the video fills its left end edge to edge, as in the
-            // full-size mini player, with the title and play button beside it.
+            // The collapsed bar is slim: just what's playing and play/pause (the video is in the full-size one).
             HStack(spacing: 10) {
-                MiniVideo(player: session.player)
-                    .frame(width: 76, height: 43)
-                    .clipShape(.rect(cornerRadius: 8, style: .continuous))
-                Text(model.title).font(.system(size: 12, weight: .semibold)).lineLimit(2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(model.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                    if !model.author.isEmpty {
+                        Text(model.author).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 Button { session.togglePlayPause() } label: {
                     Image(systemName: session.isPlaying ? "pause.fill" : "play.fill")
                         .font(.system(size: 17, weight: .semibold))
@@ -319,7 +320,8 @@ struct MiniPlayerAccessory: View {
                 .buttonStyle(.bouncy)
                 .accessibilityLabel(session.isPlaying ? "Pause" : "Play")
             }
-            .padding(.horizontal, 6)
+            .padding(.leading, 14)
+            .padding(.trailing, 6)
             .contentShape(Rectangle())
             .onTapGesture(perform: onOpen)
         } else if let model = nowPlaying.model, model.playback != nil {

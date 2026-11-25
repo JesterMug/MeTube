@@ -237,6 +237,7 @@ struct FeedView: View {
 /// Videos you started, with how much is left; a horizontal row above the feed.
 struct ContinueWatchingRow: View {
     let records: [WatchRecord]
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -264,9 +265,10 @@ struct ContinueWatchingRow: View {
     }
 
     private func card(_ record: WatchRecord) -> some View {
-        HStack(spacing: 14) {
+        let row = ThumbnailRowLayout(typeSize)
+        return row.layout {
             VideoThumbnail(video: record.summary, progress: record.progress, cornerRadius: 12)
-                .frame(width: 168)
+                .frame(width: row.isStacked ? 300 : 168)
             VStack(alignment: .leading, spacing: 6) {
                 Text(record.title).font(.headline).lineLimit(3)
                 Text([record.author, remaining(record)].compactMap { $0 }.joined(separator: " · "))
@@ -275,7 +277,7 @@ struct ContinueWatchingRow: View {
             #if os(macOS)
             .frame(maxWidth: .infinity, alignment: .leading)
             #else
-            .frame(width: 150, alignment: .leading)
+            .frame(width: row.isStacked ? 300 : 150, alignment: .leading)
             #endif
         }
         .padding(12)

@@ -77,6 +77,8 @@ struct GlassPlayer: View {
                 .animation(.smooth, value: session.lastSkip)
         }
         .clipShape(.rect(cornerRadius: isFullScreen ? 0 : cornerRadius, style: .continuous))
+        // The controls sit on the picture at a fixed scale: large text sizes mustn't push them into each other.
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
         #if os(iOS)
         // Pull the video down: out of full screen if it's full screen, otherwise shrink it to the mini
         // player. Playing or paused, controls showing or not. A short quick flick counts as well as a

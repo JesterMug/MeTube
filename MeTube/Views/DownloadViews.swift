@@ -83,7 +83,7 @@ struct DownloadButton: View {
                 ProgressRing(progress: item?.progress ?? 0, paused: item?.state == .paused)
             }
         case .failed?:
-            Label("Retry", systemImage: "exclamationmark.arrow.circlepath")
+            Label("Retry Download", systemImage: "exclamationmark.arrow.circlepath")
         case nil:
             Label("Download", systemImage: "arrow.down.circle")
         }

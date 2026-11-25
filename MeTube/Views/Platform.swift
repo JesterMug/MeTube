@@ -160,3 +160,14 @@ struct TabBarCollapseTracker: ViewModifier {
     func body(content: Content) -> some View { content }
 }
 #endif
+
+/// A thumbnail-beside-text row that stacks (thumbnail on top) at accessibility text sizes, so the text
+/// gets the full width instead of being squeezed into a narrow column.
+struct ThumbnailRowLayout {
+    let isStacked: Bool
+    init(_ size: DynamicTypeSize) { isStacked = size.isAccessibilitySize }
+    var layout: AnyLayout {
+        isStacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+                  : AnyLayout(HStackLayout(alignment: .top, spacing: 14))
+    }
+}

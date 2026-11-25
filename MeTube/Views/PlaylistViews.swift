@@ -48,6 +48,9 @@ struct PlaylistView: View {
     @Query private var lists: [Playlist]
     @Query private var items: [PlaylistItem]
     @Environment(\.watchProgress) private var progress
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    #endif
     @State private var renaming = false
     @State private var newName = ""
     @State private var confirmDelete = false
@@ -105,7 +108,18 @@ struct PlaylistView: View {
                         #if !os(tvOS)
                         .controlSize(.large)
                         #endif
+                        #if os(iOS)
+                        if sizeClass == .compact {
+                            // iPhone: compact rows, like a music playlist, so long lists stay quick to scan.
+                            LazyVStack(alignment: .leading, spacing: 14) {
+                                ForEach(items) { item in RelatedRow(video: item.summary) }
+                            }
+                        } else {
+                            VideoGrid(videos: items.map(\.summary))
+                        }
+                        #else
                         VideoGrid(videos: items.map(\.summary))
+                        #endif
                     }
                     .padding(Layout.pagePadding)
                 }

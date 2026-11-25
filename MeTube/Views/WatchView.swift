@@ -769,16 +769,19 @@ struct RelatedRow: View {
         }
     }
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     private var row: some View {
-            HStack(alignment: .top, spacing: 14) {
-                VideoThumbnail(video: video, cornerRadius: 14).frame(width: 168)
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(video.title).font(.system(size: 14, weight: .semibold)).lineLimit(3)
-                    Text(video.metadataLine).font(.system(size: 12.5)).foregroundStyle(.muted).lineLimit(2)
-                }
-                Spacer(minLength: 0)
+        let row = ThumbnailRowLayout(typeSize)
+        return row.layout {
+            VideoThumbnail(video: video, cornerRadius: 14).frame(width: row.isStacked ? nil : 168)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(video.title).font(.subheadline.weight(.semibold)).lineLimit(3)
+                Text(video.metadataLine).font(.caption).foregroundStyle(.muted).lineLimit(2)
             }
-            .contentShape(Rectangle())
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .contentShape(Rectangle())
     }
 }
 

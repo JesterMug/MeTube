@@ -584,7 +584,7 @@ struct ChannelListView: View {
         }
         .navigationTitle("Channels")
         #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
+        .tabPageTitle()
         #endif
     }
 }

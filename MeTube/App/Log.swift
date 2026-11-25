@@ -1,0 +1,13 @@
+import os
+
+/// The app's logs, in the system log (Console, `log stream --predicate 'subsystem == "dev.metube.app"'`),
+/// by area. Dynamic values stay private (redacted) unless marked public.
+enum Log {
+    private static let subsystem = "dev.metube.app"
+
+    static let engine = Logger(subsystem: subsystem, category: "engine")
+    static let feed = Logger(subsystem: subsystem, category: "feed")
+    static let library = Logger(subsystem: subsystem, category: "library")
+    static let playback = Logger(subsystem: subsystem, category: "playback")
+    static let sharePlay = Logger(subsystem: subsystem, category: "shareplay")
+}

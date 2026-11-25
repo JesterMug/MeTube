@@ -317,7 +317,7 @@ struct LibraryView: View {
         }
         .navigationTitle("Library")
         #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
+        .tabPageTitle()
         #endif
         .task { await refreshStats() }
         .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { _ in scheduleStatsRefresh() }

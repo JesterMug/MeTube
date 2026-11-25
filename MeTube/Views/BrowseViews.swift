@@ -48,11 +48,11 @@ final class BrowseModel {
         let taste = await LibraryMaintenance.background().taste(profile: key.0)
         let interests = await Interests.current(for: taste)
         guard mine == generation, key.0 == Profiles.currentId else { return }
-        let picks = ForYou.rank(feed, taste: taste, interests: interests, limit: 40).filter { (progress[$0.video.id] ?? 0) < 0.9 }
+        let picks = ForYou.rank(feed, taste: taste, interests: interests, limit: 40).filter { (progress[$0.id] ?? 0) < 0.9 }
 
         var tiles: [Tile] = []
         if picks.count >= 3 {
-            tiles.append(Tile(destination: .forYou, title: "For You", artwork: picks.first?.video, color: Self.palette[0]))
+            tiles.append(Tile(destination: .forYou, title: "For You", artwork: picks.first, color: Self.palette[0]))
         }
         var usedArt = Set(tiles.compactMap(\.artwork?.id))
         var usedNames = Set(tiles.map { $0.title.lowercased() })
@@ -236,7 +236,7 @@ struct BrowsePage: View {
         let watched = { (id: String) in (progress[id] ?? 0) >= 0.9 }
         switch destination {
         case .forYou:
-            fromChannels = await ForYou.picks(for: feed.videos, progress: progress, limit: 40).map(\.video)
+            fromChannels = await ForYou.picks(for: feed.videos, progress: progress, limit: 40)
         case .topic(let name, let keywords, _):
             let fits = { (video: VideoSummary) in !Set(TitleWords.of(video.title)).isDisjoint(with: keywords) }
             let channels = Array(feed.videos.filter { fits($0) && !watched($0.id) && $0.isShort != true }

@@ -233,3 +233,13 @@ extension ButtonStyle where Self == PressableButtonStyle {
     static var pressable: PressableButtonStyle { PressableButtonStyle() }
 }
 #endif
+
+#if os(iOS)
+extension View {
+    /// The title of a tab's own page: small and inline in the bar on iPhone; large under the tab bar on
+    /// iPad, where the tabs sit at the top and an inline title would have nowhere to show.
+    func tabPageTitle() -> some View {
+        navigationBarTitleDisplayMode(UIDevice.current.userInterfaceIdiom == .phone ? .inline : .large)
+    }
+}
+#endif

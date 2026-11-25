@@ -16,8 +16,9 @@ struct MeTubeApp: App {
     init() {
         #if DEBUG
         setvbuf(stdout, nil, _IOLBF, 0)  // line-buffer logs even when redirected to a file
-        #endif
+        // Developer checks (`--engine-check` and friends), not part of release builds.
         if EngineCheck.isRequested { EngineCheck.runAndExit() }
+        #endif
         #if os(iOS) || os(tvOS)
         // Plays with the silent switch on and keeps audio going in Picture in Picture.
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)

@@ -45,7 +45,7 @@ enum SponsorBlock {
             }
             .sorted { $0.start < $1.start }
         } catch {
-            print("[sponsorblock] \(error.localizedDescription)")
+            Log.playback.error("SponsorBlock: \(error.localizedDescription, privacy: .public)")
             return []
         }
     }

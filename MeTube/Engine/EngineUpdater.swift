@@ -128,7 +128,7 @@ final class EngineUpdater {
         }
     }
 
-    private func log(_ text: String) { print("[engine-update] \(text)") }
+    private func log(_ text: String) { Log.engine.info("update: \(text, privacy: .public)") }
 
     // MARK: Persistent state (per device)
 

@@ -63,8 +63,7 @@ struct FeedView: View {
         #else
         .navigationTitle(activeGroup?.name ?? "Home")
         #if os(iOS)
-        // Tab pages keep their title small, in the bar (as Search does).
-        .navigationBarTitleDisplayMode(.inline)
+        .tabPageTitle()
         // The saved feed shows at once; this says it's being brought up to date.
         .navigationSubtitle(subscriptions.isEmpty ? "" : (feed.statusText ?? ""))
         #endif

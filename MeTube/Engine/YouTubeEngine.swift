@@ -121,7 +121,7 @@ final class YouTubeEngine: @unchecked Sendable {
         } catch {
             // A downloaded library that won't load is set aside; the built-in copy always works.
             guard fallbackAllowed, let fallback = EngineLibrary.builtIn, preferred != fallback else { throw error }
-            print("[engine] youtubei.js \(preferred?.version ?? "?") failed to load (\(error.localizedDescription)); using built-in \(fallback.version)")
+            Log.engine.error("youtubei.js \(preferred?.version ?? "?", privacy: .public) failed to load (\(error.localizedDescription, privacy: .public)); using built-in \(fallback.version, privacy: .public)")
             if let bad = preferred, !bad.isBuiltIn { EngineUpdater.State.reject(bad.version, reason: error.localizedDescription) }
             return try makeContext(with: fallback)
         }
@@ -136,11 +136,11 @@ final class YouTubeEngine: @unchecked Sendable {
         context.exceptionHandler = { _, exception in
             let message = exception?.toString() ?? "unknown"
             exceptions.append(message)
-            print("[engine exception] \(message)")
+            Log.engine.error("exception: \(message)")
         }
         let log: @convention(block) (String, String) -> Void = { level, message in
             guard level == "warn" || level == "error" else { return }
-            print("[engine \(level)] \(message.prefix(2000))")
+            Log.engine.warning("\(level, privacy: .public): \(String(message.prefix(2000)))")
         }
         let setTimer: @convention(block) (Int, Double) -> Void = { [unowned self, weak context] id, ms in
             queue.asyncAfter(deadline: .now() + .milliseconds(Int(ms))) {

@@ -115,7 +115,7 @@ enum LibraryStore {
             isSyncing = wantsCloud
             return container
         } catch {
-            print("[library] iCloud store failed (\(error)); opening locally")
+            Log.library.error("iCloud store failed (\(error.localizedDescription, privacy: .public)); opening locally")
             do {
                 return try ModelContainer(for: Schema(models), configurations: ModelConfiguration(url: url, cloudKitDatabase: .none))
             } catch {

@@ -155,7 +155,7 @@ enum RSSFeed {
                 lastError = error
             }
         }
-        print("[feed] \(channelId) failed after \(attempts) attempts: \(lastError)")
+        Log.feed.error("\(channelId, privacy: .public) failed after \(attempts) attempts: \(lastError.localizedDescription, privacy: .public)")
         throw lastError
     }
 }

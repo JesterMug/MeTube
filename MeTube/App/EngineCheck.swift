@@ -1,3 +1,4 @@
+#if DEBUG
 import Foundation
 import SwiftData
 
@@ -239,3 +240,4 @@ enum EngineCheck {
     }
     #endif
 }
+#endif

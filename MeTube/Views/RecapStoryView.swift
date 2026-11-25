@@ -376,6 +376,16 @@ enum RecapMetrics {
     static let barPadding: CGFloat = 90
     static let barTop: CGFloat = 50
     static let progressHeight: CGFloat = 6
+    #elseif os(iOS)
+    /// iPad's bigger screen gets bigger cards; iPhone stays at 1.
+    static let scale: CGFloat = UIDevice.current.userInterfaceIdiom == .pad ? 1.3 : 1
+    static let columnWidth: CGFloat = 520 * scale
+    static let sidePadding: CGFloat = 26
+    static let topPadding: CGFloat = 96
+    static let bottomPadding: CGFloat = 36
+    static let barPadding: CGFloat = 16
+    static let barTop: CGFloat = 8
+    static let progressHeight: CGFloat = 3
     #else
     static let scale: CGFloat = 1
     static let columnWidth: CGFloat = 520
@@ -383,11 +393,7 @@ enum RecapMetrics {
     static let topPadding: CGFloat = 96
     static let bottomPadding: CGFloat = 36
     static let barPadding: CGFloat = 16
-    #if os(macOS)
     static let barTop: CGFloat = 16
-    #else
-    static let barTop: CGFloat = 8
-    #endif
     static let progressHeight: CGFloat = 3
     #endif
 

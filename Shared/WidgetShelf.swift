@@ -91,8 +91,9 @@ enum DeepLink: Equatable, Sendable {
         if url.scheme == Self.scheme {
             switch url.host() ?? "" {
             case "watch":
-                guard let id = query("v"), !id.isEmpty else { return nil }
-                self = .video(id: id, title: query("title"))
+                // Any app can open these links: only a well-formed video ID, and a title of sane length.
+                guard let id = query("v"), Self.isVideoId(id) else { return nil }
+                self = .video(id: id, title: query("title").map { String($0.prefix(200)) })
             case "continue": self = .continueWatching
             case "watch-later": self = .watchLater(shuffled: shuffled)
             case "liked": self = .liked(shuffled: shuffled)
@@ -130,9 +131,13 @@ enum DeepLink: Equatable, Sendable {
     }
 
     /// The video in a YouTube link: youtube.com/watch?v=, youtu.be/, /shorts/, /live/, /embed/, or a bare ID.
+    static func isVideoId(_ text: String) -> Bool {
+        text.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil
+    }
+
     static func youTubeVideoId(in text: String) -> String? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let isId = { (s: String) in s.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil }
+        let isId = isVideoId
         if isId(trimmed) { return trimmed }
         guard let components = URLComponents(string: trimmed), let host = components.host?.lowercased(),
               host.hasSuffix("youtube.com") || host.hasSuffix("youtu.be") || host.hasSuffix("youtube-nocookie.com")

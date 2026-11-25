@@ -424,7 +424,9 @@ struct ChannelView: View {
         #endif
         #if os(macOS)
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
+            // Trailing, clear of the banner's artwork on the leading side.
+            ToolbarSpacer(.flexible)
+            ToolbarItem(placement: .automatic) {
                 Button { Task { await refresh() } } label: {
                     Label("Refresh", systemImage: "arrow.clockwise")
                 }

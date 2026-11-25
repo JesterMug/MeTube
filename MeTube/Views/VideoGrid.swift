@@ -247,15 +247,21 @@ func copyToPasteboard(_ string: String) {
 }
 #endif
 
-/// The one prominent action on channel and watch pages. Prominent glass when not subscribed,
-/// regular glass once subscribed (HIG: one primary action, tinted for focus).
+/// The one prominent action on channel and watch pages. Not subscribed: a red "Subscribe" (HIG: one
+/// primary action, tinted for focus). Subscribed: "🔔 Subscribed ⌄" in regular glass, as on YouTube: the
+/// bell says whether new videos are announced, and the menu turns that on or off, or unsubscribes.
 struct SubscribeButton: View {
     let channelId: String
     let name: String
     let avatarURL: String?
 
     @Environment(\.modelContext) private var context
-    @Query(filter: Subscription.inProfile) private var matches: [Subscription]
+    @Query private var matches: [Subscription]
+    #if !os(tvOS)
+    @Query private var settings: [ChannelSettings]
+    @AppStorage private var allChannels: Bool
+    @State private var notificationsDenied = false
+    #endif
 
     init(channelId: String, name: String, avatarURL: String?) {
         self.channelId = channelId
@@ -263,45 +269,122 @@ struct SubscribeButton: View {
         self.avatarURL = avatarURL
         let profile = Profiles.currentId
         _matches = Query(filter: #Predicate<Subscription> { $0.channelId == channelId && $0.profileId == profile })
+        #if !os(tvOS)
+        _settings = Query(filter: #Predicate<ChannelSettings> { $0.channelId == channelId && $0.profileId == profile })
+        _allChannels = AppStorage(wrappedValue: false, UploadNotifier.allChannelsKeyForProfile)
+        #endif
     }
 
+    private var isSubscribed: Bool { !matches.isEmpty }
+
     var body: some View {
-        let isSubscribed = !matches.isEmpty
-        Button {
-            withAnimation(.morph) {
-                context.toggleSubscription(channelId: channelId, name: name, avatarURL: avatarURL)
-            }
-        } label: {
+        Group {
             #if os(tvOS)
-            Label(isSubscribed ? "Subscribed" : "Subscribe", systemImage: isSubscribed ? "checkmark" : "plus")
-            #else
-            // One glass capsule: red-tinted to subscribe, clear once subscribed. The tint, the symbol and
-            // the width all animate, so it reads as the same piece of glass changing, not two buttons.
-            HStack(spacing: 6) {
-                Image(systemName: isSubscribed ? "checkmark" : "plus")
-                    .contentTransition(.symbolEffect(.replace))
-                Text(isSubscribed ? "Subscribed" : "Subscribe")
-                    .contentTransition(.interpolate)
+            Button(action: toggleSubscription) {
+                Label(isSubscribed ? "Subscribed" : "Subscribe", systemImage: isSubscribed ? "checkmark" : "plus")
             }
-            .font(.system(size: 14.5, weight: .semibold))
-            .noSquish()
-            .foregroundStyle(isSubscribed ? AnyShapeStyle(.primary) : AnyShapeStyle(.white))
-            .padding(.horizontal, 16)
-            .frame(height: 38)
-            .glassCapsule(tint: isSubscribed ? nil : Color.metubeRed)
-            .contentShape(Capsule())
+            .buttonStyle(.glassProminent)
+            .tint(isSubscribed ? .white : .metubeRed)
+            #else
+            if isSubscribed { subscribedMenu } else { subscribeButton }
             #endif
         }
-        #if os(tvOS)
-        .buttonStyle(.glassProminent)
-        .tint(isSubscribed ? .white : .metubeRed)
-        #else
-        .buttonStyle(.plain)
-        #endif
         .animation(.morph, value: isSubscribed)
         .sensoryFeedback(.success, trigger: isSubscribed) { _, now in now }
-        .accessibilityValue(isSubscribed ? "Subscribed" : "Not subscribed")
     }
+
+    private func toggleSubscription() {
+        withAnimation(.morph) {
+            context.toggleSubscription(channelId: channelId, name: name, avatarURL: avatarURL)
+        }
+    }
+
+    #if !os(tvOS)
+    private var notifies: Bool { allChannels || settings.first?.notifies == true }
+
+    private var subscribeButton: some View {
+        Button(action: toggleSubscription) {
+            pill {
+                Image(systemName: "plus")
+                Text("Subscribe")
+            }
+            .foregroundStyle(.white)
+            .glassCapsule(tint: Color.metubeRed)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Subscribe to \(name)")
+    }
+
+    private var subscribedMenu: some View {
+        Menu {
+            if allChannels {
+                Text("Notifying for all subscriptions")
+            } else {
+                Toggle("Notifications", systemImage: "bell",
+                       isOn: Binding(get: { notifies }, set: { setNotifies($0) }))
+            }
+            Divider()
+            Button("Unsubscribe", systemImage: "person.badge.minus", role: .destructive, action: toggleSubscription)
+        } label: {
+            pill {
+                Image(systemName: notifies ? "bell.fill" : "bell")
+                    .contentTransition(.symbolEffect(.replace))
+                Text("Subscribed")
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.secondary)
+            }
+            .foregroundStyle(.primary)
+            .glassCapsule(tint: nil)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .accessibilityLabel("Subscribed to \(name)")
+        .accessibilityValue(notifies ? "Notifications on" : "Notifications off")
+        .sensoryFeedback(.selection, trigger: notifies)
+        .alert("Notifications Are Off", isPresented: $notificationsDenied) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Allow notifications for KoTube in System Settings to hear about new videos.")
+        }
+    }
+
+    /// The capsule both states share, so changing state reads as the same piece of glass changing.
+    private func pill<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        HStack(spacing: 6) { content() }
+            .font(.system(size: 14.5, weight: .semibold))
+            .noSquish()
+            .padding(.horizontal, 16)
+            .frame(height: 38)
+            .contentShape(Capsule())
+    }
+
+    /// Notifications for this channel; asks for permission the first time.
+    private func setNotifies(_ on: Bool) {
+        Task {
+            if on {
+                guard await UploadNotifier.shared.requestPermission() else {
+                    notificationsDenied = true
+                    return
+                }
+            }
+            let record = settings.first ?? {
+                let new = ChannelSettings(channelId: channelId)
+                context.insert(new)
+                return new
+            }()
+            record.notifies = on
+            try? context.save()
+            if on {
+                UploadNotifier.shared.startWatching(channelId)
+                #if os(iOS)
+                UploadNotifier.shared.scheduleBackgroundCheck()
+                #endif
+            }
+        }
+    }
+    #endif
 }
 
 #if os(iOS)

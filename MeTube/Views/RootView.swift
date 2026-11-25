@@ -35,6 +35,7 @@ struct RootView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.openURL) private var openURL
     @Query(filter: Subscription.inProfile, sort: \Subscription.name) private var subscriptions: [Subscription]
+    @Query private var profiles: [Profile]
     /// How far through each watched video you are, for progress bars everywhere. Kept in state and
     /// refreshed when the library saves, so switching tabs never re-reads the whole history.
     @State private var progressByVideo: [String: Double] = [:]
@@ -134,6 +135,8 @@ struct RootView: View {
             if let link = DeepLink(url: url) { DeepLinkRouter.shared.open(link) }
         }
         .onChange(of: DeepLinkRouter.shared.serial, initial: true) { handleDeepLink() }
+        // A profile deleted on another device while showing here: back to the main profile.
+        .onChange(of: profiles.map(\.profileId)) { ProfileState.shared.checkStillExists(in: profiles) }
         #if os(tvOS)
         .fullScreenCover(isPresented: $askingWhoIsWatching) { WhoIsWatching() }
         .task {

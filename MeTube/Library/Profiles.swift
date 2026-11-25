@@ -25,8 +25,7 @@ final class Profile {
         self.colorIndex = colorIndex
     }
 
-    var color: Color { Profiles.palette[colorIndex % Profiles.palette.count] }
-    var initial: String { name.first.map { String($0).uppercased() } ?? "?" }
+    var color: Color { Profiles.color(colorIndex) }
 }
 
 enum Profiles {
@@ -42,6 +41,10 @@ enum Profiles {
         Color(red: 0.62, green: 0.38, blue: 0.95), Color(red: 0.1, green: 0.72, blue: 0.78),
         Color(red: 0.95, green: 0.35, blue: 0.65), Color(red: 0.55, green: 0.55, blue: 0.6),
     ]
+
+    static let colorNames = ["Red", "Blue", "Green", "Orange", "Purple", "Teal", "Pink", "Gray"]
+
+    static func color(_ index: Int) -> Color { palette[((index % palette.count) + palette.count) % palette.count] }
 
     static let mainDefaultName = "Me"
 }
@@ -64,7 +67,14 @@ final class ProfileState {
         UserDefaults.standard.set(id, forKey: Profiles.currentKey)
         UserDefaults.standard.set("", forKey: FeedFilter.groupKey)
         RecentSearches.shared.profileChanged()
-        currentId = id
+        // The whole window cross-fades to the other library rather than snapping.
+        withAnimation(.smooth(duration: 0.35)) { currentId = id }
+    }
+
+    /// The profile showing was deleted (here, or on another device): back to the main one.
+    func checkStillExists(in profiles: [Profile]) {
+        guard currentId != Profiles.mainId, !profiles.contains(where: { $0.profileId == currentId }) else { return }
+        switchTo(Profiles.mainId)
     }
 }
 
@@ -86,12 +96,17 @@ extension ModelContext {
         return profile
     }
 
+    /// The first colour no profile uses yet (so new profiles are easy to tell apart).
+    func unusedProfileColor() -> Int {
+        let all = profiles()
+        let used = Set(all.map(\.colorIndex))
+        return (0..<Profiles.palette.count).first { !used.contains($0) } ?? all.count % Profiles.palette.count
+    }
+
     @discardableResult
-    func addProfile(named name: String) -> Profile {
+    func addProfile(named name: String, colorIndex: Int? = nil) -> Profile {
         mainProfile()
-        let used = Set(profiles().map(\.colorIndex))
-        let color = (0..<Profiles.palette.count).first { !used.contains($0) } ?? profiles().count
-        let profile = Profile(name: name, colorIndex: color)
+        let profile = Profile(name: name, colorIndex: colorIndex ?? unusedProfileColor())
         insert(profile)
         try? save()
         return profile

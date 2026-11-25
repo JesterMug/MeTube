@@ -6,18 +6,35 @@ import SwiftUI
 
 /// A profile's photo, or its colour with its initial, like the avatars in Apple's own account pickers.
 struct ProfileAvatar: View {
-    let profile: Profile?
+    let photo: Data?
+    let color: Color
+    let initial: String
     var size: CGFloat = 28
+
+    init(profile: Profile?, size: CGFloat = 28) {
+        self.init(photo: profile?.photo, color: profile?.color ?? Profiles.color(0), name: profile?.name ?? "", size: size)
+    }
+
+    init(photo: Data?, color: Color, name: String, size: CGFloat) {
+        self.photo = photo
+        self.color = color
+        initial = name.first.map { String($0).uppercased() } ?? ""
+        self.size = size
+    }
 
     var body: some View {
         Circle()
-            .fill((profile?.color ?? Profiles.palette[0]).gradient)
+            .fill(color.gradient)
             .frame(width: size, height: size)
             .overlay {
-                if let image = profile?.photo.flatMap(Self.image(from:)) {
+                if let image = photo.flatMap(Self.image(from:)) {
                     image.resizable().scaledToFill()
+                } else if initial.isEmpty {
+                    Image(systemName: "person.fill")
+                        .font(.system(size: size * 0.46))
+                        .foregroundStyle(.white)
                 } else {
-                    Text(profile?.initial ?? "?")
+                    Text(initial)
                         .font(.system(size: size * 0.46, weight: .semibold, design: .rounded))
                         .foregroundStyle(.white)
                 }
@@ -38,7 +55,7 @@ struct ProfileAvatar: View {
 #if !os(tvOS)
 /// A chosen photo, centre-cropped to a square and shrunk to 256 px for the avatar.
 enum ProfilePhoto {
-    static func prepare(_ data: Data) -> Data? {
+    nonisolated static func prepare(_ data: Data) -> Data? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                   kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -95,90 +112,27 @@ struct ProfileMenu: View {
     }
 }
 
-/// Settings › Profiles: who's watching, adding someone, renaming, and deleting (with their library).
+/// Settings › Profiles: who's watching (tap to switch), and adding or editing one in a single sheet.
 struct ProfilesSection: View {
     @Environment(\.modelContext) private var context
     @Query(sort: \Profile.createdAt) private var profiles: [Profile]
     private let state = ProfileState.shared
-    @State private var adding = false
-    @State private var name = ""
-    @State private var renaming: Profile?
-    @State private var deleting: Profile?
-    #if !os(tvOS)
-    /// Whose photo is being chosen (kept until the picked photo has loaded).
-    @State private var photoTarget: Profile?
-    @State private var choosingPhoto = false
-    @State private var photoItem: PhotosPickerItem?
-    #endif
+    @State private var editing: ProfileEditor.Target?
 
     var body: some View {
         Section {
             ForEach(profiles) { profile in
                 row(profile)
             }
-            Button("Add Profile…", systemImage: "person.badge.plus") {
-                name = ""
-                adding = true
-            }
-            .onAppear { context.mainProfile() }
-            #if !os(tvOS)
-            .photosPicker(isPresented: $choosingPhoto, selection: $photoItem, matching: .images)
-            .onChange(of: photoItem) {
-                guard let item = photoItem, let profile = photoTarget else { return }
-                photoItem = nil
-                photoTarget = nil
-                Task {
-                    guard let data = try? await item.loadTransferable(type: Data.self),
-                          let photo = ProfilePhoto.prepare(data) else { return }
-                    withAnimation(.smooth) { profile.photo = photo }
-                    try? context.save()
-                }
-            }
-            #endif
-            .alert("New Profile", isPresented: $adding) {
-                TextField("Name", text: $name)
-                    #if os(iOS)
-                    .textInputAutocapitalization(.words)
-                    #endif
-                Button("Cancel", role: .cancel) {}
-                Button("Add") {
-                    let trimmed = name.trimmingCharacters(in: .whitespaces)
-                    if !trimmed.isEmpty { context.addProfile(named: trimmed) }
-                }
-            }
-            .alert("Rename Profile", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
-                TextField("Name", text: $name)
-                Button("Cancel", role: .cancel) { renaming = nil }
-                Button("Rename") {
-                    let trimmed = name.trimmingCharacters(in: .whitespaces)
-                    if let renaming, !trimmed.isEmpty { renaming.name = trimmed; try? context.save() }
-                    renaming = nil
-                }
-            }
-            .confirmationDialog("Delete “\(deleting?.name ?? "")”?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
-                                titleVisibility: .visible) {
-                Button("Delete Profile and Its Library", role: .destructive) {
-                    guard let profile = deleting else { return }
-                    if profile.profileId == state.currentId { state.switchTo(Profiles.mainId) }
-                    withAnimation(.smooth) { context.deleteProfile(profile) }
-                    deleting = nil
-                }
-            } message: {
-                Text("Its subscriptions, history, Watch Later, likes and playlists are deleted on all your devices.")
-            }
+            Button("Add Profile…", systemImage: "person.badge.plus") { editing = .new(color: context.unusedProfileColor()) }
+                .onAppear { context.mainProfile() }
+                .sheet(item: $editing) { target in ProfileEditor(target: target) }
         } header: {
             Text("Profiles")
         } footer: {
             Text("Each profile has its own subscriptions, history, Watch Later, likes and playlists, synced through iCloud.")
         }
     }
-
-    #if !os(tvOS)
-    private func choosePhoto(for profile: Profile) {
-        photoTarget = profile
-        choosingPhoto = true
-    }
-    #endif
 
     private func row(_ profile: Profile) -> some View {
         let isCurrent = profile.profileId == state.currentId
@@ -197,32 +151,201 @@ struct ProfilesSection: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isCurrent ? .isSelected : [])
+        .sensoryFeedback(.selection, trigger: isCurrent) { _, now in now }
+        .accessibilityAction(named: "Edit Profile") { editing = .existing(profile) }
         .contextMenu {
-            Button("Rename…", systemImage: "pencil") { name = profile.name; renaming = profile }
-            #if !os(tvOS)
-            Button("Choose Photo…", systemImage: "photo") { choosePhoto(for: profile) }
-            if profile.photo != nil {
-                Button("Remove Photo", systemImage: "person.crop.circle") {
-                    withAnimation(.smooth) { profile.photo = nil }
-                    try? context.save()
-                }
-            }
-            #endif
-            if profile.profileId != Profiles.mainId {
-                Button("Delete…", systemImage: "trash", role: .destructive) { deleting = profile }
-            }
+            Button("Edit Profile…", systemImage: "pencil") { editing = .existing(profile) }
         }
         #if !os(tvOS)
         .swipeActions {
-            if profile.profileId != Profiles.mainId {
-                Button("Delete", systemImage: "trash", role: .destructive) { deleting = profile }
-            }
-            Button("Rename", systemImage: "pencil") { name = profile.name; renaming = profile }
+            Button("Edit", systemImage: "pencil") { editing = .existing(profile) }
                 .tint(.gray)
-            Button("Photo", systemImage: "photo") { choosePhoto(for: profile) }
-                .tint(.blue)
         }
         #endif
+    }
+}
+
+/// Adding or editing a profile: photo, name and colour together, and (editing) deleting it.
+struct ProfileEditor: View {
+    enum Target: Identifiable {
+        /// A new profile, starting with a colour no other profile uses.
+        case new(color: Int)
+        case existing(Profile)
+
+        var id: String {
+            switch self {
+            case .new: "new"
+            case .existing(let profile): profile.profileId
+            }
+        }
+    }
+
+    let target: Target
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var context
+    @State private var name: String
+    @State private var photo: Data?
+    @State private var colorIndex: Int
+    @State private var confirmingDelete = false
+    #if !os(tvOS)
+    @State private var photoItem: PhotosPickerItem?
+    #endif
+    @FocusState private var nameFocused: Bool
+
+    init(target: Target) {
+        self.target = target
+        switch target {
+        case .new(let color):
+            _name = State(initialValue: "")
+            _photo = State(initialValue: nil)
+            _colorIndex = State(initialValue: color)
+        case .existing(let profile):
+            _name = State(initialValue: profile.name)
+            _photo = State(initialValue: profile.photo)
+            _colorIndex = State(initialValue: profile.colorIndex)
+        }
+    }
+
+    private var existing: Profile? {
+        if case .existing(let profile) = target { profile } else { nil }
+    }
+
+    private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    avatarEditor
+                        .frame(maxWidth: .infinity)
+                        .listRowBackground(Color.clear)
+                }
+                Section("Name") {
+                    TextField("Name", text: $name)
+                        .focused($nameFocused)
+                        #if os(iOS)
+                        .textInputAutocapitalization(.words)
+                        #endif
+                        .submitLabel(.done)
+                        .onSubmit { if !trimmedName.isEmpty { save() } }
+                }
+                Section("Color") {
+                    colorPicker
+                }
+                if let existing, existing.profileId != Profiles.mainId {
+                    Section {
+                        Button("Delete Profile…", role: .destructive) { confirmingDelete = true }
+                    }
+                }
+            }
+            #if os(macOS)
+            .formStyle(.grouped)
+            #endif
+            .navigationTitle(existing == nil ? "New Profile" : "Edit Profile")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel", role: .cancel) { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(existing == nil ? "Add" : "Done") { save() }
+                        .disabled(trimmedName.isEmpty)
+                }
+            }
+            .confirmationDialog("Delete “\(existing?.name ?? "")”?", isPresented: $confirmingDelete, titleVisibility: .visible) {
+                Button("Delete Profile and Its Library", role: .destructive) { delete() }
+            } message: {
+                Text("Its subscriptions, history, Watch Later, likes and playlists are deleted on all your devices.")
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 380, minHeight: 460)
+        #endif
+        .onAppear {
+            if existing == nil { nameFocused = true }
+        }
+        #if !os(tvOS)
+        .onChange(of: photoItem) {
+            guard let item = photoItem else { return }
+            photoItem = nil
+            Task {
+                guard let data = try? await item.loadTransferable(type: Data.self) else { return }
+                // Decoding and shrinking a full-size photo is real work: keep it off the main thread.
+                guard let prepared = await Task.detached(priority: .userInitiated, operation: { ProfilePhoto.prepare(data) }).value
+                else { return }
+                withAnimation(.smooth) { photo = prepared }
+            }
+        }
+        #endif
+    }
+
+    /// The avatar as it will look, with the photo choices under it.
+    private var avatarEditor: some View {
+        VStack(spacing: 12) {
+            ProfileAvatar(photo: photo, color: Profiles.color(colorIndex), name: trimmedName, size: 96)
+                .animation(.smooth, value: colorIndex)
+            #if !os(tvOS)
+            HStack(spacing: 16) {
+                PhotosPicker(selection: $photoItem, matching: .images) {
+                    Text(photo == nil ? "Add Photo" : "Change Photo")
+                }
+                if photo != nil {
+                    Button("Remove", role: .destructive) { withAnimation(.smooth) { photo = nil } }
+                }
+            }
+            .buttonStyle(.borderless)
+            .font(.callout.weight(.semibold))
+            #endif
+        }
+        .padding(.vertical, 4)
+    }
+
+    /// The colour behind the initial (when there's no photo).
+    private var colorPicker: some View {
+        HStack(spacing: 10) {
+            ForEach(Profiles.palette.indices, id: \.self) { index in
+                Button {
+                    colorIndex = index
+                } label: {
+                    Circle()
+                        .fill(Profiles.palette[index].gradient)
+                        .frame(width: 28, height: 28)
+                        .overlay {
+                            if index == colorIndex {
+                                Circle().strokeBorder(.primary, lineWidth: 2.5).padding(-4)
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Profiles.colorNames[index])
+                .accessibilityAddTraits(index == colorIndex ? .isSelected : [])
+            }
+        }
+        .padding(.vertical, 6)
+        .sensoryFeedback(.selection, trigger: colorIndex)
+    }
+
+    private func save() {
+        guard !trimmedName.isEmpty else { return }
+        let profile = existing ?? context.addProfile(named: trimmedName, colorIndex: colorIndex)
+        // Only what changed: an unchanged photo written again would be uploaded to iCloud again.
+        if profile.name != trimmedName { profile.name = trimmedName }
+        if profile.colorIndex != colorIndex { profile.colorIndex = colorIndex }
+        if profile.photo != photo { profile.photo = photo }
+        if context.hasChanges { try? context.save() }
+        dismiss()
+    }
+
+    private func delete() {
+        guard let existing else { return }
+        let state = ProfileState.shared
+        if existing.profileId == state.currentId { state.switchTo(Profiles.mainId) }
+        context.deleteProfile(existing)
+        dismiss()
     }
 }
 

@@ -108,6 +108,10 @@ struct SettingsView: View {
                 Text("Lookups don't reveal which video you're watching.")
             }
 
+            #if !os(tvOS)
+            NotificationsSection()
+            #endif
+
             Section("History") {
                 Button("Clear Search History", systemImage: "magnifyingglass", role: .destructive) {
                     confirmClearSearches = true
@@ -243,6 +247,51 @@ private struct DownloadsSettingsSection: View {
         }
         .confirmationDialog("Delete all downloads?", isPresented: $confirmDeleteAll) {
             Button("Delete \(formatBytes(downloads.totalBytes))", role: .destructive) { downloads.removeAll() }
+        }
+    }
+}
+#endif
+
+#if !os(tvOS)
+/// New-video notifications: every subscription, or only the channels whose bell is on.
+private struct NotificationsSection: View {
+    @AppStorage private var allChannels: Bool
+    @Query private var belled: [ChannelSettings]
+    @State private var deniedAlert = false
+
+    init() {
+        _allChannels = AppStorage(wrappedValue: false, UploadNotifier.allChannelsKeyForProfile)
+        let profile = Profiles.currentId
+        _belled = Query(filter: #Predicate<ChannelSettings> { $0.notifies && $0.profileId == profile })
+    }
+
+    var body: some View {
+        Section {
+            Toggle("All Subscriptions", isOn: Binding(get: { allChannels }, set: { on in
+                guard on else { allChannels = false; return }
+                Task {
+                    if await UploadNotifier.shared.requestPermission() {
+                        allChannels = true
+                        #if os(iOS)
+                        UploadNotifier.shared.scheduleBackgroundCheck()
+                        #endif
+                    } else {
+                        deniedAlert = true
+                    }
+                }
+            }))
+            if !allChannels {
+                LabeledContent("Channels with the Bell", value: belled.isEmpty ? "None" : "\(belled.count)")
+            }
+        } header: {
+            Text("New Video Notifications")
+        } footer: {
+            Text("Or tap the bell next to Subscribe on a channel.")
+        }
+        .alert("Notifications Are Off", isPresented: $deniedAlert) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Allow notifications for KoTube in System Settings to hear about new videos.")
         }
     }
 }

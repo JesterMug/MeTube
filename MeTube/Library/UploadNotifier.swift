@@ -1,0 +1,217 @@
+#if !os(tvOS)
+import Foundation
+import SwiftData
+import UserNotifications
+#if os(iOS)
+import BackgroundTasks
+#endif
+
+/// Notifications for new uploads from the channels you've rung the bell on (or every subscription, if
+/// that's turned on). Checked from each channel's RSS feed in the background (iPhone and iPad: a
+/// background app refresh; Mac: every half hour while KoTube is open), on the device, with no account.
+///
+/// For each channel it remembers the newest upload it has seen; anything newer is announced. The first
+/// check of a channel only records where things stand, so turning the bell on never floods you.
+@MainActor
+final class UploadNotifier: NSObject {
+    static let shared = UploadNotifier()
+
+    static let refreshTaskId = "dev.metube.app.uploads"
+    static let allChannelsKey = "notify.allChannels"
+
+    /// Each profile's own "every subscription" choice.
+    static var allChannelsKeyForProfile: String {
+        let profile = Profiles.currentId
+        return profile.isEmpty ? allChannelsKey : "\(allChannelsKey).\(profile)"
+    }
+
+    private var seenKey: String {
+        let profile = Profiles.currentId
+        return profile.isEmpty ? "notify.seen" : "notify.seen.\(profile)"
+    }
+
+    /// Newest upload date seen, per channel.
+    private var seen: [String: Double] {
+        get { UserDefaults.standard.dictionary(forKey: seenKey) as? [String: Double] ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: seenKey) }
+    }
+
+    private var isChecking = false
+
+    // MARK: Setup
+
+    /// Taps on notifications open the video; Mac starts its timer.
+    func start() {
+        UNUserNotificationCenter.current().delegate = self
+        #if os(macOS)
+        let activity = NSBackgroundActivityScheduler(identifier: Self.refreshTaskId)
+        activity.repeats = true
+        activity.interval = 30 * 60
+        activity.tolerance = 5 * 60
+        activity.qualityOfService = .utility
+        activity.schedule { completion in
+            Task { @MainActor in
+                await UploadNotifier.shared.check()
+                completion(.finished)
+            }
+        }
+        macActivity = activity
+        #endif
+    }
+
+    #if os(macOS)
+    private var macActivity: NSBackgroundActivityScheduler?
+    #endif
+
+    /// Asks once; true when notifications may be shown.
+    func requestPermission() async -> Bool {
+        let center = UNUserNotificationCenter.current()
+        let settings = await center.notificationSettings()
+        switch settings.authorizationStatus {
+        case .authorized, .provisional, .ephemeral: return true
+        case .denied: return false
+        default: return (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
+        }
+    }
+
+    #if os(iOS)
+    /// The next background check, about half an hour from now (iOS decides exactly when).
+    func scheduleBackgroundCheck() {
+        guard !watchedChannels().isEmpty else { return }
+        let request = BGAppRefreshTaskRequest(identifier: Self.refreshTaskId)
+        request.earliestBeginDate = .now.addingTimeInterval(30 * 60)
+        BGTaskScheduler.shared.submitTaskRequest(request) { _ in }
+    }
+    #endif
+
+    // MARK: Which channels
+
+    /// Channel IDs and names to watch for the profile showing.
+    func watchedChannels() -> [(id: String, name: String)] {
+        let context = LibraryStore.shared.mainContext
+        let subscriptions = (try? context.fetch(FetchDescriptor<Subscription>(predicate: Subscription.inProfile))) ?? []
+        if UserDefaults.standard.bool(forKey: Self.allChannelsKeyForProfile) {
+            return subscriptions.map { ($0.channelId, $0.name) }
+        }
+        let belled = Set(((try? context.fetch(FetchDescriptor<ChannelSettings>(predicate: ChannelSettings.inProfile))) ?? [])
+            .filter(\.notifies).map(\.channelId))
+        return subscriptions.filter { belled.contains($0.channelId) }.map { ($0.channelId, $0.name) }
+    }
+
+    // MARK: Checking
+
+    /// Fetches the watched channels' feeds and announces what's new since the last check.
+    func check() async {
+        guard !isChecking else { return }
+        isChecking = true
+        defer { isChecking = false }
+        let channels = watchedChannels()
+        guard !channels.isEmpty else { return }
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        let mayNotify = settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional
+
+        var results: [(channel: (id: String, name: String), videos: [VideoSummary])] = []
+        await withTaskGroup(of: ((id: String, name: String), [VideoSummary]?).self) { group in
+            var iterator = channels.makeIterator()
+            func addNext() {
+                guard let channel = iterator.next() else { return }
+                group.addTask { (channel, try? await RSSFeed.fetch(channelId: channel.id, attempts: 2)) }
+            }
+            for _ in 0..<6 { addNext() }
+            for await (channel, videos) in group {
+                if let videos { results.append((channel, videos)) }
+                addNext()
+            }
+        }
+
+        var seen = seen
+        for (channel, videos) in results {
+            let dated = videos.compactMap { video in video.publishedDate.map { (video, $0) } }
+            guard let newest = dated.map(\.1).max() else { continue }
+            defer { seen[channel.id] = max(seen[channel.id] ?? 0, newest.timeIntervalSince1970) }
+            // First look at this channel: just remember where it is.
+            guard let last = seen[channel.id] else { continue }
+            let fresh = dated.filter { $0.1.timeIntervalSince1970 > last }
+                .sorted { $0.1 < $1.1 }
+                .map(\.0)
+            guard mayNotify, !fresh.isEmpty else { continue }
+            // At most three per channel per check, oldest first, so a burst doesn't bury everything else.
+            for video in fresh.suffix(3) {
+                await post(video, channelName: channel.name)
+            }
+        }
+        self.seen = seen
+    }
+
+    /// The feed was refreshed in the app: what's in it has been seen, so it's not announced later.
+    func markSeen(_ videos: [VideoSummary]) {
+        var seen = seen
+        var changed = false
+        for video in videos {
+            guard let channel = video.channelId, let date = video.publishedDate?.timeIntervalSince1970,
+                  let last = seen[channel], date > last else { continue }
+            seen[channel] = date
+            changed = true
+        }
+        if changed { self.seen = seen }
+    }
+
+    /// Forgets a channel's position (bell just turned on: the next check starts from now).
+    func startWatching(_ channelId: String) {
+        var seen = seen
+        seen[channelId] = Date.now.timeIntervalSince1970
+        self.seen = seen
+    }
+
+    #if DEBUG
+    /// `--demo-notify`: pretends the belled channels were last checked a week ago, then checks, so the
+    /// past week's uploads arrive as notifications.
+    func demoCheck() {
+        guard CommandLine.arguments.contains("--demo-notify") else { return }
+        var seen = seen
+        let weekAgo = Date.now.addingTimeInterval(-7 * 86_400).timeIntervalSince1970
+        for channel in watchedChannels() { seen[channel.id] = weekAgo }
+        self.seen = seen
+        Task { await check() }  // before the feed's own refresh marks them seen
+    }
+    #endif
+
+    private func post(_ video: VideoSummary, channelName: String) async {
+        let content = UNMutableNotificationContent()
+        content.title = channelName
+        content.body = video.title
+        content.sound = .default
+        content.threadIdentifier = video.channelId ?? channelName
+        content.userInfo = ["videoId": video.id, "title": video.title]
+        if let attachment = await thumbnailAttachment(for: video.id) { content.attachments = [attachment] }
+        let request = UNNotificationRequest(identifier: "upload-\(video.id)", content: content, trigger: nil)
+        try? await UNUserNotificationCenter.current().add(request)
+    }
+
+    /// The video's thumbnail beside the notification.
+    private func thumbnailAttachment(for videoId: String) async -> UNNotificationAttachment? {
+        guard let url = URL(string: thumbnailURL(for: videoId)),
+              let (data, response) = try? await URLSession.shared.data(from: url),
+              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        let file = URL.temporaryDirectory.appending(path: "\(videoId).jpg")
+        guard (try? data.write(to: file)) != nil else { return nil }
+        return try? UNNotificationAttachment(identifier: videoId, url: file)
+    }
+}
+
+extension UploadNotifier: UNUserNotificationCenterDelegate {
+    /// While KoTube is open: still shown, as a banner.
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification)
+        async -> UNNotificationPresentationOptions {
+        [.banner, .list, .sound]
+    }
+
+    /// Tapped: open the video.
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        let info = response.notification.request.content.userInfo
+        guard let id = info["videoId"] as? String else { return }
+        let title = info["title"] as? String
+        await MainActor.run { DeepLinkRouter.shared.open(.video(id: id, title: title)) }
+    }
+}
+#endif

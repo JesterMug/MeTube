@@ -141,8 +141,8 @@
 			dependencies = (
 			);
 			fileSystemSynchronizedGroups = (
-				7E0000000000000000000013 /* Widgets */,
 				7E0000000000000000000011 /* Shared */,
+				7E0000000000000000000013 /* Widgets */,
 			);
 			name = KoTubeWidgets;
 			packageProductDependencies = (

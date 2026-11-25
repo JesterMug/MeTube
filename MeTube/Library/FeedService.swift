@@ -130,6 +130,10 @@ final class FeedModel {
         failedChannels = failed.sorted()
         lastRefresh = .now
         save()
+        #if !os(tvOS)
+        // Seen here, so not announced later by a background check.
+        UploadNotifier.shared.markSeen(sorted)
+        #endif
     }
 }
 

@@ -23,13 +23,22 @@ struct MeTubeApp: App {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         #endif
         YouTubeEngine.shared.start()
+        #if !os(tvOS)
+        UploadNotifier.shared.start()
+        #if DEBUG
+        UploadNotifier.shared.demoCheck()
+        #endif
+        #endif
     }
+
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 // Another profile: every page is rebuilt with that profile's library.
                 .id(ProfileState.shared.currentId)
+                .transition(.opacity)
                 .onChange(of: ProfileState.shared.currentId) { feed.profileChanged() }
                 .modifier(AppearanceModifier())
                 #if os(macOS)
@@ -42,6 +51,16 @@ struct MeTubeApp: App {
                 .task { EngineUpdater.shared.start() }
         }
         .modelContainer(container)
+        #if os(iOS)
+        // New uploads from belled channels, checked while KoTube is in the background.
+        .backgroundTask(.appRefresh(UploadNotifier.refreshTaskId)) {
+            await UploadNotifier.shared.check()
+            await UploadNotifier.shared.scheduleBackgroundCheck()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { UploadNotifier.shared.scheduleBackgroundCheck() }
+        }
+        #endif
         #if os(macOS)
         .defaultSize(width: 1380, height: 880)
         .commands {

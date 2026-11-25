@@ -51,6 +51,12 @@ final class YouTubeEngine: @unchecked Sendable {
         fallbackAllowed = library == nil
     }
 
+    /// Settings › Show Shorts changed: tell the loaded engine.
+    func applyShortsPreference() {
+        let shorts = PlaybackPreferences.showShorts
+        queue.async { self.context?.evaluateScript("engine.configure({ shorts: \(shorts) })") }
+    }
+
     /// Loads the engine ahead of the first call. Safe to call more than once.
     func start() {
         queue.async { _ = try? self.loadContext() }
@@ -166,6 +172,8 @@ final class YouTubeEngine: @unchecked Sendable {
         guard context.evaluateScript("typeof globalThis.__youtubei?.Innertube?.create === 'function'")?.toBool() == true else {
             throw EngineError.js("youtubei.js \(library.version) failed to load: \(exceptions.last ?? "no Innertube")")
         }
+        // Shorts stay out unless turned on in Settings (re-applied whenever the engine is reloaded).
+        context.evaluateScript("engine.configure({ shorts: \(PlaybackPreferences.showShorts) })")
         self.context = context
         loaded = library
         return context

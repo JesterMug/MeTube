@@ -9,6 +9,15 @@ final class FeedModel {
     private(set) var isLoading = false
     private(set) var lastRefresh: Date?
     private(set) var failedChannels: [String] = []
+    /// When the feed shown from the disk cache was saved (until the first refresh of this launch).
+    private(set) var cachedAt: Date?
+
+    /// "Updating…" while a refresh runs, otherwise when the feed was last brought up to date.
+    var statusText: String? {
+        if isLoading { return "Updating…" }
+        guard let date = lastRefresh ?? cachedAt else { return nil }
+        return "Updated \(relativeDate(date))"
+    }
 
     /// The last feed, saved so the next launch shows it at once while a refresh runs behind it.
     private struct Saved: Codable {
@@ -21,6 +30,7 @@ final class FeedModel {
         if let data = try? Data(contentsOf: Self.cacheFile),
            let saved = try? JSONDecoder().decode(Saved.self, from: data) {
             videos = saved.videos
+            cachedAt = saved.date
             // Not `lastRefresh`: the saved feed is shown, but still refreshed on launch.
         }
     }
@@ -168,7 +178,8 @@ private final class RSSParser: NSObject, XMLParserDelegate {
         case "name": current["author"] = value
         case "entry":
             inEntry = false
-            guard let id = current["yt:videoId"], current["isShort"] == nil else { return }
+            let isShort = current["isShort"] != nil
+            guard let id = current["yt:videoId"], !isShort || PlaybackPreferences.showShorts else { return }
             let date = current["published"].flatMap(Self.dateFormatter.date(from:))
             entries.append(VideoSummary(
                 id: id,
@@ -179,7 +190,8 @@ private final class RSSParser: NSObject, XMLParserDelegate {
                 thumbnail: thumbnailURL(for: id),
                 views: current["views"].flatMap(Int.init).map { "\($0.formatted(.number.notation(.compactName))) views" },
                 published: date.map { relativeDate($0) },
-                publishedDate: date
+                publishedDate: date,
+                isShort: isShort ? true : nil
             ))
         default: break
         }

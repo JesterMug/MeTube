@@ -9,6 +9,7 @@ struct SettingsView: View {
     @AppStorage(PlaybackPreferences.sponsorBlockKey) private var sponsorBlock = true
     @AppStorage(PlaybackPreferences.backgroundKey) private var backgroundPlayback = true
     @AppStorage(PlaybackPreferences.miniPlayerKey) private var keepsPlaying = true
+    @AppStorage(PlaybackPreferences.showShortsKey) private var showShorts = false
     @Query private var channelSettings: [ChannelSettings]
     @Environment(\.modelContext) private var context
     @Environment(AppState.self) private var appState
@@ -64,6 +65,22 @@ struct SettingsView: View {
                 #endif
             }
             #endif
+
+            Section {
+                Toggle("Show Shorts", isOn: $showShorts)
+                    #if !os(tvOS)
+                    .tint(.metubeRed)
+                    #endif
+                    .onChange(of: showShorts) {
+                        YouTubeEngine.shared.applyShortsPreference()
+                        SearchCache.clear()
+                        appState.requestFeedRefresh()
+                    }
+            } header: {
+                Text("Content")
+            } footer: {
+                Text("Shorts are hidden everywhere unless this is on. With it on, they show in your subscriptions and search, and channels get a Shorts section.")
+            }
 
             Section {
                 Toggle("Skip Segments", isOn: $sponsorBlock)

@@ -91,9 +91,34 @@ const thumb = (list) => {
 const isShortsEndpoint = (e) =>
   e?.metadata?.page_type === 'WEB_PAGE_TYPE_SHORTS' || e?.name === 'reelWatchEndpoint' || /^\/shorts\//.test(e?.metadata?.url || '');
 
+// Shorts are left out everywhere unless the app turns them on (Settings › Show Shorts).
+let includeShorts = false;
+function configure({ shorts }) { includeShorts = !!shorts; return { ok: true }; }
+
+// A Short's card (channel Shorts tab, shelves): vertical thumbnail, title and views.
+function mapShortsLockup(s) {
+  const id = s.on_tap_endpoint?.payload?.videoId;
+  if (!id) return null;
+  const images = s.thumbnail_view_model?.image || s.thumbnail || [];
+  const vertical = images.find((i) => i.height > i.width) || images[0];
+  return {
+    id,
+    title: text(s.overlay_metadata?.primary_text) || (s.accessibility_text || '').replace(/, [^,]* views - play Short$/, ''),
+    author: null,
+    channelId: null,
+    duration: null,
+    thumbnail: vertical?.url ? vertical.url.replace(/^\/\//, 'https://') : `https://i.ytimg.com/vi/${id}/oar2.jpg`,
+    views: text(s.overlay_metadata?.secondary_text) ?? null,
+    published: null,
+    isShort: true,
+  };
+}
+
 function mapVideo(v) {
   if (v?.type === 'LockupView') return mapLockup(v);
-  if (/Shorts|Reel/.test(v?.type || '') || isShortsEndpoint(v?.endpoint)) return null;
+  if (v?.type === 'ShortsLockupView') return includeShorts ? mapShortsLockup(v) : null;
+  const short = /Shorts|Reel/.test(v?.type || '') || isShortsEndpoint(v?.endpoint);
+  if (short && !includeShorts) return null;
   const id = v.video_id || v.id;
   if (!id) return null;
   return {
@@ -105,13 +130,15 @@ function mapVideo(v) {
     thumbnail: thumb(v.thumbnails),
     views: text(v.short_view_count) ?? text(v.view_count) ?? null,
     published: text(v.published) ?? null,
+    ...(short ? { isShort: true } : {}),
   };
 }
 
 // YouTube's newer "lockup" card, used for related videos and channel video tabs.
 function mapLockup(l) {
   if (l.content_type && l.content_type !== 'VIDEO') return null;
-  if (isShortsEndpoint(l.renderer_context?.command_context?.on_tap)) return null;
+  const short = isShortsEndpoint(l.renderer_context?.command_context?.on_tap);
+  if (short && !includeShorts) return null;
   const id = l.content_id;
   if (!id) return null;
   const rows = (l.metadata?.metadata?.metadata_rows || []).map((r) => (r.metadata_parts || []).map((p) => text(p.text)).filter(Boolean));
@@ -133,6 +160,7 @@ function mapLockup(l) {
     thumbnail: thumb(l.content_image?.image),
     views: stats[0] ?? null,
     published: stats[1] ?? null,
+    ...(short ? { isShort: true } : {}),
   };
 }
 
@@ -391,9 +419,26 @@ async function channel({ id }) {
   };
 }
 
+// One of a channel's tabs (videos or Shorts), sorted Latest, Popular or Oldest. The channel object is
+// kept a few minutes, so switching sort or tab costs one request.
+const channelCache = new Map();
+async function channelTab({ id, tab, sort }) {
+  let entry = channelCache.get(id);
+  if (!entry || Date.now() - entry.at > 5 * 60 * 1000) {
+    entry = { at: Date.now(), ch: await (await yt()).getChannel(id) };
+    channelCache.set(id, entry);
+  }
+  let list = tab === 'shorts' ? await entry.ch.getShorts() : await entry.ch.getVideos();
+  if (sort && sort !== 'Latest' && (list.filters || []).includes(sort)) list = await list.applyFilter(sort);
+  const items = tab === 'shorts' ? (list.videos || []).map((v) => (v.type === 'ShortsLockupView' ? mapShortsLockup(v) : mapVideo(v))).filter(Boolean)
+                                 : videos(list.videos);
+  return { videos: items, next: stash(list) };
+}
+
 async function channelVideos({ token }) {
   const feed = await more(token);
-  return { videos: videos(feed.videos), next: stash(feed) };
+  const items = (feed.videos || feed.contents?.contents || []).map((v) => (v?.type === 'ShortsLockupView' ? mapShortsLockup(v) : mapVideo(v?.content ?? v))).filter(Boolean);
+  return { videos: items, next: stash(feed) };
 }
 
 const info = async () => ({ youtubei: globalThis.__youtubei?.version ?? null });
@@ -412,7 +457,7 @@ async function findInInfo({ id, phrase, client }) {
   return { hits };
 }
 
-const engine = { findInInfo, info, search, suggestions, video, duration, watchExtras, comments, replies, channel, channelVideos };
+const engine = { configure, channelTab, findInInfo, info, search, suggestions, video, duration, watchExtras, comments, replies, channel, channelVideos };
 globalThis.engine = engine;
 
 globalThis.__engineCall = (callId, fn, jsonArgs) => {

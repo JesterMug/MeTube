@@ -11,6 +11,8 @@ struct VideoSummary: Codable, Identifiable, Hashable {
     let published: String?
     /// Exact upload date when known (subscription feed); search results only have relative text.
     var publishedDate: Date? = nil
+    /// A Short (vertical, under a minute). Only ever present when Shorts are turned on in Settings.
+    var isShort: Bool? = nil
 
     var watchURL: URL { URL(string: "https://www.youtube.com/watch?v=\(id)")! }
 }
@@ -192,6 +194,20 @@ struct ChannelPage: Codable {
     let next: String?
 }
 
+/// How a channel's videos are ordered (YouTube's own chips).
+enum ChannelSort: String, CaseIterable, Identifiable {
+    case latest = "Latest", popular = "Popular", oldest = "Oldest"
+    var id: String { rawValue }
+    var label: String { rawValue }
+    var symbol: String {
+        switch self {
+        case .latest: "clock"
+        case .popular: "flame"
+        case .oldest: "calendar"
+        }
+    }
+}
+
 struct VideoPage: Codable {
     let videos: [VideoSummary]
     let next: String?
@@ -263,6 +279,8 @@ enum SearchCache {
         return entry.results
     }
 
+    static func clear() { entries = [:] }
+
     static func store(_ results: SearchResults, for query: String, _ filters: SearchFilters) {
         if entries.count > 30 { entries = entries.filter { Date.now.timeIntervalSince($0.value.date) < 300 } }
         entries[key(query, filters)] = (.now, results)
@@ -309,6 +327,11 @@ extension YouTubeEngine {
 
     func channel(_ id: String) async throws -> ChannelPage {
         try await call("channel", ["id": id])
+    }
+
+    /// A channel's videos or Shorts, sorted.
+    func channelTab(_ id: String, shorts: Bool, sort: ChannelSort) async throws -> VideoPage {
+        try await call("channelTab", ["id": id, "tab": shorts ? "shorts" : "videos", "sort": sort.rawValue])
     }
 
     func channelVideos(continuation: String) async throws -> VideoPage {

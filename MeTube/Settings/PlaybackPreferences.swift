@@ -69,6 +69,10 @@ enum PlaybackPreferences {
     }
     static let miniPlayerKey = "playback.miniPlayer"
 
+    /// Shorts appear (feed, search, channel pages) only when this is on. Off by default.
+    static var showShorts: Bool { defaults.bool(forKey: showShortsKey) }
+    static let showShortsKey = "content.showShorts"
+
     /// Player volume, 0...1, kept between videos.
     static var volume: Float {
         get { defaults.object(forKey: "playback.volume") as? Float ?? 1 }

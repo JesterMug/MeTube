@@ -61,6 +61,10 @@ struct FeedView: View {
         .toolbar(.hidden, for: .navigationBar)
         #else
         .navigationTitle(activeGroup?.name ?? "Subscriptions")
+        #if os(iOS)
+        // The saved feed shows at once; this says it's being brought up to date.
+        .navigationSubtitle(subscriptions.isEmpty ? "" : (feed.statusText ?? ""))
+        #endif
         #endif
         .sheet(isPresented: $editingGroups) { GroupsEditor() }
         #if os(macOS)
@@ -100,7 +104,10 @@ struct FeedView: View {
                 macHeader
                 #elseif os(tvOS)
                 VStack(alignment: .leading, spacing: 18) {
-                    Text("New from your channels").font(.title3.weight(.bold)).accessibilityAddTraits(.isHeader)
+                    HStack(spacing: 16) {
+                        Text("New from your channels").font(.title3.weight(.bold)).accessibilityAddTraits(.isHeader)
+                        if feed.isLoading { ProgressView() }
+                    }
                     ChannelStrip(subscriptions: subscriptions, videos: feed.videos, watched: watchedIds)
                 }
                 // With no hero artwork above, start below the tab bar instead of under it.
@@ -150,7 +157,12 @@ struct FeedView: View {
                 Text(activeGroup?.name ?? "Subscriptions")
                     .font(.system(size: 34, weight: .bold))
                     .accessibilityAddTraits(.isHeader)
-                Text(feed.lastRefresh.map { "\(subscriptions.count) channels · updated \(relativeDate($0))" } ?? "\(subscriptions.count) channels")
+                HStack(spacing: 6) {
+                    Text([String(subscriptions.count) + " channels", feed.statusText?.lowercased()].compactMap { $0 }.joined(separator: " · "))
+                        .contentTransition(.opacity)
+                    if feed.isLoading { ProgressView().controlSize(.mini) }
+                }
+                .animation(.easeOut(duration: 0.2), value: feed.isLoading)
                     .font(.callout).foregroundStyle(.muted)
             }
             Spacer(minLength: 16)

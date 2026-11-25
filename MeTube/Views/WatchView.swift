@@ -284,11 +284,14 @@ struct WatchView: View {
             #if os(macOS)
             if appState.playerFullScreen, isOnScreen, let playback = model.playback {
                 // Full screen: the window itself goes full screen (native animation) showing only the player.
-                GlassPlayer(session: playback, channelName: model.author, isFullScreen: true, title: model.title,
-                            onExitFullScreen: { setFullScreen(false) }, onToggleFullScreen: { setFullScreen(false) })
-                    .overlay { upNextOverlay }
-                    .ignoresSafeArea()
-                    .transition(.opacity)
+                GeometryReader { geo in
+                    GlassPlayer(session: playback, channelName: model.author, isFullScreen: true, title: model.title,
+                                safeInsets: geo.safeAreaInsets,
+                                onExitFullScreen: { setFullScreen(false) }, onToggleFullScreen: { setFullScreen(false) })
+                        .overlay { upNextOverlay }
+                        .ignoresSafeArea()
+                }
+                .transition(.opacity)
             } else {
                 page
             }
@@ -357,10 +360,12 @@ struct WatchView: View {
         .onChange(of: model.playback?.isPlaying) { _, playing in if playing == true { showUpNext = false } }
         #if os(iOS)
         .fullScreenCover(isPresented: $phoneFullScreen) {
+            GeometryReader { geo in
             ZStack {
                 Color.black
                 if let playback = model.playback {
                     GlassPlayer(session: playback, channelName: model.author, isFullScreen: true, title: model.title,
+                                safeInsets: geo.safeAreaInsets,
                                 onExitFullScreen: { setPhoneFullScreen(false) }, onToggleFullScreen: { setPhoneFullScreen(false) })
                         .overlay { upNextOverlay }
                         .opacity(fullScreenTurned ? 1 : 0)
@@ -370,6 +375,7 @@ struct WatchView: View {
                 }
             }
             .ignoresSafeArea()
+            }
             .onGeometryChange(for: Bool.self) { $0.size.width > $0.size.height } action: { landscape in
                 if landscape || UIDevice.current.userInterfaceIdiom != .phone { fullScreenTurned = true }
             }

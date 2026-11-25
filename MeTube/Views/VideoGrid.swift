@@ -302,3 +302,60 @@ extension View {
     }
 }
 #endif
+
+/// Shorts as tall cards: vertical artwork, title over a quiet line of views.
+struct ShortsGrid: View {
+    let videos: [VideoSummary]
+    var onReachEnd: (() -> Void)? = nil
+
+    #if os(tvOS)
+    private static let minimum: CGFloat = 240
+    #elseif os(iOS)
+    private static let minimum: CGFloat = 150
+    #else
+    private static let minimum: CGFloat = 170
+    #endif
+
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: Self.minimum), spacing: Layout.gridSpacing * 0.6, alignment: .top)],
+                  alignment: .leading, spacing: Layout.gridSpacing) {
+            ForEach(videos) { video in
+                ShortCard(video: video)
+                    .onAppear { if video.id == videos.last?.id { onReachEnd?() } }
+            }
+        }
+    }
+}
+
+struct ShortCard: View {
+    let video: VideoSummary
+
+    var body: some View {
+        NavigationLink(value: Route.video(video)) {
+            VStack(alignment: .leading, spacing: 8) {
+                Color.clear
+                    .aspectRatio(9.0 / 16.0, contentMode: .fit)
+                    .overlay {
+                        RemoteImage(url: video.thumbnail.flatMap(URL.init(string:)), maxPixels: 500) {
+                            Rectangle().fill(.quaternary)
+                        }
+                        .scaledToFill()
+                    }
+                    .clipShape(.rect(cornerRadius: Layout.thumbnailRadius * 0.8, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(video.title).font(.subheadline.weight(.semibold)).lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    if let views = video.views { Text(views).font(.caption).foregroundStyle(.muted).lineLimit(1) }
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        #if os(tvOS)
+        .buttonStyle(.card)
+        #else
+        .buttonStyle(.plain)
+        .hoverLift()
+        #endif
+        .contextMenu { VideoContextMenu(video: video) }
+    }
+}

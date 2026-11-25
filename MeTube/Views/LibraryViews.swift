@@ -362,6 +362,14 @@ struct ChannelView: View {
     @State private var next: String?
     @State private var isLoadingMore = false
     @State private var errorMessage: String?
+    @State private var sort: ChannelSort = .latest
+    @State private var showingShorts = false
+    /// Lists already loaded this visit, by tab and sort, so switching back is instant.
+    @State private var loaded: [String: (videos: [VideoSummary], next: String?)] = [:]
+    @State private var isSwitching = false
+    /// A saved copy of the channel is showing while the fresh one loads.
+    @State private var isRefreshing = false
+    @AppStorage(PlaybackPreferences.showShortsKey) private var shortsEnabled = false
 
     var body: some View {
         Group {
@@ -370,8 +378,16 @@ struct ChannelView: View {
                     VStack(alignment: .leading, spacing: 32) {
                         hero(page)
                         VStack(alignment: .leading, spacing: 16) {
-                            Text("Videos").font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
-                            VideoGrid(videos: videos) { Task { await loadMore() } }
+                            listHeader
+                            Group {
+                                if showingShorts {
+                                    ShortsGrid(videos: videos) { Task { await loadMore() } }
+                                } else {
+                                    VideoGrid(videos: videos) { Task { await loadMore() } }
+                                }
+                            }
+                            .opacity(isSwitching ? 0.4 : 1)
+                            .animation(.easeOut(duration: 0.15), value: isSwitching)
                             if isLoadingMore { ProgressView().frame(maxWidth: .infinity) }
                         }
                         .padding(.horizontal, Layout.pagePadding)
@@ -508,14 +524,91 @@ struct ChannelView: View {
     private func load() async {
         // Coming back from a video re-runs this task; keep the pages (and scroll position) already loaded.
         guard page == nil else { return }
-        do {
-            let page = try await YouTubeEngine.shared.channel(channelId)
-            self.page = page
-            videos = page.videos
-            next = page.next
-        } catch {
-            errorMessage = error.localizedDescription
+        // The last copy of this channel shows at once; the fresh one replaces it when it arrives.
+        if let saved = ChannelCache.load(channelId) {
+            page = saved
+            videos = saved.videos
+            next = nil
+            isRefreshing = true
         }
+        defer { isRefreshing = false }
+        do {
+            let fresh = try await YouTubeEngine.shared.channel(channelId)
+            let showingSaved = page != nil && listKey == "false|Latest" && videos.map(\.id) == page?.videos.map(\.id)
+            withAnimation(.smooth(duration: 0.3)) {
+                page = fresh
+                if showingSaved || videos.isEmpty { videos = fresh.videos }
+            }
+            if showingSaved || next == nil { next = fresh.next }
+            loaded["false|Latest"] = (fresh.videos, fresh.next)
+            ChannelCache.save(fresh)
+        } catch {
+            if page == nil { errorMessage = error.localizedDescription }
+        }
+    }
+
+    private var listKey: String { "\(showingShorts)|\(sort.rawValue)" }
+
+    /// "Videos" (or a Videos/Shorts switch when Shorts are on), and how they're sorted.
+    private var listHeader: some View {
+        HStack(alignment: .center, spacing: 12) {
+            if shortsEnabled {
+                Picker("Show", selection: $showingShorts) {
+                    Text("Videos").tag(false)
+                    Text("Shorts").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .fixedSize()
+                .accessibilityLabel("Videos or Shorts")
+            } else {
+                Text("Videos").font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
+            }
+            if isRefreshing || isSwitching {
+                ProgressView().controlSize(.small).transition(.opacity)
+                    .accessibilityLabel("Updating")
+            }
+            Spacer(minLength: 8)
+            Menu {
+                Picker("Sort By", selection: $sort) {
+                    ForEach(ChannelSort.allCases) { option in
+                        Label(option.label, systemImage: option.symbol).tag(option)
+                    }
+                }
+            } label: {
+                ChipLabel(title: sort.label, symbol: "arrow.up.arrow.down", selected: sort != .latest, chevron: true)
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .accessibilityLabel("Sort by")
+            .accessibilityValue(sort.label)
+        }
+        .onChange(of: sort) { Task { await switchList() } }
+        .onChange(of: showingShorts) { Task { await switchList() } }
+        .onChange(of: shortsEnabled) { if !shortsEnabled, showingShorts { showingShorts = false } }
+        #if os(iOS)
+        .sensoryFeedback(.selection, trigger: listKey)
+        #endif
+    }
+
+    /// Shows the chosen tab and sort: from this visit's cache if seen, otherwise loaded (the current list
+    /// stays, dimmed, until the new one arrives).
+    private func switchList() async {
+        let key = listKey
+        // Keep what's showing for when we come back to it.
+        if let page, loaded["false|Latest"] == nil { loaded["false|Latest"] = (page.videos, page.next) }
+        if let cached = loaded[key] {
+            withAnimation(.smooth(duration: 0.25)) { videos = cached.videos }
+            next = cached.next
+            return
+        }
+        isSwitching = true
+        defer { if listKey == key { isSwitching = false } }
+        guard let result = try? await YouTubeEngine.shared.channelTab(channelId, shorts: showingShorts, sort: sort),
+              listKey == key else { return }
+        loaded[key] = (result.videos, result.next)
+        withAnimation(.smooth(duration: 0.25)) { videos = result.videos }
+        next = result.next
     }
 
     private func loadMore() async {
@@ -523,10 +616,35 @@ struct ChannelView: View {
         isLoadingMore = true
         defer { isLoadingMore = false }
         next = nil
-        if let more = try? await YouTubeEngine.shared.channelVideos(continuation: token) {
+        let key = listKey
+        if let more = try? await YouTubeEngine.shared.channelVideos(continuation: token), listKey == key {
             let known = Set(videos.map(\.id))
             videos += more.videos.filter { !known.contains($0.id) }
             next = more.next
+            loaded[key] = (videos, next)
+        }
+    }
+}
+
+/// The last copy of each channel page opened, on disk, so it shows at once next time (even after a
+/// relaunch) while the fresh copy loads. Continuation tokens aren't kept: they expire.
+enum ChannelCache {
+    private static var folder: URL { URL.cachesDirectory.appending(path: "MeTube/Channels", directoryHint: .isDirectory) }
+
+    static func load(_ id: String) -> ChannelPage? {
+        guard let data = try? Data(contentsOf: folder.appending(path: "\(id).json")) else { return nil }
+        return try? JSONDecoder().decode(ChannelPage.self, from: data)
+    }
+
+    static func save(_ page: ChannelPage) {
+        let folder = folder
+        let trimmed = ChannelPage(id: page.id, name: page.name, handle: page.handle, subscriberCount: page.subscriberCount,
+                                  videoCount: page.videoCount, description: page.description, avatar: page.avatar,
+                                  banner: page.banner, videos: Array(page.videos.prefix(30)), next: nil)
+        Task.detached(priority: .utility) {
+            guard let data = try? JSONEncoder().encode(trimmed) else { return }
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try? data.write(to: folder.appending(path: "\(trimmed.id).json"), options: .atomic)
         }
     }
 }

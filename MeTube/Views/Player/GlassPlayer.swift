@@ -11,6 +11,9 @@ struct GlassPlayer: View {
     var isFullScreen = false
     /// Full screen: the video's title along the top, with the channel under it.
     var title: String = ""
+    /// Full screen: the screen's safe area. The picture runs edge to edge; controls, captions and notices
+    /// stay inside it (clear of the Dynamic Island, the home indicator, a MacBook's camera notch).
+    var safeInsets = EdgeInsets()
     var cornerRadius: CGFloat = 26
     /// The video being played (iPhone).
     var video: VideoSummary?
@@ -84,6 +87,7 @@ struct GlassPlayer: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     .padding(.horizontal, 40)
                     .padding(.bottom, showControls ? controlsHeight + 16 : 28)
+                    .padding(safeInsets)
                     .animation(.easeInOut(duration: 0.25), value: showControls)
                     .allowsHitTesting(false)
             }
@@ -102,6 +106,7 @@ struct GlassPlayer: View {
             SkipNotice(session: session)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                 .padding(.bottom, showControls ? controlsHeight : 0)
+                .padding(safeInsets)
                 .animation(.smooth, value: session.lastSkip)
         }
         .clipShape(.rect(cornerRadius: isFullScreen ? 0 : cornerRadius, style: .continuous))
@@ -215,7 +220,7 @@ struct GlassPlayer: View {
                 LinearGradient(colors: [.black.opacity(0.5), .clear], startPoint: .top, endPoint: .init(x: 0.5, y: 0.3))
                     .allowsHitTesting(false)
             }
-            if isCompact { compactControls } else { regularControls }
+            if isCompact { compactControls } else { regularControls.padding(safeInsets) }
         }
         .foregroundStyle(.white)
     }

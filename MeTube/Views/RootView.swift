@@ -56,6 +56,10 @@ struct RootView: View {
     #if os(tvOS)
     @State private var askingWhoIsWatching = false
     #endif
+    #if os(macOS)
+    /// A video picked on the Recap story, played once the story has closed.
+    @State private var recapVideo: RecapVideo?
+    #endif
     #if os(iOS)
     @State private var minimizeAction: MinimizeVideoAction?
     /// iPhone: the watch page is a layer that zooms out of its thumbnail or the mini player (Apple's
@@ -213,10 +217,33 @@ struct RootView: View {
     @ViewBuilder private var navigationRoot: some View {
         #if os(macOS)
         MacSplitView(selection: $selection, feedPath: $feedPath, onOpenNowPlaying: openNowPlaying)
+            // The Recap story fills the window, toolbar and all, as it fills the screen elsewhere.
+            .overlay { macRecap }
+            .toolbar(appState.presentedRecap == nil ? .automatic : .hidden, for: .windowToolbar)
         #else
         tabView
         #endif
     }
+
+    #if os(macOS)
+    @ViewBuilder private var macRecap: some View {
+        if let period = appState.presentedRecap {
+            let id = Profiles.currentId
+            RecapStoryView(period: period, owner: RecapOwner(profiles.first { $0.profileId == id }),
+                           onPlay: { recapVideo = $0 }, onClose: closeRecap)
+                .ignoresSafeArea()
+                .transition(.opacity.combined(with: .scale(scale: 0.98)))
+        }
+    }
+
+    /// Closes the story; a video picked on it plays once it's gone.
+    private func closeRecap() {
+        withAnimation(.smooth(duration: 0.3)) { appState.presentedRecap = nil }
+        guard let video = recapVideo else { return }
+        recapVideo = nil
+        DeepLinkRouter.shared.open(.video(id: video.id, title: video.title))
+    }
+    #endif
 
     #if !os(macOS)
     /// The search tab stands apart from the others, as in Apple Music: iOS 27 does that with `.prominent`.

@@ -78,6 +78,8 @@ struct RecapStoryView: View {
     let owner: RecapOwner
     /// A video on a card was picked: the story closes and the caller plays it.
     var onPlay: (RecapVideo) -> Void
+    /// How to close when it isn't a sheet or cover (the Mac shows it over the whole window).
+    var onClose: (() -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
@@ -120,7 +122,7 @@ struct RecapStoryView: View {
             }
             .contentShape(Rectangle())
             #if !os(tvOS)
-            .storyGestures(width: geometry.size.width, pressing: $pressing, next: next, previous: previous, close: { dismiss() })
+            .storyGestures(width: geometry.size.width, pressing: $pressing, next: next, previous: previous, close: close)
             #endif
             .overlay(alignment: .top) { topBar }
         }
@@ -160,7 +162,7 @@ struct RecapStoryView: View {
             }
         }
         .onPlayPauseCommand { pausedByUser.toggle() }
-        .onExitCommand { dismiss() }
+        .onExitCommand { close() }
         .onTapGesture { select() }
         .onAppear { focused = true }
         #endif
@@ -170,12 +172,12 @@ struct RecapStoryView: View {
         if let recap, let captions, let card {
             if recap.hasEnough {
                 RecapCardView(card: card, recap: recap, captions: captions, owner: owner,
-                              onPlay: play, onReplay: replay, onDone: { dismiss() })
+                              onPlay: play, onReplay: replay, onDone: close)
                     .id(card)
                     .transition(.asymmetric(insertion: .opacity.combined(with: .scale(scale: 1.04)),
                                             removal: .opacity.combined(with: .scale(scale: 0.97))))
             } else {
-                NotEnoughCard(period: period, onDone: { dismiss() })
+                NotEnoughCard(period: period, onDone: close)
             }
         } else {
             ProgressView().controlSize(.large).tint(.white)
@@ -199,7 +201,7 @@ struct RecapStoryView: View {
                         .opacity(0.85)
                 }
                 Spacer()
-                Button("Close", systemImage: "xmark") { dismiss() }
+                Button("Close", systemImage: "xmark") { close() }
                     .labelStyle(.iconOnly)
                     .font(.body.weight(.semibold))
                     .buttonStyle(.glass)
@@ -274,7 +276,11 @@ struct RecapStoryView: View {
 
     private func play(_ video: RecapVideo) {
         onPlay(video)
-        dismiss()
+        close()
+    }
+
+    private func close() {
+        if let onClose { onClose() } else { dismiss() }
     }
 
     #if os(tvOS)
@@ -284,7 +290,7 @@ struct RecapStoryView: View {
         if let video = card.featuredVideo(in: recap) {
             play(video)
         } else if card == .summary || !recap.hasEnough {
-            dismiss()
+            close()
         } else {
             next()
         }
@@ -387,14 +393,16 @@ enum RecapMetrics {
     static let barTop: CGFloat = 8
     static let progressHeight: CGFloat = 3
     #else
-    static let scale: CGFloat = 1
-    static let columnWidth: CGFloat = 520
-    static let sidePadding: CGFloat = 26
-    static let topPadding: CGFloat = 96
-    static let bottomPadding: CGFloat = 36
-    static let barPadding: CGFloat = 16
-    static let barTop: CGFloat = 16
-    static let progressHeight: CGFloat = 3
+    /// The Mac shows the story over the whole window: a little larger, with the bar clear of the
+    /// window's close, minimise and zoom buttons.
+    static let scale: CGFloat = 1.15
+    static let columnWidth: CGFloat = 600
+    static let sidePadding: CGFloat = 40
+    static let topPadding: CGFloat = 120
+    static let bottomPadding: CGFloat = 48
+    static let barPadding: CGFloat = 20
+    static let barTop: CGFloat = 40
+    static let progressHeight: CGFloat = 4
     #endif
 
     static func font(_ size: CGFloat, _ weight: Font.Weight = .regular, rounded: Bool = false) -> Font {

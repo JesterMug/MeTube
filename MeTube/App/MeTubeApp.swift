@@ -156,6 +156,8 @@ struct MeTubeApp: App {
 @MainActor @Observable
 final class AppState {
     var alert: AlertMessage?
+    /// Mac: the Recap story playing over the whole window (elsewhere it's a full-screen cover).
+    var presentedRecap: RecapPeriod?
     /// Incremented by the menu command; FeedView refreshes when it changes.
     private(set) var feedRefreshRequests = 0
 

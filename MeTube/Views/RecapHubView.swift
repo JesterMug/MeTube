@@ -6,6 +6,7 @@ import SwiftUI
 /// how everyone's year compares. Each one opens as a story.
 struct RecapHubView: View {
     @Query(sort: \Profile.createdAt) private var profiles: [Profile]
+    @Environment(AppState.self) private var appState
     @State private var availability: [RecapAvailability]?
     @State private var household: [RecapHouseholdEntry] = []
     @State private var presented: RecapPeriod?
@@ -50,17 +51,21 @@ struct RecapHubView: View {
         .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave).debounce(for: .seconds(2), scheduler: RunLoop.main)) { _ in
             Task { await load() }
         }
-        #if os(macOS)
-        .sheet(item: $presented, onDismiss: playPending) { period in
-            story(period).frame(width: 460, height: 820)
+        #if !os(macOS)
+        .fullScreenCover(item: $presented, onDismiss: playPending) { period in
+            RecapStoryView(period: period, owner: RecapOwner(currentProfile)) { pendingVideo = $0 }
         }
-        #else
-        .fullScreenCover(item: $presented, onDismiss: playPending) { period in story(period) }
         #endif
     }
 
-    private func story(_ period: RecapPeriod) -> some View {
-        RecapStoryView(period: period, owner: RecapOwner(currentProfile)) { pendingVideo = $0 }
+    /// Plays a story: full screen on iPhone, iPad and Apple TV; over the whole window on the Mac (the
+    /// window shows it, see `RootView`).
+    private func present(_ period: RecapPeriod) {
+        #if os(macOS)
+        withAnimation(.smooth(duration: 0.35)) { appState.presentedRecap = period }
+        #else
+        presented = period
+        #endif
     }
 
     private var currentProfile: Profile? {
@@ -78,8 +83,9 @@ struct RecapHubView: View {
             household = everyone
         }
         #if DEBUG
-        if DemoLaunch.value("--demo-recap-card") != nil, presented == nil, found.contains(where: { $0.period == thisYear }) {
-            presented = thisYear
+        if DemoLaunch.value("--demo-recap-card") != nil, presented == nil, appState.presentedRecap == nil,
+           found.contains(where: { $0.period == thisYear }) {
+            present(thisYear)
         }
         #endif
     }
@@ -98,14 +104,14 @@ struct RecapHubView: View {
         let featured = years.first { $0.period == thisYear } ?? years.first
 
         if let featured {
-            Button { presented = featured.period } label: { RecapHero(entry: featured, isCurrent: featured.period == thisYear) }
+            Button { present(featured.period) } label: { RecapHero(entry: featured, isCurrent: featured.period == thisYear) }
                 .recapTileStyle()
         }
         if !months.isEmpty {
             section("Months") {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: Self.tileMinimum), spacing: Self.tileSpacing)], spacing: Self.tileSpacing) {
                     ForEach(months) { entry in
-                        Button { presented = entry.period } label: { RecapTile(entry: entry) }
+                        Button { present(entry.period) } label: { RecapTile(entry: entry) }
                             .recapTileStyle()
                     }
                 }
@@ -116,7 +122,7 @@ struct RecapHubView: View {
             section("Earlier Years") {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: Self.tileMinimum), spacing: Self.tileSpacing)], spacing: Self.tileSpacing) {
                     ForEach(earlier) { entry in
-                        Button { presented = entry.period } label: { RecapTile(entry: entry) }
+                        Button { present(entry.period) } label: { RecapTile(entry: entry) }
                             .recapTileStyle()
                     }
                 }

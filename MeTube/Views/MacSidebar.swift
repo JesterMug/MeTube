@@ -14,8 +14,11 @@ struct MacSplitView: View {
     @State private var columns: NavigationSplitViewVisibility = .all
     @Query(sort: \Subscription.name) private var subscriptions: [Subscription]
     @Query(sort: \Playlist.name) private var playlists: [Playlist]
-    @Query private var playlistItems: [PlaylistItem]
-    @Query private var watchRecords: [WatchRecord]
+    @Environment(\.modelContext) private var context
+    /// Videos per playlist and the channels with a new unwatched upload, worked out once per change
+    /// (not on every redraw, and not by loading every playlist item and every history entry).
+    @State private var itemCounts: [String: Int] = [:]
+    @State private var freshChannels: Set<String> = []
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columns) {
@@ -25,7 +28,7 @@ struct MacSplitView: View {
                     row(.watchLater, "Watch Later", "clock", count: itemCounts[Playlist.watchLaterId])
                     row(.history, "History", "clock.arrow.circlepath")
                     row(.downloads, "Downloads", "arrow.down.circle",
-                        count: DownloadManager.shared.items.filter { $0.state == .finished }.count)
+                        count: DownloadManager.shared.finishedCount)
                 }
                 if !userPlaylists.isEmpty {
                     Section("Playlists") {
@@ -49,6 +52,14 @@ struct MacSplitView: View {
                 .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         }
         // Full screen and theatre give the player the whole window; the sidebar returns after.
+        .task { refreshCounts(); refreshFresh() }
+        .onChange(of: feed.videos.count) { refreshFresh() }
+        .onChange(of: playlists.count) { refreshCounts() }
+        // Saves (adding to a playlist, watching something, iCloud merges) can change both.
+        .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { _ in
+            refreshCounts()
+            refreshFresh()
+        }
         .onChange(of: appState.hidesSidebar) { _, hide in
             withAnimation(.smooth(duration: 0.3)) { columns = hide ? .detailOnly : .all }
         }
@@ -90,16 +101,24 @@ struct MacSplitView: View {
         .tag(AppTab.channel(sub.channelId))
     }
 
-    /// Videos per playlist.
-    private var itemCounts: [String: Int] {
-        Dictionary(playlistItems.map { ($0.playlistId, 1) }, uniquingKeysWith: +)
+    /// Recounts with the database's own COUNT, one per playlist.
+    private func refreshCounts() {
+        var counts: [String: Int] = [:]
+        for id in [Playlist.watchLaterId] + playlists.map(\.playlistId) {
+            let descriptor = FetchDescriptor<PlaylistItem>(predicate: #Predicate { $0.playlistId == id })
+            counts[id] = (try? context.fetchCount(descriptor)) ?? 0
+        }
+        if counts != itemCounts { itemCounts = counts }
     }
 
-    /// Channels with an unwatched upload in the last day (the blue dot).
-    private var freshChannels: Set<String> {
+    /// Channels with an unwatched upload in the last day (the blue dot): checks only those few videos.
+    private func refreshFresh() {
         let cutoff = Date.now.addingTimeInterval(-86_400)
-        let watched = Set(watchRecords.map(\.videoId))
-        return Set(feed.videos.filter { ($0.publishedDate ?? .distantPast) > cutoff && !watched.contains($0.id) }.compactMap(\.channelId))
+        let recent = feed.videos.filter { ($0.publishedDate ?? .distantPast) > cutoff }
+        let ids = recent.map(\.id)
+        let watched = Set(((try? context.fetch(FetchDescriptor<WatchRecord>(predicate: #Predicate { ids.contains($0.videoId) }))) ?? []).map(\.videoId))
+        let fresh = Set(recent.filter { !watched.contains($0.id) }.compactMap(\.channelId))
+        if fresh != freshChannels { freshChannels = fresh }
     }
 
     // MARK: Detail
@@ -121,6 +140,10 @@ struct MacSplitView: View {
     }
 
     @ViewBuilder private var root: some View {
+        rootPage
+    }
+
+    @ViewBuilder private var rootPage: some View {
         switch selection {
         case .watchLater:
             PlaylistView(playlistId: Playlist.watchLaterId).id(selection)

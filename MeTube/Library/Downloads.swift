@@ -42,6 +42,7 @@ final class DownloadManager: NSObject {
     }
 
     var totalBytes: Int64 { items.reduce(0) { $0 + $1.bytes } }
+    var finishedCount: Int { items.filter { $0.state == .finished }.count }
     var activeCount: Int { items.filter { $0.state == .downloading || $0.state == .preparing }.count }
 
     @ObservationIgnored private var session: AVAssetDownloadURLSession!

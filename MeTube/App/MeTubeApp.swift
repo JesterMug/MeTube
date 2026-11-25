@@ -95,21 +95,32 @@ struct MeTubeApp: App {
         #endif
         #if os(macOS)
         Settings {
+            // A separate window: it gets the same shared state as the main window, or views asking for it crash.
             SettingsView()
                 .modelContainer(container)
+                .environment(feed)
+                .environment(appState)
                 .preferredColorScheme(.dark)
         }
         #endif
     }
 
     /// Merge duplicate channels/videos now and whenever iCloud brings in changes from another device.
+    /// In the background, and at most every few seconds however often iCloud reports changes
+    /// (it reports one after each of our own saves too, e.g. every 15 s while a video plays).
     @MainActor
     private func watchForSyncedChanges() async {
-        LibraryStore.mergeDuplicates(in: container.mainContext)
+        let maintenance = LibraryMaintenance(modelContainer: container)
+        await maintenance.mergeDuplicates()
         guard LibraryStore.isSyncing else { return }
+        var pending: Task<Void, Never>?
         for await _ in NotificationCenter.default.notifications(named: .NSPersistentStoreRemoteChange) {
-            try? await Task.sleep(for: .seconds(2))   // let a burst of imports settle
-            LibraryStore.mergeDuplicates(in: container.mainContext)
+            guard pending == nil else { continue }  // one run already queued covers this burst
+            pending = Task {
+                try? await Task.sleep(for: .seconds(5))
+                await maintenance.mergeDuplicates()
+                pending = nil
+            }
         }
     }
 }

@@ -34,7 +34,10 @@ struct RootView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.modelContext) private var context
     @Query(sort: \Subscription.name) private var subscriptions: [Subscription]
-    @Query private var records: [WatchRecord]
+    /// How far through each watched video you are, for progress bars everywhere. Kept in state and
+    /// refreshed when the library saves, so switching tabs never re-reads the whole history.
+    @State private var progressByVideo: [String: Double] = [:]
+    @State private var progressRefresh: Task<Void, Never>?
     @State private var selection: AppTab = .feed
     @Namespace private var videoTransition
     @State private var newPlaylistName = ""
@@ -50,7 +53,9 @@ struct RootView: View {
         @Bindable var appState = appState
         navigationRoot
         .firstLaunchWelcome()
+        .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { _ in scheduleProgressRefresh() }
         .onAppear {
+            refreshProgress()
             NowPlaying.shared.context = context
             #if !os(tvOS)
             // Reattach to downloads still running, and tidy any watched while the app was closed.
@@ -142,8 +147,20 @@ struct RootView: View {
 
 
 
-    private var progressByVideo: [String: Double] {
-        Dictionary(records.compactMap { record in record.progress.map { (record.videoId, $0) } }, uniquingKeysWith: max)
+    private func refreshProgress() {
+        let records = (try? context.fetch(FetchDescriptor<WatchRecord>())) ?? []
+        let progress = Dictionary(records.compactMap { record in record.progress.map { (record.videoId, $0) } }, uniquingKeysWith: max)
+        if progress != progressByVideo { progressByVideo = progress }
+    }
+
+    /// Saves come in bursts (and every few seconds while playing): coalesce them.
+    private func scheduleProgressRefresh() {
+        progressRefresh?.cancel()
+        progressRefresh = Task {
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled else { return }
+            refreshProgress()
+        }
     }
 
     private var avatarsByChannel: [String: String] {

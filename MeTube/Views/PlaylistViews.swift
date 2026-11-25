@@ -47,7 +47,7 @@ struct PlaylistView: View {
     @Environment(\.modelContext) private var context
     @Query private var lists: [Playlist]
     @Query private var items: [PlaylistItem]
-    @Query private var records: [WatchRecord]
+    @Environment(\.watchProgress) private var progress
     @State private var renaming = false
     @State private var newName = ""
     @State private var confirmDelete = false
@@ -62,7 +62,7 @@ struct PlaylistView: View {
 
     private var playlist: Playlist? { lists.first }
     private var isWatchLater: Bool { playlistId == Playlist.watchLaterId }
-    private var watchedIds: Set<String> { Set(records.filter { ($0.progress ?? 0) >= 0.9 }.map(\.videoId)) }
+    private var watchedIds: Set<String> { Set(progress.filter { $0.value >= 0.9 }.keys) }
 
     var body: some View {
         Group {
@@ -116,7 +116,6 @@ struct PlaylistView: View {
                     #endif
                     Divider()
                     Button("Remove Watched Videos", systemImage: "checkmark.circle") { confirmRemoveWatched = true }
-                        .disabled(watchedIds.isDisjoint(with: items.map(\.videoId)))
                     if isWatchLater {
                         Button("Clear Watch Later…", systemImage: "trash", role: .destructive) { confirmClear = true }
                             .disabled(items.isEmpty)

@@ -9,14 +9,23 @@ struct FeedView: View {
     @Environment(\.modelContext) private var context
     @Query(sort: \Subscription.name) private var subscriptions: [Subscription]
     @Query private var groupList: [ChannelGroup]
-    @Query(sort: \WatchRecord.lastWatched, order: .reverse) private var records: [WatchRecord]
+    /// Only the most recent history (for Continue Watching); progress for everything else comes from
+    /// the shared `watchProgress`, so the home page never loads the whole history.
+    @Query(Self.recentHistory) private var records: [WatchRecord]
+    @Environment(\.watchProgress) private var progress
+
+    private static var recentHistory: FetchDescriptor<WatchRecord> {
+        var descriptor = FetchDescriptor<WatchRecord>(sortBy: [SortDescriptor(\.lastWatched, order: .reverse)])
+        descriptor.fetchLimit = 60
+        return descriptor
+    }
     @AppStorage(FeedFilter.groupKey) private var groupId = ""
     @AppStorage(FeedFilter.hideWatchedKey) private var hideWatched = false
     @State private var editingGroups = false
 
     private var channels: [(id: String, name: String)] { subscriptions.map { ($0.channelId, $0.name) } }
     private var activeGroup: ChannelGroup? { groupList.first { $0.groupId == groupId } }
-    private var watchedIds: Set<String> { Set(records.filter { ($0.progress ?? 0) >= 0.9 }.map(\.videoId)) }
+    private var watchedIds: Set<String> { Set(progress.filter { $0.value >= 0.9 }.keys) }
 
     /// Started but not finished, most recent first.
     private var inProgress: [WatchRecord] {

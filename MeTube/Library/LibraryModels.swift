@@ -134,7 +134,8 @@ enum LibraryStore {
 
     /// CloudKit can deliver the same channel or video from two devices. Keep one of each:
     /// the earliest subscription (with any avatar we know) and the most recently watched record.
-    @MainActor
+    /// Runs on `LibraryMaintenance`'s background context, never on the main thread: it reads the
+    /// whole library, which would freeze the UI.
     static func mergeDuplicates(in context: ModelContext) {
         var changed = false
         if let subs = try? context.fetch(FetchDescriptor<Subscription>(sortBy: [SortDescriptor(\.subscribedAt)])) {
@@ -192,6 +193,15 @@ enum LibraryStore {
             }
         }
         if changed { try? context.save() }
+    }
+}
+
+/// Library housekeeping on its own background context (SwiftData merges the results into the
+/// main context, so views update as usual).
+@ModelActor
+actor LibraryMaintenance {
+    func mergeDuplicates() {
+        LibraryStore.mergeDuplicates(in: modelContext)
     }
 }
 

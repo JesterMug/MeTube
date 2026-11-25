@@ -62,6 +62,9 @@ struct FeedView: View {
         #else
         .navigationTitle(activeGroup?.name ?? "Subscriptions")
         #if os(iOS)
+        // In the bar (not a large title that collapses): pull-to-refresh and the status line below the
+        // title then never change the bar's height, which left the page stuck scrolled after a refresh.
+        .navigationBarTitleDisplayMode(.inline)
         // The saved feed shows at once; this says it's being brought up to date.
         .navigationSubtitle(subscriptions.isEmpty ? "" : (feed.statusText ?? ""))
         #endif

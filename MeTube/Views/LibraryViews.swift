@@ -378,7 +378,9 @@ struct ChannelView: View {
                     }
                     .padding(.bottom, Layout.pagePadding)
                 }
+                #if !os(iOS)
                 .ignoresSafeArea(edges: .top)
+                #endif
             } else if let errorMessage {
                 ContentUnavailableView("Couldn't Load Channel", systemImage: "exclamationmark.triangle", description: Text(errorMessage))
             } else {
@@ -478,21 +480,26 @@ struct ChannelView: View {
                 }
             }
             .overlay {
-                #if os(iOS)
-                // The status bar and back button sit on the banner: keep them legible on any artwork.
+                #if !os(iOS)
                 LinearGradient(colors: [.black.opacity(0.55), .clear, .clear, .black.opacity(0.35)],
                                startPoint: .top, endPoint: .bottom)
                 #endif
             }
+            #if os(iOS)
+            // Below the navigation bar, as a card within the page margins.
+            .clipShape(.rect(cornerRadius: Layout.thumbnailRadius, style: .continuous))
+            .padding(.horizontal, Layout.pagePadding)
+            #else
             .clipped()
             .backgroundExtensionEffect()
+            #endif
     }
 
     #if os(tvOS)
     private let bannerHeight: CGFloat = 320
     private let avatarSize: CGFloat = 120
     #elseif os(iOS)
-    private let bannerHeight: CGFloat = 170
+    private let bannerHeight: CGFloat = 120
     private let avatarSize: CGFloat = 64
     #else
     private let bannerHeight: CGFloat = 220

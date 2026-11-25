@@ -59,7 +59,13 @@ struct MiniPlayer: View {
 
     /// The video's slot: 16:9, as tall as the bar.
     static let videoSize = CGSize(width: 139, height: 78)
-    static let cornerRadius: CGFloat = 18
+    /// Space between the bar and the floating tab bar below it.
+    static let bottomGap: CGFloat = 12
+    static let cornerRadius: CGFloat = 26
+    /// Rounded on the right, straight on the left where the video sits flush.
+    static let shape = UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: 0,
+                                              bottomTrailingRadius: cornerRadius, topTrailingRadius: cornerRadius,
+                                              style: .continuous)
 
     @ViewBuilder
     private func content(_ model: WatchModel, _ session: PlaybackSession) -> some View {
@@ -120,8 +126,8 @@ struct MiniPlayer: View {
         .padding(.trailing, 4)
         .frame(height: Self.videoSize.height)
         #if os(iOS)
-        .clipShape(.rect(cornerRadius: Self.cornerRadius, style: .continuous))
-        .glassEffect(.regular, in: .rect(cornerRadius: Self.cornerRadius, style: .continuous))
+        .clipShape(Self.shape)
+        .glassEffect(.regular, in: Self.shape)
         #endif
         .overlay(alignment: .bottom) { progress(session) }
         #if os(iOS)
@@ -285,10 +291,6 @@ struct MinimizeFlight: View {
             let frame = nowPlaying.collapsed ? to : from
             MiniVideo(player: player)
                 .frame(width: frame.width, height: frame.height)
-                // Ends with the mini player's own rounded left corners (the bar trims the video there).
-                .clipShape(UnevenRoundedRectangle(topLeadingRadius: nowPlaying.collapsed ? MiniPlayer.cornerRadius : 0,
-                                                  bottomLeadingRadius: nowPlaying.collapsed ? MiniPlayer.cornerRadius : 0,
-                                                  style: .continuous))
                 .position(x: frame.midX, y: frame.midY)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .ignoresSafeArea()
@@ -302,10 +304,11 @@ extension View {
     /// Draws the mini player just above the tab bar (iPhone and iPad) while a video is playing and no
     /// watch page is showing. Part of the tab's content, so it moves with the bar and above its safe area.
     func miniPlayerInset(open: @escaping () -> Void) -> some View {
-        safeAreaInset(edge: .bottom, spacing: 14) {
+        safeAreaInset(edge: .bottom, spacing: 8) {
             if NowPlaying.shared.showsMiniPlayer, !NowPlaying.shared.minimizing {
                 MiniPlayer(onOpen: open)
                     .padding(.horizontal, 16)
+                    .padding(.bottom, MiniPlayer.bottomGap)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
@@ -316,7 +319,7 @@ extension View {
             if NowPlaying.shared.minimizing {
                 MiniPlayer(onOpen: open)
                     .padding(.horizontal, 16)
-                    .padding(.bottom, 14)
+                    .padding(.bottom, MiniPlayer.bottomGap)
                     .opacity(NowPlaying.shared.collapsed ? 1 : 0)
                     .animation(.easeOut(duration: 0.3), value: NowPlaying.shared.collapsed)
             }

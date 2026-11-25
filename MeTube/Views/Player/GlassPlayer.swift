@@ -209,6 +209,14 @@ struct GlassPlayer: View {
 
     private var controlsHeight: CGFloat { isCompact ? 56 : 128 }
 
+    private static var isPhone: Bool {
+        #if os(iOS)
+        UIDevice.current.userInterfaceIdiom == .phone
+        #else
+        false
+        #endif
+    }
+
     // MARK: Controls
 
     @ViewBuilder private var controls: some View {
@@ -221,6 +229,19 @@ struct GlassPlayer: View {
                     .allowsHitTesting(false)
             }
             if isCompact { compactControls } else { regularControls.padding(safeInsets) }
+            #if os(iOS)
+            if isFullScreen, Self.isPhone {
+                // As in YouTube's full screen: big back, play/pause and forward in the middle, within thumb reach.
+                HStack(spacing: 56) {
+                    circleButton("gobackward.10", "Back 10 seconds", size: 60) { session.skip(by: -10) }
+                    circleButton(session.isPlaying ? "pause.fill" : "play.fill", session.isPlaying ? "Pause" : "Play", size: 80) {
+                        session.togglePlayPause()
+                    }
+                    circleButton("goforward.10", "Forward 10 seconds", size: 60) { session.skip(by: 10) }
+                }
+                .padding(safeInsets)
+            }
+            #endif
         }
         .foregroundStyle(.white)
     }
@@ -243,14 +264,17 @@ struct GlassPlayer: View {
             PlayerScrubber(session: session, onScrub: revealControls)
             GlassEffectContainer {
                 HStack(spacing: 2) {
-                    iconButton(session.isPlaying ? "pause.fill" : "play.fill", session.isPlaying ? "Pause" : "Play", size: 20) {
-                        session.togglePlayPause()
+                    // iPhone full screen has them big in the middle instead.
+                    if !(isFullScreen && Self.isPhone) {
+                        iconButton(session.isPlaying ? "pause.fill" : "play.fill", session.isPlaying ? "Pause" : "Play", size: 20) {
+                            session.togglePlayPause()
+                        }
+                        iconButton("gobackward.10", "Back 10 seconds") { session.skip(by: -10) }
+                        iconButton("goforward.10", "Forward 10 seconds") { session.skip(by: 10) }
                     }
-                    iconButton("gobackward.10", "Back 10 seconds") { session.skip(by: -10) }
-                    iconButton("goforward.10", "Forward 10 seconds") { session.skip(by: 10) }
                     VolumeControl(session: session, onChange: revealControls)
                     Group {
-                        if session.isLive { liveBadge } else { timeLabel(short: narrowBar) }
+                        if session.isLive { liveBadge } else { timeLabel(short: narrowBar && !(isFullScreen && Self.isPhone)) }
                     }
                     .padding(.leading, 8)
                     Spacer(minLength: 12)

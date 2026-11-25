@@ -332,9 +332,6 @@ struct WatchView: View {
             // With no title in the toolbar, keep the actions at the trailing edge (Back stays leading).
             ToolbarSpacer(.flexible)
             ToolbarItemGroup(placement: .primaryAction) {
-                LikeButton(video: model.shareSummary, style: .toolbar)
-            }
-            ToolbarItemGroup(placement: .primaryAction) {
                 Menu { SaveMenuItems(video: model.shareSummary) } label: { Label("Save", systemImage: "bookmark") }
                 DownloadButton(video: model.shareSummary, details: model.details)
                 SharePlayButton(video: model.shareSummary)
@@ -629,8 +626,16 @@ struct WatchView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                #if os(macOS)
+                // As on YouTube: Subscribe right by the channel, and Like at the other end of the row.
+                SubscribeButton(channelId: channelId, name: model.author, avatarURL: model.channelAvatar)
+                    .padding(.leading, 6)
+                Spacer(minLength: 8)
+                LikeButton(video: model.shareSummary)
+                #else
                 Spacer(minLength: 8)
                 SubscribeButton(channelId: channelId, name: model.author, avatarURL: model.channelAvatar)
+                #endif
             }
         }
     }

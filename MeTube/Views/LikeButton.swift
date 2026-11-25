@@ -70,7 +70,20 @@ struct LikeButton: View {
             }
             .pillStyle()
             #else
-            likeButton
+            // A glass capsule like YouTube's: like and its count, a hairline, then the dislike count.
+            HStack(spacing: 10) {
+                likeButton.buttonStyle(.plain)
+                if let votes {
+                    Rectangle().fill(.primary.opacity(0.2)).frame(width: 1, height: 18)
+                    dislikes(votes).foregroundStyle(.secondary)
+                }
+            }
+            .font(.system(size: 13.5, weight: .semibold))
+            .padding(.horizontal, 15)
+            .frame(height: 36)
+            .glassCapsule()
+            .contentShape(.capsule)
+            .help(isLiked ? "Remove from Liked Videos" : "Like (adds to Liked Videos)")
             #endif
         case .toolbar:
             likeButton
@@ -93,6 +106,13 @@ struct LikeButton: View {
                     .symbolEffect(.bounce, value: isLiked)
             }
             .noSquish()
+            #if os(macOS)
+            // The whole height of the pill (and a little either side) is clickable, not just the text.
+            .frame(minHeight: 36)
+            .padding(.horizontal, 6)
+            .contentShape(Rectangle())
+            .padding(.horizontal, -6)
+            #endif
         }
         .accessibilityLabel(isLiked ? "Liked" : "Like")
         .accessibilityValue(votes.map { "\(compactCount($0.likes)) likes" } ?? "")

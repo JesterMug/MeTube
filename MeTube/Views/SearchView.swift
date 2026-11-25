@@ -117,8 +117,7 @@ struct SearchView: View {
                 Button("Try Again") { submit(submitted) }.buttonStyle(.glass)
             }
         } else if submitted.isEmpty {
-            ContentUnavailableView("Search YouTube", systemImage: "magnifyingglass",
-                                   description: Text("Find videos without ads, Shorts or tracking."))
+            ContentUnavailableView("Search YouTube", systemImage: "magnifyingglass")
         } else if results.isEmpty {
             ContentUnavailableView.search(text: submitted)
         } else {

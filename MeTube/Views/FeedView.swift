@@ -62,9 +62,7 @@ struct FeedView: View {
         #else
         .navigationTitle(activeGroup?.name ?? "Subscriptions")
         #if os(iOS)
-        // In the bar (not a large title that collapses): pull-to-refresh and the status line below the
-        // title then never change the bar's height, which left the page stuck scrolled after a refresh.
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarTitleDisplayMode(.large)
         // The saved feed shows at once; this says it's being brought up to date.
         .navigationSubtitle(subscriptions.isEmpty ? "" : (feed.statusText ?? ""))
         #endif
@@ -74,19 +72,8 @@ struct FeedView: View {
         // The page draws its own large header (title, chips, search); keep the window toolbar clear.
         // Once the big header has scrolled away, the window title ("Subscriptions", or the group) takes over.
         .toolbar(removing: headerScrolledAway ? nil : .title)
-        #elseif os(iOS)
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    Toggle("Hide Watched Videos", systemImage: "eye.slash", isOn: $hideWatched)
-                    Button("Edit Groups…", systemImage: "folder.badge.gearshape") { editingGroups = true }
-                } label: {
-                    Label("Filter", systemImage: "line.3.horizontal.decrease")
-                }
-                .tint(.primary)
-            }
-        }
         #endif
+        // iPhone: no toolbar button. Groups, Unwatched and Edit Groups are the chips under the title.
         .task(id: subscriptions.count) { await feed.refreshIfStale(channels: channels) }
         .onChange(of: appState.feedRefreshRequests) { Task { await feed.refresh(channels: channels) } }
     }

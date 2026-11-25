@@ -77,6 +77,23 @@ await check('video HLS plays past the first minute', async () => {
   assert(late.status === 200, `segment at 90% returned ${late.status}`);
   return `${segs.length} segments, 90% segment 200`;
 });
+// The backup routes, for information (not counted as failures): YouTube now asks most videos' direct
+// streams for a proof-of-origin token, so these only play past the first minute for a few exempt
+// videos. They're tried only when the HLS route fails.
+for (const route of ['ios', 'tv']) {
+  const before = failed;
+  await check(`backup route "${route}" (info) plays past the first minute`, async () => {
+    const v = await engine.video({ id: videoId, route });
+    assert(v.route === route, `got route ${v.route}`);
+    const f = v.formats.find((x) => x.hasVideo && !x.hasAudio && x.mimeType.includes('mp4') && x.contentLength);
+    assert(f, 'no MP4 video stream');
+    const start = Math.floor(f.contentLength * 0.9);
+    const r = await fetch(`${f.url}&range=${start}-${start + 20000}`);
+    assert(r.status === 200, `bytes at 90% returned ${r.status}`);
+    return `${v.formats.length} streams, 90% 200${v.hlsManifestUrl ? ', HLS too' : ''}`;
+  });
+  failed = before;
+}
 await check('watch extras', async () => {
   const x = await engine.watchExtras({ id: videoId });
   assert(x.related.length > 3, `only ${x.related.length} related`);

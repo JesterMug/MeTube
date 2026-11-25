@@ -241,23 +241,74 @@ async function suggestions({ query }) {
 // proof-of-origin token, so seeking or watching on fails with 403. The visionOS client also returns
 // YouTube's own HLS manifest, whose segments play end to end without one, so it's tried first;
 // the iOS client is the fallback for videos where that fails.
-async function video({ id }) {
-  const tube = await yt();
-  let info;
-  try {
-    info = await tube.getBasicInfo(id, { client: 'VISIONOS' });
+// A second Innertube that downloads YouTube's player script, for the TV route: its stream URLs are
+// signed with ciphers the player script undoes. Made only if that route is needed.
+let ytWithPlayerPromise;
+const ytWithPlayer = () => (ytWithPlayerPromise ??= (async () => {
+  const lib = library();
+  lib.Log?.setLevel?.(lib.Log.Level.NONE);
+  // youtubei.js hands the player's decipher functions to the platform to run.
+  lib.Platform.shim.eval = async (data, env) => {
+    const parts = [];
+    if (env.n) parts.push(`n: exportedVars.nFunction(${JSON.stringify(env.n)})`);
+    if (env.sig) parts.push(`sig: exportedVars.sigFunction(${JSON.stringify(env.sig)})`);
+    return new Function(`${data.output}\nreturn { ${parts.join(', ')} }`)();
+  };
+  return lib.Innertube.create({ fetch: nativeFetch, retrieve_player: true });
+})());
+
+// Ways to play a video, most preferred first. Each is independent of the others, so when YouTube
+// closes one (as it did the plain byte-range route in 2026), playback moves to the next.
+//  - hls: the visionOS client's own HLS manifest (all qualities, all audio tracks).
+//  - ios: the iOS client: its HLS manifest, plus direct streams.
+//  - tv:  the TV embedded player: direct streams, deciphered with YouTube's player script.
+const ROUTES = ['hls', 'ios', 'tv'];
+
+async function infoFor(id, route) {
+  if (route === 'hls') {
+    const info = await (await yt()).getBasicInfo(id, { client: 'VISIONOS' });
     if (!info.streaming_data?.hls_manifest_url) throw new Error('no HLS manifest');
-  } catch {
-    info = await tube.getBasicInfo(id, { client: 'IOS' });
+    return info;
   }
+  if (route === 'ios') return (await yt()).getBasicInfo(id, { client: 'IOS' });
+  const tube = await ytWithPlayer();
+  const info = await tube.getBasicInfo(id, { client: 'TV_SIMPLY' });
+  const sd = info.streaming_data;
+  if (sd) {
+    for (const f of [...(sd.formats || []), ...(sd.adaptive_formats || [])]) {
+      if (!f.url) { try { f.url = await f.decipher(tube.session.player); } catch { f.url = undefined; } }
+    }
+  }
+  return info;
+}
+
+/// `avoid`: routes that already failed for this video (the app retries with the rest).
+async function video({ id, avoid = [], route: only }) {
+  const routes = only ? [only] : ROUTES.filter((r) => !avoid.includes(r));
+  let info, route, lastError;
+  for (const r of routes) {
+    try {
+      const candidate = await infoFor(id, r);
+      const status = candidate.playability_status;
+      if (status?.status && status.status !== 'OK') {
+        lastError = new Error(status.reason || `Video is not playable (${status.status})`);
+        continue;
+      }
+      const sd = candidate.streaming_data;
+      if (!sd?.hls_manifest_url && ![...(sd?.formats || []), ...(sd?.adaptive_formats || [])].some((f) => f.url)) {
+        lastError = new Error('No playable streams');
+        continue;
+      }
+      info = candidate; route = r;
+      break;
+    } catch (e) { lastError = e; }
+  }
+  if (!info) throw lastError ?? new Error('This video can\'t be played right now.');
   const b = info.basic_info;
-  const status = info.playability_status;
-  if (status?.status && status.status !== 'OK') {
-    throw new Error(status.reason || `Video is not playable (${status.status})`);
-  }
   const sd = info.streaming_data || {};
   return {
     id,
+    route,
     title: b.title || '',
     author: b.author ?? null,
     channelId: b.channel_id ?? null,

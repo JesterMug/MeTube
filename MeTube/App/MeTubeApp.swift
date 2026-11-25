@@ -9,7 +9,7 @@ struct MeTubeApp: App {
     #if os(iOS)
     @UIApplicationDelegateAdaptor(OrientationDelegate.self) private var orientationDelegate
     #endif
-    private let container = LibraryStore.makeContainer()
+    private let container = LibraryStore.shared
     @State private var feed = FeedModel()
     @State private var appState = AppState()
 

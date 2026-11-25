@@ -76,6 +76,9 @@ enum LibraryStore {
 
     static let cloudContainer = "iCloud.dev.metube.app"
 
+    /// The one library for the app, its windows and its Siri/Shortcuts actions.
+    @MainActor static let shared = makeContainer()
+
     static func makeContainer() -> ModelContainer {
         #if os(tvOS)
         // tvOS only allows caches for local storage; iCloud restores the library if the system purges it.

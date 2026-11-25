@@ -1,0 +1,146 @@
+import Foundation
+
+/// What the Home Screen widgets show, written by the app into the shared App Group container and read
+/// by the widget extension (which can't open the iCloud library itself). Small on purpose: a few
+/// videos per list, no images (the widget fetches and caches thumbnails itself).
+struct WidgetShelf: Codable, Equatable {
+    struct Video: Codable, Equatable, Hashable, Identifiable {
+        let id: String
+        let title: String
+        let author: String?
+        /// 0...1 through the video, when it's been started.
+        var progress: Double?
+        /// "12:34"
+        var duration: String?
+
+        /// The 320 × 180 thumbnail; widgets are small enough that the larger ones only cost memory.
+        var thumbnailURL: URL? { URL(string: "https://i.ytimg.com/vi/\(id)/mqdefault.jpg") }
+    }
+
+    /// Started but not finished, most recent first.
+    var continueWatching: [Video] = []
+    /// Newest first, as the Watch Later page lists them.
+    var watchLater: [Video] = []
+    /// All of Watch Later, not just the few above.
+    var watchLaterCount = 0
+
+    /// Mac apps use the team-prefixed form; iPhone and iPad need the "group." form.
+    #if os(macOS)
+    static let appGroup = "U9WPST4RF7.dev.metube.app"
+    #else
+    static let appGroup = "group.dev.metube.app"
+    #endif
+
+    private static var fileURL: URL? {
+        // Inside Library: macOS doesn't let apps write at the top of a group container.
+        guard let base = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup) else { return nil }
+        let directory = base.appending(path: "Library/Application Support", directoryHint: .isDirectory)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory.appending(path: "WidgetShelf.json")
+    }
+
+    /// Thumbnails the widget has downloaded, kept in the shared container between timeline reloads.
+    static var thumbnailDirectory: URL? {
+        guard let base = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup) else { return nil }
+        let directory = base.appending(path: "Library/Caches/Thumbnails", directoryHint: .isDirectory)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory
+    }
+
+    static func load() -> WidgetShelf? {
+        guard let url = fileURL, let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(WidgetShelf.self, from: data)
+    }
+
+    /// Writes the shelf; returns false when nothing changed (so widgets aren't reloaded for nothing).
+    @discardableResult
+    func save() -> Bool {
+        guard let url = Self.fileURL else { return false }
+        if Self.load() == self { return false }
+        guard let data = try? JSONEncoder().encode(self) else { return false }
+        return (try? data.write(to: url, options: .atomic)) != nil
+    }
+
+    /// Widget kinds, for reloading one at a time.
+    enum Kind {
+        static let continueWatching = "ContinueWatching"
+        static let watchLater = "WatchLater"
+    }
+}
+
+/// `kotube://` links: what widgets open, and what Shortcuts and other apps can use to drive KoTube.
+///
+///     kotube://watch?v=ID          a video
+///     kotube://continue            the most recent unfinished video
+///     kotube://watch-later         Watch Later from the top
+///     kotube://liked               Liked videos from the top
+///     kotube://search?q=QUERY      search (empty: the search field)
+enum DeepLink: Equatable, Sendable {
+    case video(id: String, title: String?)
+    case continueWatching
+    case watchLater(shuffled: Bool)
+    case liked(shuffled: Bool)
+    case search(String)
+
+    static let scheme = "kotube"
+
+    init?(url: URL) {
+        let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        let query = { (name: String) in components?.queryItems?.first { $0.name == name }?.value }
+        let shuffled = query("shuffle") == "1"
+        if url.scheme == Self.scheme {
+            switch url.host() ?? "" {
+            case "watch":
+                guard let id = query("v"), !id.isEmpty else { return nil }
+                self = .video(id: id, title: query("title"))
+            case "continue": self = .continueWatching
+            case "watch-later": self = .watchLater(shuffled: shuffled)
+            case "liked": self = .liked(shuffled: shuffled)
+            case "search": self = .search(query("q") ?? "")
+            default: return nil
+            }
+        } else if let id = Self.youTubeVideoId(in: url.absoluteString) {
+            // A YouTube link handed to the app (Shortcuts, Open in KoTube).
+            self = .video(id: id, title: nil)
+        } else {
+            return nil
+        }
+    }
+
+    var url: URL {
+        var components = URLComponents()
+        components.scheme = Self.scheme
+        switch self {
+        case .video(let id, let title):
+            components.host = "watch"
+            components.queryItems = [URLQueryItem(name: "v", value: id)] + (title.map { [URLQueryItem(name: "title", value: $0)] } ?? [])
+        case .continueWatching:
+            components.host = "continue"
+        case .watchLater(let shuffled):
+            components.host = "watch-later"
+            if shuffled { components.queryItems = [URLQueryItem(name: "shuffle", value: "1")] }
+        case .liked(let shuffled):
+            components.host = "liked"
+            if shuffled { components.queryItems = [URLQueryItem(name: "shuffle", value: "1")] }
+        case .search(let query):
+            components.host = "search"
+            if !query.isEmpty { components.queryItems = [URLQueryItem(name: "q", value: query)] }
+        }
+        return components.url!
+    }
+
+    /// The video in a YouTube link: youtube.com/watch?v=, youtu.be/, /shorts/, /live/, /embed/, or a bare ID.
+    static func youTubeVideoId(in text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isId = { (s: String) in s.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil }
+        if isId(trimmed) { return trimmed }
+        guard let components = URLComponents(string: trimmed), let host = components.host?.lowercased(),
+              host.hasSuffix("youtube.com") || host.hasSuffix("youtu.be") || host.hasSuffix("youtube-nocookie.com")
+        else { return nil }
+        if let v = components.queryItems?.first(where: { $0.name == "v" })?.value, isId(v) { return v }
+        let parts = components.path.split(separator: "/").map(String.init)
+        if host.hasSuffix("youtu.be"), let first = parts.first, isId(first) { return first }
+        if parts.count >= 2, ["shorts", "live", "embed", "v"].contains(parts[0]), isId(parts[1]) { return parts[1] }
+        return nil
+    }
+}

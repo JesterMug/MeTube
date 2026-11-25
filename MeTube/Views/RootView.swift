@@ -66,6 +66,9 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { _ in scheduleProgressRefresh() }
         .onAppear {
             refreshProgress()
+            #if !os(tvOS)
+            WidgetShelfWriter.update(from: context)
+            #endif
             NowPlaying.shared.context = context
             context.foldImportedLikes()
             #if !os(tvOS)
@@ -123,9 +126,67 @@ struct RootView: View {
         .alert(item: $appState.alert) { alert in
             Alert(title: Text(alert.title), message: Text(alert.message))
         }
+        // Widgets, kotube:// links and YouTube links handed to the app; Siri and Shortcuts come through the router.
+        .onOpenURL { url in
+            if let link = DeepLink(url: url) { DeepLinkRouter.shared.open(link) }
+        }
+        .onChange(of: DeepLinkRouter.shared.serial, initial: true) { handleDeepLink() }
         #if DEBUG
         .task { applyDemoLaunch() }
         #endif
+    }
+
+    /// Acts on a request from a widget, a link, Siri or Shortcuts.
+    private func handleDeepLink() {
+        guard let link = DeepLinkRouter.shared.take() else { return }
+        switch link {
+        case .video(let id, let title):
+            let summary = context.knownSummary(for: id)
+                ?? VideoSummary(id: id, title: title ?? "", author: nil, channelId: nil, duration: nil,
+                                thumbnail: thumbnailURL(for: id), views: nil, published: nil)
+            show(.video(summary))
+        case .continueWatching:
+            if let record = context.inProgressRecords(limit: 1).first {
+                show(.video(record.summary))
+            } else {
+                revealPages()
+                selection = .feed
+            }
+        case .watchLater(let shuffled):
+            playFromTop(Playlist.watchLaterId, shuffled: shuffled)
+        case .liked(let shuffled):
+            playFromTop(Playlist.likedId, shuffled: shuffled)
+        case .search(let query):
+            revealPages()
+            if query.isEmpty {
+                selection = .search
+                appState.focusSearch()
+            } else {
+                #if os(macOS)
+                show(.search(query))
+                #else
+                selection = .search
+                appState.requestSearch(query)
+                #endif
+            }
+        }
+    }
+
+    /// Going somewhere other than a video: an open video tucks into the mini player so the page shows.
+    private func revealPages() {
+        #if os(iOS)
+        if coverOpen { minimizeVideo() }
+        #endif
+    }
+
+    /// A playlist playing from the top, or its (empty) page when there's nothing in it.
+    private func playFromTop(_ playlistId: String, shuffled: Bool) {
+        if context.items(in: playlistId).isEmpty {
+            revealPages()
+            show(.playlist(playlistId))
+        } else {
+            show(.playAll(playlistId: playlistId, shuffled: shuffled))
+        }
     }
 
     /// Mac: a split view with a floating glass sidebar. iPhone, iPad and Apple TV: a tab view.
@@ -232,6 +293,9 @@ struct RootView: View {
             try? await Task.sleep(for: .milliseconds(400))
             guard !Task.isCancelled else { return }
             refreshProgress()
+            #if !os(tvOS)
+            WidgetShelfWriter.update(from: context)
+            #endif
         }
     }
 

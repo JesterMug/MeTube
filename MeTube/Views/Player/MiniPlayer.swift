@@ -75,8 +75,17 @@ struct MiniPlayer: View {
             if !isInline {
                 // The video is the point of the mini player: it fills the bar's whole left end, edge to
                 // edge, and the bar's rounded corners trim it.
-                MiniVideo(player: session.player)
+                Group {
+                    // An AVPlayer shows its picture in only its newest layer: while the zoomed page is
+                    // open (prototype), the mini player shows the thumbnail so the page keeps the video.
+                    if nowPlaying.playerCoverShown {
+                        RemoteImage(url: model.summary.thumbnail.flatMap(URL.init(string:)), maxPixels: 300) { Color.black }
+                    } else {
+                        MiniVideo(player: session.player)
+                    }
+                }
                     .frame(width: Self.videoSize.width, height: Self.videoSize.height)
+                    .clipped()
                     // While the page's video is flying in, this slot stays empty: it's the same picture.
                     .opacity(nowPlaying.minimizing || nowPlaying.expanding ? 0 : 1)
                     #if os(iOS)

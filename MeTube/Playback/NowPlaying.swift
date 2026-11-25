@@ -36,7 +36,20 @@ final class NowPlaying {
     /// Lists leave room for the mini player when it's on screen with no watch page over it.
     var reservesMiniSpace: Bool { model?.playback != nil && visiblePages == 0 }
 
-    var showsMiniPlayer: Bool { model?.playback != nil && (visiblePages == 0 || minimizing || expanding) }
+    /// Prototype (DEBUG `--proto-zoom`): the watch page is a full-screen layer that zooms out of the mini
+    /// player, Apple style. The mini player stays in place underneath, so the page can zoom back into it.
+    var playerCoverOpen = false
+    /// Stays true until the zoom back into the mini player has finished.
+    var playerCoverShown = false
+    static let zoomPrototype: Bool = {
+        #if DEBUG
+        CommandLine.arguments.contains("--proto-zoom")
+        #else
+        false
+        #endif
+    }()
+
+    var showsMiniPlayer: Bool { model?.playback != nil && (visiblePages == 0 || minimizing || expanding || playerCoverShown) }
 
     // MARK: Pages
 

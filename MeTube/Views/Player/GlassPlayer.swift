@@ -81,13 +81,21 @@ struct GlassPlayer: View {
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
         #if os(iOS)
         // Pull the video down: out of full screen if it's full screen, otherwise shrink it to the mini
-        // player. Playing or paused, controls showing or not. A short quick flick counts as well as a
+        // player. Push it up: full screen. Playing or paused, controls showing or not. A short quick flick counts as well as a
         // long drag, and some sideways drift is fine; taps, the scrubber and buttons keep their own gestures.
         .simultaneousGesture(DragGesture(minimumDistance: 12).onEnded { value in
-            let down = max(value.translation.height, value.predictedEndTranslation.height * 0.45)
-            guard down > 60, value.translation.height > 0,
-                  value.translation.height > abs(value.translation.width) * 1.1 else { return }
-            if isFullScreen { onExitFullScreen?() } else { onClose?() }
+            let dy = value.translation.height
+            guard abs(dy) > abs(value.translation.width) * 1.1 else { return }
+            if dy > 0 {
+                let down = max(dy, value.predictedEndTranslation.height * 0.45)
+                guard down > 60 else { return }
+                if isFullScreen { onExitFullScreen?() } else { onClose?() }
+            } else {
+                // Swipe up: full screen (as in YouTube's app).
+                let up = max(-dy, -value.predictedEndTranslation.height * 0.45)
+                guard up > 60, !isFullScreen else { return }
+                onToggleFullScreen?()
+            }
         })
 
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { playerWidth = $0 }

@@ -161,6 +161,19 @@ struct RootView: View {
             if selection == .search, fraction > 0.78 { appState.focusSearch() }
         })
         .overlay { MinimizeFlight() }
+        .fullScreenCover(isPresented: Binding(get: { NowPlaying.shared.playerCoverOpen },
+                                              set: { NowPlaying.shared.playerCoverOpen = $0 }),
+                         onDismiss: { NowPlaying.shared.playerCoverShown = false }) {
+            if let model = NowPlaying.shared.model {
+                NavigationStack {
+                    WatchView(summary: model.shareSummary)
+                        .withRoutes()
+                        .environment(\.videoTransition, nil)
+                }
+                // Apple's zoom: grows out of the mini player, and a drag down shrinks it back in.
+                .navigationTransition(.zoom(sourceID: model.summary.id, in: videoTransition))
+            }
+        }
         // The mini player is drawn by each tab (see `miniPlayerInset`), not the system accessory slot,
         // which is fixed at about 47 pt and too small to show the video properly.
         // While a video minimises (or opens) the bar is held open: it comes back full size instead of
@@ -229,6 +242,8 @@ struct RootView: View {
     #if os(iOS)
     /// Pops the video pages off the end of the current tab's stack, leaving the video in the mini player.
     private func minimizeVideo() {
+        // Prototype: closing the zoomed page zooms it back into the mini player.
+        if NowPlaying.shared.playerCoverOpen { NowPlaying.shared.playerCoverOpen = false; return }
         func trimmed(_ path: [Route]) -> [Route] {
             var path = path
             while let last = path.last, last.isVideoPage { path.removeLast() }
@@ -269,6 +284,11 @@ struct RootView: View {
         #if os(macOS)
         feedPath.append(route)
         #else
+        if NowPlaying.zoomPrototype {
+            NowPlaying.shared.playerCoverShown = true
+            NowPlaying.shared.playerCoverOpen = true
+            return
+        }
         // From the full-size mini player, the video grows into the page as it opens.
         if NowPlaying.shared.showsMiniPlayer, !NowPlaying.shared.tabBarCollapsed, NowPlaying.shared.miniVideoFrame != .zero {
             NowPlaying.shared.expanding = true

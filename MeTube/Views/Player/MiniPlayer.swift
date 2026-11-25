@@ -9,6 +9,7 @@ struct MiniPlayer: View {
     let onOpen: () -> Void
     private let nowPlaying = NowPlaying.shared
     @State private var dragX: CGFloat = 0
+    @Environment(\.horizontalSizeClass) private var sizeClass
     #if os(iOS)
     @Environment(\.videoTransition) private var transition
     #endif
@@ -56,14 +57,25 @@ struct MiniPlayer: View {
 
     private var isInline: Bool { false }
 
+    /// The video's slot: 16:9, as tall as the bar.
+    static let videoSize = CGSize(width: 139, height: 78)
+    static let cornerRadius: CGFloat = 18
+
     @ViewBuilder
     private func content(_ model: WatchModel, _ session: PlaybackSession) -> some View {
         HStack(spacing: 12) {
             if !isInline {
-                // The video is the point of the mini player: as large as the bar allows.
+                // The video is the point of the mini player: it fills the bar's whole left end, edge to
+                // edge, and the bar's rounded corners trim it.
                 MiniVideo(player: session.player)
-                    .frame(width: 112, height: 63)
-                    .clipShape(.rect(cornerRadius: 10, style: .continuous))
+                    .frame(width: Self.videoSize.width, height: Self.videoSize.height)
+                    // While the page's video is flying in, this slot stays empty: it's the same picture.
+                    .opacity(nowPlaying.minimizing ? 0 : 1)
+                    #if os(iOS)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                        if nowPlaying.minimizing { nowPlaying.miniVideoFrame = frame }
+                    }
+                    #endif
             }
             VStack(alignment: .leading, spacing: 1) {
                 Text(model.title).font(.system(size: 14, weight: .semibold)).lineLimit(2)
@@ -76,27 +88,40 @@ struct MiniPlayer: View {
                 Image(systemName: session.isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 17, weight: .semibold))
                     .contentTransition(.symbolEffect(.replace))
-                    .frame(width: 40, height: 40)
+                    .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.bouncy)
             .accessibilityLabel(session.isPlaying ? "Pause" : "Play")
-            if !isInline, model.upNext != nil {
+            // Next fits where there's room (iPad); on iPhone it's in the context menu and on the lock screen.
+            if sizeClass == .regular, model.upNext != nil {
                 Button { nowPlaying.playNext() } label: {
                     Image(systemName: "forward.end.fill")
                         .font(.system(size: 15, weight: .semibold))
-                        .frame(width: 40, height: 40)
+                        .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.bouncy)
                 .accessibilityLabel("Next video")
             }
+            // Close: stops the video and dismisses the mini player (swiping it sideways does the same).
+            Button { withAnimation(.smooth(duration: 0.3)) { nowPlaying.stop() } } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 30, height: 30)
+                    .background(.quaternary, in: .circle)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.bouncy)
+            .accessibilityLabel("Close")
         }
-        .padding(.leading, 8)
-        .padding(.trailing, 6)
-        .frame(height: 78)
+        .padding(.trailing, 4)
+        .frame(height: Self.videoSize.height)
         #if os(iOS)
-        .glassEffect(.regular, in: .rect(cornerRadius: 26, style: .continuous))
+        .clipShape(.rect(cornerRadius: Self.cornerRadius, style: .continuous))
+        .glassEffect(.regular, in: .rect(cornerRadius: Self.cornerRadius, style: .continuous))
         #endif
         .overlay(alignment: .bottom) { progress(session) }
         #if os(iOS)
@@ -129,8 +154,7 @@ struct MacMiniPlayerBar: View {
         if let model = nowPlaying.model, let session = model.playback {
             HStack(spacing: 14) {
                 MiniVideo(player: session.player)
-                    .frame(width: 112, height: 63)
-                    .clipShape(.rect(cornerRadius: 10, style: .continuous))
+                    .frame(width: 142, height: 80)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(model.title).font(.system(size: 13.5, weight: .semibold)).lineLimit(1)
                     Text(model.author).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
@@ -161,8 +185,9 @@ struct MacMiniPlayerBar: View {
                 .help("Back to the video")
                 barButton("xmark", "Stop") { nowPlaying.stop() }
             }
-            .padding(.horizontal, 12)
+            .padding(.trailing, 12)
             .frame(height: 80)
+            .clipShape(.rect(cornerRadius: 18, style: .continuous))
             .overlay(alignment: .bottom) {
                 GeometryReader { geo in
                     let fraction = session.isLive ? 1 : min(max(session.time / max(session.duration ?? 1, 1), 0), 1)
@@ -248,18 +273,54 @@ struct MiniVideo: View {
     #endif
 }
 #if os(iOS)
+/// The video travelling from the watch page's player to the mini player's video, over everything,
+/// while a page minimises: the picture itself shrinks into place.
+struct MinimizeFlight: View {
+    private let nowPlaying = NowPlaying.shared
+
+    var body: some View {
+        if nowPlaying.minimizing, let player = nowPlaying.model?.playback?.player {
+            let from = nowPlaying.playerFrame
+            let to = nowPlaying.miniVideoFrame == .zero ? from : nowPlaying.miniVideoFrame
+            let frame = nowPlaying.collapsed ? to : from
+            MiniVideo(player: player)
+                .frame(width: frame.width, height: frame.height)
+                // Ends with the mini player's own rounded left corners (the bar trims the video there).
+                .clipShape(UnevenRoundedRectangle(topLeadingRadius: nowPlaying.collapsed ? MiniPlayer.cornerRadius : 0,
+                                                  bottomLeadingRadius: nowPlaying.collapsed ? MiniPlayer.cornerRadius : 0,
+                                                  style: .continuous))
+                .position(x: frame.midX, y: frame.midY)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .ignoresSafeArea()
+                .animation(.smooth(duration: 0.45), value: nowPlaying.collapsed)
+                .allowsHitTesting(false)
+        }
+    }
+}
+
 extension View {
     /// Draws the mini player just above the tab bar (iPhone and iPad) while a video is playing and no
     /// watch page is showing. Part of the tab's content, so it moves with the bar and above its safe area.
     func miniPlayerInset(open: @escaping () -> Void) -> some View {
-        safeAreaInset(edge: .bottom, spacing: 8) {
-            if NowPlaying.shared.showsMiniPlayer {
+        safeAreaInset(edge: .bottom, spacing: 14) {
+            if NowPlaying.shared.showsMiniPlayer, !NowPlaying.shared.minimizing {
                 MiniPlayer(onOpen: open)
                     .padding(.horizontal, 16)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .animation(.smooth(duration: 0.3), value: NowPlaying.shared.showsMiniPlayer)
+        // While a video page shrinks into the mini player, the mini player is drawn over the page (no
+        // layout change under it) and fades in where it will settle.
+        .overlay(alignment: .bottom) {
+            if NowPlaying.shared.minimizing {
+                MiniPlayer(onOpen: open)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 14)
+                    .opacity(NowPlaying.shared.collapsed ? 1 : 0)
+                    .animation(.easeOut(duration: 0.3), value: NowPlaying.shared.collapsed)
+            }
+        }
     }
 }
 #endif

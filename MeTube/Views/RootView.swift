@@ -139,6 +139,7 @@ struct RootView: View {
         }
         #if os(iOS)
         .modifier(AdaptiveTabStyle())
+        .overlay { MinimizeFlight() }
         // The mini player is drawn by each tab (see `miniPlayerInset`), not the system accessory slot,
         // which is fixed at about 47 pt and too small to show the video properly.
         .tabBarMinimizeBehavior(NowPlaying.shared.showsMiniPlayer ? .never : .onScrollDown)
@@ -207,11 +208,28 @@ struct RootView: View {
             while let last = path.last, last.isVideoPage { path.removeLast() }
             return path
         }
-        switch selection {
-        case .library: libraryPath = trimmed(libraryPath)
-        case .channels: channelsPath = trimmed(channelsPath)
-        case .search: searchPath = trimmed(searchPath)
-        default: feedPath = trimmed(feedPath)
+        // The page is removed at once (no fade to black: the screen underneath is just there), and its
+        // video shrinks into the mini player, which fades in where it settles.
+        NowPlaying.shared.minimizing = true
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(30))
+            var instant = Transaction(animation: nil)
+            instant.disablesAnimations = true
+            withTransaction(instant) {
+                switch selection {
+                case .library: libraryPath = trimmed(libraryPath)
+                case .channels: channelsPath = trimmed(channelsPath)
+                case .search: searchPath = trimmed(searchPath)
+                default: feedPath = trimmed(feedPath)
+                }
+            }
+            withAnimation(.smooth(duration: 0.45)) { NowPlaying.shared.collapsed = true }
+            try? await Task.sleep(for: .milliseconds(470))
+            // The real mini player takes over exactly where the flight ended.
+            withTransaction(instant) {
+                NowPlaying.shared.minimizing = false
+                NowPlaying.shared.collapsed = false
+            }
         }
     }
     #endif

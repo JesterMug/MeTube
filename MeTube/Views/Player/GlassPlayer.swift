@@ -78,14 +78,14 @@ struct GlassPlayer: View {
         }
         .clipShape(.rect(cornerRadius: isFullScreen ? 0 : cornerRadius, style: .continuous))
         #if os(iOS)
-        // Pull the video down to shrink it to the mini player, playing or paused, controls showing or
-        // not. A short quick flick counts as well as a long drag, and some sideways drift is fine; taps,
-        // the scrubber and buttons keep their own gestures.
+        // Pull the video down: out of full screen if it's full screen, otherwise shrink it to the mini
+        // player. Playing or paused, controls showing or not. A short quick flick counts as well as a
+        // long drag, and some sideways drift is fine; taps, the scrubber and buttons keep their own gestures.
         .simultaneousGesture(DragGesture(minimumDistance: 12).onEnded { value in
             let down = max(value.translation.height, value.predictedEndTranslation.height * 0.45)
-            guard let onClose, !isFullScreen, down > 60,
-                  value.translation.height > 0, value.translation.height > abs(value.translation.width) * 1.1 else { return }
-            onClose()
+            guard down > 60, value.translation.height > 0,
+                  value.translation.height > abs(value.translation.width) * 1.1 else { return }
+            if isFullScreen { onExitFullScreen?() } else { onClose?() }
         })
 
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { playerWidth = $0 }

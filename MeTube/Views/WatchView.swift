@@ -257,6 +257,9 @@ struct WatchView: View {
     @State private var reloads = 0
     #if os(iOS)
     @State private var phoneFullScreen = false
+    /// The full-screen cover is turned to landscape; until then its picture stays hidden, so the turn
+    /// shows plain black rather than a sideways player.
+    @State private var fullScreenTurned = false
     #endif
     private let queue = PlayQueue.shared
     #if os(macOS)
@@ -354,14 +357,24 @@ struct WatchView: View {
                 Color.black
                 if let playback = model.playback {
                     GlassPlayer(session: playback, channelName: model.author, isFullScreen: true,
-                                onExitFullScreen: { phoneFullScreen = false }, onToggleFullScreen: { phoneFullScreen = false })
+                                onExitFullScreen: { setPhoneFullScreen(false) }, onToggleFullScreen: { setPhoneFullScreen(false) })
                         .overlay { upNextOverlay }
+                        .opacity(fullScreenTurned ? 1 : 0)
+                        .animation(.easeOut(duration: 0.18), value: fullScreenTurned)
                 } else {
                     ProgressView().controlSize(.large).tint(.white)
                 }
             }
             .ignoresSafeArea()
-            .onAppear { Orientation.setFullScreen(true) }
+            .onGeometryChange(for: Bool.self) { $0.size.width > $0.size.height } action: { landscape in
+                if landscape || UIDevice.current.userInterfaceIdiom != .phone { fullScreenTurned = true }
+            }
+            .onAppear {
+                fullScreenTurned = UIDevice.current.userInterfaceIdiom != .phone
+                Orientation.setFullScreen(true)
+                // If the turn never reports (it should), don't leave the picture hidden.
+                Task { try? await Task.sleep(for: .milliseconds(800)); fullScreenTurned = true }
+            }
             .onDisappear { Orientation.setFullScreen(false) }
         }
         #endif
@@ -470,6 +483,17 @@ struct WatchView: View {
         #endif
     }
 
+    #if os(iOS)
+    /// Enter or leave iPhone full screen without the cover sliding: it appears and goes at once, and the
+    /// screen turns underneath (the way the system's own players do it), so there's one smooth rotation.
+    private func setPhoneFullScreen(_ on: Bool) {
+        var instant = Transaction(animation: nil)
+        instant.disablesAnimations = true
+        if !on { Orientation.setFullScreen(false) }
+        withTransaction(instant) { phoneFullScreen = on }
+    }
+    #endif
+
     #if os(macOS)
     private func toggleTheatre() {
         withAnimation(.smooth(duration: 0.35)) { appState.theatreMode.toggle() }
@@ -531,7 +555,8 @@ struct WatchView: View {
                 #else
                 GlassPlayer(session: playback, channelName: model.author, cornerRadius: isCompact ? 0 : 26,
                             video: model.shareSummary, onClose: isCompact ? { if let minimizeVideo { minimizeVideo() } else { dismiss() } } : nil,
-                            onToggleFullScreen: { phoneFullScreen = true })
+                            onToggleFullScreen: { setPhoneFullScreen(true) })
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { NowPlaying.shared.playerFrame = $0 }
                 #endif
             } else {
                 Rectangle().fill(.black)

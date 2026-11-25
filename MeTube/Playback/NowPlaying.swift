@@ -18,7 +18,16 @@ final class NowPlaying {
     /// Set at launch; new videos started from the mini player or remote controls load with it.
     @ObservationIgnored var context: ModelContext?
 
-    var showsMiniPlayer: Bool { model?.playback != nil && visiblePages == 0 }
+    /// A watch page is shrinking into the mini player: the mini player is drawn over it, in place.
+    var minimizing = false
+    /// The shrink itself (animated): the page scales down and fades while the mini player fades in.
+    var collapsed = false
+    /// Where the watch page's video is, and where the mini player's video will be, in window
+    /// coordinates: the two ends of the shrink. Read when it starts, so not observed.
+    @ObservationIgnored var playerFrame: CGRect = .zero
+    @ObservationIgnored var miniVideoFrame: CGRect = .zero
+
+    var showsMiniPlayer: Bool { model?.playback != nil && (visiblePages == 0 || minimizing) }
 
     // MARK: Pages
 
@@ -29,7 +38,10 @@ final class NowPlaying {
     }
 
     func pageAppeared() { visiblePages += 1 }
-    func pageDisappeared() { visiblePages = max(0, visiblePages - 1) }
+    func pageDisappeared() {
+        visiblePages = max(0, visiblePages - 1)
+
+    }
 
     /// `model` is now the video: whatever was playing before is stopped for good.
     func adopt(_ new: WatchModel) {

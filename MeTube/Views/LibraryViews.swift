@@ -279,7 +279,7 @@ private struct HistoryCard: View {
     private var thumbnail: some View {
         VideoThumbnail(video: video, progress: record.progress)
             #if os(iOS)
-            .zoomSource(id: video.id, in: transition)
+            .zoomSource(id: video.id, in: NowPlaying.shared.model?.summary.id == video.id ? nil : transition)
             #endif
             .overlay {
                 // Dim what's picked, so the checkmarks read at a glance.

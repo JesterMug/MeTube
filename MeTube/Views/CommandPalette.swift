@@ -15,10 +15,10 @@ enum PaletteAction: Hashable {
 struct CommandPalette: View {
     let perform: (PaletteAction) -> Void
     @Environment(\.dismiss) private var dismiss
-    @Query(sort: \Subscription.name) private var subscriptions: [Subscription]
-    @Query(sort: \Playlist.name) private var playlists: [Playlist]
-    @Query(sort: \ChannelGroup.name) private var groups: [ChannelGroup]
-    @Query(sort: \WatchRecord.lastWatched, order: .reverse) private var history: [WatchRecord]
+    @Query(filter: Subscription.inProfile, sort: \Subscription.name) private var subscriptions: [Subscription]
+    @Query(filter: Playlist.inProfile, sort: \Playlist.name) private var playlists: [Playlist]
+    @Query(filter: ChannelGroup.inProfile, sort: \ChannelGroup.name) private var groups: [ChannelGroup]
+    @Query(filter: WatchRecord.inProfile, sort: \WatchRecord.lastWatched, order: .reverse) private var history: [WatchRecord]
     @State private var query = ""
     @State private var selection = 0
     @FocusState private var fieldFocused: Bool

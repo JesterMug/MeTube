@@ -28,6 +28,9 @@ struct MeTubeApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()
+                // Another profile: every page is rebuilt with that profile's library.
+                .id(ProfileState.shared.currentId)
+                .onChange(of: ProfileState.shared.currentId) { feed.profileChanged() }
                 .modifier(AppearanceModifier())
                 #if os(macOS)
                 .frame(minWidth: 860, minHeight: 560)

@@ -385,8 +385,14 @@ struct SearchView: View {
 final class RecentSearches {
     static let shared = RecentSearches()
 
-    private static let key = "search.recent"
+    /// Each profile has its own.
+    private static var key: String {
+        let profile = Profiles.currentId
+        return profile.isEmpty ? "search.recent" : "search.recent.\(profile)"
+    }
     private(set) var items: [String] = UserDefaults.standard.stringArray(forKey: key) ?? []
+
+    func profileChanged() { items = UserDefaults.standard.stringArray(forKey: Self.key) ?? [] }
 
     func add(_ query: String) {
         save([query] + items.filter { $0.caseInsensitiveCompare(query) != .orderedSame })

@@ -7,15 +7,16 @@ struct FeedView: View {
     @Environment(FeedModel.self) private var feed
     @Environment(AppState.self) private var appState
     @Environment(\.modelContext) private var context
-    @Query(sort: \Subscription.name) private var subscriptions: [Subscription]
-    @Query private var groupList: [ChannelGroup]
+    @Query(filter: Subscription.inProfile, sort: \Subscription.name) private var subscriptions: [Subscription]
+    @Query(filter: ChannelGroup.inProfile) private var groupList: [ChannelGroup]
     /// Only the most recent history (for Continue Watching); progress for everything else comes from
     /// the shared `watchProgress`, so the home page never loads the whole history.
     @Query(Self.recentHistory) private var records: [WatchRecord]
     @Environment(\.watchProgress) private var progress
 
     private static var recentHistory: FetchDescriptor<WatchRecord> {
-        var descriptor = FetchDescriptor<WatchRecord>(sortBy: [SortDescriptor(\.lastWatched, order: .reverse)])
+        var descriptor = FetchDescriptor<WatchRecord>(predicate: WatchRecord.inProfile,
+                                                      sortBy: [SortDescriptor(\.lastWatched, order: .reverse)])
         descriptor.fetchLimit = 60
         return descriptor
     }
@@ -73,7 +74,15 @@ struct FeedView: View {
         // Once the big header has scrolled away, the window title ("Home", or the group) takes over.
         .toolbar(removing: headerScrolledAway ? nil : .title)
         #endif
-        // iPhone: no toolbar button. Groups, Unwatched and Edit Groups are the chips under the title.
+        // iPhone: Groups, Unwatched and Edit Groups are the chips under the title; the toolbar only has
+        // the profile switcher, once there's more than one profile.
+        #if os(iOS)
+        .toolbar {
+            // Just the avatar, not a glass button around it.
+            ToolbarItem(placement: .topBarTrailing) { ProfileMenu(size: 34) }
+                .sharedBackgroundVisibility(.hidden)
+        }
+        #endif
         .task(id: subscriptions.count) { await feed.refreshIfStale(channels: channels) }
         .onChange(of: appState.feedRefreshRequests) { Task { await feed.refresh(channels: channels) } }
     }
@@ -188,6 +197,7 @@ struct FeedView: View {
             .buttonStyle(.plain)
             .glassEffect(.regular.interactive(), in: .capsule)
             .accessibilityLabel("Search or jump to")
+            ProfileMenu(size: 34)
         }
     }
 

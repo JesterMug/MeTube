@@ -12,8 +12,8 @@ struct MacSplitView: View {
     @Environment(FeedModel.self) private var feed
     @Environment(AppState.self) private var appState
     @State private var columns: NavigationSplitViewVisibility = .all
-    @Query(sort: \Subscription.name) private var subscriptions: [Subscription]
-    @Query(sort: \Playlist.name) private var playlists: [Playlist]
+    @Query(filter: Subscription.inProfile, sort: \Subscription.name) private var subscriptions: [Subscription]
+    @Query(filter: Playlist.inProfile, sort: \Playlist.name) private var playlists: [Playlist]
     @Environment(\.modelContext) private var context
     /// Videos per playlist and the channels with a new unwatched upload, worked out once per change
     /// (not on every redraw, and not by loading every playlist item and every history entry).
@@ -105,8 +105,9 @@ struct MacSplitView: View {
     /// Recounts with the database's own COUNT, one per playlist.
     private func refreshCounts() {
         var counts: [String: Int] = [:]
+        let profile = Profiles.currentId
         for id in [Playlist.watchLaterId, Playlist.likedId] + playlists.map(\.playlistId) {
-            let descriptor = FetchDescriptor<PlaylistItem>(predicate: #Predicate { $0.playlistId == id })
+            let descriptor = FetchDescriptor<PlaylistItem>(predicate: #Predicate { $0.playlistId == id && $0.profileId == profile })
             counts[id] = (try? context.fetchCount(descriptor)) ?? 0
         }
         if counts != itemCounts { itemCounts = counts }
@@ -117,7 +118,8 @@ struct MacSplitView: View {
         let cutoff = Date.now.addingTimeInterval(-86_400)
         let recent = feed.videos.filter { ($0.publishedDate ?? .distantPast) > cutoff }
         let ids = recent.map(\.id)
-        let watched = Set(((try? context.fetch(FetchDescriptor<WatchRecord>(predicate: #Predicate { ids.contains($0.videoId) }))) ?? []).map(\.videoId))
+        let profile = Profiles.currentId
+        let watched = Set(((try? context.fetch(FetchDescriptor<WatchRecord>(predicate: #Predicate { ids.contains($0.videoId) && $0.profileId == profile }))) ?? []).map(\.videoId))
         let fresh = Set(recent.filter { !watched.contains($0.id) }.compactMap(\.channelId))
         if fresh != freshChannels { freshChannels = fresh }
     }

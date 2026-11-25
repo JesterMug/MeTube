@@ -20,7 +20,7 @@ struct VideoSection: View {
 /// videos at once, and a menu to clear today or everything; every card can be removed on its own.
 struct HistoryView: View {
     @Environment(\.modelContext) private var context
-    @Query(sort: \WatchRecord.lastWatched, order: .reverse, animation: .smooth) private var records: [WatchRecord]
+    @Query(filter: WatchRecord.inProfile, sort: \WatchRecord.lastWatched, order: .reverse, animation: .smooth) private var records: [WatchRecord]
     @State private var confirmClear = false
     #if !os(tvOS)
     @State private var query = ""
@@ -91,7 +91,7 @@ struct HistoryView: View {
         .confirmationDialog("Clear all watch history?", isPresented: $confirmClear) {
             Button("Clear History", role: .destructive) {
                 withAnimation(.smooth) {
-                    try? context.delete(model: WatchRecord.self)
+                    try? context.delete(model: WatchRecord.self, where: WatchRecord.inProfile)
                     try? context.save()
                 }
                 removals += 1

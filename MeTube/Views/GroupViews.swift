@@ -16,7 +16,7 @@ struct FeedFilterBar: View {
     /// The Mac header shows only group chips; its other controls sit beside them.
     var compact = false
     let onEditGroups: () -> Void
-    @Query(sort: \ChannelGroup.name) private var groups: [ChannelGroup]
+    @Query(filter: ChannelGroup.inProfile, sort: \ChannelGroup.name) private var groups: [ChannelGroup]
 
     var body: some View {
         if !compact || !groups.isEmpty {
@@ -104,7 +104,7 @@ struct GroupsEditor: View {
     var startsNewGroup = false
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
-    @Query(sort: \ChannelGroup.name) private var groups: [ChannelGroup]
+    @Query(filter: ChannelGroup.inProfile, sort: \ChannelGroup.name) private var groups: [ChannelGroup]
     @State private var creating = false
 
     var body: some View {
@@ -150,7 +150,7 @@ struct GroupsEditor: View {
 /// A new group: its name and channels first, and only saved on Create.
 private struct NewGroupForm: View {
     let onCreate: (_ name: String, _ channelIds: [String]) -> Void
-    @Query(sort: \Subscription.name) private var subscriptions: [Subscription]
+    @Query(filter: Subscription.inProfile, sort: \Subscription.name) private var subscriptions: [Subscription]
     @State private var name = ""
     @State private var chosen: Set<String> = []
     @FocusState private var nameFocused: Bool
@@ -189,7 +189,7 @@ private struct GroupEditor: View {
     @Bindable var group: ChannelGroup
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
-    @Query(sort: \Subscription.name) private var subscriptions: [Subscription]
+    @Query(filter: Subscription.inProfile, sort: \Subscription.name) private var subscriptions: [Subscription]
 
     var body: some View {
         Form {
@@ -226,7 +226,7 @@ private struct GroupEditor: View {
 struct ChannelGroupsMenu: View {
     let channelId: String
     @Environment(\.modelContext) private var context
-    @Query(sort: \ChannelGroup.name) private var groups: [ChannelGroup]
+    @Query(filter: ChannelGroup.inProfile, sort: \ChannelGroup.name) private var groups: [ChannelGroup]
     @State private var editing = false
 
     var body: some View {

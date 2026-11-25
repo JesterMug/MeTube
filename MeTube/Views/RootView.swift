@@ -34,7 +34,7 @@ struct RootView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.modelContext) private var context
     @Environment(\.openURL) private var openURL
-    @Query(sort: \Subscription.name) private var subscriptions: [Subscription]
+    @Query(filter: Subscription.inProfile, sort: \Subscription.name) private var subscriptions: [Subscription]
     /// How far through each watched video you are, for progress bars everywhere. Kept in state and
     /// refreshed when the library saves, so switching tabs never re-reads the whole history.
     @State private var progressByVideo: [String: Double] = [:]
@@ -46,6 +46,9 @@ struct RootView: View {
     @State private var libraryPath: [Route] = []
     @State private var channelsPath: [Route] = []
     @State private var searchPath: [Route] = []
+    #if os(tvOS)
+    @State private var askingWhoIsWatching = false
+    #endif
     #if os(iOS)
     @State private var minimizeAction: MinimizeVideoAction?
     /// iPhone: the watch page is a layer that zooms out of its thumbnail or the mini player (Apple's
@@ -131,6 +134,14 @@ struct RootView: View {
             if let link = DeepLink(url: url) { DeepLinkRouter.shared.open(link) }
         }
         .onChange(of: DeepLinkRouter.shared.serial, initial: true) { handleDeepLink() }
+        #if os(tvOS)
+        .fullScreenCover(isPresented: $askingWhoIsWatching) { WhoIsWatching() }
+        .task {
+            guard !ProfileState.shared.askedWhoIsWatching else { return }
+            ProfileState.shared.askedWhoIsWatching = true
+            if context.profiles().count > 1 { askingWhoIsWatching = true }
+        }
+        #endif
         #if DEBUG
         .task { applyDemoLaunch() }
         #endif
@@ -281,7 +292,7 @@ struct RootView: View {
 
 
     private func refreshProgress() {
-        let records = (try? context.fetch(FetchDescriptor<WatchRecord>())) ?? []
+        let records = (try? context.fetch(FetchDescriptor<WatchRecord>(predicate: WatchRecord.inProfile))) ?? []
         let progress = Dictionary(records.compactMap { record in record.progress.map { (record.videoId, $0) } }, uniquingKeysWith: max)
         if progress != progressByVideo { progressByVideo = progress }
     }
@@ -532,7 +543,7 @@ struct RootView: View {
 #if !os(macOS)
 /// iPhone, iPad and Apple TV: subscriptions as a list (the Mac shows them in the sidebar).
 struct ChannelListView: View {
-    @Query(sort: \Subscription.name) private var subscriptions: [Subscription]
+    @Query(filter: Subscription.inProfile, sort: \Subscription.name) private var subscriptions: [Subscription]
     #if os(tvOS)
     static let avatarSize: CGFloat = 60
     #else

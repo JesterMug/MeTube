@@ -34,7 +34,7 @@ struct LikeButton: View {
     let video: VideoSummary
     var style: Style = .pill
     @Environment(\.modelContext) private var context
-    @Query private var matches: [PlaylistItem]
+    @Query(filter: PlaylistItem.inProfile) private var matches: [PlaylistItem]
     @State private var votes: ReturnYouTubeDislike.Votes?
     @AppStorage(PlaybackPreferences.showDislikesKey) private var showDislikes = true
 
@@ -42,7 +42,8 @@ struct LikeButton: View {
         self.video = video
         self.style = style
         let id = video.id, liked = Playlist.likedId
-        _matches = Query(filter: #Predicate<PlaylistItem> { $0.playlistId == liked && $0.videoId == id })
+        let profile = Profiles.currentId
+        _matches = Query(filter: #Predicate<PlaylistItem> { $0.playlistId == liked && $0.videoId == id && $0.profileId == profile })
     }
 
     private var isLiked: Bool { !matches.isEmpty }

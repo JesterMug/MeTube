@@ -13,7 +13,7 @@ struct SettingsView: View {
     @AppStorage(PlaybackPreferences.appearanceKey) private var appearance = AppAppearance.system.rawValue
     @AppStorage(PlaybackPreferences.showDislikesKey) private var showDislikes = true
     @AppStorage(PlaybackPreferences.deArrowKey) private var deArrow = true
-    @Query private var channelSettings: [ChannelSettings]
+    @Query(filter: ChannelSettings.inProfile) private var channelSettings: [ChannelSettings]
     @Environment(\.modelContext) private var context
     @Environment(AppState.self) private var appState
     @State private var choosingTakeout = false
@@ -21,6 +21,8 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
+            ProfilesSection()
+
             #if !os(tvOS)
             Section("Appearance") {
                 Picker("Appearance", selection: $appearance) {

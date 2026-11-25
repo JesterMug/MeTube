@@ -11,8 +11,10 @@ final class Playlist {
     var details: String?
     var createdAt: Date = Date.now
     var updatedAt: Date = Date.now
+    var profileId: String = ""
 
     init(playlistId: String = UUID().uuidString, name: String, details: String? = nil, createdAt: Date = .now) {
+        profileId = Profiles.currentId
         self.playlistId = playlistId
         self.name = name
         self.details = details
@@ -38,8 +40,10 @@ final class PlaylistItem {
     var channelId: String?
     var lengthSeconds: Int?
     var addedAt: Date = Date.now
+    var profileId: String = ""
 
     init(playlistId: String, video: VideoSummary, lengthSeconds: Int? = nil, addedAt: Date = .now) {
+        profileId = Profiles.currentId
         self.playlistId = playlistId
         videoId = video.id
         title = video.title
@@ -63,8 +67,10 @@ final class ChannelGroup {
     var name: String = ""
     var channelIds: [String] = []
     var createdAt: Date = Date.now
+    var profileId: String = ""
 
     init(groupId: String = UUID().uuidString, name: String, channelIds: [String] = []) {
+        profileId = Profiles.currentId
         self.groupId = groupId
         self.name = name
         self.channelIds = channelIds
@@ -80,7 +86,8 @@ func parseDuration(_ text: String) -> Int? {
 
 extension ModelContext {
     func playlist(_ playlistId: String) -> Playlist? {
-        try? fetch(FetchDescriptor<Playlist>(predicate: #Predicate { $0.playlistId == playlistId })).first
+        let profile = Profiles.currentId
+        return try? fetch(FetchDescriptor<Playlist>(predicate: #Predicate { $0.playlistId == playlistId && $0.profileId == profile })).first
     }
 
     /// Watch Later always exists; created on first use.
@@ -120,12 +127,16 @@ extension ModelContext {
     }
 
     func items(in playlistId: String) -> [PlaylistItem] {
-        (try? fetch(FetchDescriptor<PlaylistItem>(predicate: #Predicate { $0.playlistId == playlistId },
+        let profile = Profiles.currentId
+        return (try? fetch(FetchDescriptor<PlaylistItem>(predicate: #Predicate { $0.playlistId == playlistId && $0.profileId == profile },
                                                   sortBy: [SortDescriptor(\.addedAt, order: .reverse)]))) ?? []
     }
 
     func contains(_ videoId: String, in playlistId: String) -> Bool {
-        var descriptor = FetchDescriptor<PlaylistItem>(predicate: #Predicate { $0.playlistId == playlistId && $0.videoId == videoId })
+        let profile = Profiles.currentId
+        var descriptor = FetchDescriptor<PlaylistItem>(predicate: #Predicate {
+            $0.playlistId == playlistId && $0.videoId == videoId && $0.profileId == profile
+        })
         descriptor.fetchLimit = 1
         return ((try? fetchCount(descriptor)) ?? 0) > 0
     }
@@ -138,7 +149,10 @@ extension ModelContext {
     }
 
     func remove(_ videoId: String, from playlistId: String) {
-        let matches = (try? fetch(FetchDescriptor<PlaylistItem>(predicate: #Predicate { $0.playlistId == playlistId && $0.videoId == videoId }))) ?? []
+        let profile = Profiles.currentId
+        let matches = (try? fetch(FetchDescriptor<PlaylistItem>(predicate: #Predicate {
+            $0.playlistId == playlistId && $0.videoId == videoId && $0.profileId == profile
+        }))) ?? []
         matches.forEach(delete)
         playlist(playlistId)?.updatedAt = .now
         try? save()
@@ -176,7 +190,8 @@ extension ModelContext {
 
     func deletePlaylist(_ playlist: Playlist) {
         let id = playlist.playlistId
-        try? delete(model: PlaylistItem.self, where: #Predicate { $0.playlistId == id })
+        let profile = playlist.profileId
+        try? delete(model: PlaylistItem.self, where: #Predicate { $0.playlistId == id && $0.profileId == profile })
         delete(playlist)
         try? save()
     }

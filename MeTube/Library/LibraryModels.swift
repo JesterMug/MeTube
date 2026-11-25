@@ -13,8 +13,11 @@ final class Subscription {
     var name: String = ""
     var avatarURL: String?
     var subscribedAt: Date = Date.now
+    /// Whose (see `Profiles`).
+    var profileId: String = ""
 
     init(channelId: String, name: String, avatarURL: String? = nil, subscribedAt: Date = .now) {
+        profileId = Profiles.currentId
         self.channelId = channelId
         self.name = name
         self.avatarURL = avatarURL
@@ -33,9 +36,11 @@ final class WatchRecord {
     /// Playback position in seconds.
     var position: Double = 0
     var lastWatched: Date = Date.now
+    var profileId: String = ""
 
     init(videoId: String, title: String, author: String?, channelId: String?, lengthSeconds: Int?,
          position: Double = 0, lastWatched: Date = .now) {
+        profileId = Profiles.currentId
         self.videoId = videoId
         self.title = title
         self.author = author
@@ -63,8 +68,12 @@ final class WatchRecord {
 final class ChannelSettings {
     var channelId: String = ""
     var speed: Double = 1
+    /// Notify about this channel's new videos.
+    var notifies: Bool = false
+    var profileId: String = ""
 
-    init(channelId: String, speed: Double) {
+    init(channelId: String, speed: Double = 1) {
+        profileId = Profiles.currentId
         self.channelId = channelId
         self.speed = speed
     }
@@ -72,7 +81,7 @@ final class ChannelSettings {
 
 enum LibraryStore {
     static let models: [any PersistentModel.Type] = [Subscription.self, WatchRecord.self, ChannelSettings.self,
-                                                    Playlist.self, PlaylistItem.self, ChannelGroup.self]
+                                                    Playlist.self, PlaylistItem.self, ChannelGroup.self, Profile.self]
 
     static let cloudContainer = "iCloud.dev.metube.app"
 
@@ -144,26 +153,27 @@ enum LibraryStore {
         if let subs = try? context.fetch(FetchDescriptor<Subscription>(sortBy: [SortDescriptor(\.subscribedAt)])) {
             var kept: [String: Subscription] = [:]
             for sub in subs {
-                if let keeper = kept[sub.channelId] {
+                let key = sub.profileId + "/" + sub.channelId
+                if let keeper = kept[key] {
                     if keeper.avatarURL == nil { keeper.avatarURL = sub.avatarURL }
                     context.delete(sub)
                     changed = true
                 } else {
-                    kept[sub.channelId] = sub
+                    kept[key] = sub
                 }
             }
         }
         if let records = try? context.fetch(FetchDescriptor<WatchRecord>(sortBy: [SortDescriptor(\.lastWatched, order: .reverse)])) {
             var kept: Set<String> = []
             for record in records {
-                if kept.insert(record.videoId).inserted { continue }
+                if kept.insert(record.profileId + "/" + record.videoId).inserted { continue }
                 context.delete(record)
                 changed = true
             }
         }
         if let settings = try? context.fetch(FetchDescriptor<ChannelSettings>()) {
             var kept: Set<String> = []
-            for item in settings where !kept.insert(item.channelId).inserted {
+            for item in settings where !kept.insert(item.profileId + "/" + item.channelId).inserted {
                 context.delete(item)
                 changed = true
             }
@@ -171,14 +181,14 @@ enum LibraryStore {
         // Playlists and groups: keep the earliest copy of each ID; groups merge their channel lists.
         if let lists = try? context.fetch(FetchDescriptor<Playlist>(sortBy: [SortDescriptor(\.createdAt)])) {
             var kept: Set<String> = []
-            for list in lists where !kept.insert(list.playlistId).inserted {
+            for list in lists where !kept.insert(list.profileId + "/" + list.playlistId).inserted {
                 context.delete(list)
                 changed = true
             }
         }
         if let items = try? context.fetch(FetchDescriptor<PlaylistItem>(sortBy: [SortDescriptor(\.addedAt)])) {
             var kept: Set<String> = []
-            for item in items where !kept.insert(item.playlistId + "/" + item.videoId).inserted {
+            for item in items where !kept.insert(item.profileId + "/" + item.playlistId + "/" + item.videoId).inserted {
                 context.delete(item)
                 changed = true
             }
@@ -193,6 +203,14 @@ enum LibraryStore {
                 } else {
                     kept[group.groupId] = group
                 }
+            }
+        }
+        // Profiles: one of each (the main one can arrive from two devices that each created it).
+        if let profiles = try? context.fetch(FetchDescriptor<Profile>(sortBy: [SortDescriptor(\.createdAt)])) {
+            var kept: Set<String> = []
+            for profile in profiles where !kept.insert(profile.profileId).inserted {
+                context.delete(profile)
+                changed = true
             }
         }
         if changed { try? context.save() }
@@ -210,18 +228,21 @@ actor LibraryMaintenance {
 
 extension ModelContext {
     func subscription(for channelId: String) -> Subscription? {
-        try? fetch(FetchDescriptor<Subscription>(predicate: #Predicate { $0.channelId == channelId })).first
+        let profile = Profiles.currentId
+        return try? fetch(FetchDescriptor<Subscription>(predicate: #Predicate { $0.channelId == channelId && $0.profileId == profile })).first
     }
 
     func watchRecord(for videoId: String) -> WatchRecord? {
-        var descriptor = FetchDescriptor<WatchRecord>(predicate: #Predicate { $0.videoId == videoId },
+        let profile = Profiles.currentId
+        var descriptor = FetchDescriptor<WatchRecord>(predicate: #Predicate { $0.videoId == videoId && $0.profileId == profile },
                                                       sortBy: [SortDescriptor(\.lastWatched, order: .reverse)])
         descriptor.fetchLimit = 1
         return try? fetch(descriptor).first
     }
 
     func channelSettings(for channelId: String) -> ChannelSettings? {
-        try? fetch(FetchDescriptor<ChannelSettings>(predicate: #Predicate { $0.channelId == channelId })).first
+        let profile = Profiles.currentId
+        return try? fetch(FetchDescriptor<ChannelSettings>(predicate: #Predicate { $0.channelId == channelId && $0.profileId == profile })).first
     }
 
     func setSpeed(_ speed: Double, forChannel channelId: String) {
@@ -235,7 +256,8 @@ extension ModelContext {
     }
 
     func toggleSubscription(channelId: String, name: String, avatarURL: String?) {
-        let existing = (try? fetch(FetchDescriptor<Subscription>(predicate: #Predicate { $0.channelId == channelId }))) ?? []
+        let profile = Profiles.currentId
+        let existing = (try? fetch(FetchDescriptor<Subscription>(predicate: #Predicate { $0.channelId == channelId && $0.profileId == profile }))) ?? []
         if existing.isEmpty {
             insert(Subscription(channelId: channelId, name: name, avatarURL: avatarURL))
         } else {

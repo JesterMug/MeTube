@@ -36,12 +36,13 @@ struct VideoEntityQuery: EntityStringQuery {
     @MainActor
     func entities(matching string: String) async throws -> [VideoEntity] {
         let context = LibraryStore.shared.mainContext
+        let profile = Profiles.currentId
         var history = FetchDescriptor<WatchRecord>(
-            predicate: #Predicate { $0.title.localizedStandardContains(string) },
+            predicate: #Predicate { $0.profileId == profile && $0.title.localizedStandardContains(string) },
             sortBy: [SortDescriptor(\.lastWatched, order: .reverse)])
         history.fetchLimit = 30
         var listed = FetchDescriptor<PlaylistItem>(
-            predicate: #Predicate { $0.title.localizedStandardContains(string) },
+            predicate: #Predicate { $0.profileId == profile && $0.title.localizedStandardContains(string) },
             sortBy: [SortDescriptor(\.addedAt, order: .reverse)])
         listed.fetchLimit = 30
         let summaries = ((try? context.fetch(history)) ?? []).map(\.summary) + ((try? context.fetch(listed)) ?? []).map(\.summary)

@@ -24,15 +24,37 @@ final class FeedModel {
         let videos: [VideoSummary]
         let date: Date
     }
-    private static let cacheFile = URL.cachesDirectory.appending(path: "MeTube/feed.json")
+    /// One saved feed per profile.
+    private static var cacheFile: URL {
+        let id = Profiles.currentId
+        return URL.cachesDirectory.appending(path: id.isEmpty ? "MeTube/feed.json" : "MeTube/feed-\(id).json")
+    }
+    /// The profile the feed shown belongs to.
+    private var profileId = Profiles.currentId
 
-    init() {
+    init() { loadSaved() }
+
+    private func loadSaved() {
         if let data = try? Data(contentsOf: Self.cacheFile),
            let saved = try? JSONDecoder().decode(Saved.self, from: data) {
             videos = saved.videos
             cachedAt = saved.date
             // Not `lastRefresh`: the saved feed is shown, but still refreshed on launch.
         }
+    }
+
+    /// Another profile is showing: its own saved feed at once, refreshed by the home page as usual.
+    func profileChanged() {
+        guard profileId != Profiles.currentId else { return }
+        profileId = Profiles.currentId
+        refreshTask?.cancel()
+        refreshTask = nil
+        videos = []
+        cachedAt = nil
+        lastRefresh = nil
+        failedChannels = []
+        isLoading = false
+        loadSaved()
     }
 
     private func save() {
@@ -76,6 +98,7 @@ final class FeedModel {
     }
 
     private func load(channels: [(id: String, name: String)]) async {
+        let profile = profileId
 
         var collected: [VideoSummary] = []
         var failed: [String] = []
@@ -100,6 +123,8 @@ final class FeedModel {
                 return requested.contains(channel) && !reached.contains(channel)
             }
         }
+        // The profile changed while this ran: these are someone else's channels.
+        guard profile == profileId else { return }
         let sorted = collected.sorted { ($0.publishedDate ?? .distantPast) > ($1.publishedDate ?? .distantPast) }
         if sorted != videos { videos = sorted }
         failedChannels = failed.sorted()

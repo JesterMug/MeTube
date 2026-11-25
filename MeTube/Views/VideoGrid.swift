@@ -255,13 +255,14 @@ struct SubscribeButton: View {
     let avatarURL: String?
 
     @Environment(\.modelContext) private var context
-    @Query private var matches: [Subscription]
+    @Query(filter: Subscription.inProfile) private var matches: [Subscription]
 
     init(channelId: String, name: String, avatarURL: String?) {
         self.channelId = channelId
         self.name = name
         self.avatarURL = avatarURL
-        _matches = Query(filter: #Predicate<Subscription> { $0.channelId == channelId })
+        let profile = Profiles.currentId
+        _matches = Query(filter: #Predicate<Subscription> { $0.channelId == channelId && $0.profileId == profile })
     }
 
     var body: some View {

@@ -12,13 +12,14 @@ struct SaveMenuItems: View {
     @Environment(\.modelContext) private var context
     @Environment(AppState.self) private var appState
     @Environment(\.playlistContext) private var playlistContext
-    @Query(sort: \Playlist.name) private var playlists: [Playlist]
-    @Query private var inWatchLater: [PlaylistItem]
+    @Query(filter: Playlist.inProfile, sort: \Playlist.name) private var playlists: [Playlist]
+    @Query(filter: PlaylistItem.inProfile) private var inWatchLater: [PlaylistItem]
 
     init(video: VideoSummary) {
         self.video = video
         let id = video.id, watchLater = Playlist.watchLaterId
-        _inWatchLater = Query(filter: #Predicate<PlaylistItem> { $0.playlistId == watchLater && $0.videoId == id })
+        let profile = Profiles.currentId
+        _inWatchLater = Query(filter: #Predicate<PlaylistItem> { $0.playlistId == watchLater && $0.videoId == id && $0.profileId == profile })
     }
 
     var body: some View {
@@ -45,8 +46,8 @@ struct SaveMenuItems: View {
 struct PlaylistView: View {
     let playlistId: String
     @Environment(\.modelContext) private var context
-    @Query private var lists: [Playlist]
-    @Query private var items: [PlaylistItem]
+    @Query(filter: Playlist.inProfile) private var lists: [Playlist]
+    @Query(filter: PlaylistItem.inProfile) private var items: [PlaylistItem]
     @Environment(\.watchProgress) private var progress
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -59,8 +60,9 @@ struct PlaylistView: View {
 
     init(playlistId: String) {
         self.playlistId = playlistId
-        _lists = Query(filter: #Predicate<Playlist> { $0.playlistId == playlistId })
-        _items = Query(filter: #Predicate<PlaylistItem> { $0.playlistId == playlistId }, sort: \.addedAt, order: .reverse)
+        let profile = Profiles.currentId
+        _lists = Query(filter: #Predicate<Playlist> { $0.playlistId == playlistId && $0.profileId == profile })
+        _items = Query(filter: #Predicate<PlaylistItem> { $0.playlistId == playlistId && $0.profileId == profile }, sort: \.addedAt, order: .reverse)
     }
 
     private var playlist: Playlist? { lists.first }
@@ -216,9 +218,9 @@ struct PlaylistView: View {
 /// The Mac lists these in the sidebar.
 struct LibraryView: View {
     @Environment(AppState.self) private var appState
-    @Query(sort: \Playlist.name) private var playlists: [Playlist]
-    @Query(sort: \PlaylistItem.addedAt, order: .reverse) private var items: [PlaylistItem]
-    @Query(sort: \WatchRecord.lastWatched, order: .reverse) private var history: [WatchRecord]
+    @Query(filter: Playlist.inProfile, sort: \Playlist.name) private var playlists: [Playlist]
+    @Query(filter: PlaylistItem.inProfile, sort: \PlaylistItem.addedAt, order: .reverse) private var items: [PlaylistItem]
+    @Query(filter: WatchRecord.inProfile, sort: \WatchRecord.lastWatched, order: .reverse) private var history: [WatchRecord]
 
     var body: some View {
         ScrollView {
@@ -383,12 +385,13 @@ struct LibraryView: View {
 struct WatchLaterButton: View {
     let video: VideoSummary
     @Environment(\.modelContext) private var context
-    @Query private var matches: [PlaylistItem]
+    @Query(filter: PlaylistItem.inProfile) private var matches: [PlaylistItem]
 
     init(video: VideoSummary) {
         self.video = video
         let id = video.id, watchLater = Playlist.watchLaterId
-        _matches = Query(filter: #Predicate<PlaylistItem> { $0.playlistId == watchLater && $0.videoId == id })
+        let profile = Profiles.currentId
+        _matches = Query(filter: #Predicate<PlaylistItem> { $0.playlistId == watchLater && $0.videoId == id && $0.profileId == profile })
     }
 
     var body: some View {
@@ -404,12 +407,13 @@ struct WatchLaterButton: View {
 struct LikeMenuItem: View {
     let video: VideoSummary
     @Environment(\.modelContext) private var context
-    @Query private var matches: [PlaylistItem]
+    @Query(filter: PlaylistItem.inProfile) private var matches: [PlaylistItem]
 
     init(video: VideoSummary) {
         self.video = video
         let id = video.id, liked = Playlist.likedId
-        _matches = Query(filter: #Predicate<PlaylistItem> { $0.playlistId == liked && $0.videoId == id })
+        let profile = Profiles.currentId
+        _matches = Query(filter: #Predicate<PlaylistItem> { $0.playlistId == liked && $0.videoId == id && $0.profileId == profile })
     }
 
     var body: some View {

@@ -142,9 +142,18 @@ struct SearchView: View {
         } else if submitted.isEmpty {
             ContentUnavailableView("Search YouTube", systemImage: "magnifyingglass")
         } else if results.isEmpty {
-            ContentUnavailableView.search(text: submitted)
+            ScrollView {
+                LibraryMatchesSection(query: submitted)
+                    .padding(.horizontal, Layout.pagePadding)
+                    .padding(.top, 12)
+                ContentUnavailableView.search(text: submitted)
+            }
         } else {
             ScrollView {
+                // What you already have that fits, above YouTube's results.
+                LibraryMatchesSection(query: submitted)
+                    .padding(.horizontal, Layout.pagePadding)
+                    .padding(.top, 12)
                 VideoGrid(videos: results) { loadMore() }
                     .padding(.horizontal, Layout.pagePadding)
                     .padding(.vertical, 12)

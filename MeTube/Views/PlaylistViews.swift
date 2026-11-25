@@ -57,6 +57,9 @@ struct PlaylistView: View {
     @State private var confirmDelete = false
     @State private var confirmRemoveWatched = false
     @State private var confirmClear = false
+    @State private var pickingForMe = false
+    /// Chosen in Pick for Me; played once the sheet has closed.
+    @State private var pickedVideo: VideoSummary?
 
     init(playlistId: String) {
         self.playlistId = playlistId
@@ -83,6 +86,39 @@ struct PlaylistView: View {
         .buttonStyle(.glass)
     }
     private var isWatchLater: Bool { playlistId == Playlist.watchLaterId }
+
+    /// Watch Later's way to choose: something that fits the time you have (and, with Apple
+    /// Intelligence, your mood).
+    private var pickForMeButton: some View {
+        Button { pickingForMe = true } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "wand.and.stars").font(.title3.weight(.semibold))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Pick for Me").font(.headline)
+                    Text(AppleIntelligence.isReady ? "Fits your time and your mood" : "Something that fits the time you have")
+                        .font(.subheadline).foregroundStyle(.muted)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.quaternary.opacity(0.55), in: .rect(cornerRadius: 18, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        #if os(tvOS)
+        .buttonStyle(.card)
+        #else
+        .buttonStyle(.plain)
+        .hoverLift()
+        #endif
+    }
+
+    private func playPicked() {
+        guard let video = pickedVideo else { return }
+        pickedVideo = nil
+        DeepLinkRouter.shared.open(.video(id: video.id, title: video.title))
+    }
     private var isLiked: Bool { playlistId == Playlist.likedId }
     private var watchedIds: Set<String> { Set(progress.filter { $0.value >= 0.9 }.keys) }
 
@@ -119,6 +155,7 @@ struct PlaylistView: View {
                         .controlSize(.large)
                         #endif
                         #endif
+                        if isWatchLater { pickForMeButton }
                         #if os(iOS)
                         if sizeClass == .compact {
                             // iPhone: compact rows, like a music playlist, so long lists stay quick to scan.
@@ -140,6 +177,9 @@ struct PlaylistView: View {
             }
         }
         .environment(\.playlistContext, playlistId)
+        .sheet(isPresented: $pickingForMe, onDismiss: playPicked) {
+            PickForMeView { pickedVideo = $0 }
+        }
         .navigationTitle(pageTitle)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {

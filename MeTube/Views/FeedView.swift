@@ -23,6 +23,8 @@ struct FeedView: View {
     @AppStorage(FeedFilter.groupKey) private var groupId = ""
     @AppStorage(FeedFilter.hideWatchedKey) private var hideWatched = false
     @State private var editingGroups = false
+    /// For You: worked out when the feed changes (see `ForYou`).
+    @State private var forYou: [ForYou.Pick] = []
 
     private var channels: [(id: String, name: String)] { subscriptions.map { ($0.channelId, $0.name) } }
     private var activeGroup: ChannelGroup? { groupList.first { $0.groupId == groupId } }
@@ -84,6 +86,11 @@ struct FeedView: View {
         }
         #endif
         .task(id: subscriptions.count) { await feed.refreshIfStale(channels: channels) }
+        .task(id: feed.videos.count) {
+            let picks = await ForYou.picks(for: feed.videos, progress: progress)
+            guard !Task.isCancelled, picks != forYou else { return }
+            withAnimation(.smooth(duration: 0.35)) { forYou = picks }
+        }
         .onChange(of: appState.feedRefreshRequests) { Task { await feed.refresh(channels: channels) } }
     }
 
@@ -121,6 +128,10 @@ struct FeedView: View {
                     ContinueWatchingRow(records: inProgress)
                 }
                 #endif
+                if activeGroup == nil, forYou.count >= 3 {
+                    ForYouShelf(picks: forYou)
+                        .transition(.opacity)
+                }
                 if visibleVideos.isEmpty {
                     ContentUnavailableView(hideWatched ? "All Caught Up" : "No Videos",
                                            systemImage: hideWatched ? "checkmark.circle" : "folder",

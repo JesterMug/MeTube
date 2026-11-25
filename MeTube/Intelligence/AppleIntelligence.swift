@@ -68,24 +68,16 @@ extension AppleIntelligence {
         if let error = error as? LanguageModelError {
             switch error {
             case .guardrailViolation, .refusal:
-                return "Apple Intelligence couldn't work with this video's content."
+                return "Apple Intelligence couldn't help with that. Try putting it another way."
             case .unsupportedLanguageOrLocale:
-                return "Apple Intelligence doesn't support this video's language yet."
+                return "Apple Intelligence doesn't support that language yet."
             case .rateLimited, .timeout:
                 return "Apple Intelligence is busy. Try again in a moment."
-            case .contextSizeExceeded:
-                return "This video is too long to summarize."
             default:
                 break
             }
         }
         return "Apple Intelligence couldn't finish. Try again."
-    }
-
-    /// Too much text for one request (the caller splits it and tries again).
-    static func isContextOverflow(_ error: Error) -> Bool {
-        if let error = error as? LanguageModelError, case .contextSizeExceeded = error { return true }
-        return false
     }
 }
 #endif

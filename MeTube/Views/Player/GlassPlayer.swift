@@ -262,7 +262,8 @@ struct GlassPlayer: View {
                         .foregroundStyle(session.selectedCaption == nil ? Color.white : Color.metubeRed)
                     }
                     settingsButton
-                    if !narrowBar {
+                    // On iPhone PiP always has room (the total time goes first); a narrow Mac window drops it.
+                    if !narrowBar || isFullScreen {
                         iconButton("pip.enter", "Picture in Picture") { host.togglePictureInPicture() }
                     }
                     if let onToggleTheatre, !isFullScreen {

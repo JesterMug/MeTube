@@ -81,7 +81,7 @@ struct MiniPlayer: View {
                     if nowPlaying.playerCoverShown {
                         RemoteImage(url: model.summary.thumbnail.flatMap(URL.init(string:)), maxPixels: 300) { Color.black }
                     } else {
-                        MiniVideo(player: session.player)
+                        MiniVideo(session: session)
                     }
                 }
                     .frame(width: Self.videoSize.width, height: Self.videoSize.height)
@@ -162,7 +162,7 @@ struct MacMiniPlayerBar: View {
     var body: some View {
         if let model = nowPlaying.model, let session = model.playback {
             HStack(spacing: 14) {
-                MiniVideo(player: session.player)
+                MiniVideo(session: session)
                     .frame(width: 142, height: 80)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(model.title).font(.system(size: 13.5, weight: .semibold)).lineLimit(1)
@@ -229,57 +229,23 @@ struct MacMiniPlayerBar: View {
 }
 #endif
 
-/// A small live view of the player (a second layer on the same AVPlayer; no PiP of its own).
+/// A small live view of the player: a second layer on the same AVPlayer, with its own Picture in
+/// Picture, so going home with a video minimised carries on in PiP, and expanding PiP comes back.
 struct MiniVideo: View {
-    let player: AVPlayer
+    let session: PlaybackSession
+    @State private var host = PlayerLayerHost(fill: true)
 
     var body: some View {
-        Representable(player: player).background(.black)
-    }
-
-    #if os(macOS)
-    private struct Representable: NSViewRepresentable {
-        let player: AVPlayer
-        func makeNSView(context: Context) -> NSView {
-            let view = LayerView()
-            view.wantsLayer = true
-            view.layer = CALayer()
-            view.playerLayer.videoGravity = .resizeAspectFill
-            view.layer?.addSublayer(view.playerLayer)
-            view.playerLayer.player = player
-            return view
-        }
-        func updateNSView(_ view: NSView, context: Context) {
-            if let view = view as? LayerView, view.playerLayer.player !== player { view.playerLayer.player = player }
-        }
-        final class LayerView: NSView {
-            let playerLayer = AVPlayerLayer()
-            override func layout() {
-                super.layout()
-                CATransaction.begin(); CATransaction.setDisableActions(true)
-                playerLayer.frame = bounds
-                CATransaction.commit()
+        VideoSurface(host: host, player: session.player)
+            .background(.black)
+            .onAppear {
+                // While PiP runs from here, the session (and this layer) is kept alive.
+                let layerHost = host
+                layerHost.onPictureInPictureChange = { [session, weak layerHost] active in
+                    if let layerHost { session.setPictureInPicture(active, keeping: layerHost) }
+                }
             }
-        }
     }
-    #else
-    private struct Representable: UIViewRepresentable {
-        let player: AVPlayer
-        func makeUIView(context: Context) -> LayerView {
-            let view = LayerView()
-            view.playerLayer.videoGravity = .resizeAspectFill
-            view.playerLayer.player = player
-            return view
-        }
-        func updateUIView(_ view: LayerView, context: Context) {
-            if view.playerLayer.player !== player { view.playerLayer.player = player }
-        }
-        final class LayerView: UIView {
-            override static var layerClass: AnyClass { AVPlayerLayer.self }
-            var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
-        }
-    }
-    #endif
 }
 #if os(iOS)
 private struct MiniChrome: ViewModifier {

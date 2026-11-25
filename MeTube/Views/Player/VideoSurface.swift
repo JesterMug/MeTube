@@ -13,11 +13,18 @@ final class PlayerLayerHost: NSObject, AVPictureInPictureControllerDelegate {
     @ObservationIgnored private var pip: AVPictureInPictureController?
     /// Told when Picture in Picture starts (true) and ends (false).
     @ObservationIgnored var onPictureInPictureChange: ((Bool) -> Void)?
+    @ObservationIgnored private let gravity: AVLayerVideoGravity
+
+    /// `fill`: crop to the frame (the mini player); otherwise the whole picture fits.
+    init(fill: Bool = false) {
+        gravity = fill ? .resizeAspectFill : .resizeAspect
+        super.init()
+    }
 
     func attach(_ player: AVPlayer) {
         guard layer.player !== player else { return }
         layer.player = player
-        layer.videoGravity = .resizeAspect
+        layer.videoGravity = gravity
         if readyObservation == nil {
             readyObservation = layer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] layer, _ in
                 let ready = layer.isReadyForDisplay
@@ -41,6 +48,19 @@ final class PlayerLayerHost: NSObject, AVPictureInPictureControllerDelegate {
 
     nonisolated func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
         MainActor.assumeIsolated { onPictureInPictureChange?(false) }
+    }
+
+    /// Expanding the Picture in Picture window: open the video's page, then let the picture fly back once
+    /// it's on screen (without this, iOS returns to nothing: the picture goes black and playback pauses).
+    nonisolated func pictureInPictureController(_ controller: AVPictureInPictureController,
+                                                restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completion: @escaping (Bool) -> Void) {
+        MainActor.assumeIsolated {
+            NowPlaying.shared.restoreFromPictureInPicture?()
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(500))
+                completion(true)
+            }
+        }
     }
 
     var canTogglePictureInPicture: Bool { pip?.isPictureInPicturePossible ?? false }

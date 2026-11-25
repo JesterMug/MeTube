@@ -15,6 +15,9 @@ final class NowPlaying {
     /// Watch pages on screen; the mini player only shows while this is 0.
     private(set) var visiblePages = 0
 
+    /// Opens the playing video's page (set by the root view); used when Picture in Picture is expanded.
+    @ObservationIgnored var restoreFromPictureInPicture: (() -> Void)?
+
     /// Set at launch; new videos started from the mini player or remote controls load with it.
     @ObservationIgnored var context: ModelContext?
 

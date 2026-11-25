@@ -73,6 +73,7 @@ struct RootView: View {
             #endif
             #if os(iOS)
             if minimizeAction == nil { minimizeAction = MinimizeVideoAction(run: minimizeVideo) }
+            NowPlaying.shared.restoreFromPictureInPicture = { openNowPlaying() }
             #endif
         }
         .environment(\.channelAvatars, avatarsByChannel)

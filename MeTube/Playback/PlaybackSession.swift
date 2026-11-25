@@ -60,6 +60,11 @@ final class PlaybackSession {
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var rateObservation: NSKeyValueObservation?
     @ObservationIgnored private var endObserver: NSObjectProtocol?
+    /// Told when the video ends (not when looping), and when play state, rate or position jump changes.
+    @ObservationIgnored var onFinished: (() -> Void)?
+    @ObservationIgnored var onStateChange: (() -> Void)?
+    /// The length last reported, so the lock screen learns it once the stream has loaded.
+    @ObservationIgnored private var reportedDuration: Double?
     @ObservationIgnored private var backgroundObserver: NSObjectProtocol?
     @ObservationIgnored private var lastSaved: Double = 0
     @ObservationIgnored private var skipped: Set<String> = []
@@ -221,6 +226,7 @@ final class PlaybackSession {
         let clamped = max(0, min(seconds, (duration ?? seconds) - 1))
         time = clamped
         updateCurrentChapter()
+        defer { onStateChange?() }
         // A little tolerance lets AVPlayer start from a nearby keyframe instead of decoding up to the
         // exact frame: seeks land almost instantly and are still within a fraction of a second.
         let tolerance = CMTime(seconds: 0.4, preferredTimescale: 600)
@@ -286,6 +292,10 @@ final class PlaybackSession {
         }
         savePosition(seconds, force: false)
         skipSponsorSegmentIfNeeded(at: seconds)
+        if let length = duration, reportedDuration.map({ abs($0 - length) > 1 }) ?? true {
+            reportedDuration = length
+            onStateChange?()
+        }
         #if os(tvOS)
         // Keep the checkmark in the Chapters menu on the chapter that's playing.
         if currentChapter?.start != shownChapterStart {
@@ -409,6 +419,7 @@ final class PlaybackSession {
             player.play()
         } else {
             finishedCount += 1
+            onFinished?()
         }
     }
 
@@ -428,6 +439,7 @@ final class PlaybackSession {
 
     private func rateChanged(_ rate: Double) {
         isPlaying = rate != 0
+        onStateChange?()
         guard rate > 0, abs(rate - speed) > 0.01 else { return }
         speed = rate
         player.defaultRate = Float(rate)

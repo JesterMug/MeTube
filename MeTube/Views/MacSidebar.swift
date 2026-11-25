@@ -7,6 +7,7 @@ import SwiftUI
 struct MacSplitView: View {
     @Binding var selection: AppTab
     @Binding var feedPath: [Route]
+    var onOpenNowPlaying: () -> Void = {}
 
     @Environment(FeedModel.self) private var feed
     @Environment(AppState.self) private var appState
@@ -108,6 +109,13 @@ struct MacSplitView: View {
             root.withRoutes()
         }
         .onChange(of: selection) { feedPath = [] }
+        // The mini player floats along the bottom while a video plays and you're elsewhere.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if NowPlaying.shared.showsMiniPlayer {
+                MacMiniPlayerBar(onOpen: onOpenNowPlaying)
+            }
+        }
+        .animation(.smooth(duration: 0.3), value: NowPlaying.shared.showsMiniPlayer)
     }
 
     @ViewBuilder private var root: some View {

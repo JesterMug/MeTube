@@ -16,6 +16,14 @@ enum Route: Hashable {
     case search(String)
     /// A playlist from the top: the first video plays and the rest wait in the queue.
     case playAll(playlistId: String, shuffled: Bool)
+
+    /// A watch page (a video, or a playlist playing from the top).
+    var isVideoPage: Bool {
+        switch self {
+        case .video, .playAll: true
+        default: false
+        }
+    }
 }
 
 /// One adaptive TabView for every platform (HIG: "Consider adapting your tab bar into a sidebar"):
@@ -29,12 +37,27 @@ struct RootView: View {
     @Namespace private var videoTransition
     @State private var newPlaylistName = ""
     @State private var feedPath: [Route] = []
+    @State private var libraryPath: [Route] = []
+    @State private var channelsPath: [Route] = []
+    @State private var searchPath: [Route] = []
+    #if os(iOS)
+    @State private var minimizeAction: MinimizeVideoAction?
+    #endif
 
     var body: some View {
         @Bindable var appState = appState
         navigationRoot
+        .onAppear {
+            NowPlaying.shared.context = context
+            #if os(iOS)
+            if minimizeAction == nil { minimizeAction = MinimizeVideoAction(run: minimizeVideo) }
+            #endif
+        }
         .environment(\.channelAvatars, avatarsByChannel)
         .environment(\.watchProgress, progressByVideo)
+        #if os(iOS)
+        .environment(\.minimizeVideo, minimizeAction)
+        #endif
         .environment(\.videoTransition, videoTransition)
         #if os(tvOS)
         .tint(.white)  // Apple TV controls are white; focus does the highlighting
@@ -72,7 +95,7 @@ struct RootView: View {
     /// Mac: a split view with a floating glass sidebar. iPhone, iPad and Apple TV: a tab view.
     @ViewBuilder private var navigationRoot: some View {
         #if os(macOS)
-        MacSplitView(selection: $selection, feedPath: $feedPath)
+        MacSplitView(selection: $selection, feedPath: $feedPath, onOpenNowPlaying: openNowPlaying)
         #else
         tabView
         #endif
@@ -85,10 +108,10 @@ struct RootView: View {
                 NavigationStack(path: $feedPath) { FeedView().withRoutes() }
             }
             Tab("Library", systemImage: "books.vertical", value: AppTab.library) {
-                NavigationStack { LibraryView().withRoutes() }
+                NavigationStack(path: $libraryPath) { LibraryView().withRoutes() }
             }
             Tab("Channels", systemImage: "person.2", value: AppTab.channels) {
-                NavigationStack { ChannelListView().withRoutes() }
+                NavigationStack(path: $channelsPath) { ChannelListView().withRoutes() }
             }
             #if os(tvOS)
             Tab("Settings", systemImage: "gearshape", value: AppTab.settings) {
@@ -96,11 +119,15 @@ struct RootView: View {
             }
             #endif
             Tab(value: AppTab.search, role: .search) {
-                NavigationStack { SearchView(initialQuery: demoSearch).withRoutes() }
+                NavigationStack(path: $searchPath) { SearchView(initialQuery: demoSearch).withRoutes() }
             }
         }
         #if os(iOS)
         .modifier(AdaptiveTabStyle())
+        // The mini player, just above the tab bar (it shrinks inline beside the bar on scroll).
+        .tabViewBottomAccessory(isEnabled: NowPlaying.shared.showsMiniPlayer) {
+            MiniPlayer(onOpen: openNowPlaying)
+        }
         .tabBarMinimizeBehavior(.onScrollDown)
         #endif
     }
@@ -145,6 +172,41 @@ struct RootView: View {
         selection = .feed
         #endif
         feedPath.append(route)
+    }
+
+    #if os(iOS)
+    /// Pops the video pages off the end of the current tab's stack, leaving the video in the mini player.
+    private func minimizeVideo() {
+        func trimmed(_ path: [Route]) -> [Route] {
+            var path = path
+            while let last = path.last, last.isVideoPage { path.removeLast() }
+            return path
+        }
+        switch selection {
+        case .library: libraryPath = trimmed(libraryPath)
+        case .channels: channelsPath = trimmed(channelsPath)
+        case .search: searchPath = trimmed(searchPath)
+        default: feedPath = trimmed(feedPath)
+        }
+    }
+    #endif
+
+    /// The mini player's Open: the playing video's page, pushed where you are.
+    private func openNowPlaying() {
+        guard let model = NowPlaying.shared.model else { return }
+        let route = Route.video(model.shareSummary)
+        #if os(macOS)
+        feedPath.append(route)
+        #else
+        switch selection {
+        case .library: libraryPath.append(route)
+        case .channels: channelsPath.append(route)
+        case .search: searchPath.append(route)
+        default:
+            selection = .feed
+            feedPath.append(route)
+        }
+        #endif
     }
 
     private func createPlaylist() {

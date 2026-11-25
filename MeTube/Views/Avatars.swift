@@ -6,8 +6,19 @@ extension EnvironmentValues {
     /// How far through each watched video you are (0...1), from one history query at the root, so
     /// grids don't each fetch the whole history.
     @Entry var watchProgress: [String: Double] = [:]
+    /// Shrinks the playing video to the mini player: closes every video page in this tab at once (so you
+    /// don't land on an earlier video, which would start playing again).
+    @Entry var minimizeVideo: MinimizeVideoAction? = nil
     /// Shared namespace for the iPhone zoom transition from a video's thumbnail to its watch page.
     @Entry var videoTransition: Namespace.ID?
+}
+
+/// See `EnvironmentValues.minimizeVideo`. A type (not a bare closure) so SwiftUI can compare it.
+struct MinimizeVideoAction: Equatable {
+    let id = UUID()
+    let run: () -> Void
+    func callAsFunction() { run() }
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
 }
 
 /// A channel's round profile picture. While it loads (or when there's none) it shows the channel's

@@ -42,6 +42,7 @@ struct GlassPlayer: View {
             Color.clear
                 .contentShape(Rectangle())
                 .gesture(SpatialTapGesture().onEnded { value in tapped(at: value.location) })
+
             if session.isBuffering {
                 ProgressView().controlSize(.large).tint(.white)
             }
@@ -77,6 +78,7 @@ struct GlassPlayer: View {
         }
         .clipShape(.rect(cornerRadius: isFullScreen ? 0 : cornerRadius, style: .continuous))
         #if os(iOS)
+
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { playerWidth = $0 }
         .sensoryFeedback(.impact(weight: .light), trigger: flash?.id)
         #endif

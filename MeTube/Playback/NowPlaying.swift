@@ -1,0 +1,170 @@
+import MediaPlayer
+import Observation
+import SwiftData
+import SwiftUI
+
+/// The one video that's playing, app-wide. Watch pages attach to it; leaving a page hands it to the
+/// mini player instead of pausing (when that's the chosen behaviour), and only one video is ever alive.
+/// Also publishes the lock screen / Control Center info and answers their buttons and the media keys.
+@MainActor @Observable
+final class NowPlaying {
+    static let shared = NowPlaying()
+
+    /// The video loaded right now (playing or paused), if any.
+    private(set) var model: WatchModel?
+    /// Watch pages on screen; the mini player only shows while this is 0.
+    private(set) var visiblePages = 0
+
+    /// Set at launch; new videos started from the mini player or remote controls load with it.
+    @ObservationIgnored var context: ModelContext?
+
+    var showsMiniPlayer: Bool { model?.playback != nil && visiblePages == 0 }
+
+    // MARK: Pages
+
+    /// The model a new watch page for `summary` should use: the playing one if it's this video.
+    func model(for summary: VideoSummary) -> WatchModel {
+        if let model, model.summary.id == summary.id { return model }
+        return WatchModel(summary: summary)
+    }
+
+    func pageAppeared() { visiblePages += 1 }
+    func pageDisappeared() { visiblePages = max(0, visiblePages - 1) }
+
+    /// `model` is now the video: whatever was playing before is stopped for good.
+    func adopt(_ new: WatchModel) {
+        guard model !== new else { return }
+        model?.playback?.stop()
+        model = new
+        attachCallbacks()
+        refreshInfo()
+    }
+
+    /// Plays `video` in the now-playing slot (mini player Next, remote Next, autoplay while minimised).
+    func play(_ video: VideoSummary) {
+        let new = WatchModel(summary: video)
+        new.isVisible = true  // it should start playing even with no page on screen
+        adopt(new)
+        guard let context else { return }
+        Task { await new.load(context: context, autoplay: true); attachCallbacks(); refreshInfo() }
+    }
+
+    /// The next video: the queue, then (with Autoplay) Up Next.
+    func playNext() {
+        guard let next = model?.upNext else { return }
+        play(next)
+    }
+
+    /// The mini player's close: stop and forget.
+    func stop() {
+        model?.playback?.stop()
+        model = nil
+        #if !os(tvOS)
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        MPNowPlayingInfoCenter.default().playbackState = .stopped
+        #endif
+    }
+
+    /// Called when a video ends. On a watch page the Up Next card handles it; minimised, go straight on.
+    private func finished() {
+        guard visiblePages == 0, model?.upNext != nil else { return }
+        playNext()
+    }
+
+    private func attachCallbacks() {
+        guard let session = model?.playback else { return }
+        session.onFinished = { [weak self] in self?.finished() }
+        session.onStateChange = { [weak self] in self?.refreshInfo() }
+        applyBackgroundPolicy()
+    }
+
+    /// Whether the video keeps playing (as sound) with the app in the background or the screen locked.
+    func applyBackgroundPolicy() {
+        #if os(iOS)
+        model?.playback?.player.audiovisualBackgroundPlaybackPolicy =
+            PlaybackPreferences.backgroundPlayback ? .continuesIfPossible : .pauses
+        #endif
+    }
+
+    // MARK: Lock screen, Control Center, media keys
+
+    #if !os(tvOS)
+    @ObservationIgnored private var commandsInstalled = false
+    @ObservationIgnored private var artworkFor: String?
+    @ObservationIgnored private var artwork: MPMediaItemArtwork?
+
+    /// Title, channel, artwork, position and rate for the system's Now Playing.
+    func refreshInfo() {
+        installCommands()
+        guard let model, let session = model.playback else { return }
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: model.title,
+            MPMediaItemPropertyArtist: model.author,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: session.currentPosition,
+            MPNowPlayingInfoPropertyPlaybackRate: session.isPlaying ? session.speed : 0.0,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: session.speed,
+            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.video.rawValue,
+            MPNowPlayingInfoPropertyIsLiveStream: session.isLive,
+        ]
+        if let duration = session.duration, !session.isLive { info[MPMediaItemPropertyPlaybackDuration] = duration }
+        if artworkFor == model.summary.id, let artwork { info[MPMediaItemPropertyArtwork] = artwork }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        MPNowPlayingInfoCenter.default().playbackState = session.isPlaying ? .playing : .paused
+        loadArtwork(for: model.summary.id)
+    }
+
+    private func loadArtwork(for id: String) {
+        guard artworkFor != id, let url = URL(string: "https://i.ytimg.com/vi/\(id)/hqdefault.jpg") else { return }
+        artworkFor = id
+        artwork = nil
+        Task {
+            guard let image = await ImageCache.shared.image(for: url, maxPixels: 600), artworkFor == id else { return }
+            #if os(macOS)
+            let platformImage = NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+            #else
+            let platformImage = UIImage(cgImage: image)
+            #endif
+            let size = CGSize(width: image.width, height: image.height)
+            artwork = MPMediaItemArtwork(boundsSize: size) { _ in platformImage }
+            refreshInfo()
+        }
+    }
+
+    private func installCommands() {
+        guard !commandsInstalled else { return }
+        commandsInstalled = true
+        let center = MPRemoteCommandCenter.shared()
+        func handle(_ command: MPRemoteCommand, _ action: @escaping @MainActor (NowPlaying) -> Bool) {
+            command.isEnabled = true
+            command.addTarget { [weak self] _ in
+                MainActor.assumeIsolated { guard let self else { return .commandFailed }; return action(self) ? .success : .noActionableNowPlayingItem }
+            }
+        }
+        handle(center.playCommand) { $0.model?.playback.map { $0.resume(); return true } ?? false }
+        handle(center.pauseCommand) { $0.model?.playback.map { $0.pause(); return true } ?? false }
+        handle(center.togglePlayPauseCommand) { $0.model?.playback.map { $0.togglePlayPause(); return true } ?? false }
+        handle(center.nextTrackCommand) { now in
+            guard now.model?.upNext != nil else { return false }
+            now.playNext()
+            return true
+        }
+        center.skipForwardCommand.preferredIntervals = [10]
+        center.skipBackwardCommand.preferredIntervals = [10]
+        handle(center.skipForwardCommand) { $0.model?.playback.map { $0.skip(by: 10); return true } ?? false }
+        handle(center.skipBackwardCommand) { $0.model?.playback.map { $0.skip(by: -10); return true } ?? false }
+        center.changePlaybackPositionCommand.isEnabled = true
+        center.changePlaybackPositionCommand.addTarget { [weak self] event in
+            guard let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
+            let position = event.positionTime
+            return MainActor.assumeIsolated {
+                guard let session = self?.model?.playback else { return .noActionableNowPlayingItem }
+                session.seek(to: position)
+                return .success
+            }
+        }
+        center.previousTrackCommand.isEnabled = false
+    }
+    #else
+    func refreshInfo() {}
+    #endif
+}

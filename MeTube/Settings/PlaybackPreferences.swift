@@ -55,6 +55,20 @@ enum PlaybackPreferences {
 
     static var defaults: UserDefaults { .standard }
 
+    /// Keep playing (as sound) with the app in the background or the screen locked (iPhone, iPad).
+    static var backgroundPlayback: Bool {
+        get { defaults.object(forKey: backgroundKey) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: backgroundKey) }
+    }
+    static let backgroundKey = "playback.background"
+
+    /// Leaving a watch page shrinks the video to the mini player (true) or pauses it.
+    static var keepsPlayingInMiniPlayer: Bool {
+        get { defaults.object(forKey: miniPlayerKey) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: miniPlayerKey) }
+    }
+    static let miniPlayerKey = "playback.miniPlayer"
+
     /// Player volume, 0...1, kept between videos.
     static var volume: Float {
         get { defaults.object(forKey: "playback.volume") as? Float ?? 1 }

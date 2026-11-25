@@ -7,6 +7,8 @@ struct SettingsView: View {
     @AppStorage(PlaybackPreferences.qualityKey) private var quality = VideoQuality.auto.rawValue
     @AppStorage(PlaybackPreferences.speedKey) private var speed = 1.0
     @AppStorage(PlaybackPreferences.sponsorBlockKey) private var sponsorBlock = true
+    @AppStorage(PlaybackPreferences.backgroundKey) private var backgroundPlayback = true
+    @AppStorage(PlaybackPreferences.miniPlayerKey) private var keepsPlaying = true
     @Query private var channelSettings: [ChannelSettings]
     @Environment(\.modelContext) private var context
     @Environment(AppState.self) private var appState
@@ -38,6 +40,28 @@ struct SettingsView: View {
             } footer: {
                 Text("Videos play at the speed you last chose for their channel; other channels use the default speed. Quality adapts to your connection up to the maximum.")
             }
+
+            #if !os(tvOS)
+            Section {
+                Picker("When Leaving a Video", selection: $keepsPlaying) {
+                    Text("Mini Player").tag(true)
+                    Text("Pause").tag(false)
+                }
+                #if os(iOS)
+                Toggle("Background Playback", isOn: $backgroundPlayback)
+                    .tint(.metubeRed)
+                    .onChange(of: backgroundPlayback) { NowPlaying.shared.applyBackgroundPolicy() }
+                #endif
+            } header: {
+                Text("Mini Player")
+            } footer: {
+                #if os(iOS)
+                Text("With Mini Player, a video keeps playing in a bar above the tabs while you browse; tap it to go back, swipe it away to stop. Background Playback keeps the sound going when you lock your iPhone or switch apps, with controls on the Lock Screen.")
+                #else
+                Text("With Mini Player, a video keeps playing in a bar at the bottom of the window while you browse. Media keys and Control Center control it too.")
+                #endif
+            }
+            #endif
 
             Section {
                 Toggle("Skip Segments", isOn: $sponsorBlock)

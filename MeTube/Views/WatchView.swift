@@ -19,6 +19,14 @@ final class WatchModel {
 
     func hide() {
         isVisible = false
+        #if !os(tvOS)
+        // Leaving the page hands a loaded video to the mini player, which keeps it going.
+        if PlaybackPreferences.keepsPlayingInMiniPlayer, NowPlaying.shared.model === self,
+           let playback, !playback.isStopped {
+            wasPlayingWhenHidden = false
+            return
+        }
+        #endif
         // Still loading: it would have started, so start it on return.
         wasPlayingWhenHidden = playback.map { $0.player.rate != 0 } ?? true
         // Picture in Picture carries on in its own window.
@@ -65,6 +73,9 @@ final class WatchModel {
             self.details = details
             playback = PlaybackSession(source: source, details: details, context: context, autoplay: autoplay && isVisible)
             PlayQueue.shared.started(summary.id)
+            #if !os(tvOS)
+            if isVisible { NowPlaying.shared.adopt(self) }
+            #endif
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -219,11 +230,13 @@ struct WatchView: View {
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.videoTransition) private var videoTransition
+    @Environment(\.minimizeVideo) private var minimizeVideo
     #endif
 
     init(summary: VideoSummary) {
         self.summary = summary
-        _model = State(initialValue: WatchModel(summary: summary))
+        // The playing video, if this page is for it (opened from the mini player), else a new one.
+        _model = State(initialValue: NowPlaying.shared.model(for: summary))
     }
 
     var body: some View {
@@ -292,6 +305,12 @@ struct WatchView: View {
         }
         // The card goes when there's nothing to go to, or when you start watching again.
         .onChange(of: model.upNext?.id) { _, next in if next == nil { showUpNext = false } }
+        // The lock screen's or mini player's Next changed the video while this page is showing: follow it.
+        .onChange(of: NowPlaying.shared.model?.summary.id) {
+            guard counted, let playing = NowPlaying.shared.model, playing !== model else { return }
+            showUpNext = false
+            withAnimation(.smooth(duration: 0.35)) { model = playing }
+        }
         .onChange(of: model.playback?.isPlaying) { _, playing in if playing == true { showUpNext = false } }
         #if os(iOS)
         .fullScreenCover(isPresented: $phoneFullScreen) {
@@ -319,7 +338,10 @@ struct WatchView: View {
         guard !counted else { return }
         counted = true
         appState.immersiveScreens += 1
+        NowPlaying.shared.pageAppeared()
         if model.show() { reloads += 1 }
+        // Back on an older page: its video becomes the one playing again.
+        if model.playback != nil { NowPlaying.shared.adopt(model) }
     }
 
     private func pageDisappeared() {
@@ -329,6 +351,7 @@ struct WatchView: View {
         guard counted else { return }
         counted = false
         appState.immersiveScreens -= 1
+        NowPlaying.shared.pageDisappeared()
         model.hide()
     }
 
@@ -462,7 +485,7 @@ struct WatchView: View {
                             isTheatre: isTheatre, onToggleTheatre: { toggleTheatre() }, onToggleFullScreen: { setFullScreen(true) })
                 #else
                 GlassPlayer(session: playback, channelName: model.author, cornerRadius: isCompact ? 0 : 26,
-                            video: model.shareSummary, onClose: isCompact ? { dismiss() } : nil,
+                            video: model.shareSummary, onClose: isCompact ? { if let minimizeVideo { minimizeVideo() } else { dismiss() } } : nil,
                             onToggleFullScreen: { phoneFullScreen = true })
                 #endif
             } else {
@@ -607,7 +630,13 @@ struct WatchView: View {
                 #endif
             }
             if let related = model.extras?.related {
-                ForEach(related) { RelatedRow(video: $0) }
+                ForEach(related) { video in
+                    #if os(iOS)
+                    RelatedRow(video: video) { play($0) }
+                    #else
+                    RelatedRow(video: video)
+                    #endif
+                }
             } else {
                 ProgressView().frame(maxWidth: .infinity)
             }
@@ -643,9 +672,23 @@ struct DescriptionBox: View {
 
 struct RelatedRow: View {
     let video: VideoSummary
+    /// iPhone and iPad: play in place on the same page (like YouTube's app) instead of pushing a page.
+    var onPlay: ((VideoSummary) -> Void)? = nil
 
     var body: some View {
-        NavigationLink(value: Route.video(video)) {
+        if let onPlay {
+            Button { onPlay(video) } label: { row }
+                .buttonStyle(.plain)
+                .contextMenu { VideoContextMenu(video: video) }
+        } else {
+            NavigationLink(value: Route.video(video)) { row }
+                .buttonStyle(.plain)
+                .hoverLift()
+                .contextMenu { VideoContextMenu(video: video) }
+        }
+    }
+
+    private var row: some View {
             HStack(alignment: .top, spacing: 14) {
                 VideoThumbnail(video: video, cornerRadius: 14).frame(width: 168)
                 VStack(alignment: .leading, spacing: 5) {
@@ -655,10 +698,6 @@ struct RelatedRow: View {
                 Spacer(minLength: 0)
             }
             .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .hoverLift()
-        .contextMenu { VideoContextMenu(video: video) }
     }
 }
 

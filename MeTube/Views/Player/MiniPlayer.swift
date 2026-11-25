@@ -304,26 +304,25 @@ extension View {
     /// Draws the mini player just above the tab bar (iPhone and iPad) while a video is playing and no
     /// watch page is showing. Part of the tab's content, so it moves with the bar and above its safe area.
     func miniPlayerInset(open: @escaping () -> Void) -> some View {
+        // Content makes room for the mini player...
         safeAreaInset(edge: .bottom, spacing: 8) {
-            if NowPlaying.shared.showsMiniPlayer, !NowPlaying.shared.minimizing {
+            if NowPlaying.shared.reservesMiniSpace {
+                Color.clear.frame(height: MiniPlayer.videoSize.height + MiniPlayer.bottomGap)
+            }
+        }
+        // ...which is drawn over it, always as this same view: while a page shrinks into it, and after,
+        // so the video never has a second copy to hand over to (which showed as a snap).
+        .overlay(alignment: .bottom) {
+            if NowPlaying.shared.showsMiniPlayer {
                 MiniPlayer(onOpen: open)
                     .padding(.horizontal, 16)
                     .padding(.bottom, MiniPlayer.bottomGap)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .opacity(NowPlaying.shared.minimizing && !NowPlaying.shared.collapsed ? 0 : 1)
+                    .animation(.easeOut(duration: 0.3), value: NowPlaying.shared.collapsed)
+                    .transition(NowPlaying.shared.minimizing ? .identity : .move(edge: .bottom).combined(with: .opacity))
             }
         }
         .animation(.smooth(duration: 0.3), value: NowPlaying.shared.showsMiniPlayer)
-        // While a video page shrinks into the mini player, the mini player is drawn over the page (no
-        // layout change under it) and fades in where it will settle.
-        .overlay(alignment: .bottom) {
-            if NowPlaying.shared.minimizing {
-                MiniPlayer(onOpen: open)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, MiniPlayer.bottomGap)
-                    .opacity(NowPlaying.shared.collapsed ? 1 : 0)
-                    .animation(.easeOut(duration: 0.3), value: NowPlaying.shared.collapsed)
-            }
-        }
     }
 }
 #endif

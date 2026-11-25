@@ -154,6 +154,9 @@ final class AppState {
     /// A query for the Search tab to run (set by the palette).
     private(set) var searchRequest: (query: String, serial: Int)?
     func requestSearch(_ query: String) { searchRequest = (query, (searchRequest?.serial ?? 0) + 1) }
+    /// Bumped when the Search tab is picked (or tapped again): the field takes the keyboard.
+    private(set) var searchFocusSerial = 0
+    func focusSearch() { searchFocusSerial += 1 }
 
     /// Shows the "New Playlist" prompt; the video, if any, goes into the new playlist.
     var newPlaylistPrompt = false

@@ -117,8 +117,21 @@ struct RootView: View {
     }
 
     #if !os(macOS)
+    /// The search tab stands apart from the others, as in Apple Music: iOS 27 does that with `.prominent`.
+    private static var searchRole: TabRole {
+        #if os(iOS)
+        .prominent
+        #else
+        .search
+        #endif
+    }
+
     private var tabView: some View {
-        TabView(selection: $selection) {
+        TabView(selection: Binding(get: { selection }, set: { new in
+            // Picking Search, or tapping it again while on it, opens the field with the keyboard.
+            if new == .search { appState.focusSearch() }
+            selection = new
+        })) {
             Tab("Home", systemImage: "play.rectangle", value: AppTab.feed) {
                 NavigationStack(path: $feedPath) { FeedView().withRoutes() }.miniPlayerInset(open: openNowPlaying)
             }
@@ -133,12 +146,19 @@ struct RootView: View {
                 NavigationStack { SettingsView() }
             }
             #endif
-            Tab(value: AppTab.search, role: .search) {
+            Tab("Search", systemImage: "magnifyingglass", value: AppTab.search, role: Self.searchRole) {
                 NavigationStack(path: $searchPath) { SearchView(initialQuery: demoSearch).withRoutes() }.miniPlayerInset(open: openNowPlaying)
             }
         }
         #if os(iOS)
         .modifier(AdaptiveTabStyle())
+        // Picking Search (or tapping it again) opens the field with the keyboard.
+        .tabViewSearchActivation(.searchTabSelection)
+        // Tapping Search again while on it: the system doesn't say, so watch the bar. The detached
+        // search button sits at the bar's right end.
+        .background(TabBarTapWatcher { fraction in
+            if selection == .search, fraction > 0.78 { appState.focusSearch() }
+        })
         .overlay { MinimizeFlight() }
         // The mini player is drawn by each tab (see `miniPlayerInset`), not the system accessory slot,
         // which is fixed at about 47 pt and too small to show the video properly.
@@ -223,6 +243,8 @@ struct RootView: View {
                 default: feedPath = trimmed(feedPath)
                 }
             }
+            // Let the screen underneath settle (the tab bar comes back), so the mini player's place is final.
+            try? await Task.sleep(for: .milliseconds(80))
             withAnimation(.smooth(duration: 0.45)) { NowPlaying.shared.collapsed = true }
             try? await Task.sleep(for: .milliseconds(470))
             // The real mini player takes over exactly where the flight ended.
@@ -345,8 +367,65 @@ private struct AdaptiveTabStyle: ViewModifier {
         if UIDevice.current.userInterfaceIdiom == .pad {
             content.tabViewStyle(.sidebarAdaptable)
         } else {
-            content.tabViewStyle(.automatic)
+            content.tabViewStyle(.tabBarOnly)
         }
+    }
+}
+#endif
+
+#if os(iOS)
+import UIKit
+
+/// SwiftUI's tab view says nothing when the tab that's already selected is tapped again. This listens
+/// to taps on the system tab bar (without getting in their way), and reports where across it, 0...1.
+private struct TabBarTapWatcher: UIViewRepresentable {
+    let onTap: (_ fraction: CGFloat) -> Void
+
+    func makeUIView(context: Context) -> Probe { Probe(onTap: onTap) }
+    func updateUIView(_ view: Probe, context: Context) { view.onTap = onTap }
+
+    final class Probe: UIView, UIGestureRecognizerDelegate {
+        var onTap: (CGFloat) -> Void
+        private weak var installedOn: UITabBar?
+
+        init(onTap: @escaping (CGFloat) -> Void) {
+            self.onTap = onTap
+            super.init(frame: .zero)
+            isUserInteractionEnabled = false
+        }
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil else { return }
+            // The tab controller is built a moment after this view is in the window.
+            for delay in [0.0, 0.3, 1.0] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.install() }
+            }
+        }
+
+        private func install() {
+            guard installedOn == nil, let root = window?.rootViewController, let bar = Self.tabBarController(in: root)?.tabBar else { return }
+            let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
+            tap.cancelsTouchesInView = false
+            tap.delegate = self
+            bar.addGestureRecognizer(tap)
+            installedOn = bar
+        }
+
+        private static func tabBarController(in controller: UIViewController) -> UITabBarController? {
+            if let tab = controller as? UITabBarController { return tab }
+            for child in controller.children { if let found = tabBarController(in: child) { return found } }
+            if let presented = controller.presentedViewController { return tabBarController(in: presented) }
+            return nil
+        }
+
+        @objc private func tapped(_ tap: UITapGestureRecognizer) {
+            guard let bar = tap.view, bar.bounds.width > 0 else { return }
+            onTap(tap.location(in: bar).x / bar.bounds.width)
+        }
+
+        func gestureRecognizer(_ a: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith b: UIGestureRecognizer) -> Bool { true }
     }
 }
 #endif

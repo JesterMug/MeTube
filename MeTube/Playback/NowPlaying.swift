@@ -27,6 +27,9 @@ final class NowPlaying {
     @ObservationIgnored var playerFrame: CGRect = .zero
     @ObservationIgnored var miniVideoFrame: CGRect = .zero
 
+    /// Lists leave room for the mini player when it's on screen with no watch page over it.
+    var reservesMiniSpace: Bool { model?.playback != nil && visiblePages == 0 }
+
     var showsMiniPlayer: Bool { model?.playback != nil && (visiblePages == 0 || minimizing) }
 
     // MARK: Pages

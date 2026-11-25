@@ -4,6 +4,10 @@
 <dict>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>MeTube listens only while you tap the microphone in Search, to turn what you say into a search.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>MeTube turns what you say into text for Search. Nothing is stored.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>

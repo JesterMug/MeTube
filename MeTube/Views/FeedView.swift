@@ -65,7 +65,8 @@ struct FeedView: View {
         .sheet(isPresented: $editingGroups) { GroupsEditor() }
         #if os(macOS)
         // The page draws its own large header (title, chips, search); keep the window toolbar clear.
-        .toolbar(removing: .title)
+        // Once the big header has scrolled away, the window title ("Subscriptions", or the group) takes over.
+        .toolbar(removing: headerScrolledAway ? nil : .title)
         #elseif os(iOS)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -82,6 +83,11 @@ struct FeedView: View {
         .task(id: subscriptions.count) { await feed.refreshIfStale(channels: channels) }
         .onChange(of: appState.feedRefreshRequests) { Task { await feed.refresh(channels: channels) } }
     }
+
+    #if os(macOS)
+    /// The page's own title has scrolled out of view.
+    @State private var headerScrolledAway = false
+    #endif
 
     private var content: some View {
         ScrollView {
@@ -123,6 +129,11 @@ struct FeedView: View {
             .padding(.vertical, Layout.pagePadding / 2)
         }
         .scrollClipDisabled()
+        #if os(macOS)
+        .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 56 } action: { _, away in
+            withAnimation(.easeOut(duration: 0.2)) { headerScrolledAway = away }
+        }
+        #endif
         #if os(tvOS)
         .ignoresSafeArea(edges: [.top, .horizontal])
         #endif

@@ -149,6 +149,31 @@ extension ModelContext {
         if contains(video.id, in: list.playlistId) { remove(video.id, from: list.playlistId) } else { add(video, to: list) }
     }
 
+    /// Adds a YouTube playlist to the library as a playlist of its own (or brings one added earlier up
+    /// to date with any new videos). Returns the playlist and how many videos were added.
+    func importYouTubePlaylist(_ id: String, _ source: YouTubePlaylist) -> (Playlist, Int) {
+        let playlistId = "youtube:\(id)"
+        let list: Playlist
+        if let existing = playlist(playlistId) {
+            list = existing
+        } else {
+            list = Playlist(playlistId: playlistId, name: source.title,
+                            details: source.author.map { "From YouTube · \($0)" } ?? "From YouTube")
+            insert(list)
+        }
+        var have = Set(items(in: playlistId).map(\.videoId))
+        var added = 0
+        // Kept in YouTube's order: the first video is the newest addition here.
+        let start = Date.now
+        for (index, video) in source.videos.enumerated() where have.insert(video.id).inserted {
+            insert(PlaylistItem(playlistId: playlistId, video: video, addedAt: start.addingTimeInterval(-Double(index))))
+            added += 1
+        }
+        list.updatedAt = .now
+        try? save()
+        return (list, added)
+    }
+
     func deletePlaylist(_ playlist: Playlist) {
         let id = playlist.playlistId
         try? delete(model: PlaylistItem.self, where: #Predicate { $0.playlistId == id })

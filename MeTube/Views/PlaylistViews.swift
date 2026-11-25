@@ -243,11 +243,12 @@ struct LibraryView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack {
                         Text("Playlists").font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
+                        if appState.importingPlaylist { ProgressView().padding(.leading, 6) }
                         Spacer()
                         Button("New") { appState.requestNewPlaylist(adding: nil) }.font(.headline)
                     }
                     if !playlists.contains(where: { !$0.isBuiltIn }) {
-                        Text("No playlists yet. Use Add to Playlist on any video, or New to start one.")
+                        Text("No playlists yet. Use Add to Playlist on any video, or New to start one or to paste a YouTube playlist link.")
                             .foregroundStyle(.muted)
                             .padding(.vertical, 8)
                     }

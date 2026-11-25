@@ -208,6 +208,23 @@ enum ChannelSort: String, CaseIterable, Identifiable {
     }
 }
 
+struct YouTubePlaylist: Codable {
+    let title: String
+    let author: String?
+    let videos: [VideoSummary]
+
+    /// The playlist ID in a YouTube link ("…?list=PL…"), or a bare ID.
+    static func id(from text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let components = URLComponents(string: trimmed),
+           let list = components.queryItems?.first(where: { $0.name == "list" })?.value, !list.isEmpty {
+            return list
+        }
+        let bare = trimmed.range(of: #"^(PL|OLAK5uy_|UU|FL)[A-Za-z0-9_-]{10,}$"#, options: .regularExpression)
+        return bare != nil ? trimmed : nil
+    }
+}
+
 struct VideoPage: Codable {
     let videos: [VideoSummary]
     let next: String?
@@ -332,6 +349,11 @@ extension YouTubeEngine {
     /// A channel's videos or Shorts, sorted.
     func channelTab(_ id: String, shorts: Bool, sort: ChannelSort) async throws -> VideoPage {
         try await call("channelTab", ["id": id, "tab": shorts ? "shorts" : "videos", "sort": sort.rawValue])
+    }
+
+    /// A YouTube playlist's title and videos (for importing it).
+    func playlist(_ id: String) async throws -> YouTubePlaylist {
+        try await call("playlist", ["id": id])
     }
 
     func channelVideos(continuation: String) async throws -> VideoPage {

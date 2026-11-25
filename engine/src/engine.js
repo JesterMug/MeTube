@@ -435,6 +435,21 @@ async function channelTab({ id, tab, sort }) {
   return { videos: items, next: stash(list) };
 }
 
+// A YouTube playlist (for importing): its title and every video, up to 2,000.
+async function playlist({ id }) {
+  let page = await (await yt()).getPlaylist(id);
+  const title = text(page.info?.title) || 'Playlist';
+  const author = page.info?.author?.name ?? null;
+  const all = [];
+  const seen = new Set();
+  for (;;) {
+    for (const v of videos(page.videos)) if (!seen.has(v.id)) { seen.add(v.id); all.push(v); }
+    if (!page.has_continuation || all.length >= 2000) break;
+    page = await page.getContinuation();
+  }
+  return { title, author, videos: all };
+}
+
 async function channelVideos({ token }) {
   const feed = await more(token);
   const items = (feed.videos || feed.contents?.contents || []).map((v) => (v?.type === 'ShortsLockupView' ? mapShortsLockup(v) : mapVideo(v?.content ?? v))).filter(Boolean);
@@ -457,7 +472,7 @@ async function findInInfo({ id, phrase, client }) {
   return { hits };
 }
 
-const engine = { configure, channelTab, findInInfo, info, search, suggestions, video, duration, watchExtras, comments, replies, channel, channelVideos };
+const engine = { configure, channelTab, playlist, findInInfo, info, search, suggestions, video, duration, watchExtras, comments, replies, channel, channelVideos };
 globalThis.engine = engine;
 
 globalThis.__engineCall = (callId, fn, jsonArgs) => {

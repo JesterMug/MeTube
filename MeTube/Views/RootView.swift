@@ -107,11 +107,18 @@ struct RootView: View {
         .background { Button("Go To…") { appState.showPalette = true }.keyboardShortcut("k").hidden() }
         #endif
         .alert("New Playlist", isPresented: $appState.newPlaylistPrompt) {
-            TextField("Name", text: $newPlaylistName)
+            TextField("Name or YouTube playlist link", text: $newPlaylistName)
+                #if os(iOS)
+                .textInputAutocapitalization(.words)
+                #endif
             Button("Cancel", role: .cancel) { newPlaylistName = "" }
             Button("Create") { createPlaylist() }
         } message: {
-            if let video = appState.newPlaylistVideo { Text("“\(video.title)” will be added to it.") }
+            if let video = appState.newPlaylistVideo {
+                Text("“\(video.title)” will be added to it.")
+            } else {
+                Text("Paste a YouTube playlist link to add it with all its videos.")
+            }
         }
         .alert(item: $appState.alert) { alert in
             Alert(title: Text(alert.title), message: Text(alert.message))
@@ -374,10 +381,40 @@ struct RootView: View {
         let name = newPlaylistName.trimmingCharacters(in: .whitespaces)
         newPlaylistName = ""
         guard !name.isEmpty else { return }
+        if let id = YouTubePlaylist.id(from: name) {
+            importYouTubePlaylist(id, adding: appState.newPlaylistVideo)
+            return
+        }
         let list = Playlist(name: name)
         context.insert(list)
         if let video = appState.newPlaylistVideo { context.add(video, to: list) }
         try? context.save()
+    }
+
+    /// A pasted YouTube playlist link: fetch it, add it to the library, and open it.
+    private func importYouTubePlaylist(_ id: String, adding video: VideoSummary?) {
+        appState.importingPlaylist = true
+        Task {
+            defer { appState.importingPlaylist = false }
+            do {
+                let source = try await YouTubeEngine.shared.playlist(id)
+                guard !source.videos.isEmpty else {
+                    appState.alert = .init(title: "Empty Playlist", message: "“\(source.title)” has no videos that can be added. Private playlists can't be imported.")
+                    return
+                }
+                let (list, _) = context.importYouTubePlaylist(id, source)
+                if let video { context.add(video, to: list) }
+                // Opened where you are (Library on iPhone), not on Home.
+                #if os(macOS)
+                feedPath.append(.playlist(list.playlistId))
+                #else
+                push(.playlist(list.playlistId))
+                #endif
+            } catch {
+                appState.alert = .init(title: "Couldn't Add Playlist",
+                                       message: "Check the link, and that the playlist is public or unlisted. (\(error.localizedDescription))")
+            }
+        }
     }
 
     private var demoSearch: String? {

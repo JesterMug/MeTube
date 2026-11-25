@@ -158,6 +158,9 @@ final class AppState {
     private(set) var searchFocusSerial = 0
     func focusSearch() { searchFocusSerial += 1 }
 
+    /// A YouTube playlist link is being imported (shown as progress where playlists are listed).
+    var importingPlaylist = false
+
     /// Shows the "New Playlist" prompt; the video, if any, goes into the new playlist.
     var newPlaylistPrompt = false
     private(set) var newPlaylistVideo: VideoSummary?

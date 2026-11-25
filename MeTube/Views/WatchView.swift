@@ -284,7 +284,7 @@ struct WatchView: View {
             #if os(macOS)
             if appState.playerFullScreen, isOnScreen, let playback = model.playback {
                 // Full screen: the window itself goes full screen (native animation) showing only the player.
-                GlassPlayer(session: playback, channelName: model.author, isFullScreen: true,
+                GlassPlayer(session: playback, channelName: model.author, isFullScreen: true, title: model.title,
                             onExitFullScreen: { setFullScreen(false) }, onToggleFullScreen: { setFullScreen(false) })
                     .overlay { upNextOverlay }
                     .ignoresSafeArea()
@@ -300,9 +300,6 @@ struct WatchView: View {
         // The video and its title are the page: no bars. Back, SharePlay and quality float over the video.
         .toolbar(.hidden, for: .navigationBar)
         .toolbar(.hidden, for: .tabBar)
-        // Opening from the mini player: the page fades in around the video as it grows into place.
-        .opacity(NowPlaying.shared.expanding && !NowPlaying.shared.collapsed ? 0 : 1)
-        .animation(.easeOut(duration: 0.22), value: NowPlaying.shared.collapsed)
         .zoomDestination(id: summary.id, in: videoTransition)
         #else
         .navigationTitle(model.title)
@@ -363,7 +360,7 @@ struct WatchView: View {
             ZStack {
                 Color.black
                 if let playback = model.playback {
-                    GlassPlayer(session: playback, channelName: model.author, isFullScreen: true,
+                    GlassPlayer(session: playback, channelName: model.author, isFullScreen: true, title: model.title,
                                 onExitFullScreen: { setPhoneFullScreen(false) }, onToggleFullScreen: { setPhoneFullScreen(false) })
                         .overlay { upNextOverlay }
                         .opacity(fullScreenTurned ? 1 : 0)
@@ -563,10 +560,14 @@ struct WatchView: View {
                 GlassPlayer(session: playback, channelName: model.author, cornerRadius: isCompact ? 0 : 26,
                             video: model.shareSummary, onClose: isCompact ? { if let minimizeVideo { minimizeVideo() } else { dismiss() } } : nil,
                             onToggleFullScreen: { setPhoneFullScreen(true) })
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { NowPlaying.shared.playerFrame = $0 }
                 #endif
             } else {
                 Rectangle().fill(.black)
+                RemoteImage(url: model.summary.thumbnail.flatMap(URL.init(string:)) ?? URL(string: "https://i.ytimg.com/vi/\(model.summary.id)/hqdefault.jpg"),
+                            maxPixels: 720) { Color.black }
+                    .scaledToFill()
+                    .clipped()
+                    .opacity(model.errorMessage == nil ? 1 : 0.25)
                 if let error = model.errorMessage {
                     ContentUnavailableView("Can't Play This Video", systemImage: "exclamationmark.triangle", description: Text(error))
                         .foregroundStyle(.white)

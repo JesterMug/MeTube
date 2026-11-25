@@ -9,8 +9,10 @@ struct GlassPlayer: View {
     /// Shown in the speed section ("remembered for …").
     var channelName: String = ""
     var isFullScreen = false
+    /// Full screen: the video's title along the top, with the channel under it.
+    var title: String = ""
     var cornerRadius: CGFloat = 26
-    /// For the SharePlay button over the video (iPhone).
+    /// The video being played (iPhone).
     var video: VideoSummary?
     /// Back out of the watch page from the player (iPhone, where the page has no navigation bar).
     var onClose: (() -> Void)?
@@ -36,6 +38,15 @@ struct GlassPlayer: View {
     var body: some View {
         ZStack {
             Color.black
+            // Until the first frame: the video's thumbnail (what a page zooms out of), not a black box.
+            if !host.hasPicture {
+                // The card's own thumbnail address when known, so it's already cached from the list.
+                RemoteImage(url: video?.thumbnail.flatMap(URL.init(string:)) ?? URL(string: "https://i.ytimg.com/vi/\(session.videoId)/hqdefault.jpg"),
+                            maxPixels: 720) { Color.black }
+                    .scaledToFill()
+                    .clipped()
+                    .transition(.opacity)
+            }
             VideoSurface(host: host, player: session.player)
             // Taps on the picture land on this layer, *under* the controls, so buttons always get
             // their own taps first (a gesture on the whole player could take them from the buttons).
@@ -165,6 +176,11 @@ struct GlassPlayer: View {
         ZStack {
             LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: .center, endPoint: .bottom)
                 .allowsHitTesting(false)
+            if isFullScreen, !title.isEmpty {
+                // Keeps the title readable over bright video.
+                LinearGradient(colors: [.black.opacity(0.5), .clear], startPoint: .top, endPoint: .init(x: 0.5, y: 0.3))
+                    .allowsHitTesting(false)
+            }
             if isCompact { compactControls } else { regularControls }
         }
         .foregroundStyle(.white)
@@ -173,6 +189,16 @@ struct GlassPlayer: View {
     /// Mac, iPad and full screen: chapter title, scrubber, and one glass bar.
     private var regularControls: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if isFullScreen, !title.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.title3.weight(.semibold)).lineLimit(1)
+                    if !channelName.isEmpty {
+                        Text(channelName).font(.callout).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
+                    }
+                }
+                .padding(.top, 8)
+                .accessibilityAddTraits(.isHeader)
+            }
             Spacer()
             chapterLine
             PlayerScrubber(session: session, onScrub: revealControls)
@@ -560,6 +586,9 @@ struct PlayerScrubber: View {
 
     @State private var dragTime: Double?
     @State private var hoverX: CGFloat?
+    #if os(iOS)
+    @State private var ticks = ScrubTicks()
+    #endif
 
     var body: some View {
         GeometryReader { geo in
@@ -610,10 +639,16 @@ struct PlayerScrubber: View {
                     session.beginScrub()
                     session.scrub(to: time)  // the picture follows the drag
                     onScrub()
+                    #if os(iOS)
+                    ticks.update(time: time, duration: duration, chapters: session.chapters)
+                    #endif
                 }
                 .onEnded { value in
                     session.endScrub(at: min(max(value.location.x / width, 0), 1) * duration)
                     dragTime = nil
+                    #if os(iOS)
+                    ticks.reset()
+                    #endif
                 })
             #if os(macOS)
             .onContinuousHover { phase in
@@ -793,4 +828,40 @@ struct PlaybackSettingsPanel: View {
     }
 }
 
+#endif
+
+#if os(iOS)
+import UIKit
+
+/// Scrubbing haptics: a very light tick each time the drag passes 1% of the video (so a fast drag
+/// purrs and a slow one ticks gently), and a firmer tap when it crosses into another chapter. Ticks
+/// are at least 30 ms apart, so it never turns into a buzz.
+@MainActor
+final class ScrubTicks {
+    private let tick = UISelectionFeedbackGenerator()
+    private let chapterTap = UIImpactFeedbackGenerator(style: .light)
+    private var lastStep: Int?
+    private var lastChapter: Int?
+    private var lastFired = Date.distantPast
+
+    func update(time: Double, duration: Double, chapters: [Chapter]) {
+        let step = Int(time / max(duration / 100, 0.001))
+        let chapter = chapters.lastIndex { $0.start <= time }
+        defer { lastStep = step; lastChapter = chapter }
+        guard let lastStep else {  // drag just started: get the engine ready
+            tick.prepare(); chapterTap.prepare()
+            return
+        }
+        guard Date.now.timeIntervalSince(lastFired) > 0.03 else { return }
+        if chapters.count > 1, chapter != lastChapter {
+            chapterTap.impactOccurred(intensity: 0.7)
+            lastFired = .now
+        } else if step != lastStep {
+            tick.selectionChanged()
+            lastFired = .now
+        }
+    }
+
+    func reset() { lastStep = nil; lastChapter = nil }
+}
 #endif

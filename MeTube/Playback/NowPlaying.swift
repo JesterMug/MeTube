@@ -18,38 +18,18 @@ final class NowPlaying {
     /// Set at launch; new videos started from the mini player or remote controls load with it.
     @ObservationIgnored var context: ModelContext?
 
-    /// A watch page is shrinking into the mini player: the mini player is drawn over it, in place.
-    var minimizing = false
-    /// The shrink itself (animated): the page scales down and fades while the mini player fades in.
-    var collapsed = false
-    /// The reverse: the mini player's video is growing into a watch page that's opening.
-    var expanding = false
-    /// Where the watch page's video is, and where the mini player's video will be, in window
-    /// coordinates: the two ends of the shrink. Read when it starts, so not observed.
-    @ObservationIgnored var playerFrame: CGRect = .zero
-    @ObservationIgnored var miniVideoFrame: CGRect = .zero
+    /// iPhone: a watch page is shown, zoomed out of a thumbnail or the mini player. The mini player stays
+    /// in place underneath until the page has zoomed back into it.
+    var playerCoverShown = false
 
     /// The tab bar has collapsed (the list is being scrolled down): the mini player moves into it, between
     /// the current tab and the search button, as the tab bar's accessory. Tracked from the lists' scrolling.
     var tabBarCollapsed = false
 
     /// Lists leave room for the mini player when it's on screen with no watch page over it.
-    var reservesMiniSpace: Bool { model?.playback != nil && visiblePages == 0 }
+    var reservesMiniSpace: Bool { model?.playback != nil && (visiblePages == 0 || playerCoverShown) }
 
-    /// Prototype (DEBUG `--proto-zoom`): the watch page is a full-screen layer that zooms out of the mini
-    /// player, Apple style. The mini player stays in place underneath, so the page can zoom back into it.
-    var playerCoverOpen = false
-    /// Stays true until the zoom back into the mini player has finished.
-    var playerCoverShown = false
-    static let zoomPrototype: Bool = {
-        #if DEBUG
-        CommandLine.arguments.contains("--proto-zoom")
-        #else
-        false
-        #endif
-    }()
-
-    var showsMiniPlayer: Bool { model?.playback != nil && (visiblePages == 0 || minimizing || expanding || playerCoverShown) }
+    var showsMiniPlayer: Bool { model?.playback != nil && (visiblePages == 0 || playerCoverShown) }
 
     // MARK: Pages
 

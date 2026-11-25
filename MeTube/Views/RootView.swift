@@ -48,6 +48,15 @@ struct RootView: View {
     @State private var searchPath: [Route] = []
     #if os(iOS)
     @State private var minimizeAction: MinimizeVideoAction?
+    /// iPhone: the watch page is a layer that zooms out of its thumbnail or the mini player (Apple's
+    /// zoom transition) and back into the mini player when closed, instead of a page in a tab's stack.
+    @State private var coverOpen = false
+    @State private var coverVideo: VideoSummary?
+    @State private var coverPath: [Route] = []
+    /// Where the page zooms from (the tapped thumbnail), then back to (the mini player, once its
+    /// video is the one playing).
+    @State private var coverSourceID = ""
+    private static let zoomsWatchPage = UIDevice.current.userInterfaceIdiom == .phone
     #endif
 
     var body: some View {
@@ -81,6 +90,9 @@ struct RootView: View {
             // Someone in the SharePlay session picked a video: open it here too.
             guard let video = SharePlayModel.shared.sharedVideo else { return }
             if case .video(let current) = feedPath.last, current.id == video.id { return }
+            #if os(iOS)
+            if coverOpen, coverVideo?.id == video.id { return }
+            #endif
             // Already on screen (a video played in place keeps the page's old route): don't stack a copy.
             if NowPlaying.shared.visiblePages > 0, NowPlaying.shared.model?.summary.id == video.id { return }
             show(.video(video))
@@ -134,13 +146,13 @@ struct RootView: View {
             selection = new
         })) {
             Tab("Home", systemImage: "play.rectangle", value: AppTab.feed) {
-                NavigationStack(path: $feedPath) { FeedView().withRoutes().modifier(TabBarCollapseTracker()) }.miniPlayerInset(open: openNowPlaying)
+                NavigationStack(path: stack($feedPath)) { FeedView().withRoutes().modifier(TabBarCollapseTracker()) }.miniPlayerInset(open: openNowPlaying)
             }
             Tab("Library", systemImage: "books.vertical", value: AppTab.library) {
-                NavigationStack(path: $libraryPath) { LibraryView().withRoutes().modifier(TabBarCollapseTracker()) }.miniPlayerInset(open: openNowPlaying)
+                NavigationStack(path: stack($libraryPath)) { LibraryView().withRoutes().modifier(TabBarCollapseTracker()) }.miniPlayerInset(open: openNowPlaying)
             }
             Tab("Channels", systemImage: "person.2", value: AppTab.channels) {
-                NavigationStack(path: $channelsPath) { ChannelListView().withRoutes().modifier(TabBarCollapseTracker()) }.miniPlayerInset(open: openNowPlaying)
+                NavigationStack(path: stack($channelsPath)) { ChannelListView().withRoutes().modifier(TabBarCollapseTracker()) }.miniPlayerInset(open: openNowPlaying)
             }
             #if os(tvOS)
             Tab("Settings", systemImage: "gearshape", value: AppTab.settings) {
@@ -148,7 +160,7 @@ struct RootView: View {
             }
             #endif
             Tab("Search", systemImage: "magnifyingglass", value: AppTab.search, role: Self.searchRole) {
-                NavigationStack(path: $searchPath) { SearchView(initialQuery: demoSearch).withRoutes().modifier(TabBarCollapseTracker()) }.miniPlayerInset(open: openNowPlaying)
+                NavigationStack(path: stack($searchPath)) { SearchView(initialQuery: demoSearch).withRoutes().modifier(TabBarCollapseTracker()) }.miniPlayerInset(open: openNowPlaying)
             }
         }
         #if os(iOS)
@@ -160,24 +172,30 @@ struct RootView: View {
         .background(TabBarTapWatcher { fraction in
             if selection == .search, fraction > 0.78 { appState.focusSearch() }
         })
-        .overlay { MinimizeFlight() }
-        .fullScreenCover(isPresented: Binding(get: { NowPlaying.shared.playerCoverOpen },
-                                              set: { NowPlaying.shared.playerCoverOpen = $0 }),
-                         onDismiss: { NowPlaying.shared.playerCoverShown = false }) {
-            if let model = NowPlaying.shared.model {
-                NavigationStack {
-                    WatchView(summary: model.shareSummary)
+        .fullScreenCover(isPresented: $coverOpen, onDismiss: {
+            NowPlaying.shared.playerCoverShown = false
+            coverPath = []
+        }) {
+            if let coverVideo {
+                NavigationStack(path: stack($coverPath)) {
+                    WatchView(summary: coverVideo)
+                        .id(coverVideo.id)
                         .withRoutes()
-                        .environment(\.videoTransition, nil)
                 }
-                // Apple's zoom: grows out of the mini player, and a drag down shrinks it back in.
-                .navigationTransition(.zoom(sourceID: model.summary.id, in: videoTransition))
+                .environment(\.videoTransition, nil)
+                // Apple's zoom: out of the thumbnail or mini player, and a drag down zooms it back.
+                .navigationTransition(.zoom(sourceID: coverSourceID, in: videoTransition))
             }
+        }
+        // A soft tap as a video opens or tucks into the mini player.
+        .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.6), trigger: coverOpen)
+        // Once the video is playing, closing the page zooms it into the mini player (thumbnails of the
+        // playing video stop being zoom sources, so the mini player is the one left).
+        .onChange(of: NowPlaying.shared.model?.summary.id) { _, id in
+            if coverOpen, let id { coverSourceID = id }
         }
         // The mini player is drawn by each tab (see `miniPlayerInset`), not the system accessory slot,
         // which is fixed at about 47 pt and too small to show the video properly.
-        // While a video minimises (or opens) the bar is held open: it comes back full size instead of
-        // staying collapsed from the list's earlier scrolling. Scrolling collapses it again afterwards.
         .tabBarMinimizeBehavior(.onScrollDown)
         .tabViewBottomAccessory(isEnabled: NowPlaying.shared.showsMiniPlayer && NowPlaying.shared.tabBarCollapsed) {
             MiniPlayerAccessory(onOpen: openNowPlaying)
@@ -233,6 +251,9 @@ struct RootView: View {
     /// Opens a page. The Mac's detail column is one stack, so it pushes onto whatever is showing;
     /// elsewhere it goes on the Home tab.
     private func show(_ route: Route) {
+        #if os(iOS)
+        if Self.zoomsWatchPage, present(route) { return }
+        #endif
         #if !os(macOS)
         selection = .feed
         #endif
@@ -240,75 +261,99 @@ struct RootView: View {
     }
 
     #if os(iOS)
-    /// Pops the video pages off the end of the current tab's stack, leaving the video in the mini player.
+    /// Closes the watch page, leaving the video in the mini player: the zoom layer zooms back into it
+    /// (iPhone); on iPad the video pages are popped off the current tab's stack.
     private func minimizeVideo() {
-        // Prototype: closing the zoomed page zooms it back into the mini player.
-        if NowPlaying.shared.playerCoverOpen { NowPlaying.shared.playerCoverOpen = false; return }
+        if coverOpen {
+            if let id = NowPlaying.shared.model?.summary.id { coverSourceID = id }
+            coverOpen = false
+            return
+        }
         func trimmed(_ path: [Route]) -> [Route] {
             var path = path
             while let last = path.last, last.isVideoPage { path.removeLast() }
             return path
         }
-        // The page is removed at once (no fade to black: the screen underneath is just there), and its
-        // video shrinks into the mini player, which fades in where it settles.
-        NowPlaying.shared.minimizing = true
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(30))
-            var instant = Transaction(animation: nil)
-            instant.disablesAnimations = true
-            withTransaction(instant) {
-                switch selection {
-                case .library: libraryPath = trimmed(libraryPath)
-                case .channels: channelsPath = trimmed(channelsPath)
-                case .search: searchPath = trimmed(searchPath)
-                default: feedPath = trimmed(feedPath)
+        switch selection {
+        case .library: libraryPath = trimmed(libraryPath)
+        case .channels: channelsPath = trimmed(channelsPath)
+        case .search: searchPath = trimmed(searchPath)
+        default: feedPath = trimmed(feedPath)
+        }
+    }
+
+    /// A tab's (or the zoom layer's) stack, with video pages opened as the zoom layer on iPhone.
+    private func stack(_ path: Binding<[Route]>) -> Binding<[Route]> {
+        Binding(get: { path.wrappedValue }, set: { new in
+            if Self.zoomsWatchPage, new.count > path.wrappedValue.count, let last = new.last, last.isVideoPage {
+                path.wrappedValue = Array(new.dropLast())
+                present(last)  // after: opening from inside the layer also clears the layer's own stack
+            } else {
+                path.wrappedValue = new
+            }
+        })
+    }
+
+    /// Opens a video (or a playlist from the top) as the zoom layer. Already open: it switches video.
+    @discardableResult
+    private func present(_ route: Route) -> Bool {
+        let video: VideoSummary
+        switch route {
+        case .video(let summary):
+            video = summary
+        case .playAll(let playlistId, let shuffled):
+            let items = context.items(in: playlistId).sorted { $0.addedAt > $1.addedAt }.map(\.summary)
+            let order = shuffled ? items.shuffled() : items
+            guard let first = order.first else { return true }
+            PlayQueue.shared.replace(with: Array(order.dropFirst()))
+            video = first
+        default:
+            return false
+        }
+        if coverOpen {
+            // Already watching: the layer's page becomes the new video. From a page opened inside it
+            // (a channel), go back first and swap once that has settled: swapping mid-pop makes the
+            // old page briefly reappear and take playback back.
+            if coverPath.isEmpty {
+                coverVideo = video
+            } else {
+                coverPath = []
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(450))
+                    coverVideo = video
                 }
             }
-            // Let the screen underneath settle (the tab bar comes back), so the mini player's place is final.
-            try? await Task.sleep(for: .milliseconds(80))
-            withAnimation(.smooth(duration: 0.45)) { NowPlaying.shared.collapsed = true }
-            try? await Task.sleep(for: .milliseconds(470))
-            // The real mini player takes over exactly where the flight ended.
-            withTransaction(instant) {
-                NowPlaying.shared.minimizing = false
-                NowPlaying.shared.collapsed = false
-            }
+            return true
         }
+        coverPath = []
+        coverVideo = video
+        coverSourceID = video.id
+        NowPlaying.shared.playerCoverShown = true
+        coverOpen = true
+        return true
     }
     #endif
 
-    /// The mini player's Open: the playing video's page, pushed where you are.
+    /// The mini player's Open: the playing video's page (zooming out of the mini player on iPhone).
     private func openNowPlaying() {
         guard let model = NowPlaying.shared.model else { return }
         let route = Route.video(model.shareSummary)
         #if os(macOS)
         feedPath.append(route)
         #else
-        if NowPlaying.zoomPrototype {
-            NowPlaying.shared.playerCoverShown = true
-            NowPlaying.shared.playerCoverOpen = true
+        #if os(iOS)
+        if Self.zoomsWatchPage {
+            present(route)
             return
         }
-        // From the full-size mini player, the video grows into the page as it opens.
-        if NowPlaying.shared.showsMiniPlayer, !NowPlaying.shared.tabBarCollapsed, NowPlaying.shared.miniVideoFrame != .zero {
-            NowPlaying.shared.expanding = true
-            Task { @MainActor in
-                var instant = Transaction(animation: nil)
-                instant.disablesAnimations = true
-                withTransaction(instant) { push(route) }
-                try? await Task.sleep(for: .milliseconds(40))  // its player's place is known from the last page
-                withAnimation(.smooth(duration: 0.45)) { NowPlaying.shared.collapsed = true }
-                try? await Task.sleep(for: .milliseconds(470))
-                withTransaction(instant) {
-                    NowPlaying.shared.expanding = false
-                    NowPlaying.shared.collapsed = false
-                }
-            }
-            return
-        }
+        #endif
         push(route)
         #endif
     }
+
+    #if os(tvOS)
+    private func stack(_ path: Binding<[Route]>) -> Binding<[Route]> { path }
+    #endif
 
     #if !os(macOS)
     private func push(_ route: Route) {
@@ -370,8 +415,8 @@ struct RootView: View {
             #endif
         }
         if let id = DemoLaunch.value("--demo-video") {
-            feedPath = [.video(VideoSummary(id: id, title: "", author: nil, channelId: nil, duration: nil,
-                                            thumbnail: nil, views: nil, published: nil))]
+            show(.video(VideoSummary(id: id, title: "", author: nil, channelId: nil, duration: nil,
+                                     thumbnail: nil, views: nil, published: nil)))
         }
     }
     #endif

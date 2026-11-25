@@ -76,8 +76,8 @@ struct MiniPlayer: View {
                 // The video is the point of the mini player: it fills the bar's whole left end, edge to
                 // edge, and the bar's rounded corners trim it.
                 Group {
-                    // An AVPlayer shows its picture in only its newest layer: while the zoomed page is
-                    // open (prototype), the mini player shows the thumbnail so the page keeps the video.
+                    // An AVPlayer shows its picture in only its newest layer: while a watch page is open
+                    // over it, the mini player shows the thumbnail so the page keeps the video.
                     if nowPlaying.playerCoverShown {
                         RemoteImage(url: model.summary.thumbnail.flatMap(URL.init(string:)), maxPixels: 300) { Color.black }
                     } else {
@@ -86,13 +86,6 @@ struct MiniPlayer: View {
                 }
                     .frame(width: Self.videoSize.width, height: Self.videoSize.height)
                     .clipped()
-                    // While the page's video is flying in, this slot stays empty: it's the same picture.
-                    .opacity(nowPlaying.minimizing || nowPlaying.expanding ? 0 : 1)
-                    #if os(iOS)
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
-                        nowPlaying.miniVideoFrame = frame
-                    }
-                    #endif
             }
             VStack(alignment: .leading, spacing: 1) {
                 Text(model.title).font(.system(size: 14, weight: .semibold)).lineLimit(2)
@@ -355,30 +348,6 @@ struct TabBarCollapseTracker: ViewModifier {
     }
 }
 
-/// The video travelling from the watch page's player to the mini player's video, over everything,
-/// while a page minimises: the picture itself shrinks into place.
-struct MinimizeFlight: View {
-    private let nowPlaying = NowPlaying.shared
-
-    var body: some View {
-        if nowPlaying.minimizing || nowPlaying.expanding, let player = nowPlaying.model?.playback?.player {
-            let page = nowPlaying.playerFrame
-            let mini = nowPlaying.miniVideoFrame == .zero ? page : nowPlaying.miniVideoFrame
-            // Minimising: page → mini. Opening: mini → page.
-            let from = nowPlaying.expanding ? mini : page
-            let to = nowPlaying.expanding ? page : mini
-            let frame = nowPlaying.collapsed ? to : from
-            MiniVideo(player: player)
-                .frame(width: frame.width, height: frame.height)
-                .position(x: frame.midX, y: frame.midY)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .ignoresSafeArea()
-                .animation(.smooth(duration: 0.45), value: nowPlaying.collapsed)
-                .allowsHitTesting(false)
-        }
-    }
-}
-
 extension View {
     /// Draws the mini player just above the tab bar (iPhone and iPad) while a video is playing and no
     /// watch page is showing. Part of the tab's content, so it moves with the bar and above its safe area.
@@ -389,19 +358,14 @@ extension View {
                 Color.clear.frame(height: MiniPlayer.videoSize.height + MiniPlayer.bottomGap)
             }
         }
-        // ...which is drawn over it, always as this same view: while a page shrinks into it, and after,
-        // so the video never has a second copy to hand over to (which showed as a snap).
+        // ...which is drawn over it.
         .overlay(alignment: .bottom) {
-            if NowPlaying.shared.showsMiniPlayer, !NowPlaying.shared.tabBarCollapsed || NowPlaying.shared.minimizing || NowPlaying.shared.expanding {
+            if NowPlaying.shared.showsMiniPlayer, !NowPlaying.shared.tabBarCollapsed {
                 MiniPlayer(onOpen: open)
                     .padding(.horizontal, 16)
                     .padding(.bottom, MiniPlayer.bottomGap)
-                    // Fades in as a page shrinks into it, and out as one grows out of it.
-                    .opacity(NowPlaying.shared.minimizing ? (NowPlaying.shared.collapsed ? 1 : 0)
-                             : NowPlaying.shared.expanding ? (NowPlaying.shared.collapsed ? 0 : 1) : 1)
-                    .animation(.easeOut(duration: 0.3), value: NowPlaying.shared.collapsed)
-                    // Appears and leaves in place when a page comes or goes; slides when it just starts or stops.
-                    .transition(NowPlaying.shared.minimizing || NowPlaying.shared.expanding || NowPlaying.shared.visiblePages > 0
+                    // Slides in when a video starts minimised; under a watch page it's simply there.
+                    .transition(NowPlaying.shared.playerCoverShown || NowPlaying.shared.visiblePages > 0
                                 ? .identity : .move(edge: .bottom).combined(with: .opacity))
             }
         }

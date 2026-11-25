@@ -4,17 +4,26 @@ import SwiftUI
 
 /// Owns the `AVPlayerLayer` that draws the video and its Picture in Picture controller.
 /// MeTube draws its own controls on top (`GlassPlayer`); Apple TV keeps the system player.
-@MainActor
+@MainActor @Observable
 final class PlayerLayerHost: NSObject, AVPictureInPictureControllerDelegate {
-    let layer = AVPlayerLayer()
-    private var pip: AVPictureInPictureController?
+    @ObservationIgnored let layer = AVPlayerLayer()
+    /// The layer is showing a frame; until then the player shows the video's thumbnail instead of black.
+    private(set) var hasPicture = false
+    @ObservationIgnored private var readyObservation: NSKeyValueObservation?
+    @ObservationIgnored private var pip: AVPictureInPictureController?
     /// Told when Picture in Picture starts (true) and ends (false).
-    var onPictureInPictureChange: ((Bool) -> Void)?
+    @ObservationIgnored var onPictureInPictureChange: ((Bool) -> Void)?
 
     func attach(_ player: AVPlayer) {
         guard layer.player !== player else { return }
         layer.player = player
         layer.videoGravity = .resizeAspect
+        if readyObservation == nil {
+            readyObservation = layer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] layer, _ in
+                let ready = layer.isReadyForDisplay
+                Task { @MainActor in if self?.hasPicture != ready { self?.hasPicture = ready } }
+            }
+        }
         if pip == nil, AVPictureInPictureController.isPictureInPictureSupported() {
             pip = AVPictureInPictureController(playerLayer: layer)
             pip?.delegate = self

@@ -60,8 +60,9 @@ struct GlassPlayer: View {
     var body: some View {
         ZStack {
             Color.black
-            // Until the first frame: the video's thumbnail (what a page zooms out of), not a black box.
-            if !host.hasPicture {
+            // Until the first frame, and while audio only: the video's thumbnail (what a page zooms out
+            // of), not a black box.
+            if !host.hasPicture || session.isAudioOnly {
                 // The card's own thumbnail address when known, so it's already cached from the list.
                 RemoteImage(url: video?.thumbnail.flatMap(URL.init(string:)) ?? URL(string: "https://i.ytimg.com/vi/\(session.videoId)/hqdefault.jpg"),
                             maxPixels: 720) { Color.black }
@@ -74,6 +75,18 @@ struct GlassPlayer: View {
                 // Island), unless pinched out to fill the screen.
                 .padding(isFullScreen && !fillsScreen ? safeInsets : EdgeInsets())
                 .animation(.smooth(duration: 0.3), value: fillsScreen)
+                .opacity(session.isAudioOnly ? 0 : 1)
+            // The badge steps aside for the controls (the quality button says "Audio" then).
+            if session.isAudioOnly && !controlsVisible {
+                Label("Audio Only", systemImage: "headphones")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .glassEffect(.regular, in: .capsule)
+                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                    .allowsHitTesting(false)
+            }
             // Taps on the picture land on this layer, *under* the controls, so buttons always get
             // their own taps first (a gesture on the whole player could take them from the buttons).
             Color.clear
@@ -860,11 +873,15 @@ struct PlaybackSettingsPanel: View {
             VStack(alignment: .leading, spacing: 6) {
                 header("Quality")
                 qualityRow("Auto", note: session.qualityCap == 0 && session.playingHeight > 0 ? "now \(session.qualityLabel)" : nil,
-                           selected: session.qualityCap == 0) { session.setQualityCap(0) }
+                           selected: !session.isAudioOnly && session.qualityCap == 0) { session.setQualityCap(0) }
                 ForEach(session.qualityOptions) { option in
-                    qualityRow(option.label, note: option.height >= 1440 ? "VP9" : nil, selected: session.qualityCap == option.height) {
+                    qualityRow(option.label, note: option.height >= 1440 ? "VP9" : nil,
+                               selected: !session.isAudioOnly && session.qualityCap == option.height) {
                         session.setQualityCap(option.height)
                     }
+                }
+                qualityRow("Audio Only", note: "No video, less data", selected: session.isAudioOnly) {
+                    session.setAudioOnly(true)
                 }
                 Divider().padding(.vertical, 6)
 

@@ -237,7 +237,17 @@ struct MiniVideo: View {
 
     var body: some View {
         VideoSurface(host: host, player: session.player)
-            .background(.black)
+            .opacity(session.isAudioOnly ? 0 : 1)
+            .background {
+                // Audio only: the artwork in the mini player too.
+                if session.isAudioOnly {
+                    RemoteImage(url: URL(string: thumbnailURL(for: session.videoId)), maxPixels: 320) { Color.black }
+                        .scaledToFill()
+                } else {
+                    Color.black
+                }
+            }
+            .clipped()
             .onDisappear { PictureInPictureOwner.disappeared(host) }
             .onAppear {
                 PictureInPictureOwner.appeared(host)

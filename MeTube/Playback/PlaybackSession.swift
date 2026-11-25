@@ -137,12 +137,6 @@ final class PlaybackSession {
         self.record = record
         try? context.save()
 
-        itemStatusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
-            guard item.status == .failed else { return }
-            NSLog("[playback] stream failed: %@ %@", item.error?.localizedDescription ?? "?",
-                  (item.error as NSError?)?.userInfo.description ?? "")
-            Task { @MainActor in self?.onStreamFailed?() }
-        }
 
         // Resume automatically, without asking (HIG: Playing video), unless it was nearly finished.
         if !followsGroup, let length = details.lengthSeconds, record.position > 5, record.position < Double(length) - 15 {
@@ -170,10 +164,7 @@ final class PlaybackSession {
                                                                     queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { guard let self else { return }; self.savePosition(self.currentPosition, force: true) }
         }
-        endObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: item,
-                                                             queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.reachedEnd() }
-        }
+        observe(item)
         SharePlayModel.shared.register(player: player, videoId: details.id)
         source.onQualitiesLoaded = { [weak self] options in
             self?.qualityOptions = options
@@ -184,6 +175,21 @@ final class PlaybackSession {
         #if DEBUG
         DemoLaunch.exerciseSeeking(player)
         #endif
+    }
+
+    /// Failure and end-of-video for the stream playing (again after switching to or from audio only).
+    private func observe(_ item: AVPlayerItem) {
+        itemStatusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
+            guard item.status == .failed else { return }
+            NSLog("[playback] stream failed: %@ %@", item.error?.localizedDescription ?? "?",
+                  (item.error as NSError?)?.userInfo.description ?? "")
+            Task { @MainActor in self?.onStreamFailed?() }
+        }
+        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        endObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: item,
+                                                             queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reachedEnd() }
+        }
     }
 
     // MARK: Playback
@@ -362,7 +368,9 @@ final class PlaybackSession {
     // MARK: Quality and speed
 
     /// Allow resolutions up to `height` (0 = Auto). AVPlayer still drops lower on a slow connection.
+    /// Picking a resolution while audio only brings the video back.
     func setQualityCap(_ height: Int) {
+        if isAudioOnly { setAudioOnly(false) }
         qualityCap = height
         player.currentItem?.preferredMaximumResolution = Self.resolution(forCap: height)
         refreshTVControls()
@@ -372,8 +380,31 @@ final class PlaybackSession {
         height == 0 ? .zero : CGSize(width: Double(height) * 16 / 9, height: Double(height))
     }
 
+    /// Only the sound is streamed (Quality › Audio Only): no video data, the artwork on screen instead.
+    private(set) var isAudioOnly = false
+
+    /// Switches between the video and its sound alone, at the same moment, playing or paused as it was.
+    /// (Not for downloads, which play from the file, or in SharePlay, where everyone shares one stream.)
+    func setAudioOnly(_ on: Bool) {
+        guard on != isAudioOnly, source.localPackage == nil, !followsGroup else { return }
+        let position = currentPosition
+        let wasPlaying = player.rate != 0
+        withAnimation(.smooth(duration: 0.3)) { isAudioOnly = on }
+        let item = source.makePlayerItem(audioOnly: on)
+        item.preferredMaximumResolution = Self.resolution(forCap: qualityCap)
+        observe(item)
+        player.replaceCurrentItem(with: item)
+        player.seek(to: CMTime(seconds: position, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        if wasPlaying { player.play() }
+        if on { playingHeight = 0 }
+        Task { await loadMediaOptions() }
+        refreshTVControls()
+        onStateChange?()
+    }
+
     /// "1080p60", from what's playing (or the cap before the first frame).
     var qualityLabel: String {
+        if isAudioOnly { return "Audio" }
         let height = playingHeight > 0 ? playingHeight : qualityCap
         guard height > 0 else { return "Auto" }
         let option = qualityOptions.first { $0.height == height } ?? qualityOptions.first { $0.height <= height }
@@ -627,12 +658,14 @@ final class PlaybackSession {
         guard let controller else { return }
         var items: [UIMenuElement] = []
         let auto = UIAction(title: "Auto", subtitle: qualityCap == 0 && playingHeight > 0 ? "Now \(qualityLabel)" : nil,
-                            state: qualityCap == 0 ? .on : .off) { [weak self] _ in self?.setQualityCap(0) }
+                            state: !isAudioOnly && qualityCap == 0 ? .on : .off) { [weak self] _ in self?.setQualityCap(0) }
+        let audioOnly = UIAction(title: "Audio Only", image: UIImage(systemName: "headphones"),
+                                 state: isAudioOnly ? .on : .off) { [weak self] _ in self?.setAudioOnly(true) }
         let qualityActions = [auto] + qualityOptions.map { option in
-            UIAction(title: option.label, state: option.height == qualityCap ? .on : .off) { [weak self] _ in
+            UIAction(title: option.label, state: !isAudioOnly && option.height == qualityCap ? .on : .off) { [weak self] _ in
                 self?.setQualityCap(option.height)
             }
-        }
+        } + [audioOnly]
         items.append(UIMenu(title: "Quality", image: UIImage(systemName: "sparkles.tv"), options: .singleSelection, children: qualityActions))
         if !chapters.isEmpty {
             let current = currentChapter

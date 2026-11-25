@@ -70,9 +70,11 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
     /// A downloaded copy to play instead of streaming.
     var localPackage: URL?
 
-    func makePlayerItem() -> AVPlayerItem {
+    /// - Parameter audioOnly: only the sound (no video is fetched): saves data, and suits listening.
+    func makePlayerItem(audioOnly: Bool = false) -> AVPlayerItem {
         if let localPackage { return AVPlayerItem(asset: AVURLAsset(url: localPackage)) }
-        let asset = AVURLAsset(url: URL(string: "\(Self.scheme)://\(details.id)/master.m3u8")!)
+        let playlist = audioOnly ? "audio.m3u8" : "master.m3u8"
+        let asset = AVURLAsset(url: URL(string: "\(Self.scheme)://\(details.id)/\(playlist)")!)
         asset.resourceLoader.setDelegate(self, queue: queue)
         let item = AVPlayerItem(asset: asset)
         item.preferredForwardBufferDuration = 30
@@ -96,6 +98,46 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
         queue.sync { firstVariantURL = firstVariant }
         if let onQualitiesLoaded { await onQualitiesLoaded(options) }
         return Data(master.utf8)
+    }
+
+    /// The audio-only presentation: the video's audio renditions (original language first, dubs still
+    /// selectable) with one audio-only variant, so no video segments are ever requested.
+    private func audioOnlyPlaylist() async throws -> Data {
+        guard let manifestURL else {
+            guard let audioFormat else { throw SourceError.noPlayableStreams }
+            let lines = ["#EXTM3U", "#EXT-X-VERSION:7", "#EXT-X-INDEPENDENT-SEGMENTS",
+                         "#EXT-X-STREAM-INF:BANDWIDTH=\(audioFormat.bitrate),CODECS=\"\(audioFormat.codecs)\"",
+                         mediaURL(audioFormat)]
+            return Data((lines.joined(separator: "\n") + "\n").utf8)
+        }
+        let (data, response) = try await URLSession.shared.data(from: manifestURL)
+        if let http = response as? HTTPURLResponse, http.statusCode != 200 { throw URLError(.badServerResponse) }
+        let master = Self.preferOriginalAudio(String(decoding: data, as: UTF8.self))
+        guard let audioOnly = Self.audioOnlyMaster(from: master, relativeTo: manifestURL) else { throw SourceError.noPlayableStreams }
+        return Data(audioOnly.utf8)
+    }
+
+    /// From a master playlist: the default audio rendition's group, plus one audio-only variant pointing at
+    /// that rendition. Nil when the master has no separate audio.
+    static func audioOnlyMaster(from master: String, relativeTo base: URL) -> String? {
+        let lines = master.components(separatedBy: "\n")
+        let audio = lines.filter { $0.hasPrefix("#EXT-X-MEDIA:") && $0.contains("TYPE=AUDIO") && $0.contains("URI=") }
+        guard let chosen = audio.first(where: { $0.contains("DEFAULT=YES") }) ?? audio.first,
+              let group = attribute("GROUP-ID", in: Substring(chosen)),
+              let uri = attribute("URI", in: Substring(chosen)),
+              let url = URL(string: uri, relativeTo: base)?.absoluteString else { return nil }
+        // The audio codec as the video variants using this group declare it (AAC unless said otherwise).
+        let videoCodecs = ["avc1", "av01", "vp09", "hvc1", "hev1", "dvh1"]
+        let codec = lines.lazy
+            .filter { $0.hasPrefix("#EXT-X-STREAM-INF:") && $0.contains("AUDIO=\"\(group)\"") }
+            .compactMap { attribute("CODECS", in: Substring($0)) }
+            .flatMap { $0.split(separator: ",").map(String.init) }
+            .first { codec in !videoCodecs.contains { codec.hasPrefix($0) } } ?? "mp4a.40.2"
+        let renditions = audio.filter { attribute("GROUP-ID", in: Substring($0)) == group }
+        return (["#EXTM3U", "#EXT-X-VERSION:7", "#EXT-X-INDEPENDENT-SEGMENTS"] + renditions + [
+            "#EXT-X-STREAM-INF:BANDWIDTH=160000,CODECS=\"\(codec)\",AUDIO=\"\(group)\"",
+            url,
+        ]).joined(separator: "\n") + "\n"
     }
 
     // MARK: Qualities
@@ -392,6 +434,8 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
                 var contentType = "public.m3u-playlist"
                 if url.lastPathComponent == "master.m3u8" {
                     data = try await masterPlaylist()
+                } else if url.lastPathComponent == "audio.m3u8" {
+                    data = try await audioOnlyPlaylist()
                 } else if url.pathComponents.contains("subs"), let index = Int(url.deletingPathExtension().lastPathComponent) {
                     if url.pathExtension == "vtt" {
                         data = try await subtitleFile(index: index)

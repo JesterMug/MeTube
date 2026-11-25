@@ -157,6 +157,9 @@ final class AppState {
     /// Bumped when the Search tab is picked (or tapped again): the field takes the keyboard.
     private(set) var searchFocusSerial = 0
     func focusSearch() { searchFocusSerial += 1 }
+    /// Bumped when the Search tab is tapped again while showing: back to an empty search.
+    private(set) var searchResetSerial = 0
+    func resetSearch() { searchResetSerial += 1; searchFocusSerial += 1 }
 
     /// A YouTube playlist link is being imported (shown as progress where playlists are listed).
     var importingPlaylist = false

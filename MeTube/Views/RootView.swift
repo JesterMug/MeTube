@@ -179,7 +179,11 @@ struct RootView: View {
         // Tapping Search again while on it: the system doesn't say, so watch the bar. The detached
         // search button sits at the bar's right end.
         .background(TabBarTapWatcher { fraction in
-            if selection == .search, fraction > 0.78 { appState.focusSearch() }
+            if selection == .search, fraction > 0.78 {
+                // Tapped again: back to an empty search page (as in Apple's apps), keyboard up.
+                searchPath = []
+                appState.resetSearch()
+            }
         })
         .fullScreenCover(isPresented: $coverOpen, onDismiss: {
             NowPlaying.shared.playerCoverShown = false

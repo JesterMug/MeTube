@@ -34,7 +34,12 @@ struct SearchView: View {
 
     var body: some View {
         resultsPage
+            #if os(macOS)
             .navigationTitle(submitted.isEmpty ? "Search" : submitted)
+            #else
+            // The field shows what's searched; a "Search" title above it says nothing new.
+            .navigationTitle("")
+            #endif
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)  // the field is the header; a large title only adds a gap
             #endif
@@ -67,6 +72,7 @@ struct SearchView: View {
             #if os(iOS)
             // Apple's own dictation in the search field: no permission prompt, the system handles it.
             .searchDictationBehavior(.inline(activation: .onSelect))
+            .onChange(of: appState.searchResetSerial) { reset() }
             .onChange(of: appState.searchFocusSerial) { openField() }
             .task { openField() }  // the tab was just picked: the page is only now being built
             #endif
@@ -209,6 +215,21 @@ struct SearchView: View {
 
     #if os(iOS)
     /// Puts the cursor in the field (and the keyboard up) once per request from the tab bar.
+    /// Back to the empty search page: no query, no results, filters cleared.
+    private func reset() {
+        searchTask?.cancel()
+        generation += 1
+        withAnimation(.smooth(duration: 0.25)) {
+            submitted = ""
+            query = ""
+            results = []
+            next = nil
+            errorMessage = nil
+            isLoading = false
+            filters = SearchFilters()
+        }
+    }
+
     private func openField() {
         guard appState.searchFocusSerial != handledFocus else { return }
         handledFocus = appState.searchFocusSerial

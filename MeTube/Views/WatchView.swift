@@ -161,6 +161,35 @@ final class WatchModel {
 
 #if os(tvOS)
 
+/// A video's artwork behind the Apple TV player and detail page: the same picture, at the same size, as
+/// its card, so it's already loaded and draws in the very first frame (never a black screen first).
+private struct TVArtwork: View {
+    let videoId: String
+
+    /// Sizes the app shows a video's picture at on Apple TV (cards, the Home hero, this page), best first.
+    private static let shown: [(name: String, maxPixels: Int)] = [
+        ("maxresdefault", 1920), ("hq720", 1000), ("maxresdefault", 1280), ("hqdefault", 1000), ("hqdefault", 160),
+    ]
+
+    /// Whichever of those is already in memory, read synchronously.
+    private var alreadyLoaded: CGImage? {
+        for size in Self.shown {
+            if let url = URL(string: "https://i.ytimg.com/vi/\(videoId)/\(size.name).jpg"),
+               let image = ImageCache.shared.cached(url, maxPixels: size.maxPixels) { return image }
+        }
+        return nil
+    }
+
+    var body: some View {
+        if let image = alreadyLoaded {
+            Image(decorative: image, scale: 1).resizable().aspectRatio(contentMode: .fill)
+        } else {
+            RemoteImage(url: URL(string: "https://i.ytimg.com/vi/\(videoId)/hq720.jpg"), maxPixels: 1000,
+                        fallback: URL(string: "https://i.ytimg.com/vi/\(videoId)/hqdefault.jpg")) { Color(white: 0.08) }
+        }
+    }
+}
+
 /// tvOS (HIG: Playing video): start playback immediately in full screen; when the viewer exits,
 /// show a detail page for this video with an option to resume.
 struct WatchView: View {
@@ -169,9 +198,6 @@ struct WatchView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @State private var model: WatchModel
-    /// Back was pressed in the player: once it has closed, this page goes too, so Back returns to where
-    /// the video was started from.
-    @State private var leavingWithPlayer = false
     #if DEBUG
     /// `--demo-detail` opens the detail page without the player (for checking the page itself).
     @State private var showPlayer = !CommandLine.arguments.contains("--demo-detail")
@@ -232,31 +258,31 @@ struct WatchView: View {
         }
         .background {
             // Content-layer backdrop: the video's artwork, softened so text stays legible.
-            RemoteImage(url: URL(string: "https://i.ytimg.com/vi/\(model.summary.id)/maxresdefault.jpg"), maxPixels: 1280,
-                        fallback: URL(string: "https://i.ytimg.com/vi/\(model.summary.id)/hqdefault.jpg")) { Color.black }
+            TVArtwork(videoId: model.summary.id)
                 .overlay(LinearGradient(colors: [.black.opacity(0.2), .black.opacity(0.85)], startPoint: .top, endPoint: .bottom))
                 // Darker behind the text column, so artwork with its own lettering never competes.
                 .overlay(LinearGradient(colors: [.black.opacity(0.75), .black.opacity(0.1)], startPoint: .leading, endPoint: .trailing))
                 .blur(radius: 6)
                 .ignoresSafeArea()
         }
+        // Leaving the player (Back, or the system closing it) leaves this page too: Back returns to where
+        // the video was started from, in one step.
         .fullScreenCover(isPresented: $showPlayer, onDismiss: {
             model.playback?.pause()
-            if leavingWithPlayer { dismiss() }
+            #if DEBUG
+            if CommandLine.arguments.contains("--demo-detail") { return }
+            #endif
+            dismiss()
         }) {
             ZStack {
                 // The video's artwork until its first frame is drawn (the player's own background is
                 // clear), rather than a black screen while the stream starts.
-                RemoteImage(url: URL(string: "https://i.ytimg.com/vi/\(model.summary.id)/maxresdefault.jpg"), maxPixels: 1280,
-                            fallback: URL(string: "https://i.ytimg.com/vi/\(model.summary.id)/hqdefault.jpg")) { Color.black }
+                TVArtwork(videoId: model.summary.id)
                     .overlay(Color.black.opacity(0.35))
                     .blur(radius: 18)
                     .ignoresSafeArea()
                 if let playback = model.playback {
-                    PlayerView(session: playback, onClose: {
-                        leavingWithPlayer = true
-                        showPlayer = false
-                    }).ignoresSafeArea()
+                    PlayerView(session: playback, onClose: { showPlayer = false }).ignoresSafeArea()
                 } else if let error = model.errorMessage {
                     ContentUnavailableView("Can't Play This Video", systemImage: "exclamationmark.triangle", description: Text(error))
                 } else {

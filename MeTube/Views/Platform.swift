@@ -232,6 +232,11 @@ struct PlayerView: UIViewControllerRepresentable {
         controller.delegate = context.coordinator
         // Clear until the first frame, so what's behind (the artwork) shows instead of black.
         controller.view.backgroundColor = .clear
+        // No switching the TV's picture mode to each video's frame rate and range (Settings › Video and
+        // Audio › Match Content): every switch blanks the screen for a second or two, on the way into a
+        // video, out of it and back to the app. YouTube's videos are almost all SDR; the TV's own mode
+        // shows them as they are.
+        controller.appliesPreferredDisplayCriteriaAutomatically = false
         #endif
         session.attach(controller)
         return controller

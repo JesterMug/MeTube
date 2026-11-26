@@ -12,6 +12,7 @@ struct MeTubeApp: App {
     private let container = LibraryStore.shared
     @State private var feed = FeedModel()
     @State private var appState = AppState()
+    @State private var reportedOpenProblem = false
 
     init() {
         #if DEBUG
@@ -53,6 +54,13 @@ struct MeTubeApp: App {
                 .environment(feed)
                 .environment(appState)
                 .task { await watchForSyncedChanges() }
+                .task {
+                    // The library couldn't be opened as it was: say so, once, now the window is up.
+                    if let problem = LibraryStore.openProblem, !reportedOpenProblem {
+                        reportedOpenProblem = true
+                        appState.alert = .init(title: problem.title, message: problem.message)
+                    }
+                }
                 .task { await SharePlayModel.shared.observeSessions() }
                 .task { EngineUpdater.shared.start() }
                 .task { HLSSource.prepare() }

@@ -14,7 +14,15 @@ struct VideoSummary: Codable, Identifiable, Hashable {
     /// A Short (vertical, under a minute). Only ever present when Shorts are turned on in Settings.
     var isShort: Bool? = nil
 
-    var watchURL: URL { URL(string: "https://www.youtube.com/watch?v=\(id)")! }
+    /// Built from parts: whatever the ID holds (it can come from an import or a link), this is a valid address.
+    var watchURL: URL {
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = "www.youtube.com"
+        components.path = "/watch"
+        components.queryItems = [URLQueryItem(name: "v", value: id)]
+        return components.url ?? URL(fileURLWithPath: "/")
+    }
 }
 
 struct SearchResults: Codable {

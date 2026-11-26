@@ -97,7 +97,8 @@ struct EngineLibrary: Equatable {
 
     /// `latest`, or a specific version.
     static func release(_ tag: String = "latest") async throws -> Release {
-        var request = URLRequest(url: URL(string: "https://registry.npmjs.org/youtubei.js/\(tag)")!)
+        guard let url = URL(string: "https://registry.npmjs.org/youtubei.js/")?.appending(path: tag) else { throw URLError(.badURL) }
+        var request = URLRequest(url: url)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.timeoutInterval = 20
         let (data, response) = try await URLSession.shared.data(for: request)
@@ -144,10 +145,15 @@ struct EngineLibrary: Equatable {
         guard bytes.count > 18, bytes[0] == 0x1f, bytes[1] == 0x8b, bytes[2] == 8 else { throw LibraryError.notGzip }
         let flags = bytes[3]
         var pos = 10
-        if flags & 0x04 != 0 { pos += 2 + Int(bytes[pos]) + Int(bytes[pos + 1]) << 8 }      // FEXTRA
+        if flags & 0x04 != 0 {                                                               // FEXTRA
+            guard pos + 1 < bytes.count else { throw LibraryError.notGzip }
+            pos += 2 + Int(bytes[pos]) + Int(bytes[pos + 1]) << 8
+        }
         if flags & 0x08 != 0 { while pos < bytes.count, bytes[pos] != 0 { pos += 1 }; pos += 1 }  // FNAME
         if flags & 0x10 != 0 { while pos < bytes.count, bytes[pos] != 0 { pos += 1 }; pos += 1 }  // FCOMMENT
         if flags & 0x02 != 0 { pos += 2 }                                                    // FHCRC
+        // A header that runs past the data (a damaged or hostile archive) is an error, not a crash.
+        guard pos <= bytes.count - 8 else { throw LibraryError.notGzip }
         let deflated = Data(bytes[pos..<(bytes.count - 8)])
         return try (deflated as NSData).decompressed(using: .zlib) as Data
     }
@@ -165,7 +171,7 @@ struct EngineLibrary: Equatable {
             let rawName = string(header..<header + 100)
             if rawName.isEmpty { break }
             let sizeText = string(header + 124..<header + 136).trimmingCharacters(in: .whitespaces)
-            let size = Int(sizeText, radix: 8) ?? 0
+            let size = max(0, Int(sizeText, radix: 8) ?? 0)
             let type = bytes[header + 156]
             let prefix = string(header + 345..<header + 500)
             let dataStart = header + 512

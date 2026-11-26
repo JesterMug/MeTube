@@ -122,20 +122,90 @@ enum LibraryStore {
         let url = directory.appending(path: "Library.store")
         // Unsigned builds (simulators with signing off, `swift run`) have no iCloud entitlement: stay local.
         let wantsCloud = hasCloudEntitlement && !CommandLine.arguments.contains("--no-cloud")
-        let cloud: ModelConfiguration.CloudKitDatabase = wantsCloud ? .private(cloudContainer) : .none
-        let configuration = ModelConfiguration(url: url, cloudKitDatabase: cloud)
-        do {
-            let container = try ModelContainer(for: schema, configurations: configuration)
-            isSyncing = wantsCloud
-            return container
-        } catch {
-            Log.library.error("iCloud store failed (\(error.localizedDescription, privacy: .public)); opening locally")
+
+        func open(at url: URL, cloud: Bool) throws -> ModelContainer {
+            let database: ModelConfiguration.CloudKitDatabase = cloud ? .private(cloudContainer) : .none
+            return try ModelContainer(for: schema, configurations: ModelConfiguration(url: url, cloudKitDatabase: database))
+        }
+        // In order: with iCloud; the same file without it; then, if the file itself can't be opened
+        // (damaged, or left by a newer version), it's set aside and a new one started, which iCloud
+        // fills again. The app always opens: stopping here would stop it at every launch.
+        if wantsCloud {
             do {
-                return try ModelContainer(for: schema, configurations: ModelConfiguration(url: url, cloudKitDatabase: .none))
+                let container = try open(at: url, cloud: true)
+                isSyncing = true
+                return container
             } catch {
-                fatalError("Could not open the library store: \(error)")
+                Log.library.error("iCloud store failed (\(error.localizedDescription, privacy: .public)); opening locally")
             }
         }
+        do {
+            return try open(at: url, cloud: false)
+        } catch {
+            Log.library.error("Library store failed to open (\(error.localizedDescription, privacy: .public)); setting it aside")
+        }
+        let kept = setAside(url, in: directory)
+        if wantsCloud, let container = try? open(at: url, cloud: true) {
+            isSyncing = true
+            openProblem = .startedFresh(kept: kept, syncing: true)
+            return container
+        }
+        if let container = try? open(at: url, cloud: false) {
+            openProblem = .startedFresh(kept: kept, syncing: false)
+            return container
+        }
+        // Nowhere to write at all (no space, no permission): a library in memory for this run.
+        openProblem = .temporary
+        do {
+            return try ModelContainer(for: schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        } catch {
+            // The schema itself is invalid: a programming error no user data can cause.
+            fatalError("The library schema is invalid: \(error)")
+        }
+    }
+
+    /// What went wrong opening the library, for telling the user once (nil when it opened normally).
+    enum OpenProblem: Equatable {
+        /// The library file couldn't be read; it was moved to `kept` and a new one started.
+        case startedFresh(kept: URL?, syncing: Bool)
+        /// Nothing could be saved to disk; this run's library is in memory only.
+        case temporary
+
+        var title: String {
+            switch self {
+            case .startedFresh: "Your Library Was Reset"
+            case .temporary: "Changes Won't Be Saved"
+            }
+        }
+
+        var message: String {
+            switch self {
+            case .startedFresh(_, let syncing):
+                "KoTube couldn't read its library on this device, so it started a new one. "
+                    + (syncing ? "Your subscriptions, history and playlists will return from iCloud." : "Restore a backup in Settings to bring it back.")
+                    + " The old file was kept."
+            case .temporary:
+                "KoTube couldn't open or create its library on this device (the storage may be full). You can keep watching, but nothing will be remembered until this is fixed."
+            }
+        }
+    }
+
+    private(set) static var openProblem: OpenProblem?
+
+    /// Moves the store and its companion files into a dated folder beside it; returns the folder.
+    private static func setAside(_ store: URL, in directory: URL) -> URL? {
+        let stamp = Date.now.formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false).timeSeparator(.omitted))
+        let folder = directory.appending(path: "Unreadable Library \(stamp)", directoryHint: .isDirectory)
+        let files = FileManager.default
+        guard (try? files.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else { return nil }
+        var moved = false
+        for suffix in ["", "-wal", "-shm"] {
+            let source = URL(fileURLWithPath: store.path + suffix)
+            guard files.fileExists(atPath: source.path) else { continue }
+            if (try? files.moveItem(at: source, to: folder.appending(path: source.lastPathComponent))) != nil { moved = true }
+            else { try? files.removeItem(at: source) }  // can't be moved: it must still get out of the way
+        }
+        return moved ? folder : nil
     }
 
     private(set) static var isSyncing = false

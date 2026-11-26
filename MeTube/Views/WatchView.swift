@@ -384,9 +384,12 @@ struct WatchView: View {
             #endif
         }
         #if os(iOS)
-        // The video and its title are the page: no bars. Back, SharePlay and quality float over the video.
-        .toolbar(.hidden, for: .navigationBar)
-        .toolbar(.hidden, for: .tabBar)
+        // iPhone width: the video and its title are the page, with no bars; the player has its own close
+        // button. iPad width: the system's bar stays, so its back button is the way out (the player there
+        // has none, and without the bar there was no way to leave).
+        .toolbar(isCompact ? .hidden : .visible, for: .navigationBar)
+        .toolbar(isCompact ? .hidden : .automatic, for: .tabBar)
+        .navigationBarTitleDisplayMode(.inline)
         .zoomDestination(id: summary.id, in: videoTransition)
         #else
         .navigationTitle(model.title)

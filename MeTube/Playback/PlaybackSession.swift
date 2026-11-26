@@ -528,7 +528,8 @@ final class PlaybackSession {
 
     func changeSpeed(by steps: Int) {
         let list = PlaybackPreferences.speeds
-        let index = list.firstIndex { $0 >= speed - 0.01 } ?? list.firstIndex(of: 1)!
+        guard !list.isEmpty else { return }
+        let index = list.firstIndex { $0 >= speed - 0.01 } ?? list.firstIndex(of: 1) ?? 0
         setSpeed(list[max(0, min(list.count - 1, index + steps))])
     }
 

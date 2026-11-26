@@ -140,7 +140,13 @@ final class FeedModel {
 enum RSSFeed {
     /// YouTube's feed endpoint fails intermittently (404/5xx), so each channel gets a few tries.
     static func fetch(channelId: String, attempts: Int = 3) async throws -> [VideoSummary] {
-        let url = URL(string: "https://www.youtube.com/feeds/videos.xml?channel_id=\(channelId)")!
+        // The ID may come from an import: as a query item, anything unexpected in it is escaped.
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = "www.youtube.com"
+        components.path = "/feeds/videos.xml"
+        components.queryItems = [URLQueryItem(name: "channel_id", value: channelId)]
+        guard let url = components.url else { throw URLError(.badURL) }
         var lastError: Error = URLError(.unknown)
         for attempt in 0..<attempts {
             if attempt > 0 { try? await Task.sleep(for: .milliseconds(400 * attempt * attempt)) }

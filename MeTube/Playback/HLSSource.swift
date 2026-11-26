@@ -83,7 +83,12 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
     func makePlayerItem(audioOnly: Bool = false) -> AVPlayerItem {
         if let localPackage { return AVPlayerItem(asset: AVURLAsset(url: localPackage)) }
         let playlist = audioOnly ? "audio.m3u8" : "master.m3u8"
-        let asset = AVURLAsset(url: URL(string: "\(Self.scheme)://\(details.id)/\(playlist)")!)
+        // Built from parts, so an unusual video ID can't produce an invalid address.
+        var address = URLComponents()
+        address.scheme = Self.scheme
+        address.host = details.id
+        address.path = "/\(playlist)"
+        let asset = AVURLAsset(url: address.url ?? URL(fileURLWithPath: "/\(playlist)"))
         asset.resourceLoader.setDelegate(self, queue: queue)
         let item = AVPlayerItem(asset: asset)
         item.preferredForwardBufferDuration = 30
@@ -402,7 +407,10 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
         if let cached = queue.sync(execute: { playlistCache[format.itag] }) { return cached }
         guard let initRange = format.initRange, let indexRange = format.indexRange else { throw SourceError.badIndex }
 
-        var request = URLRequest(url: URL(string: format.url)!)
+        // The address comes from YouTube: one that isn't a URL fails this stream (the player then tries
+        // its next route) rather than stopping the app.
+        guard let url = URL(string: format.url) else { throw SourceError.badIndex }
+        var request = URLRequest(url: url)
         request.setValue("bytes=\(indexRange.start)-\(indexRange.end)", forHTTPHeaderField: "Range")
         let (data, _) = try await URLSession.shared.data(for: request)
         let index = try SegmentIndex(sidx: data, boxStart: indexRange.start)

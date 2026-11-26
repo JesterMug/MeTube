@@ -135,7 +135,7 @@ struct HistoryView: View {
     private var groupedByDay: [(day: Date, records: [WatchRecord])] {
         let calendar = Calendar.current
         let groups = Dictionary(grouping: visibleRecords) { calendar.startOfDay(for: $0.lastWatched) }
-        return groups.keys.sorted(by: >).map { ($0, groups[$0]!) }
+        return groups.sorted { $0.key > $1.key }.map { ($0.key, $0.value) }
     }
 
     private func dayTitle(_ day: Date) -> String {

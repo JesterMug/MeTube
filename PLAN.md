@@ -187,6 +187,13 @@ cd engine && npm i youtubei.js@latest && npm run build && npm test
      Get the profile ahead of everything else (ask CloudKit for the profile record directly at
      launch, or keep a small "set up" marker in iCloud's key-value store, which arrives in seconds
      and needs no schema change), and don't show the sheet at all while iCloud is still importing.
+     Two causes found by reading the code (2026-11-27), seen as "channels had synced and it still
+     asked": (a) `CloudSync.waitForImport` returns after the *first* finished import, and iCloud
+     delivers in several, so channels can be in while the profile isn't; (b) a new device makes its
+     own blank main profile at launch, so once the real one arrives there are two with the same ID
+     until `mergeDuplicates` runs (5 s later), and both the check and the auto-close in
+     `FirstLaunchWelcome` look at whichever comes first, which can be the blank one. Fix: decide
+     from any copy that is set up, merge before asking, and wait for imports to go quiet.
    - **Check that profile pictures reach the other devices**, and how long they take (the photo is
      an iCloud asset, which arrives after the name and colour). Find out whether pictures set
      before 0.3.4 were lost to the duplicate-profile merge, which could keep the blank copy.

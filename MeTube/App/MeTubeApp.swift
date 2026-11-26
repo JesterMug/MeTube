@@ -152,6 +152,11 @@ struct MeTubeApp: App {
         let maintenance = await LibraryMaintenance.background()
         await maintenance.mergeDuplicates()
         await maintenance.backfillWatchLog(profile: Profiles.currentId)
+        // Once the app has settled: what YouTube says the most recently watched videos are, for Recap.
+        Task {
+            try? await Task.sleep(for: .seconds(20))
+            await VideoKinds.catchUp()
+        }
         guard LibraryStore.isSyncing else { return }
         var pending: Task<Void, Never>?
         for await _ in NotificationCenter.default.notifications(named: .NSPersistentStoreRemoteChange) {

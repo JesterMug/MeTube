@@ -400,7 +400,31 @@ async function watchExtras({ id }) {
     subscriberCount: text(owner?.subscriber_count),
     related: videos(info.watch_next_feed),
     chapters: chapters(info),
+    ...kindOf(info),
   };
+}
+
+// What YouTube itself says a video is: the category its uploader filed it under ("Music", "Gaming",
+// "Education": the watch page carries it, the playback clients don't), and whether it's an episode of
+// a podcast (YouTube adds an "Explore the podcast" shelf, with the show's playlist, to its description).
+function kindOf(info) {
+  let isPodcast = false;
+  const walk = (node, depth) => {
+    if (isPodcast || depth > 12 || node == null || typeof node !== 'object') return;
+    if (node.type === 'VideoDescriptionCourseSection') {
+      const label = `${text(node.section_title) ?? ''} ${(node.media_lockups ?? []).map((l) => text(l.video_count_short_text) ?? '').join(' ')}`;
+      if (/podcast|episode/i.test(label)) isPodcast = true;
+      return;
+    }
+    for (const key of Object.keys(node)) walk(node[key], depth + 1);
+  };
+  try { walk(info.page?.[1]?.engagement_panels, 0); } catch { /* the shelf is a bonus */ }
+  return { category: info.basic_info?.category ?? null, isPodcast };
+}
+
+// Just that, for a video watched before the app asked (see VideoKinds in the app).
+async function videoKind({ id }) {
+  return kindOf(await (await yt()).getInfo(id));
 }
 
 // Chapters from the player bar (creator or auto-generated), else from "0:00 Intro" lines in the description.
@@ -552,7 +576,7 @@ async function findInInfo({ id, phrase, client }) {
   return { hits };
 }
 
-const engine = { configure, channelTab, playlist, findInInfo, info, search, suggestions, video, duration, watchExtras, comments, replies, channel, channelVideos };
+const engine = { configure, channelTab, playlist, findInInfo, info, search, suggestions, video, duration, watchExtras, videoKind, comments, replies, channel, channelVideos };
 globalThis.engine = engine;
 
 globalThis.__engineCall = (callId, fn, jsonArgs) => {

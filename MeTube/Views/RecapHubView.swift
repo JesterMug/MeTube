@@ -34,8 +34,19 @@ struct RecapHubView: View {
             }
             .padding(Layout.pagePadding)
         }
+        // The figures follow the library by themselves (see the save observer below); pulling down, or
+        // the Mac's Refresh, asks for them now.
+        #if !os(tvOS)
+        .refreshable { await refresh() }
+        #endif
         #if os(macOS)
         .navigationSubtitle("Your watching, looked back on")
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button("Refresh", systemImage: "arrow.clockwise") { Task { await refresh() } }
+                    .help("Refresh")
+            }
+        }
         #endif
         .navigationTitle("Recap")
         .task {
@@ -45,6 +56,7 @@ struct RecapHubView: View {
             if availability?.contains(where: { $0.period == thisYear }) == true {
                 RecapWriter.shared.prepare(thisYear, profile: Profiles.currentId)
             }
+            await learnKinds()
         }
         // Saves while this page is up (a video finishing in the mini player, iCloud) refresh the figures.
         .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave).debounce(for: .seconds(2), scheduler: RunLoop.main)) { _ in
@@ -87,6 +99,22 @@ struct RecapHubView: View {
             present(thisYear)
         }
         #endif
+    }
+
+    /// Pull to refresh, and the Mac's Refresh: the figures now, with anything YouTube hasn't been
+    /// asked about yet (which videos were songs, which were podcast episodes) asked first.
+    private func refresh() async {
+        await VideoKinds.catchUp()
+        await load()
+    }
+
+    /// While the page is up, asks YouTube what the videos in the log are, a batch at a time, so the
+    /// story knows the music and the podcasts by the time it's played.
+    private func learnKinds() async {
+        for _ in 0..<6 {
+            guard !Task.isCancelled, await VideoKinds.catchUp() else { return }
+            RecapWriter.shared.prepare(thisYear, profile: Profiles.currentId)
+        }
     }
 
     private func playPending() {

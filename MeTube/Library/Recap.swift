@@ -403,12 +403,13 @@ extension LibraryMaintenance {
         // still places, never enough to invent hours that weren't measured.
         let typicalSitting = Self.typicalSitting(in: sessions)
 
-        // Songs and podcast episodes, told apart from ordinary videos. With enough music to speak of
-        // it gets its own card and stays out of the top channels and videos (a few songs don't).
+        // Songs and podcast episodes, told apart from ordinary videos. Any music gets its own card
+        // (one song is still "your music", and the card says how much) and stays out of the top
+        // channels and videos.
         let classifier = WatchKind.Classifier(viewings: sessions.map(\.viewing), knownSongs: musicLibrarySongs(profile: profile))
         let kinds = sessions.map { classifier.kind(of: $0.viewing) }
         let songPlays = zip(sessions, kinds).filter { $0.1 == WatchKind.music }.map(\.0.videoId)
-        let musicApart = songPlays.count >= 5 && Set(songPlays).count >= 3
+        let musicApart = !songPlays.isEmpty
 
         // Per video and per channel.
         typealias ChannelTally = (name: String, seconds: Double, weight: Double, videos: Set<String>, days: Set<Date>)

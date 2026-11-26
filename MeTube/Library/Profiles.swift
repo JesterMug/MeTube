@@ -26,6 +26,13 @@ final class Profile {
     }
 
     var color: Color { Profiles.color(colorIndex) }
+
+    /// Someone has set this profile up: it has a photo, or a name other than the placeholder every
+    /// library starts with. Both sync, so a profile set up on one device is set up on all of them
+    /// (and nothing new is added to what iCloud stores).
+    var isSetUp: Bool {
+        photo != nil || (!name.isEmpty && name != Profiles.mainDefaultName)
+    }
 }
 
 enum Profiles {
@@ -48,12 +55,15 @@ enum Profiles {
 
     static let mainDefaultName = "Me"
 
-    /// Whether the profile has been set up on this device (a name given, at first launch or after the
-    /// update that began asking). Kept per device: on a second device the name and picture arrive
-    /// through iCloud, and setting up there is a matter of confirming them.
+    /// This device has been through profile setup (or found the profile already set up). The profile
+    /// carries the real answer (`Profile.isSetUp`, which syncs); this only stops a device asking twice
+    /// about a profile whose owner chose to keep the placeholder name.
     static let setUpKey = "profile.setUp"
-    static var isSetUp: Bool { UserDefaults.standard.bool(forKey: setUpKey) }
+    static var askedHere: Bool { UserDefaults.standard.bool(forKey: setUpKey) }
     static func markSetUp() { UserDefaults.standard.set(true, forKey: setUpKey) }
+
+    /// Setup is asked for only when no device has done it for this profile.
+    static func needsSetUp(_ profile: Profile) -> Bool { !profile.isSetUp && !askedHere }
 }
 
 /// Which profile is showing, observed by the root view (which rebuilds every page when it changes).

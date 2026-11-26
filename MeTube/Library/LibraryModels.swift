@@ -358,11 +358,28 @@ enum LibraryStore {
                 changed = true
             }
         }
-        // Profiles: one of each (the main one can arrive from two devices that each created it).
+        // Profiles: one of each (the main one can arrive from two devices that each created it). The
+        // copy someone set up is the one kept, with anything only the others have: both main profiles
+        // carry the same creation date, so keeping "the first" could keep the blank one and delete a
+        // name and photo on every device.
         if let profiles = try? context.fetch(FetchDescriptor<Profile>(sortBy: [SortDescriptor(\.createdAt)])) {
-            var kept: Set<String> = []
-            for profile in profiles where !kept.insert(profile.profileId).inserted {
-                context.delete(profile)
+            func rank(_ profile: Profile) -> Int {
+                (profile.photo != nil ? 2 : 0) + (!profile.name.isEmpty && profile.name != Profiles.mainDefaultName ? 1 : 0)
+            }
+            for copies in Dictionary(grouping: profiles, by: \.profileId).values where copies.count > 1 {
+                // The same choice on every device: by what the copy holds, then by its own values.
+                let ordered = copies.sorted {
+                    (rank($0), $1.createdAt, $0.name) > (rank($1), $0.createdAt, $1.name)
+                }
+                let keeper = ordered[0]
+                for other in ordered.dropFirst() {
+                    if keeper.photo == nil, let photo = other.photo { keeper.photo = photo }
+                    if keeper.name.isEmpty || keeper.name == Profiles.mainDefaultName, other.isSetUp, !other.name.isEmpty {
+                        keeper.name = other.name
+                        keeper.colorIndex = other.colorIndex
+                    }
+                    context.delete(other)
+                }
                 changed = true
             }
         }

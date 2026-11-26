@@ -130,6 +130,16 @@ await check('watch extras', async () => {
   assert(x.related.every((r) => r.id && r.title), 'related missing id/title');
   return `${x.related.length} related, ${x.related.filter((r) => r.duration).length} with duration, subs=${x.subscriberCount}`;
 });
+await check('video kind', async () => {
+  // YouTube withholds the page's details from some networks (then the category is null and the app
+  // asks again later), so the values are reported, and only the shape is required.
+  const song = await engine.videoKind({ id: 'fJ9rUzIMcZQ' });  // Queen – Bohemian Rhapsody
+  assert('category' in song && typeof song.isPodcast === 'boolean', `bad shape: ${JSON.stringify(song)}`);
+  assert(song.category === null || song.category === 'Music', `a song came back as ${song.category}`);
+  const x = await engine.watchExtras({ id: videoId });
+  assert('category' in x && typeof x.isPodcast === 'boolean', 'watch extras carry no kind');
+  return `song: ${song.category}; test video: ${x.category}`;
+});
 await check('chapters', async () => {
   const e = await engine.watchExtras({ id: '-tbSCMbJA6o' });  // Blender tutorial with creator chapters
   assert(e.chapters.length > 3, `only ${e.chapters.length} chapters`);

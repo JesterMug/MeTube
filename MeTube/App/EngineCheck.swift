@@ -84,7 +84,36 @@ enum EngineCheck {
             }
             await check("watch extras") {
                 let extras = try await engine.watchExtras(video.id)
-                return "\(extras.related.count) related"
+                return "\(extras.related.count) related, category \(extras.category ?? "none")"
+            }
+            await check("video kind") {
+                let song = try await engine.videoKind("fJ9rUzIMcZQ")  // Queen – Bohemian Rhapsody
+                guard song.category == "Music", !song.isPodcast else { throw URLError(.cannotParseResponse, userInfo: [NSLocalizedDescriptionKey: "a song came back as \(song)"]) }
+                return "a song is \(song.category ?? "?")"
+            }
+            await check("kinds for logged videos") {
+                // Three real videos and one that doesn't exist, logged without a kind; a fourth viewing
+                // already marked as music is left alone.
+                let box = try ModelContainer(for: LibraryStore.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+                let context = ModelContext(box)
+                let logged = [("fJ9rUzIMcZQ", "Queen – Bohemian Rhapsody"), (video.id, video.title), ("jNQXAC9IVRw", "Me at the zoo"), ("zzzzzzzzzzz", "Gone")]
+                for (offset, entry) in logged.enumerated() {
+                    context.insert(WatchSession(videoId: entry.0, title: entry.1, channelId: nil, channelName: nil,
+                                                startedAt: Date.now.addingTimeInterval(-Double(offset) * 60), lengthSeconds: nil))
+                }
+                context.insert(WatchSession(videoId: "fJ9rUzIMcZQ", title: "Queen – Bohemian Rhapsody", channelId: nil, channelName: nil, lengthSeconds: nil))
+                try context.save()
+                let maintenance = LibraryMaintenance(modelContainer: box)
+                let ids = await maintenance.videosWithoutKind(limit: 10, skipping: [])
+                let (tags, silent) = await VideoKinds.ask(ids)
+                await maintenance.setKinds(tags)
+                let after = try ModelContext(box).fetch(FetchDescriptor<WatchSession>(sortBy: [SortDescriptor(\.startedAt, order: .reverse)]))
+                let kinds = after.map { $0.kind ?? "-" }
+                guard ids.count == 4, tags["fJ9rUzIMcZQ"] == WatchKind.music, tags["jNQXAC9IVRw"]?.hasPrefix(WatchKind.categoryPrefix) == true,
+                      silent == ["zzzzzzzzzzz"], kinds.filter({ $0 == WatchKind.music }).count == 2, kinds.filter({ $0 == "-" }).count == 1 else {
+                    throw URLError(.cannotParseResponse, userInfo: [NSLocalizedDescriptionKey: "ids \(ids), tags \(tags), silent \(silent), kinds \(kinds)"])
+                }
+                return "\(tags.sorted { $0.key < $1.key }.map(\.value).joined(separator: ", ")); no answer for \(silent.count)"
             }
             await check("comments") {
                 let page = try await engine.comments(video.id)

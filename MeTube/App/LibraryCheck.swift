@@ -145,6 +145,33 @@ extension EngineCheck {
                 expect("kind: a channel's name before a dash isn't a song", alone.kind(of: viewing("Corner - Why I lost this game", by: "Corner", length: 1500)), "nil")
                 expect("kind: a short podcast clip isn't an episode", alone.kind(of: viewing("Podcast clip: the best bit", by: "Deep Dive", length: 120)), "nil")
                 expect("kind: an ordinary video", alone.kind(of: viewing("Building a Desk, Part 3", by: "Slow Workshop", length: 1300)), "nil")
+                // YouTube's own answer, in any language, and the signs that don't need English.
+                expect("kind: what YouTube's answer is recorded as",
+                       [WatchKind.tag(for: VideoKind(category: "Music")), WatchKind.tag(for: VideoKind(category: "Gaming")),
+                        WatchKind.tag(for: VideoKind(category: "Entertainment", isPodcast: true)), WatchKind.tag(for: VideoKind())],
+                       ["music", "yt:Gaming", "podcast", nil])
+                expect("kind: the category behind a recorded answer",
+                       [WatchKind.category(ofTag: "music"), WatchKind.category(ofTag: "yt:Gaming"), WatchKind.category(ofTag: "podcast"), WatchKind.category(ofTag: nil)],
+                       ["Music", "Gaming", nil, nil])
+                var filed = viewing("カーテンコール / 缶缶", by: "缶缶 - KANKAN", length: 201)
+                expect("kind: a song with no sign in its title isn't guessed", alone.kind(of: filed), "nil")
+                filed.tagged = WatchKind.music
+                expect("kind: the same song once YouTube has said Music", alone.kind(of: filed), "Optional(\"music\")")
+                var ambient = viewing("088 // Hanami - 1 Hour Sakura Ambient Soundfield", by: "OBSIDIAN SOUNDFIELDS", length: 3600)
+                ambient.tagged = WatchKind.music
+                expect("kind: an hour of ambient music YouTube files as Music", alone.kind(of: ambient), "Optional(\"music\")")
+                var cover = viewing("サラマンダー - DECO*27（Cover） / いゔどっと", by: "いゔどっと", length: 156)
+                cover.tagged = "yt:Entertainment"
+                expect("kind: a cover in full-width brackets, filed under Entertainment", alone.kind(of: cover), "Optional(\"music\")")
+                expect("kind: covers and originals in other languages",
+                       [alone.kind(of: viewing("【歌ってみた】ヴァンパイア", by: "Someone", length: 190)), alone.kind(of: viewing("Shape of You (cover by J.Fla)", by: "JFla", length: 170)),
+                        alone.kind(of: viewing("Despacito (Video Oficial)", by: "Luis Fonsi", length: 280)), alone.kind(of: viewing("아이유 '밤편지' 뮤직비디오", by: "1theK", length: 260))],
+                       ["music", "music", "music", "music"] as [String?])
+                expect("kind: a bracket that isn't about a cover song", alone.kind(of: viewing("My New Book (Cover Reveal)", by: "An Author", length: 300)), "nil")
+                var episode = viewing("Captain Cook: To the Ends of the Earth", by: "The Rest Is History", length: 4785)
+                expect("kind: an episode with nothing in its title", alone.kind(of: episode), "nil")
+                episode.tagged = WatchKind.podcast
+                expect("kind: the same episode once YouTube lists it as a podcast", alone.kind(of: episode), "Optional(\"podcast\")")
                 expect("kind: a title that only mentions a number", alone.kind(of: viewing("Top 10 Chess Openings", by: "Chess Talk", length: 1800)), "nil")
                 let artistVideos = [viewing("Queen – Somebody to Love", by: "Queen Official", length: 300), viewing("Queen – Radio Ga Ga", by: "Queen Official", length: 340),
                                     viewing("A Kind of Magic", by: "Queen Official", length: 260)]
@@ -171,7 +198,19 @@ extension EngineCheck {
                 log("pod1aaaaaaa", "The Deep Dive Podcast #41", "The Deep Dive Podcast", at: 7 * day, seconds: 3000, length: 4900)
                 log("pod2aaaaaaa", "The Deep Dive Podcast #42", "The Deep Dive Podcast", at: 8 * day, seconds: 4000, length: 5300)
                 for part in 0..<4 { log("desk\(part)aaaaaa", "Building a Desk, Part \(part + 1)", "Slow Workshop", at: 10 * day + Double(part) * 1500, seconds: 1200, length: 1320) }
+                // The year before: three songs played once each (one YouTube files as Music, an hour of
+                // ambient music, a cover it files elsewhere) among ordinary videos.
+                log("jsong1aaaaa", "カーテンコール / 缶缶", "缶缶 - KANKAN", at: -365 * day, seconds: 201, length: 201, kind: WatchKind.music)
+                log("jsong2aaaaa", "088 // Hanami - 1 Hour Sakura Ambient Soundfield", "OBSIDIAN SOUNDFIELDS", at: -365 * day + 300, seconds: 1800, length: 3600, kind: WatchKind.music)
+                log("jsong3aaaaa", "サラマンダー - DECO*27（Cover） / いゔどっと", "いゔどっと", at: -365 * day + 4000, seconds: 156, length: 156, kind: "yt:Entertainment")
+                log("gta1aaaaaaa", "Breaking Heisenberg out of GTA Online", "Pathfinder Plays", at: -365 * day + 5000, seconds: 700, length: 716, kind: "yt:Gaming")
                 try musicBox.mainContext.save()
+                let fewSongs = await musicLibrary.recap(for: .year(2022), profile: profile)
+                expect("recap music: three songs played once are still the year's music",
+                       [fewSongs.music?.plays ?? 0, fewSongs.music?.songs ?? 0, Int(fewSongs.music?.seconds ?? 0)], [3, 3, 2157])
+                expect("recap music: a few songs get the music card, not the none card",
+                       [RecapCard.cards(for: fewSongs).contains(.music), RecapCard.cards(for: fewSongs).contains(.noListening)], [true, false])
+                expect("recap music: the ordinary video is the top video", fewSongs.topVideos.map(\.id), ["gta1aaaaaaa"])
                 let musicYear = await musicLibrary.recap(for: .year(2023), profile: profile)
                 expect("recap music: plays and songs", [musicYear.music?.plays ?? 0, musicYear.music?.songs ?? 0], [6, 3])
                 expect("recap music: top artist", musicYear.music?.topArtists.first?.name ?? "", "Queen")
@@ -249,6 +288,23 @@ extension EngineCheck {
                        "\(named.channel ?? "-") \(named.place) \(named.unfinished) \(named.keywords)", "ChessCorner watchLater false []")
                 expect("request: a word or two is just a search", [LibrarySearch.isRequest("chess"), LibrarySearch.isRequest("gpu review"),
                                                                   LibrarySearch.isRequest("videos from yesterday")], [false, false, true])
+
+                // Two devices each made the main profile; one of them set it up. That copy is the one kept.
+                let profileBox = try ModelContainer(for: LibraryStore.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+                let blank = Profile(profileId: Profiles.mainId, name: Profiles.mainDefaultName, colorIndex: 0)
+                let setUp = Profile(profileId: Profiles.mainId, name: "Sam", colorIndex: 3)
+                blank.createdAt = .distantPast
+                setUp.createdAt = .distantPast
+                profileBox.mainContext.insert(blank)
+                profileBox.mainContext.insert(setUp)
+                try profileBox.mainContext.save()
+                expect("profile: a blank one needs setting up, a named one doesn't", [blank.isSetUp, setUp.isSetUp], [false, true])
+                await LibraryMaintenance(modelContainer: profileBox).mergeDuplicates()
+                let merged = try ModelContext(profileBox).fetch(FetchDescriptor<Profile>())
+                expect("profile: duplicates merge into the one that was set up", merged.map { "\($0.name) \($0.colorIndex) \($0.isSetUp)" }, ["Sam 3 true"])
+                expect("what's new: only what's newer than the last list seen",
+                       [WhatsNew.isDue(seen: nil), WhatsNew.isDue(seen: "0.3.3"), WhatsNew.isDue(seen: "0.3.4"), WhatsNew.isDue(seen: "0.4.0")],
+                       [true, true, false, false])
 
                 // Backup and restore into an empty library, twice.
                 expect("backup covers every model", LibraryBackup.coverageProblems(), [String]())

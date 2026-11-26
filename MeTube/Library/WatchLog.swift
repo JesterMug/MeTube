@@ -25,8 +25,9 @@ final class WatchSession {
     var lengthSeconds: Int?
     /// `app` (measured), or `history` / `takeout` / `freetube` (estimated from what was imported).
     var source: String = WatchSession.measured
-    /// `music` when it's known to have been a song (a play from YouTube Music's history); otherwise
-    /// nil, and Recap works it out from the title and channel (see `WatchKind`).
+    /// What YouTube says it was, once asked (see `VideoKinds`): `music`, `podcast`, or its category
+    /// for anything else ("yt:Gaming"). A play from YouTube Music's history is `music` from the start.
+    /// Nil until then, and Recap works it out from the title and channel (see `WatchKind`).
     var kind: String?
 
     static let measured = "app"
@@ -127,6 +128,7 @@ final class WatchTimeTracker {
             self.entry = new
             return new
         }()
+        if entry.kind == nil, let kind = VideoKinds.tag(for: details.id) { entry.kind = kind }
         if entry.seconds != watched.rounded() { entry.seconds = watched.rounded() }
         if entry.skippedSeconds != skipped.rounded() { entry.skippedSeconds = skipped.rounded() }
     }

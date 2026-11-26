@@ -136,6 +136,8 @@ final class WatchModel {
             errorMessage = error.localizedDescription
         }
         extras = await extrasTask
+        // What YouTube says this is (a song, a podcast episode, its category), for the watch log.
+        if let extras { VideoKinds.remember(extras.kind, for: summary.id) }
         #if !os(tvOS)
         // Offline: what was saved with the download (no related videos or comments).
         if extras == nil { extras = download?.extras }

@@ -3,14 +3,33 @@ import Foundation
 /// What a viewing was: a song, a podcast episode, or (nil) an ordinary video. Recap tells them apart
 /// so music gets its own card instead of crowding the top videos, and podcasts get theirs.
 ///
-/// A viewing brought in from YouTube Music's history is marked as music when it's imported
-/// (`WatchSession.kind`). Everything else is worked out here from what the log already has: the
-/// title, the channel's name, the length, and the songs saved in the Music Library. YouTube's own
-/// category isn't available to the app, so each rule needs a plain sign, and anything unclear stays
-/// an ordinary video: a recap that says "no podcasts" is right far more often than one that guesses.
+/// YouTube's own word comes first: the category a video is filed under ("Music") and whether it's
+/// listed as a podcast episode, asked once per video and kept in the log (`WatchSession.kind`, see
+/// `VideoKinds`); a play brought in from YouTube Music's history is marked as music when it's imported.
+/// That works in any language. Where YouTube hasn't been asked yet, or files a song under something
+/// else (a cover under "Entertainment"), the rules below go by what the log already has: the title,
+/// the channel's name, the length, and the songs saved in the Music Library. Each of those needs a
+/// plain sign, and anything unclear stays an ordinary video: a recap that says "no podcasts" is
+/// right far more often than one that guesses.
 enum WatchKind {
     static let music = "music"
     static let podcast = "podcast"
+    /// Before YouTube's category for any other video ("yt:Gaming"): asked, and not music or a podcast.
+    static let categoryPrefix = "yt:"
+
+    /// What the log records for YouTube's answer, or nil when it gave none (so it's asked again).
+    nonisolated static func tag(for kind: VideoKind) -> String? {
+        if kind.isPodcast { return podcast }
+        guard let category = kind.category, !category.isEmpty else { return nil }
+        return category == "Music" ? music : categoryPrefix + category
+    }
+
+    /// YouTube's category for a logged viewing ("Gaming", "Music"), when it's known.
+    static func category(ofTag tag: String?) -> String? {
+        guard let tag else { return nil }
+        if tag == music { return "Music" }
+        return tag.hasPrefix(categoryPrefix) ? String(tag.dropFirst(categoryPrefix.count)) : nil
+    }
 
     /// The parts of a viewing the rules look at.
     struct Viewing: Sendable, Hashable {
@@ -42,7 +61,7 @@ enum WatchKind {
                 guard let channel = viewing.channelId, !channel.isEmpty else { continue }
                 var entry = votes[channel] ?? ([], [], [])
                 entry.videos.insert(viewing.videoId)
-                if WatchKind.looksLikePodcast(viewing) {
+                if viewing.tagged == WatchKind.podcast || WatchKind.looksLikePodcast(viewing) {
                     entry.podcasts.insert(viewing.videoId)
                 } else if songs.contains(viewing.videoId) || WatchKind.looksLikeSong(viewing) {
                     entry.music.insert(viewing.videoId)
@@ -70,11 +89,32 @@ enum WatchKind {
 
     // MARK: Rules
 
+    /// Read with every kind of bracket turned into a round one (see `plain`).
     private static let songMarkers = [
         "official video", "official music video", "official audio", "official lyric video", "lyric video", "lyrics video",
-        "(lyrics)", "[lyrics]", "(audio)", "[audio]", "official visualizer", "official visualiser", "music video",
-        "(official hd video)", "[official video]", "(mv)", "[mv]", " m/v", "official mv", "(visualizer)", "(visualiser)",
+        "(lyrics)", "(audio)", "official visualizer", "official visualiser", "music video",
+        "(official hd video)", "(mv)", " m/v", "official mv", "(visualizer)", "(visualiser)",
+        // The same things said elsewhere: covers and originals in Japanese, Korean and Chinese,
+        // official videos and audio in Spanish, Portuguese, French, German and Italian.
+        "歌ってみた", "弾いてみた", "叩いてみた", "オリジナル曲", "オリジナルmv", "(カバー)", "뮤직비디오", "(커버)", "翻唱", "官方mv",
+        "video oficial", "vídeo oficial", "videoclip oficial", "audio oficial", "áudio oficial", "clipe oficial",
+        "clip officiel", "offizielles video", "offizielles musikvideo", "video ufficiale", "(letra)", "(paroles)",
     ]
+
+    /// A title in lower case with full-width and square brackets as round ones, so "（Cover）",
+    /// "【MV】" and "[Lyrics]" read like "(cover)", "(mv)" and "(lyrics)".
+    private static func plain(_ title: String) -> String {
+        var plain = title.lowercased()
+        for (open, close) in [("（", "）"), ("【", "】"), ("［", "］"), ("[", "]"), ("「", "」"), ("『", "』")] {
+            plain = plain.replacingOccurrences(of: open, with: "(").replacingOccurrences(of: close, with: ")")
+        }
+        return plain
+    }
+
+    /// "(Cover)", "(DECO*27 cover)", "(cover by …)": a bracket that calls the video a cover.
+    private static func saysCover(_ plainTitle: String) -> Bool {
+        plainTitle.range(of: #"\((?:[^)]*\s)?cover(?:ed)?(?:\s+(?:by|ver\.?|version|song)\b[^)]*)?\s*\)"#, options: .regularExpression) != nil
+    }
 
     /// A song by its own signs: an auto-generated "Topic" or VEVO channel, a title that says so, or
     /// "Artist - Song" on the artist's own channel. Long videos (concerts, mixes, albums) aren't songs.
@@ -83,9 +123,10 @@ enum WatchKind {
         guard (length ?? 0) <= 15 * 60 else { return false }
         let channel = (viewing.channelName ?? "").lowercased()
         if channel.hasSuffix(" - topic") || channel.hasSuffix("vevo") { return true }
-        let title = viewing.title.lowercased()
+        let title = plain(viewing.title)
         if songMarkers.contains(where: title.contains) { return true }
         guard (length ?? 0) <= 10 * 60 else { return false }
+        if saysCover(title) { return true }
         // "ft." and "feat." belong to song credits (a talk show's "feat." runs far longer).
         if length != nil, title.contains(" ft. ") || title.contains(" feat. ") || title.contains("(feat. ") || title.contains("(ft. ") {
             return true

@@ -268,6 +268,10 @@ struct ProfileEditor: View {
     @State private var cropping: PickedPhoto?
     #endif
     @FocusState private var nameFocused: Bool
+    #if os(tvOS)
+    /// The swatch the remote is on: moving down from the name lands on the colour already chosen.
+    @FocusState private var focusedSwatch: Int?
+    #endif
 
     init(target: Target) {
         self.target = target
@@ -302,6 +306,103 @@ struct ProfileEditor: View {
     private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
+        #if os(tvOS)
+        tvBody
+        #else
+        standardBody
+        #endif
+    }
+
+    #if os(tvOS)
+    /// Apple TV: a screen of its own, read from across the room. The picture and what it's for on the
+    /// left; the name, the colours and the buttons on the right, each big enough to land on with the
+    /// remote. (A form of small rows, as on iPhone, is lost on a television.)
+    private var tvBody: some View {
+        VStack(spacing: 56) {
+            Text(isSetup ? "Set Up Your Profile" : existing == nil ? "New Profile" : "Edit Profile")
+                .font(.system(size: 64, weight: .bold))
+            HStack(alignment: .top, spacing: 110) {
+                VStack(spacing: 32) {
+                    ProfileAvatar(photo: photo, color: Profiles.color(colorIndex), name: trimmedName, size: 300)
+                        .shadow(color: .black.opacity(0.45), radius: 30, y: 16)
+                        .animation(.smooth, value: colorIndex)
+                    Text(isSetup ? "Your name and picture show on Home and in your Recap. Add a photo from KoTube on iPhone, iPad or Mac."
+                                 : "Add or change the photo from KoTube on iPhone, iPad or Mac.")
+                        .font(.system(size: 26))
+                        .foregroundStyle(.white.opacity(0.7))
+                        .multilineTextAlignment(.center)
+                        .frame(width: 460)
+                }
+                VStack(alignment: .leading, spacing: 40) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text("Name").font(.system(size: 28, weight: .semibold)).foregroundStyle(.white.opacity(0.7))
+                        TextField(isSetup ? "Your name" : "Name", text: $name)
+                            .focused($nameFocused)
+                            .frame(width: 760)
+                    }
+                    VStack(alignment: .leading, spacing: 18) {
+                        Text("Color").font(.system(size: 28, weight: .semibold)).foregroundStyle(.white.opacity(0.7))
+                        HStack(spacing: 26) {
+                            ForEach(Profiles.palette.indices, id: \.self) { index in
+                                Button { colorIndex = index } label: {
+                                    Circle()
+                                        .fill(Profiles.palette[index].gradient)
+                                        .frame(width: 70, height: 70)
+                                        .overlay {
+                                            if index == colorIndex {
+                                                Image(systemName: "checkmark").font(.system(size: 30, weight: .bold)).foregroundStyle(.white)
+                                            }
+                                        }
+                                }
+                                .buttonStyle(.tvAvatar)
+                                .focused($focusedSwatch, equals: index)
+                                .accessibilityLabel(Profiles.colorNames[index])
+                                .accessibilityAddTraits(index == colorIndex ? .isSelected : [])
+                            }
+                        }
+                        .focusSection()
+                        // Coming into the row (from the name above, or the buttons below) lands on
+                        // the chosen colour, not on whichever swatch happens to be nearest.
+                        .onChange(of: focusedSwatch) { old, new in
+                            if old == nil, let new, new != colorIndex { focusedSwatch = colorIndex }
+                        }
+                    }
+                    HStack(spacing: 28) {
+                        Button(isSetup ? "Continue" : existing == nil ? "Add Profile" : "Done") { save() }
+                            .disabled(trimmedName.isEmpty)
+                        if !isSetup {
+                            Button("Cancel", role: .cancel) { dismiss() }
+                            if let existing, existing.profileId != Profiles.mainId {
+                                Button("Delete Profile…", role: .destructive) { confirmingDelete = true }
+                                    .confirmationDialog("Delete “\(existing.name)”?", isPresented: $confirmingDelete, titleVisibility: .visible) {
+                                        Button("Delete Profile and Its Library", role: .destructive) { delete() }
+                                    } message: {
+                                        Text("Its subscriptions, history, Watch Later, likes and playlists are deleted on all your devices.")
+                                    }
+                            }
+                        }
+                    }
+                    .focusSection()
+                    .padding(.top, 8)
+                }
+            }
+        }
+        .padding(.horizontal, 100)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // Solid, edge to edge: a cover on Apple TV is see-through otherwise.
+        .background {
+            LinearGradient(colors: [Color(red: 0.11, green: 0.12, blue: 0.27), Color(red: 0.04, green: 0.04, blue: 0.1)],
+                           startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea()
+        }
+        .foregroundStyle(.white)
+        .environment(\.colorScheme, .dark)
+        // Setting up can't be backed out of; anything else closes with the remote's Back.
+        .onExitCommand { if !isSetup { dismiss() } }
+        .onAppear { if trimmedName.isEmpty { nameFocused = true } }
+    }
+    #else
+    private var standardBody: some View {
         NavigationStack {
             Form {
                 Section {
@@ -364,7 +465,6 @@ struct ProfileEditor: View {
         .onAppear {
             if existing == nil || (isSetup && trimmedName.isEmpty) { nameFocused = true }
         }
-        #if !os(tvOS)
         .onChange(of: photoItem) {
             guard let item = photoItem else { return }
             photoItem = nil
@@ -380,17 +480,11 @@ struct ProfileEditor: View {
                 if let cropped { withAnimation(.smooth) { photo = cropped } }
             }
         }
-        #endif
     }
+    #endif
 
-    // Read from across a room on Apple TV.
-    #if os(tvOS)
-    private static let avatarSize: CGFloat = 200
-    private static let swatchSize: CGFloat = 52
-    #else
     private static let avatarSize: CGFloat = 96
     private static let swatchSize: CGFloat = 28
-    #endif
 
     /// The avatar as it will look, with the photo choices under it.
     private var avatarEditor: some View {

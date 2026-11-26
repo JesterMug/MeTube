@@ -125,8 +125,14 @@ struct WatchExtras: Codable {
     let subscriberCount: String?
     let related: [VideoSummary]
     var chapters: [Chapter] = []
+    /// The category YouTube files the video under ("Music", "Gaming"), when it says.
+    var category: String?
+    /// YouTube lists it as an episode of a podcast.
+    var isPodcast = false
 
-    private enum CodingKeys: String, CodingKey { case description, published, relativeDate, channelAvatar, subscriberCount, related, chapters }
+    var kind: VideoKind { VideoKind(category: category, isPodcast: isPodcast) }
+
+    private enum CodingKeys: String, CodingKey { case description, published, relativeDate, channelAvatar, subscriberCount, related, chapters, category, isPodcast }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         description = try c.decodeIfPresent(String.self, forKey: .description)
@@ -136,7 +142,15 @@ struct WatchExtras: Codable {
         subscriberCount = try c.decodeIfPresent(String.self, forKey: .subscriberCount)
         related = try c.decode([VideoSummary].self, forKey: .related)
         chapters = try c.decodeIfPresent([Chapter].self, forKey: .chapters) ?? []
+        category = try c.decodeIfPresent(String.self, forKey: .category)
+        isPodcast = try c.decodeIfPresent(Bool.self, forKey: .isPodcast) ?? false
     }
+}
+
+/// What YouTube itself says a video is (see `WatchKind`, which turns it into what the log records).
+struct VideoKind: Codable, Sendable, Hashable {
+    var category: String?
+    var isPodcast = false
 }
 
 /// YouTube's preview frames for scrubbing: sheets of small thumbnails, `columns` × `rows` per sheet,
@@ -345,6 +359,10 @@ extension YouTubeEngine {
 
     func watchExtras(_ id: String) async throws -> WatchExtras {
         try await call("watchExtras", ["id": id])
+    }
+
+    func videoKind(_ id: String) async throws -> VideoKind {
+        try await call("videoKind", ["id": id])
     }
 
     func comments(_ id: String, continuation: String? = nil) async throws -> CommentPage {

@@ -125,6 +125,24 @@ enum DemoLaunch {
             context.insert(WatchSession(videoId: episode.id, title: episode.title, channelId: "UCdemoPodcast000000000000", channelName: "The Deep Dive Podcast",
                                         startedAt: date, seconds: Double(episode.length) * 0.8, lengthSeconds: episode.length))
         }
+        // Recent watching of two followed channels, with History entries: what Top Picks and the topics
+        // on the Search page are worked out from.
+        let followed: [(channel: String, name: String, titles: [String])] = [
+            ("UCdemoChessCorner00000000", "ChessCorner", ["Chess opening traps you must know", "The Sicilian Defense explained", "Chess endgames beginners get wrong",
+                                                          "World Chess Championship analysis"]),
+            ("UCdemoCircuitLab000000000", "Circuit Lab", ["Building a silent gaming PC", "Is this GPU worth it?", "The gaming PC nobody asked for"]),
+        ]
+        for (index, entry) in followed.enumerated() {
+            for (offset, title) in entry.titles.enumerated() {
+                let date = Date.now.addingTimeInterval(-Double(offset * 3 + index + 1) * 86_400)
+                let id = "demoSeen\(index)\(offset)a"
+                context.insert(WatchSession(videoId: id, title: title, channelId: entry.channel, channelName: entry.name,
+                                            startedAt: date, seconds: 800, lengthSeconds: 900))
+                let record = WatchRecord(videoId: id, title: title, author: entry.name, channelId: entry.channel, lengthSeconds: 900, lastWatched: date)
+                record.position = 880
+                context.insert(record)
+            }
+        }
         if let bingeDay = calendar.date(from: DateComponents(year: year, month: 3, day: 14, hour: 10)), bingeDay < .now {
             for part in 0..<6 {
                 context.insert(WatchSession(videoId: "bingeDemo0\(part)", title: "Building a Desk, Part \(part + 1)", channelId: "UCdemoWorkshop00000000000",

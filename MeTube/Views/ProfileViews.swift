@@ -79,36 +79,27 @@ enum ProfilePhoto {
 }
 #endif
 
-/// Switching profile from the Home page (iPhone toolbar, Mac header). Only there once a second profile
-/// exists; profiles are added and managed in Settings.
+/// The profile button on the Home page (iPhone toolbar, Mac toolbar): pick who's watching, or View All
+/// for the page where profiles are added and edited. Nothing else lives here.
 struct ProfileMenu: View {
     @Environment(\.modelContext) private var context
     @Query(sort: \Profile.createdAt) private var profiles: [Profile]
     private let state = ProfileState.shared
     var size: CGFloat = 30
-    @State private var editing: ProfileEditor.Target?
+    @State private var showingAll = false
 
     private var current: Profile? { profiles.first { $0.profileId == state.currentId } }
 
-    /// Always there: who's watching, switching (once there's more than one) and adding or editing one.
     var body: some View {
         Menu {
-            if profiles.count > 1 {
-                Picker("Profile", selection: Binding(get: { state.currentId }, set: { state.switchTo($0) })) {
-                    ForEach(profiles) { profile in
-                        Text(profile.name).tag(profile.profileId)
-                    }
+            Picker("Profile", selection: Binding(get: { state.currentId }, set: { state.switchTo($0) })) {
+                ForEach(profiles) { profile in
+                    Text(profile.name).tag(profile.profileId)
                 }
-                .pickerStyle(.inline)
             }
+            .pickerStyle(.inline)
             Section {
-                if let current {
-                    Button("Edit Profile…", systemImage: "pencil") { editing = .existing(current) }
-                }
-                Button("Add Profile…", systemImage: "person.badge.plus") {
-                    context.mainProfile()
-                    editing = .new(color: context.unusedProfileColor())
-                }
+                Button("View All", systemImage: "person.2") { showingAll = true }
             }
         } label: {
             ProfileAvatar(profile: current, size: size)
@@ -121,13 +112,41 @@ struct ProfileMenu: View {
         .accessibilityLabel("Profile")
         .accessibilityValue(current?.name ?? Profiles.mainDefaultName)
         .help("Switch profile")
-        .sheet(item: $editing) { target in ProfileEditor(target: target) }
+        .sheet(isPresented: $showingAll) { ProfilesPage() }
         .onAppear { if profiles.isEmpty { context.mainProfile() } }
+    }
+}
+
+/// Every profile, in a page of its own: tap one to switch to it, edit it, or add another.
+struct ProfilesPage: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                ProfilesSection(showsEditButtons: true)
+            }
+            #if os(macOS)
+            .formStyle(.grouped)
+            #endif
+            .navigationTitle("Profiles")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 420, minHeight: 360)
+        #endif
     }
 }
 
 /// Settings › Profiles: who's watching (tap to switch), and adding or editing one in a single sheet.
 struct ProfilesSection: View {
+    /// A visible Edit button on each row (the Profiles page); Settings keeps the swipe and the menu.
+    var showsEditButtons = false
     @Environment(\.modelContext) private var context
     @Query(sort: \Profile.createdAt) private var profiles: [Profile]
     private let state = ProfileState.shared
@@ -142,7 +161,8 @@ struct ProfilesSection: View {
                 .onAppear { context.mainProfile() }
                 .sheet(item: $editing) { target in ProfileEditor(target: target) }
         } header: {
-            Text("Profiles")
+            // The Profiles page already has the word as its title.
+            if !showsEditButtons { Text("Profiles") }
         } footer: {
             Text("Each profile has its own subscriptions, history, Watch Later, likes and playlists, synced through iCloud.")
         }
@@ -159,6 +179,12 @@ struct ProfilesSection: View {
                 Spacer()
                 if isCurrent {
                     Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(.tint)
+                }
+                if showsEditButtons {
+                    Button("Edit \(profile.name)", systemImage: "pencil") { editing = .existing(profile) }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.borderless)
+                        .padding(.leading, 6)
                 }
             }
             .contentShape(Rectangle())
@@ -185,11 +211,15 @@ struct ProfileEditor: View {
         /// A new profile, starting with a colour no other profile uses.
         case new(color: Int)
         case existing(Profile)
+        /// Setting up the profile at first launch: the same editor, with a name required and no way
+        /// to skip.
+        case setup(Profile)
 
         var id: String {
             switch self {
             case .new: "new"
             case .existing(let profile): profile.profileId
+            case .setup(let profile): "setup-" + profile.profileId
             }
         }
     }
@@ -217,11 +247,23 @@ struct ProfileEditor: View {
             _name = State(initialValue: profile.name)
             _photo = State(initialValue: profile.photo)
             _colorIndex = State(initialValue: profile.colorIndex)
+        case .setup(let profile):
+            // "Me" is only the placeholder every library starts with: the name is theirs to give.
+            _name = State(initialValue: profile.name == Profiles.mainDefaultName ? "" : profile.name)
+            _photo = State(initialValue: profile.photo)
+            _colorIndex = State(initialValue: profile.colorIndex)
         }
     }
 
     private var existing: Profile? {
-        if case .existing(let profile) = target { profile } else { nil }
+        switch target {
+        case .existing(let profile), .setup(let profile): profile
+        case .new: nil
+        }
+    }
+
+    private var isSetup: Bool {
+        if case .setup = target { true } else { false }
     }
 
     private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -233,9 +275,15 @@ struct ProfileEditor: View {
                     avatarEditor
                         .frame(maxWidth: .infinity)
                         .listRowBackground(Color.clear)
+                } footer: {
+                    if isSetup {
+                        Text("Your name and picture show on Home and in your Recap. More profiles, each with its own subscriptions and history, can be added later.")
+                            .frame(maxWidth: .infinity)
+                            .multilineTextAlignment(.center)
+                    }
                 }
                 Section("Name") {
-                    TextField("Name", text: $name)
+                    TextField(isSetup ? "Your name" : "Name", text: $name)
                         .focused($nameFocused)
                         #if os(iOS)
                         .textInputAutocapitalization(.words)
@@ -246,7 +294,7 @@ struct ProfileEditor: View {
                 Section("Color") {
                     colorPicker
                 }
-                if let existing, existing.profileId != Profiles.mainId {
+                if !isSetup, let existing, existing.profileId != Profiles.mainId {
                     Section {
                         Button("Delete Profile…", role: .destructive) { confirmingDelete = true }
                     }
@@ -255,16 +303,18 @@ struct ProfileEditor: View {
             #if os(macOS)
             .formStyle(.grouped)
             #endif
-            .navigationTitle(existing == nil ? "New Profile" : "Edit Profile")
+            .navigationTitle(isSetup ? "Set Up Your Profile" : existing == nil ? "New Profile" : "Edit Profile")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel", role: .cancel) { dismiss() }
+                if !isSetup {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel", role: .cancel) { dismiss() }
+                    }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(existing == nil ? "Add" : "Done") { save() }
+                    Button(isSetup ? "Continue" : existing == nil ? "Add" : "Done") { save() }
                         .disabled(trimmedName.isEmpty)
                 }
             }
@@ -277,8 +327,9 @@ struct ProfileEditor: View {
         #if os(macOS)
         .frame(minWidth: 380, minHeight: 460)
         #endif
+        .interactiveDismissDisabled(isSetup)
         .onAppear {
-            if existing == nil { nameFocused = true }
+            if existing == nil || (isSetup && trimmedName.isEmpty) { nameFocused = true }
         }
         #if !os(tvOS)
         .onChange(of: photoItem) {
@@ -295,10 +346,19 @@ struct ProfileEditor: View {
         #endif
     }
 
+    // Read from across a room on Apple TV.
+    #if os(tvOS)
+    private static let avatarSize: CGFloat = 200
+    private static let swatchSize: CGFloat = 52
+    #else
+    private static let avatarSize: CGFloat = 96
+    private static let swatchSize: CGFloat = 28
+    #endif
+
     /// The avatar as it will look, with the photo choices under it.
     private var avatarEditor: some View {
         VStack(spacing: 12) {
-            ProfileAvatar(photo: photo, color: Profiles.color(colorIndex), name: trimmedName, size: 96)
+            ProfileAvatar(photo: photo, color: Profiles.color(colorIndex), name: trimmedName, size: Self.avatarSize)
                 .animation(.smooth, value: colorIndex)
             #if !os(tvOS)
             HStack(spacing: 16) {
@@ -325,7 +385,7 @@ struct ProfileEditor: View {
                 } label: {
                     Circle()
                         .fill(Profiles.palette[index].gradient)
-                        .frame(width: 28, height: 28)
+                        .frame(width: Self.swatchSize, height: Self.swatchSize)
                         .overlay {
                             if index == colorIndex {
                                 Circle().strokeBorder(.primary, lineWidth: 2.5).padding(-4)
@@ -351,6 +411,7 @@ struct ProfileEditor: View {
         if profile.colorIndex != colorIndex { profile.colorIndex = colorIndex }
         if profile.photo != photo { profile.photo = photo }
         if context.hasChanges { try? context.save() }
+        if isSetup { Profiles.markSetUp() }
         dismiss()
     }
 

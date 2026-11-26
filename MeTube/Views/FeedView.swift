@@ -63,9 +63,9 @@ struct FeedView: View {
         #else
         .navigationTitle(activeGroup?.name ?? "Home")
         #if os(iOS)
+        // The title alone, large, beside the profile picture. When the feed was last brought up to
+        // date is said at the head of the feed itself, where it's about something.
         .tabPageTitle()
-        // The saved feed shows at once; this says it's being brought up to date.
-        .navigationSubtitle(subscriptions.isEmpty ? "" : (feed.statusText ?? ""))
         #endif
         #endif
         #if os(tvOS)
@@ -88,6 +88,9 @@ struct FeedView: View {
         }
         #endif
         .task(id: subscriptions.count) { await feed.refreshIfStale(channels: channels) }
+        .task(id: feed.videos.count) {
+            await TopPicksModel.shared.refresh(feed: feed.videos, subscribed: Set(subscriptions.map(\.channelId)))
+        }
         .onChange(of: appState.feedRefreshRequests) { Task { await feed.refresh(channels: channels) } }
     }
 
@@ -98,6 +101,9 @@ struct FeedView: View {
             if let record = inProgress.first { TVHomeHero(record: record) }
             #endif
             LazyVStack(alignment: .leading, spacing: Layout.sectionSpacing) {
+                #if !os(tvOS)
+                if showsTopPicks { TopPicksRow(picks: TopPicksModel.shared.picks) }
+                #endif
                 #if os(macOS)
                 // Group chips (when there are groups); the other controls are in the toolbar.
                 FeedFilterBar(groupId: $groupId, hideWatched: $hideWatched, compact: true) { editingGroups = true }
@@ -111,6 +117,7 @@ struct FeedView: View {
                 }
                 // With no hero artwork above, start below the tab bar instead of under it.
                 .padding(.top, inProgress.isEmpty ? 150 : 0)
+                if showsTopPicks { TopPicksRow(picks: TopPicksModel.shared.picks).focusSection() }
                 FeedFilterBar(groupId: $groupId, hideWatched: $hideWatched) { editingGroups = true }
                 #else
                 ChannelStrip(subscriptions: subscriptions, videos: feed.videos, watched: watchedIds)
@@ -126,7 +133,9 @@ struct FeedView: View {
                                            systemImage: hideWatched ? "checkmark.circle" : "folder",
                                            description: Text(activeGroup.map { "Nothing new from \($0.name)." } ?? "Nothing to show with these filters."))
                 }
-                ForEach(sections, id: \.title) { VideoSection(title: $0.title, videos: $0.videos) }
+                ForEach(Array(sections.enumerated()), id: \.element.title) { index, section in
+                    VideoSection(title: section.title, videos: section.videos, note: index == 0 ? feedNote : nil)
+                }
                 if !feed.failedChannels.isEmpty {
                     Label("Couldn't load \(feed.failedChannels.count) channel(s): \(feed.failedChannels.prefix(3).joined(separator: ", "))",
                           systemImage: "exclamationmark.triangle")
@@ -141,6 +150,18 @@ struct FeedView: View {
         .ignoresSafeArea(edges: [.top, .horizontal])
         #endif
         .refreshable { await feed.refresh(channels: channels) }
+    }
+
+    /// Top Picks belong to the whole feed, not to one group of channels.
+    private var showsTopPicks: Bool { activeGroup == nil && TopPicksModel.shared.picks.count >= 3 }
+
+    /// "Updated 3 min ago", at the head of the feed (the Mac says it under the window's title).
+    private var feedNote: String? {
+        #if os(iOS)
+        feed.statusText
+        #else
+        nil
+        #endif
     }
 
     #if os(macOS)

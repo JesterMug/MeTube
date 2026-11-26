@@ -47,6 +47,13 @@ enum Profiles {
     static func color(_ index: Int) -> Color { palette[((index % palette.count) + palette.count) % palette.count] }
 
     static let mainDefaultName = "Me"
+
+    /// Whether the profile has been set up on this device (a name given, at first launch or after the
+    /// update that began asking). Kept per device: on a second device the name and picture arrive
+    /// through iCloud, and setting up there is a matter of confirming them.
+    static let setUpKey = "profile.setUp"
+    static var isSetUp: Bool { UserDefaults.standard.bool(forKey: setUpKey) }
+    static func markSetUp() { UserDefaults.standard.set(true, forKey: setUpKey) }
 }
 
 /// Which profile is showing, observed by the root view (which rebuilds every page when it changes).

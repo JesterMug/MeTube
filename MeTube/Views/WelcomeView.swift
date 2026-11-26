@@ -29,11 +29,11 @@ struct WelcomeView: View {
     private var whatsNew: [Feature] {
         var list = [
             Feature(symbol: "sparkles", color: Color(red: 0.95, green: 0.35, blue: 0.65), title: "Your Recap",
-                    detail: "Your year and every month, told in cards: top channels, favourite videos, your viewing personality. Written with Apple Intelligence where it's available."),
+                    detail: "Your year and every month, told in cards: top channels, your music and podcasts, your viewing personality, with your top song playing underneath."),
             Feature(symbol: "person.2.crop.square.stack.fill", color: Color(red: 0.25, green: 0.55, blue: 1), title: "Profiles",
                     detail: "Everyone at home gets their own subscriptions, history, playlists and recommendations."),
-            Feature(symbol: "square.grid.2x2.fill", color: .orange, title: "Browse and For You",
-                    detail: "New uploads picked for you, and topics from what you watch, before you search."),
+            Feature(symbol: "square.grid.2x2.fill", color: .orange, title: "Top Picks and Browse",
+                    detail: "A row of picks on Home, from your channels and beyond them, and topics from what you watch on the Search page."),
             Feature(symbol: "wand.and.sparkles", color: .purple, title: "A smarter library",
                     detail: "Find something you watched by describing it, and let Pick for Me choose from Watch Later."),
             Feature(symbol: "moon.zzz.fill", color: .indigo, title: "Audio Only and a sleep timer",
@@ -268,7 +268,7 @@ extension View {
 enum WhatsNew {
     static let seenKey = "whatsNew.seenVersion"
     /// The last version with something to tell; bumped when the screen's list changes.
-    static let introducedIn = "0.3.0"
+    static let introducedIn = "0.3.3"
     static var current: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? introducedIn }
 
     /// Not seen yet: an earlier version's (or no) record of it.
@@ -280,7 +280,11 @@ enum WhatsNew {
 
 private struct FirstLaunchWelcome: ViewModifier {
     @AppStorage("welcome.seen") private var seen = false
+    @Environment(\.modelContext) private var context
     @State private var showing: WelcomeView.Kind?
+    /// Setting up the profile: after the welcome on a first launch, and once for everyone who had
+    /// KoTube before it asked. It can't be skipped.
+    @State private var settingUp: ProfileEditor.Target?
 
     func body(content: Content) -> some View {
         content
@@ -293,14 +297,31 @@ private struct FirstLaunchWelcome: ViewModifier {
                     showing = .welcome
                 } else if WhatsNew.isDue(seen: UserDefaults.standard.string(forKey: WhatsNew.seenKey)) {
                     showing = .whatsNew
+                } else {
+                    setUpProfileIfNeeded()
                 }
             }
             #if os(tvOS)
-            .fullScreenCover(item: $showing, onDismiss: markSeen) { WelcomeView(kind: $0) }
+            .fullScreenCover(item: $showing, onDismiss: welcomed) { WelcomeView(kind: $0) }
+            .fullScreenCover(item: $settingUp) { target in
+                // A cover on Apple TV is see-through: give it the welcome's own backdrop.
+                ProfileEditor(target: target)
+                    .background {
+                        LinearGradient(colors: [Color(red: 0.11, green: 0.12, blue: 0.27), Color(red: 0.04, green: 0.04, blue: 0.1)],
+                                       startPoint: .top, endPoint: .bottom)
+                            .ignoresSafeArea()
+                    }
+            }
             #else
-            .sheet(item: $showing, onDismiss: markSeen) { kind in
+            .sheet(item: $showing, onDismiss: welcomed) { kind in
                 WelcomeView(kind: kind)
                     .interactiveDismissDisabled()
+                    #if os(iOS)
+                    .presentationDetents([.large])
+                    #endif
+            }
+            .sheet(item: $settingUp) { target in
+                ProfileEditor(target: target)
                     #if os(iOS)
                     .presentationDetents([.large])
                     #endif
@@ -308,8 +329,27 @@ private struct FirstLaunchWelcome: ViewModifier {
             #endif
     }
 
-    private func markSeen() {
+    /// The welcome has gone: remember it, then set up the profile (one sheet after the other, never
+    /// two at once).
+    private func welcomed() {
         seen = true
         UserDefaults.standard.set(WhatsNew.current, forKey: WhatsNew.seenKey)
+        setUpProfileIfNeeded()
+    }
+
+    private func setUpProfileIfNeeded() {
+        #if DEBUG
+        // The demo launches used for checking screens start on the screen asked for.
+        let demo = CommandLine.arguments.contains { $0.hasPrefix("--demo-") }
+        if demo, !CommandLine.arguments.contains("--demo-profile-setup") { return }
+        if CommandLine.arguments.contains("--demo-profile-setup") { settingUp = .setup(currentProfile()); return }
+        #endif
+        guard !Profiles.isSetUp else { return }
+        settingUp = .setup(currentProfile())
+    }
+
+    private func currentProfile() -> Profile {
+        let id = Profiles.currentId
+        return context.profiles().first { $0.profileId == id } ?? context.mainProfile()
     }
 }

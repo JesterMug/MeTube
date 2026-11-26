@@ -5,12 +5,25 @@ import SwiftUI
 struct VideoSection: View {
     let title: String
     let videos: [VideoSummary]
+    /// A quiet word at the end of the header ("Updated 3 min ago").
+    var note: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text(title)
-                .font(.title2.weight(.bold))
-                .accessibilityAddTraits(.isHeader)
+            HStack(alignment: .firstTextBaseline) {
+                Text(title)
+                    .font(.title2.weight(.bold))
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 12)
+                if let note {
+                    Text(note)
+                        .font(.footnote)
+                        .foregroundStyle(.muted)
+                        .lineLimit(1)
+                        .contentTransition(.opacity)
+                        .animation(.smooth(duration: 0.3), value: note)
+                }
+            }
             VideoGrid(videos: videos)
         }
     }

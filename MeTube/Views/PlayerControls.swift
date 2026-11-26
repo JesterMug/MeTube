@@ -159,6 +159,7 @@ struct UpNextOverlay: View {
                         .noSquish()
                     }
                     .buttonStyle(.glassProminent)
+                    .tint(.metubeRed)
                 }
                 .controlSize(compact ? .regular : .large)
             }

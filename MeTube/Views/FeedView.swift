@@ -189,6 +189,7 @@ struct FeedView: View {
             #if os(macOS)
             Button("Import from FreeTube") { appState.importFromFreeTube(into: context) }
                 .buttonStyle(.glassProminent)
+                .tint(.metubeRed)
             #endif
         }
     }

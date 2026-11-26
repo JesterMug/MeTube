@@ -172,6 +172,7 @@ struct WelcomeView: View {
                 Button { finish() } label: {
                     Text("Continue")
                         .font(.headline)
+                        .foregroundStyle(.white)
                         .frame(maxWidth: 420)
                         .frame(height: buttonHeight)
                 }

@@ -57,6 +57,14 @@ struct GlassPlayer: View {
     private var dragCorner: CGFloat { dragDown * 28 }
     #endif
 
+    /// The safe area on the camera's side only: the sides in landscape, the top when upright.
+    private var pictureInsets: EdgeInsets {
+        if safeInsets.leading + safeInsets.trailing > safeInsets.top {
+            return EdgeInsets(top: 0, leading: safeInsets.leading, bottom: 0, trailing: safeInsets.trailing)
+        }
+        return EdgeInsets(top: safeInsets.top, leading: 0, bottom: 0, trailing: 0)
+    }
+
     var body: some View {
         ZStack {
             Color.black
@@ -71,9 +79,10 @@ struct GlassPlayer: View {
                     .transition(.opacity)
             }
             VideoSurface(host: host, player: session.player)
-                // Full screen: the whole picture inside the safe area (clear of the notch or Dynamic
-                // Island), unless pinched out to fill the screen.
-                .padding(isFullScreen && !fillsScreen ? safeInsets : EdgeInsets())
+                // Full screen: the whole picture clear of the notch or Dynamic Island, unless pinched out to
+                // fill the screen. Only that edge: the home indicator sits over the picture, as in Apple's
+                // player, rather than leaving a black band below it.
+                .padding(isFullScreen && !fillsScreen ? pictureInsets : EdgeInsets())
                 .animation(.smooth(duration: 0.3), value: fillsScreen)
                 .opacity(session.isAudioOnly ? 0 : 1)
             // The badge steps aside for the controls (the quality button says "Audio" then).

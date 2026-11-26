@@ -9,25 +9,67 @@ import SwiftData
 /// folder rather than by a fixed path:
 /// - `subscriptions.csv`: Channel Id, Channel Url, Channel Title
 /// - `<playlist title>-videos.csv` (or `<title>.csv` in older exports): Video ID, timestamp
+/// - `playlists.csv`: every playlist, by title (tells a deleted playlist from one left out)
 /// - `watch-history.json`: [{ title: "Watched …", titleUrl, subtitles: [{ name, url }], time }]
 ///   (the HTML history format can't be read; choose JSON in Takeout)
 ///
-/// Everything merges into the existing library: nothing already there is duplicated or overwritten.
+/// Importing again brings the library up to date with YouTube: what's new is added, newer viewings
+/// move History along, and what was removed on YouTube since the last import is removed here too.
+/// Only what an import brought in is ever removed: channels and videos added in KoTube stay, and so
+/// does anything the export leaves out (a part not chosen in Takeout, history YouTube deleted itself).
 enum TakeoutImporter {
-    struct Result {
+    struct Result: Sendable {
         var subscriptionsAdded = 0
+        var subscriptionsRemoved = 0
         var playlistsAdded = 0
+        var playlistsRemoved = 0
         var playlistVideosAdded = 0
+        var playlistVideosRemoved = 0
         var historyAdded = 0
+        var historyUpdated = 0
+        var historyRemoved = 0
         var historyWasHTML = false
+        /// Nothing earlier to compare with (the first import on this device), though the library
+        /// already had some of it: removals carry over from the next import.
+        var removalsStartNextTime = false
 
         var summary: String {
-            var lines = ["Added \(subscriptionsAdded) subscriptions, \(playlistVideosAdded) videos in \(playlistsAdded) new playlists, and \(historyAdded) history entries."]
+            var added: [String] = []
+            if subscriptionsAdded > 0 { added.append(counted(subscriptionsAdded, "subscription")) }
+            if playlistVideosAdded > 0 {
+                added.append(counted(playlistVideosAdded, "video") + " to playlists"
+                             + (playlistsAdded > 0 ? " (\(counted(playlistsAdded, "new playlist")))" : ""))
+            }
+            if historyAdded > 0 { added.append(counted(historyAdded, "history entry", "history entries")) }
+            var lines = [added.isEmpty ? "Nothing new to add." : "Added \(added.formatted(.list(type: .and)))."]
+            if historyUpdated > 0 {
+                lines.append("Updated when you last watched \(counted(historyUpdated, "video")).")
+            }
+            var removed: [String] = []
+            if subscriptionsRemoved > 0 { removed.append(counted(subscriptionsRemoved, "subscription")) }
+            if playlistsRemoved > 0 { removed.append(counted(playlistsRemoved, "playlist")) }
+            if playlistVideosRemoved > 0 { removed.append(counted(playlistVideosRemoved, "playlist video")) }
+            if historyRemoved > 0 { removed.append(counted(historyRemoved, "history entry", "history entries")) }
+            if !removed.isEmpty {
+                lines.append("Removed what you removed on YouTube: \(removed.formatted(.list(type: .and))).")
+            } else if removalsStartNextTime {
+                lines.append("From your next import on, subscriptions and playlist videos you remove on YouTube are removed here too.")
+            }
             if historyWasHTML {
                 lines.append("Watch history was exported as HTML, which can't be read. Export again with JSON chosen for history to bring it in.")
             }
             return lines.joined(separator: "\n\n")
         }
+    }
+
+    /// What the last import on this device brought in, so the next can tell what was removed on
+    /// YouTube in between. Kept per profile, next to the library.
+    struct Snapshot: Codable, Sendable, Equatable {
+        var importedAt: Date
+        /// Channel IDs in the export's subscriptions.
+        var subscriptions: Set<String>?
+        /// Video IDs in each exported playlist, by KoTube playlist ID.
+        var playlists: [String: Set<String>]
     }
 
     enum ImportError: LocalizedError {
@@ -37,26 +79,37 @@ enum TakeoutImporter {
         }
     }
 
-    @MainActor
-    static func run(from root: URL, into context: ModelContext) throws -> Result {
+    /// Imports the export at `root` into `profile`'s library, given the snapshot of the previous
+    /// import (nil if none), and returns what changed with the snapshot to keep for next time.
+    static func run(from root: URL, into context: ModelContext, profile: String, previous: Snapshot?,
+                    now: Date = .now) throws -> (result: Result, snapshot: Snapshot) {
         let files = allFiles(under: root)
         var result = Result()
+        var snapshot = Snapshot(importedAt: now, subscriptions: previous?.subscriptions, playlists: previous?.playlists ?? [:])
         var found = false
 
-        if let subscriptions = files.first(where: { $0.lastPathComponent.lowercased() == "subscriptions.csv" }) {
+        if let file = files.first(where: { $0.lastPathComponent.lowercased() == "subscriptions.csv" }) {
             found = true
-            importSubscriptions(from: subscriptions, into: context, result: &result)
+            importSubscriptions(from: file, into: context, profile: profile, previous: previous, snapshot: &snapshot, result: &result)
         }
 
-        let playlistFiles = files.filter { isPlaylistCSV($0) }
-        if !playlistFiles.isEmpty { found = true }
+        let playlistFiles = files.filter(isPlaylistCSV)
+        let playlistIndex = files.first { $0.lastPathComponent.lowercased() == "playlists.csv" }
+        if !playlistFiles.isEmpty || playlistIndex != nil { found = true }
+        var exportedLists: Set<String> = []
         for file in playlistFiles {
-            importPlaylist(from: file, into: context, result: &result)
+            if let id = importPlaylist(from: file, into: context, profile: profile, previous: previous, snapshot: &snapshot, result: &result) {
+                exportedLists.insert(id)
+            }
+        }
+        if let playlistIndex, let titles = playlistTitles(in: playlistIndex) {
+            removeDeletedPlaylists(titles: titles, exported: exportedLists, from: context, profile: profile,
+                                   previous: previous, snapshot: &snapshot, result: &result)
         }
 
-        if let history = files.first(where: { $0.lastPathComponent.lowercased() == "watch-history.json" }) {
+        if let file = files.first(where: { $0.lastPathComponent.lowercased() == "watch-history.json" }) {
             found = true
-            importHistory(from: history, into: context, result: &result)
+            importHistory(from: file, into: context, profile: profile, result: &result)
         } else if files.contains(where: { $0.lastPathComponent.lowercased() == "watch-history.html" }) {
             found = true
             result.historyWasHTML = true
@@ -64,37 +117,66 @@ enum TakeoutImporter {
 
         guard found else { throw ImportError.nothingFound }
         try context.save()
-        return result
+        // Stamped once everything is in: what this import added is dated before it, and anything
+        // added in KoTube from now on is dated after it (so a later import never removes it).
+        snapshot.importedAt = .now
+        return (result, snapshot)
     }
 
     #if os(macOS)
-    /// Takeout downloads arrive zipped; unzip next to a temporary folder first (macOS's `ditto`).
-    static func unzipIfNeeded(_ url: URL) throws -> URL {
-        guard url.pathExtension.lowercased() == "zip" else { return url }
-        let destination = URL.temporaryDirectory.appending(path: "MeTube-Takeout-\(UUID().uuidString)", directoryHint: .isDirectory)
+    /// Takeout downloads arrive zipped; unzips into a new temporary folder (macOS's `ditto`), which
+    /// the caller removes when done. Nil when `url` isn't a zip.
+    static func unzipIfNeeded(_ url: URL) throws -> URL? {
+        guard url.pathExtension.lowercased() == "zip" else { return nil }
+        let destination = URL.temporaryDirectory.appending(path: "KoTube-Takeout-\(UUID().uuidString)", directoryHint: .isDirectory)
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
         process.arguments = ["-x", "-k", url.path, destination.path]
         try process.run()
         process.waitUntilExit()
-        guard process.terminationStatus == 0 else { throw CocoaError(.fileReadCorruptFile) }
+        guard process.terminationStatus == 0 else {
+            try? FileManager.default.removeItem(at: destination)
+            throw CocoaError(.fileReadCorruptFile)
+        }
         return destination
     }
     #endif
 
     // MARK: Subscriptions
 
-    @MainActor
-    private static func importSubscriptions(from file: URL, into context: ModelContext, result: inout Result) {
-        for row in csvRows(file).dropFirst() where row.count >= 3 {
+    private static func importSubscriptions(from file: URL, into context: ModelContext, profile: String, previous: Snapshot?,
+                                            snapshot: inout Snapshot, result: inout Result) {
+        // Unreadable: leave the library (and the snapshot) as they are rather than read it as "none".
+        guard let rows = csvRows(file), !rows.isEmpty else { return }
+        var exported: [String: String] = [:]
+        for row in rows.dropFirst() where row.count >= 3 {
             let id = row[0].trimmingCharacters(in: .whitespaces)
-            guard id.hasPrefix("UC"), context.subscription(for: id) == nil else { continue }
-            context.insert(Subscription(channelId: id, name: row[2]))
+            if id.hasPrefix("UC"), exported[id] == nil { exported[id] = row[2] }
+        }
+        let existing = (try? context.fetch(FetchDescriptor<Subscription>(predicate: #Predicate { $0.profileId == profile }))) ?? []
+        var have = Set(existing.map(\.channelId))
+        if previous == nil, !have.isDisjoint(with: exported.keys) { result.removalsStartNextTime = true }
+
+        for (id, name) in exported.sorted(by: { $0.key < $1.key }) where have.insert(id).inserted {
+            let subscription = Subscription(channelId: id, name: name)
+            subscription.profileId = profile
+            context.insert(subscription)
             result.subscriptionsAdded += 1
         }
+        // Unsubscribed on YouTube since the last import (unless subscribed again in KoTube since).
+        if let previous, let before = previous.subscriptions {
+            for subscription in existing where before.contains(subscription.channelId) && exported[subscription.channelId] == nil
+                && subscription.subscribedAt < previous.importedAt {
+                context.delete(subscription)
+                result.subscriptionsRemoved += 1
+            }
+        }
+        snapshot.subscriptions = Set(exported.keys)
     }
 
     // MARK: Playlists
+
+    private static let importedPrefix = "takeout:"
 
     private static func isPlaylistCSV(_ file: URL) -> Bool {
         let name = file.lastPathComponent.lowercased()
@@ -103,36 +185,102 @@ enum TakeoutImporter {
         return true
     }
 
-    @MainActor
-    private static func importPlaylist(from file: URL, into context: ModelContext, result: inout Result) {
-        var title = file.deletingPathExtension().lastPathComponent
-        if title.lowercased().hasSuffix("-videos") { title = String(title.dropLast("-videos".count)) }
-        let rows = csvRows(file)
-        guard let header = rows.first, let idColumn = header.firstIndex(where: { $0.lowercased().contains("video id") }) else { return }
-        let timeColumn = header.firstIndex { $0.lowercased().contains("timestamp") || $0.lowercased().contains("time added") }
+    private static func playlistTitle(of file: URL) -> String {
+        let title = file.deletingPathExtension().lastPathComponent
+        return title.lowercased().hasSuffix("-videos") ? String(title.dropLast("-videos".count)) : title
+    }
 
-        let playlist: Playlist
-        if title.caseInsensitiveCompare("Watch later") == .orderedSame {
-            playlist = context.watchLater()
-        } else if title.caseInsensitiveCompare("Liked videos") == .orderedSame {
-            playlist = context.liked()
-        } else if let existing = context.playlist("takeout:\(title)") {
-            playlist = existing
-        } else {
-            playlist = Playlist(playlistId: "takeout:\(title)", name: title)
+    /// The KoTube playlist an exported one goes into: Watch Later and Liked videos into KoTube's own.
+    private static func playlistId(forTitle title: String) -> String {
+        if title.caseInsensitiveCompare("Watch later") == .orderedSame { return Playlist.watchLaterId }
+        if title.caseInsensitiveCompare("Liked videos") == .orderedSame { return Playlist.likedId }
+        return importedPrefix + title
+    }
+
+    /// Imports one playlist's videos; returns its KoTube playlist ID (nil when the file couldn't be read).
+    private static func importPlaylist(from file: URL, into context: ModelContext, profile: String, previous: Snapshot?,
+                                       snapshot: inout Snapshot, result: inout Result) -> String? {
+        guard let rows = csvRows(file), let header = rows.first,
+              let idColumn = header.firstIndex(where: { $0.lowercased().contains("video id") }) else { return nil }
+        let timeColumn = header.firstIndex { $0.lowercased().contains("timestamp") || $0.lowercased().contains("time added") }
+        let title = playlistTitle(of: file)
+        let id = playlistId(forTitle: title)
+
+        if fetchPlaylist(id, profile: profile, in: context) == nil {
+            let name = id == Playlist.watchLaterId ? "Watch Later" : id == Playlist.likedId ? "Liked Videos" : title
+            let playlist = Playlist(playlistId: id, name: name)
+            playlist.profileId = profile
             context.insert(playlist)
-            result.playlistsAdded += 1
+            if id.hasPrefix(importedPrefix) { result.playlistsAdded += 1 }
         }
-        var existing = Set(context.items(in: playlist.playlistId).map(\.videoId))
+
+        let items = fetchItems(in: id, profile: profile, from: context)
+        var have = Set(items.map(\.videoId))
+        if previous == nil, !items.isEmpty { result.removalsStartNextTime = true }
+        var exported: Set<String> = []
         for row in rows.dropFirst() where row.count > idColumn {
             let videoId = row[idColumn].trimmingCharacters(in: .whitespaces)
-            guard videoId.count == 11, existing.insert(videoId).inserted else { continue }
+            guard videoId.count == 11, exported.insert(videoId).inserted, have.insert(videoId).inserted else { continue }
             let added = timeColumn.flatMap { row.count > $0 ? parseDate(row[$0]) : nil } ?? .now
             let summary = VideoSummary(id: videoId, title: "", author: nil, channelId: nil, duration: nil,
                                        thumbnail: nil, views: nil, published: nil)
-            context.insert(PlaylistItem(playlistId: playlist.playlistId, video: summary, addedAt: added))
+            let item = PlaylistItem(playlistId: id, video: summary, addedAt: added)
+            item.profileId = profile
+            context.insert(item)
             result.playlistVideosAdded += 1
         }
+        if let previous, let before = previous.playlists[id] {
+            result.playlistVideosRemoved += removeItems(items, wereIn: before, notIn: exported, before: previous.importedAt, from: context)
+        }
+        snapshot.playlists[id] = exported
+        return id
+    }
+
+    /// Playlists an earlier import brought in that are gone from YouTube's list of playlists: their
+    /// imported videos go, and the playlist too once nothing is left in it.
+    private static func removeDeletedPlaylists(titles: Set<String>, exported: Set<String>, from context: ModelContext, profile: String,
+                                               previous: Snapshot?, snapshot: inout Snapshot, result: inout Result) {
+        guard let previous else { return }
+        for (id, before) in previous.playlists where id.hasPrefix(importedPrefix) && !exported.contains(id) {
+            guard !titles.contains(id.dropFirst(importedPrefix.count).lowercased()) else { continue }
+            let items = fetchItems(in: id, profile: profile, from: context)
+            let removed = removeItems(items, wereIn: before, notIn: [], before: previous.importedAt, from: context)
+            result.playlistVideosRemoved += removed
+            snapshot.playlists[id] = nil
+            if removed == items.count, let playlist = fetchPlaylist(id, profile: profile, in: context) {
+                context.delete(playlist)
+                result.playlistsRemoved += 1
+            }
+        }
+    }
+
+    /// Deletes the items the last import brought in (`before`) that this one doesn't have, unless
+    /// they were added again since; returns how many.
+    private static func removeItems(_ items: [PlaylistItem], wereIn before: Set<String>, notIn exported: Set<String>,
+                                    before importedAt: Date, from context: ModelContext) -> Int {
+        var removed = 0
+        for item in items where before.contains(item.videoId) && !exported.contains(item.videoId) && item.addedAt < importedAt {
+            context.delete(item)
+            removed += 1
+        }
+        return removed
+    }
+
+    /// Titles in `playlists.csv` (lowercased), or nil if it can't be read.
+    private static func playlistTitles(in file: URL) -> Set<String>? {
+        guard let rows = csvRows(file), let header = rows.first,
+              let column = header.firstIndex(where: { $0.lowercased().contains("title") }) else { return nil }
+        return Set(rows.dropFirst().compactMap { row in
+            row.count > column ? row[column].trimmingCharacters(in: .whitespaces).lowercased() : nil
+        })
+    }
+
+    private static func fetchPlaylist(_ id: String, profile: String, in context: ModelContext) -> Playlist? {
+        try? context.fetch(FetchDescriptor<Playlist>(predicate: #Predicate { $0.playlistId == id && $0.profileId == profile })).first
+    }
+
+    private static func fetchItems(in id: String, profile: String, from context: ModelContext) -> [PlaylistItem] {
+        (try? context.fetch(FetchDescriptor<PlaylistItem>(predicate: #Predicate { $0.playlistId == id && $0.profileId == profile }))) ?? []
     }
 
     // MARK: History
@@ -148,36 +296,98 @@ enum TakeoutImporter {
         struct Detail: Decodable { let name: String? }
     }
 
-    @MainActor
-    private static func importHistory(from file: URL, into context: ModelContext, result: inout Result) {
-        guard let data = try? Data(contentsOf: file),
+    private struct Viewing {
+        let videoId: String
+        let title: String
+        let channelId: String?
+        let channelName: String?
+        let watched: Date?
+    }
+
+    private static func importHistory(from file: URL, into context: ModelContext, profile: String, result: inout Result) {
+        guard let data = try? Data(contentsOf: file, options: .mappedIfSafe),
               let entries = try? JSONDecoder().decode([HistoryEntry].self, from: data) else { return }
-        var seen: Set<String> = []
-        // Every viewing in the export also goes into the watch log (for the yearly recap); IDs made
-        // from the video and time mean importing the same export twice adds nothing.
-        let profile = Profiles.currentId
-        var logged = Set(((try? context.fetch(FetchDescriptor<WatchSession>(
-            predicate: #Predicate { $0.profileId == profile && $0.source == "takeout" }))) ?? []).map(\.sessionId))
-        for entry in entries {
-            // Ads appear in history as "From Google Ads"; YouTube Music plays aren't videos to resume.
+        // Ads appear in history as "From Google Ads"; YouTube Music plays aren't videos to resume.
+        let viewings: [Viewing] = entries.compactMap { entry in
             guard entry.header == "YouTube", entry.details?.contains(where: { $0.name == "From Google Ads" }) != true,
-                  let videoId = entry.titleUrl.flatMap(videoId(fromWatchURL:)) else { continue }
-            let title = (entry.title ?? "").replacingOccurrences(of: #"^Watched\s+"#, with: "", options: .regularExpression)
+                  let videoId = entry.titleUrl.flatMap(videoId(fromWatchURL:)) else { return nil }
             let channel = entry.subtitles?.first
-            let channelId = channel?.url.flatMap { URL(string: $0)?.pathComponents.last }.flatMap { $0.hasPrefix("UC") ? $0 : nil }
-            let watched = entry.time.flatMap(parseDate) ?? .now
-            if WatchLog.isEnabled, entry.time != nil {
-                let id = WatchLog.importedId("takeout", videoId: videoId, at: watched, profile: profile)
-                if logged.insert(id).inserted {
-                    context.insert(WatchSession(sessionId: id, videoId: videoId, title: title, channelId: channelId,
-                                                channelName: channel?.name, startedAt: watched, lengthSeconds: nil, source: "takeout"))
+            return Viewing(videoId: videoId,
+                           title: (entry.title ?? "").replacingOccurrences(of: #"^Watched\s+"#, with: "", options: .regularExpression),
+                           channelId: channel?.url.flatMap { URL(string: $0)?.pathComponents.last }.flatMap { $0.hasPrefix("UC") ? $0 : nil },
+                           channelName: channel?.name,
+                           watched: entry.time.flatMap(parseDate))
+        }
+
+        var records: [String: WatchRecord] = [:]
+        for record in (try? context.fetch(FetchDescriptor<WatchRecord>(predicate: #Predicate { $0.profileId == profile }))) ?? [] {
+            if let kept = records[record.videoId], kept.lastWatched >= record.lastWatched { continue }
+            records[record.videoId] = record
+        }
+        let source = "takeout"
+        let logged = (try? context.fetch(FetchDescriptor<WatchSession>(
+            predicate: #Predicate { $0.profileId == profile && $0.source == source }))) ?? []
+        var loggedIds = Set(logged.map(\.sessionId))
+        var exportedIds: Set<String> = []
+        var seen: Set<String> = []
+
+        for viewing in viewings {
+            // Every viewing also goes into the watch log (for Recap); IDs made from the video and the
+            // time mean importing the same export twice adds nothing.
+            if let watched = viewing.watched {
+                let id = WatchLog.importedId(source, videoId: viewing.videoId, at: watched, profile: profile)
+                exportedIds.insert(id)
+                if WatchLog.isEnabled, loggedIds.insert(id).inserted {
+                    let session = WatchSession(sessionId: id, videoId: viewing.videoId, title: viewing.title, channelId: viewing.channelId,
+                                               channelName: viewing.channelName, startedAt: watched, lengthSeconds: nil, source: source)
+                    session.profileId = profile
+                    context.insert(session)
                 }
             }
             // History: the most recent viewing of each video (the export lists newest first).
-            guard seen.insert(videoId).inserted, context.watchRecord(for: videoId) == nil else { continue }
-            context.insert(WatchRecord(videoId: videoId, title: title, author: channel?.name, channelId: channelId,
-                                       lengthSeconds: nil, lastWatched: watched))
-            result.historyAdded += 1
+            guard seen.insert(viewing.videoId).inserted else { continue }
+            let watched = viewing.watched ?? .now
+            if let record = records[viewing.videoId] {
+                if record.title.isEmpty { record.title = viewing.title }
+                if record.author == nil { record.author = viewing.channelName }
+                if record.channelId == nil { record.channelId = viewing.channelId }
+                if let date = viewing.watched, date > record.lastWatched {
+                    record.lastWatched = date
+                    result.historyUpdated += 1
+                }
+            } else {
+                let record = WatchRecord(videoId: viewing.videoId, title: viewing.title, author: viewing.channelName,
+                                         channelId: viewing.channelId, lengthSeconds: nil, lastWatched: watched)
+                record.profileId = profile
+                context.insert(record)
+                records[viewing.videoId] = record
+                result.historyAdded += 1
+            }
+        }
+
+        // Viewings removed from YouTube's history: only within the time the export covers, so history
+        // YouTube deleted on its own (auto-delete) stays here, Recap included.
+        guard let oldest = viewings.compactMap(\.watched).min() else { return }
+        let removed = logged.filter { $0.startedAt >= oldest && !exportedIds.contains($0.sessionId) }
+        guard !removed.isEmpty else { return }
+        let removedIds = Set(removed.map(\.sessionId))
+        let removedTimes = Dictionary(grouping: removed, by: \.videoId).mapValues { Set($0.map { Int($0.startedAt.timeIntervalSince1970) }) }
+        removed.forEach { context.delete($0) }
+        for (videoId, times) in removedTimes {
+            guard let record = records[videoId] else { continue }
+            let others = ((try? context.fetch(FetchDescriptor<WatchSession>(
+                predicate: #Predicate { $0.profileId == profile && $0.videoId == videoId }))) ?? [])
+                .filter { !removedIds.contains($0.sessionId) }
+            // "history" entries are estimates made from the record itself, not viewings of their own.
+            let viewingsLeft = others.filter { $0.source != "history" }
+            if viewingsLeft.isEmpty, record.position == 0 {
+                others.forEach { context.delete($0) }
+                context.delete(record)
+                result.historyRemoved += 1
+            } else if times.contains(Int(record.lastWatched.timeIntervalSince1970)), let latest = viewingsLeft.map(\.startedAt).max() {
+                // Its latest viewing was the one removed: History falls back to the one before.
+                record.lastWatched = latest
+            }
         }
     }
 
@@ -212,9 +422,10 @@ enum TakeoutImporter {
         return formatter.date(from: trimmed)
     }
 
-    /// A small RFC 4180 reader: quoted fields may contain commas, quotes ("") and newlines.
-    static func csvRows(_ file: URL) -> [[String]] {
-        guard let text = try? String(contentsOf: file, encoding: .utf8) else { return [] }
+    /// A small RFC 4180 reader: quoted fields may contain commas, quotes ("") and newlines. Nil when
+    /// the file can't be read.
+    static func csvRows(_ file: URL) -> [[String]]? {
+        guard let text = try? String(contentsOf: file, encoding: .utf8) else { return nil }
         var rows: [[String]] = []
         var row: [String] = []
         var field = ""
@@ -243,6 +454,41 @@ enum TakeoutImporter {
         }
         if !field.isEmpty || !row.isEmpty { row.append(field); rows.append(row) }
         return rows.map { $0.map { $0.replacingOccurrences(of: "\u{FEFF}", with: "") } }
+    }
+}
+
+extension TakeoutImporter.Snapshot {
+    private static func url(for profile: String) -> URL {
+        URL.applicationSupportDirectory.appending(path: "MeTube/Takeout", directoryHint: .isDirectory)
+            .appending(path: "\(profile.isEmpty ? "main" : profile).json")
+    }
+
+    static func load(profile: String) -> Self? {
+        guard let data = try? Data(contentsOf: url(for: profile)) else { return nil }
+        return try? JSONDecoder().decode(Self.self, from: data)
+    }
+
+    func save(profile: String) {
+        let url = Self.url(for: profile)
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try JSONEncoder().encode(self).write(to: url, options: .atomic)
+        } catch {
+            Log.library.error("Couldn't keep the import snapshot: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    static func forget(profile: String) {
+        try? FileManager.default.removeItem(at: url(for: profile))
+    }
+}
+
+extension LibraryMaintenance {
+    /// Runs a Takeout import on the background context: a history export can hold tens of thousands
+    /// of viewings.
+    func importTakeout(from folder: URL, profile: String, previous: TakeoutImporter.Snapshot?) throws
+        -> (result: TakeoutImporter.Result, snapshot: TakeoutImporter.Snapshot) {
+        try TakeoutImporter.run(from: folder, into: modelContext, profile: profile, previous: previous)
     }
 }
 

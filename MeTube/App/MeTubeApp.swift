@@ -18,6 +18,8 @@ struct MeTubeApp: App {
         setvbuf(stdout, nil, _IOLBF, 0)  // line-buffer logs even when redirected to a file
         // Developer checks (`--engine-check` and friends), not part of release builds.
         if EngineCheck.isRequested { EngineCheck.runAndExit() }
+        let uncovered = LibraryBackup.coverageProblems()
+        assert(uncovered.isEmpty, "Backups would miss: \(uncovered.joined(separator: ", "))")
         #endif
         #if os(iOS) || os(tvOS)
         // Plays with the silent switch on and keeps audio going in Picture in Picture.
@@ -83,6 +85,9 @@ struct MeTubeApp: App {
                 Divider()
                 Button("Import from FreeTube…") { appState.importFromFreeTube(into: container.mainContext) }
                 Button("Import from YouTube (Google Takeout)…") { appState.chooseTakeout(into: container.mainContext) }
+                Divider()
+                Button("Back Up Library…") { appState.chooseBackupDestination() }
+                Button("Restore from Backup…") { appState.chooseBackupToRestore() }
             }
             // Single-key shortcuts (Space, J/K/L, arrows) work on the watch page itself; menu items use
             // modifiers so they never steal keys from the search field.
@@ -202,23 +207,75 @@ final class AppState {
     }
 
     #if !os(tvOS)
-    /// Imports a Google Takeout export (folder, or a .zip on the Mac), then fills in missing titles and
-    /// channel pictures in the background.
+    /// What the library is busy with ("Importing…"), shown in Settings; one thing at a time.
+    private(set) var libraryWork: String?
+
+    /// Imports a Google Takeout export (folder, or a .zip on the Mac) on the background worker, then
+    /// fills in missing titles and channel pictures.
     func importFromTakeout(at url: URL, into context: ModelContext) {
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        do {
-            #if os(macOS)
-            let folder = try TakeoutImporter.unzipIfNeeded(url)
-            #else
-            let folder = url
-            #endif
-            let result = try TakeoutImporter.run(from: folder, into: context)
-            alert = AlertMessage(title: "YouTube Import Complete", message: result.summary)
-            TakeoutBackfill.run(in: context)
-        } catch {
-            alert = AlertMessage(title: "Import Failed", message: error.localizedDescription)
+        guard libraryWork == nil else { return }
+        libraryWork = "Importing from YouTube…"
+        Task {
+            defer { libraryWork = nil }
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            do {
+                #if os(macOS)
+                let unzipped = try await Task.detached { try TakeoutImporter.unzipIfNeeded(url) }.value
+                defer { if let unzipped { try? FileManager.default.removeItem(at: unzipped) } }
+                let folder = unzipped ?? url
+                #else
+                let folder = url
+                #endif
+                let profile = Profiles.currentId
+                let (result, snapshot) = try await LibraryMaintenance.background()
+                    .importTakeout(from: folder, profile: profile, previous: .load(profile: profile))
+                snapshot.save(profile: profile)
+                alert = AlertMessage(title: "YouTube Import Complete", message: result.summary)
+                TakeoutBackfill.run(in: context)
+            } catch {
+                alert = AlertMessage(title: "Import Failed", message: error.localizedDescription)
+            }
         }
+    }
+
+    /// A backup of the whole library and KoTube's settings, made on the background worker. Nil (with
+    /// an alert) if it couldn't be made.
+    func makeBackup() async -> LibraryBackupDocument? {
+        guard libraryWork == nil else { return nil }
+        libraryWork = "Backing up…"
+        defer { libraryWork = nil }
+        do {
+            return LibraryBackupDocument(data: try await LibraryMaintenance.background().makeBackup())
+        } catch {
+            alert = AlertMessage(title: "Backup Failed", message: error.localizedDescription)
+            return nil
+        }
+    }
+
+    /// Merges a backup file into the library and restores its settings.
+    func restoreBackup(from url: URL) {
+        guard libraryWork == nil else { return }
+        libraryWork = "Restoring…"
+        Task {
+            defer { libraryWork = nil }
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            do {
+                let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                guard size <= LibraryBackup.maximumSize else { throw LibraryBackup.BackupError.tooLarge }
+                let data = try await Task.detached { try Data(contentsOf: url, options: .mappedIfSafe) }.value
+                let (result, preferences) = try await LibraryMaintenance.background().restore(data)
+                LibraryBackup.apply(preferences)
+                alert = AlertMessage(title: "Backup Restored", message: result.summary)
+            } catch {
+                alert = AlertMessage(title: "Couldn't Restore", message: error.localizedDescription)
+            }
+        }
+    }
+
+    func reportExportFailure(_ error: Error) {
+        alert = AlertMessage(title: "Backup Failed", message: error.localizedDescription)
     }
     #endif
 
@@ -233,6 +290,34 @@ final class AppState {
         panel.allowedContentTypes = [.zip, .folder]
         guard panel.runModal() == .OK, let url = panel.url else { return }
         importFromTakeout(at: url, into: context)
+    }
+
+    /// Library › Back Up Library…
+    func chooseBackupDestination() {
+        let panel = NSSavePanel()
+        panel.title = "Back Up Library"
+        panel.message = "Your subscriptions, history, playlists, profiles and settings, in one file."
+        panel.nameFieldStringValue = LibraryBackup.fileName
+        panel.allowedContentTypes = [.json]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        Task {
+            guard let document = await makeBackup() else { return }
+            do {
+                try await Task.detached { try document.data.write(to: url, options: .atomic) }.value
+            } catch {
+                reportExportFailure(error)
+            }
+        }
+    }
+
+    /// Library › Restore from Backup…
+    func chooseBackupToRestore() {
+        let panel = NSOpenPanel()
+        panel.title = "Restore from Backup"
+        panel.message = "Choose a KoTube backup. It's added to your library; nothing there is removed."
+        panel.allowedContentTypes = [.json]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        restoreBackup(from: url)
     }
 
     func importFromFreeTube(into context: ModelContext) {

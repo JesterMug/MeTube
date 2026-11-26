@@ -125,6 +125,9 @@ extension ModelContext {
         try? delete(model: WatchSession.self, where: #Predicate { $0.profileId == id })
         try? delete(model: RecapNote.self, where: #Predicate { $0.profileId == id })
         Interests.forget(profile: id)
+        #if !os(tvOS)
+        TakeoutImporter.Snapshot.forget(profile: id)
+        #endif
         delete(profile)
         try? save()
     }

@@ -1,0 +1,132 @@
+#if DEBUG && !os(tvOS)
+import Foundation
+import SwiftData
+
+extension EngineCheck {
+    /// `MeTube --library-check <scratch folder>`: imports two made-up Takeout exports in a row into a
+    /// throwaway in-memory library (never the real one), checking what the second adds, updates and
+    /// removes, then backs the library up and restores it into another, checking nothing is lost or
+    /// doubled. Prints each check and exits 1 if any failed.
+    static func libraryCheckAndExit() -> Never {
+        let args = CommandLine.arguments
+        guard let index = args.firstIndex(of: "--library-check"), index + 1 < args.count else {
+            print("usage: --library-check <scratch folder>"); exit(2)
+        }
+        let root = URL(fileURLWithPath: args[index + 1], isDirectory: true)
+        var failures = 0
+        var finished = false
+        func expect(_ name: String, _ actual: some Equatable, _ wanted: some Equatable) {
+            let passed = "\(actual)" == "\(wanted)"
+            if !passed { failures += 1 }
+            print("\(passed ? "✓" : "✗") \(name): \(actual)\(passed ? "" : " (wanted \(wanted))")")
+        }
+
+        Task { @MainActor in
+            do {
+                let profile = Profiles.currentId
+                let day: TimeInterval = 86_400
+                let t1 = Date(timeIntervalSince1970: 1_700_000_000), t2 = t1 + day, t3 = t2 + day, t4 = t3 + day
+
+                // The first export.
+                let first = root.appending(path: "first/Takeout/YouTube and YouTube Music")
+                try write(first, "subscriptions/subscriptions.csv", "Channel Id,Channel Url,Channel Title\nUCaaaaaaaaaaaaaaaaaaaaaa,u,Alpha\nUCbbbbbbbbbbbbbbbbbbbbbb,u,Beta\n")
+                try write(first, "playlists/playlists.csv", "Playlist ID,Add new videos to top,Playlist title (original)\nPL1,False,Mix\nPL2,False,Old\n")
+                try write(first, "playlists/Mix-videos.csv", "Video ID,Playlist video creation timestamp\nvid1aaaaaaa,2024-01-01T00:00:00+00:00\nvid2aaaaaaa,2024-01-02T00:00:00+00:00\n")
+                try write(first, "playlists/Old-videos.csv", "Video ID,Playlist video creation timestamp\noldaaaaaaaa,2024-01-01T00:00:00+00:00\n")
+                try write(first, "playlists/Watch later-videos.csv", "Video ID,Playlist video creation timestamp\nwl1aaaaaaaa,2024-01-01T00:00:00+00:00\nwl2aaaaaaaa,2024-01-02T00:00:00+00:00\n")
+                try write(first, "history/watch-history.json", history([("hist1aaaaaa", t3), ("hist2aaaaaa", t2), ("hist1aaaaaa", t1)]))
+
+                // The second: Beta unsubscribed, Old deleted, Mix changed, a Watch Later video watched
+                // and removed, one viewing deleted, one new viewing.
+                let second = root.appending(path: "second/Takeout/YouTube and YouTube Music")
+                try write(second, "subscriptions/subscriptions.csv", "Channel Id,Channel Url,Channel Title\nUCaaaaaaaaaaaaaaaaaaaaaa,u,Alpha\n")
+                try write(second, "playlists/playlists.csv", "Playlist ID,Add new videos to top,Playlist title (original)\nPL1,False,Mix\n")
+                try write(second, "playlists/Mix-videos.csv", "Video ID,Playlist video creation timestamp\nvid1aaaaaaa,2024-01-01T00:00:00+00:00\nvid3aaaaaaa,2024-01-03T00:00:00+00:00\n")
+                try write(second, "playlists/Watch later-videos.csv", "Video ID,Playlist video creation timestamp\nwl1aaaaaaaa,2024-01-01T00:00:00+00:00\n")
+                try write(second, "history/watch-history.json", history([("hist1aaaaaa", t4), ("hist1aaaaaa", t3), ("hist1aaaaaa", t1)]))
+
+                let container = try ModelContainer(for: LibraryStore.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+                let library = LibraryMaintenance(modelContainer: container)
+                let context = container.mainContext
+
+                let (one, snapshot) = try await library.importTakeout(from: first, profile: profile, previous: nil)
+                expect("first: subscriptions added", one.subscriptionsAdded, 2)
+                expect("first: new playlists", one.playlistsAdded, 2)
+                expect("first: playlist videos added", one.playlistVideosAdded, 5)
+                expect("first: history added", one.historyAdded, 2)
+                expect("first: viewings logged", try context.fetchCount(FetchDescriptor<WatchSession>()), 3)
+
+                // Added in KoTube after the import: must survive the next one.
+                context.insert(Subscription(channelId: "UCcccccccccccccccccccccc", name: "Gamma"))
+                context.add(VideoSummary(id: "wl3aaaaaaaa", title: "Mine", author: nil, channelId: nil, duration: nil,
+                                         thumbnail: nil, views: nil, published: nil), to: context.watchLater())
+                try context.save()
+
+                let (two, snapshot2) = try await library.importTakeout(from: second, profile: profile, previous: snapshot)
+                print(two.summary.replacingOccurrences(of: "\n\n", with: " / "))
+                expect("second: subscriptions removed", two.subscriptionsRemoved, 1)
+                expect("second: playlists removed", two.playlistsRemoved, 1)
+                expect("second: playlist videos added", two.playlistVideosAdded, 1)
+                expect("second: playlist videos removed", two.playlistVideosRemoved, 3)
+                expect("second: history updated", two.historyUpdated, 1)
+                expect("second: history removed", two.historyRemoved, 1)
+                expect("subscriptions now", try context.fetch(FetchDescriptor<Subscription>()).map(\.name).sorted(), ["Alpha", "Gamma"])
+                expect("Watch Later now", context.items(in: Playlist.watchLaterId).map(\.videoId).sorted(), ["wl1aaaaaaaa", "wl3aaaaaaaa"])
+                expect("Mix now", context.items(in: "takeout:Mix").map(\.videoId).sorted(), ["vid1aaaaaaa", "vid3aaaaaaa"])
+                expect("Old gone", context.playlist("takeout:Old") == nil, true)
+                expect("history now", try context.fetch(FetchDescriptor<WatchRecord>()).map(\.videoId), ["hist1aaaaaa"])
+                expect("last watched moved on", context.watchRecord(for: "hist1aaaaaa")?.lastWatched == t4, true)
+                expect("viewings now", try context.fetchCount(FetchDescriptor<WatchSession>()), 3)
+
+                let (three, _) = try await library.importTakeout(from: second, profile: profile, previous: snapshot2)
+                expect("same export again changes nothing",
+                       [three.subscriptionsAdded, three.subscriptionsRemoved, three.playlistVideosAdded, three.playlistVideosRemoved,
+                        three.historyAdded, three.historyUpdated, three.historyRemoved], [0, 0, 0, 0, 0, 0, 0])
+
+                // Backup and restore into an empty library, twice.
+                expect("backup covers every model", LibraryBackup.coverageProblems(), [String]())
+                let data = try await library.makeBackup()
+                let restored = try ModelContainer(for: LibraryStore.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+                let restoring = LibraryMaintenance(modelContainer: restored)
+                let (restoredOnce, _) = try await restoring.restore(data)
+                print(restoredOnce.summary.replacingOccurrences(of: "\n\n", with: " / "))
+                for model in LibraryStore.models {
+                    expect("restored \(model)", try count(model, in: restored.mainContext), try count(model, in: context))
+                }
+                let (again, _) = try await restoring.restore(data)
+                expect("restoring again adds nothing", again.added.map(\.count).reduce(0, +), 0)
+                expect("not a backup is refused", (try? await restoring.restore(Data("{}".utf8))) == nil, true)
+            } catch {
+                failures += 1
+                print("✗ error: \(error)")
+            }
+            finished = true
+        }
+        while !finished { RunLoop.main.run(until: .now + 0.1) }
+        print(failures == 0 ? "All library checks passed." : "\(failures) library check(s) failed.")
+        exit(failures == 0 ? 0 : 1)
+    }
+
+    private static func write(_ folder: URL, _ path: String, _ text: String) throws {
+        let url = folder.appending(path: path)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try text.write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    private static func history(_ viewings: [(id: String, at: Date)]) -> String {
+        let entries = viewings.map { viewing in
+            """
+            {"header":"YouTube","title":"Watched \(viewing.id)","titleUrl":"https://www.youtube.com/watch?v=\(viewing.id)",\
+            "subtitles":[{"name":"Alpha","url":"https://www.youtube.com/channel/UCaaaaaaaaaaaaaaaaaaaaaa"}],\
+            "time":"\(viewing.at.formatted(.iso8601))"}
+            """
+        }
+        return "[" + entries.joined(separator: ",") + "]"
+    }
+
+    @MainActor
+    private static func count(_ model: any Backupable.Type, in context: ModelContext) throws -> Int {
+        try model.section(in: context).count
+    }
+}
+#endif

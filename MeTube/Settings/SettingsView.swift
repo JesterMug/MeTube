@@ -16,7 +16,12 @@ struct SettingsView: View {
     @Query(filter: ChannelSettings.inProfile) private var channelSettings: [ChannelSettings]
     @Environment(\.modelContext) private var context
     @Environment(AppState.self) private var appState
-    @State private var choosingTakeout = false
+    #if !os(tvOS)
+    @State private var picking = false
+    @State private var pickKind = PickKind.takeout
+    @State private var exporting = false
+    @State private var backup: LibraryBackupDocument?
+    #endif
     @State private var confirmClearSearches = false
     @AppStorage(WatchLog.enabledKey) private var recordsWatchTime = true
 
@@ -133,14 +138,34 @@ struct SettingsView: View {
 
             #if !os(tvOS)
             Section {
-                Button("Import from YouTube…", systemImage: "square.and.arrow.down") { choosingTakeout = true }
+                Button("Import from YouTube…", systemImage: "square.and.arrow.down") { pick(.takeout) }
+                    .disabled(appState.libraryWork != nil)
+                Button("Back Up Library…", systemImage: "externaldrive") { Task { await backUp() } }
+                    .disabled(appState.libraryWork != nil)
+                    .fileExporter(isPresented: $exporting, document: backup, contentType: .json,
+                                  defaultFilename: LibraryBackup.fileName) { result in
+                        if case .failure(let error) = result { appState.reportExportFailure(error) }
+                        backup = nil
+                    }
+                Button("Restore from Backup…", systemImage: "clock.arrow.circlepath") { pick(.backup) }
+                    .disabled(appState.libraryWork != nil)
+                if let work = appState.libraryWork {
+                    HStack(spacing: 10) {
+                        ProgressView().controlSize(.small)
+                        Text(work).foregroundStyle(.muted)
+                    }
+                }
             } header: {
-                Text("Import")
+                Text("Import and Backup")
             } footer: {
-                Text("Choose the unzipped folder from takeout.google.com.")
+                Text("\(Self.takeoutHint) Importing again adds what's new and removes what you've removed on YouTube since. A backup holds everything in KoTube: every profile, and your settings.")
             }
-            .fileImporter(isPresented: $choosingTakeout, allowedContentTypes: takeoutTypes) { result in
-                if case .success(let url) = result { appState.importFromTakeout(at: url, into: context) }
+            .fileImporter(isPresented: $picking, allowedContentTypes: pickKind.types) { result in
+                guard case .success(let url) = result else { return }
+                switch pickKind {
+                case .takeout: appState.importFromTakeout(at: url, into: context)
+                case .backup: appState.restoreBackup(from: url)
+                }
             }
             #endif
 
@@ -165,12 +190,37 @@ struct SettingsView: View {
     }
 
     #if !os(tvOS)
-    private var takeoutTypes: [UTType] {
-        #if os(macOS)
-        [.folder, .zip]
-        #else
-        [.folder]
-        #endif
+    /// What the file picker is choosing.
+    private enum PickKind {
+        case takeout, backup
+
+        var types: [UTType] {
+            switch self {
+            #if os(macOS)
+            case .takeout: [.folder, .zip]
+            #else
+            case .takeout: [.folder]
+            #endif
+            case .backup: [.json]
+            }
+        }
+    }
+
+    #if os(macOS)
+    private static let takeoutHint = "Choose the .zip or the unzipped folder from takeout.google.com."
+    #else
+    private static let takeoutHint = "Choose the unzipped folder from takeout.google.com."
+    #endif
+
+    private func pick(_ kind: PickKind) {
+        pickKind = kind
+        picking = true
+    }
+
+    private func backUp() async {
+        guard let made = await appState.makeBackup() else { return }
+        backup = made
+        exporting = true
     }
     #endif
 

@@ -80,9 +80,13 @@ final class ChannelSettings {
 }
 
 enum LibraryStore {
-    static let models: [any PersistentModel.Type] = [Subscription.self, WatchRecord.self, ChannelSettings.self,
-                                                    Playlist.self, PlaylistItem.self, ChannelGroup.self, Profile.self,
-                                                    WatchSession.self, RecapNote.self]
+    /// Everything the library stores. Each one is `Backupable`, so a backup always holds all of it:
+    /// a model added here without saying how it's backed up doesn't build.
+    static let models: [any Backupable.Type] = [Subscription.self, WatchRecord.self, ChannelSettings.self,
+                                               Playlist.self, PlaylistItem.self, ChannelGroup.self, Profile.self,
+                                               WatchSession.self, RecapNote.self]
+
+    static var schema: Schema { Schema(models.map { $0 as any PersistentModel.Type }) }
 
     static let cloudContainer = "iCloud.dev.metube.app"
 
@@ -111,13 +115,13 @@ enum LibraryStore {
         let cloud: ModelConfiguration.CloudKitDatabase = wantsCloud ? .private(cloudContainer) : .none
         let configuration = ModelConfiguration(url: url, cloudKitDatabase: cloud)
         do {
-            let container = try ModelContainer(for: Schema(models), configurations: configuration)
+            let container = try ModelContainer(for: schema, configurations: configuration)
             isSyncing = wantsCloud
             return container
         } catch {
             Log.library.error("iCloud store failed (\(error.localizedDescription, privacy: .public)); opening locally")
             do {
-                return try ModelContainer(for: Schema(models), configurations: ModelConfiguration(url: url, cloudKitDatabase: .none))
+                return try ModelContainer(for: schema, configurations: ModelConfiguration(url: url, cloudKitDatabase: .none))
             } catch {
                 fatalError("Could not open the library store: \(error)")
             }
@@ -341,6 +345,11 @@ func relativeDate(_ date: Date, now: Date = .now) -> String {
     case ..<(365 * 86_400): return "\(seconds / (30 * 86_400)) mo ago"
     default: return "\(seconds / (365 * 86_400)) yr ago"
     }
+}
+
+/// "1 subscription", "1,204 subscriptions" (`plural` when it isn't just an added "s").
+func counted(_ count: Int, _ singular: String, _ plural: String? = nil) -> String {
+    "\(count.formatted()) \(count == 1 ? singular : plural ?? singular + "s")"
 }
 
 /// "3.1M views", "289K views".

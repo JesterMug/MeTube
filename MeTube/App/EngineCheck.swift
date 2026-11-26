@@ -6,7 +6,7 @@ import SwiftData
 /// HLS index, related, comments, channel) and exits. Used after engine updates and in CI-style runs.
 enum EngineCheck {
     static var isRequested: Bool {
-        ["--engine-check", "--feed-check", "--engine-update", "--takeout-check", "--hls-dump", "--download-test", "--find-in-info", "--license-check"].contains { CommandLine.arguments.contains($0) }
+        ["--engine-check", "--feed-check", "--engine-update", "--takeout-check", "--library-check", "--hls-dump", "--download-test", "--find-in-info", "--license-check"].contains { CommandLine.arguments.contains($0) }
     }
 
     static func runAndExit() -> Never {
@@ -22,6 +22,7 @@ enum EngineCheck {
         #endif
         #if !os(tvOS)
         if CommandLine.arguments.contains("--takeout-check") { takeoutCheckAndExit() }
+        if CommandLine.arguments.contains("--library-check") { libraryCheckAndExit() }
         #endif
         let done = DispatchSemaphore(value: 0)
         var failures = 0
@@ -155,10 +156,10 @@ enum EngineCheck {
         var finished = false
         Task { @MainActor in
             do {
-                let container = try ModelContainer(for: Schema(LibraryStore.models),
+                let container = try ModelContainer(for: LibraryStore.schema,
                                                    configurations: ModelConfiguration(isStoredInMemoryOnly: true))
                 let context = container.mainContext
-                let result = try TakeoutImporter.run(from: folder, into: context)
+                let (result, snapshot) = try TakeoutImporter.run(from: folder, into: context, profile: Profiles.currentId, previous: nil)
                 print(result.summary)
                 let subs = try context.fetch(FetchDescriptor<Subscription>())
                 let lists = try context.fetch(FetchDescriptor<Playlist>())
@@ -167,8 +168,8 @@ enum EngineCheck {
                 print("subscriptions: \(subs.map(\.name).sorted())")
                 print("playlists: \(lists.map { list in "\(list.name) (\(items.filter { $0.playlistId == list.playlistId }.count))" }.sorted())")
                 print("history: \(history.prefix(3).map { "\($0.title) — \($0.author ?? "?")" })")
-                let again = try TakeoutImporter.run(from: folder, into: context)
-                print("second import (should add nothing): \(again.summary)")
+                let again = try TakeoutImporter.run(from: folder, into: context, profile: Profiles.currentId, previous: snapshot)
+                print("second import (should change nothing): \(again.result.summary)")
             } catch {
                 print("error: \(error.localizedDescription)")
             }

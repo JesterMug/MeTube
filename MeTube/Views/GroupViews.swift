@@ -94,7 +94,7 @@ struct ChipLabel: View {
                 Image(systemName: symbol)
                     .symbolVariant(selected ? .fill : .none)
                     .contentTransition(.symbolEffect(.replace))
-                    .symbolEffect(.bounce, value: selected)
+                    .bounceWhenSelected(selected)
             }
             Text(title).lineLimit(1)
             if chevron { Image(systemName: "chevron.down").font(.system(size: fontSize * 0.7, weight: .bold)) }

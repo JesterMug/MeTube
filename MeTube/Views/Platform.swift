@@ -183,6 +183,23 @@ extension ButtonStyle where Self == TVAvatarButtonStyle {
 }
 #endif
 
+extension View {
+    /// The symbol bounces when `selected` turns on, never when it turns off: picking one of a set
+    /// (chips, sidebar rows) animates only the one picked, not the one it replaces.
+    func bounceWhenSelected(_ selected: Bool) -> some View { modifier(BounceWhenSelected(selected: selected)) }
+}
+
+private struct BounceWhenSelected: ViewModifier {
+    let selected: Bool
+    @State private var bounces = 0
+
+    func body(content: Content) -> some View {
+        content
+            .symbolEffect(.bounce, value: bounces)
+            .onChange(of: selected) { _, now in if now { bounces += 1 } }
+    }
+}
+
 extension Color {
     /// MeTube's accent (selected tabs, progress, prominent actions).
     static let metubeRed = Color(red: 1.0, green: 0.27, blue: 0.23)

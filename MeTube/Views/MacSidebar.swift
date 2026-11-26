@@ -85,7 +85,7 @@ struct MacSplitView: View {
         } icon: {
             Image(systemName: symbol)
                 .foregroundStyle(tab == .feed ? Color.metubeRed : Color.primary)
-                .symbolEffect(.bounce, value: selection == tab)
+                .bounceWhenSelected(selection == tab)
         }
         .tag(tab)
     }

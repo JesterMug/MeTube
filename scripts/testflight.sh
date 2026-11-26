@@ -23,3 +23,6 @@ for platform in $platforms; do
   echo "✓ $platform uploaded"
 done
 echo "Done. Builds appear in App Store Connect › TestFlight after Apple finishes processing them (usually 5–30 minutes)."
+
+# Everything is uploaded: clear the archives and debug builds away (the newest symbols are kept).
+scripts/clean-builds.sh

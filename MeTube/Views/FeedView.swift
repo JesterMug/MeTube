@@ -68,11 +68,15 @@ struct FeedView: View {
         .navigationSubtitle(subscriptions.isEmpty ? "" : (feed.statusText ?? ""))
         #endif
         #endif
+        #if os(tvOS)
+        .fullScreenCover(isPresented: $editingGroups) { GroupsEditor(startsNewGroup: groupList.isEmpty) }
+        #else
         .sheet(isPresented: $editingGroups) { GroupsEditor(startsNewGroup: groupList.isEmpty) }
+        #endif
         #if os(macOS)
-        // The page draws its own large header (title, chips, search); keep the window toolbar clear.
-        // Once the big header has scrolled away, the window title ("Home", or the group) takes over.
-        .toolbar(removing: headerScrolledAway ? nil : .title)
+        // The window's own title and subtitle, and the page's controls in its toolbar.
+        .navigationSubtitle(macSubtitle)
+        .toolbar { macToolbar }
         #endif
         // iPhone: Groups, Unwatched and Edit Groups are the chips under the title; the toolbar only has
         // the profile switcher, once there's more than one profile.
@@ -87,11 +91,6 @@ struct FeedView: View {
         .onChange(of: appState.feedRefreshRequests) { Task { await feed.refresh(channels: channels) } }
     }
 
-    #if os(macOS)
-    /// The page's own title has scrolled out of view.
-    @State private var headerScrolledAway = false
-    #endif
-
     private var content: some View {
         ScrollView {
             #if os(tvOS)
@@ -100,7 +99,8 @@ struct FeedView: View {
             #endif
             LazyVStack(alignment: .leading, spacing: Layout.sectionSpacing) {
                 #if os(macOS)
-                macHeader
+                // Group chips (when there are groups); the other controls are in the toolbar.
+                FeedFilterBar(groupId: $groupId, hideWatched: $hideWatched, compact: true) { editingGroups = true }
                 #elseif os(tvOS)
                 VStack(alignment: .leading, spacing: 18) {
                     HStack(spacing: 16) {
@@ -137,11 +137,6 @@ struct FeedView: View {
             .padding(.vertical, Layout.pagePadding / 2)
         }
         .scrollClipDisabled()
-        #if os(macOS)
-        .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 56 } action: { _, away in
-            withAnimation(.easeOut(duration: 0.2)) { headerScrolledAway = away }
-        }
-        #endif
         #if os(tvOS)
         .ignoresSafeArea(edges: [.top, .horizontal])
         #endif
@@ -149,65 +144,35 @@ struct FeedView: View {
     }
 
     #if os(macOS)
-    /// Large title and subtitle, then group chips, filter/refresh, and the Go To field (⌘K).
-    private var macHeader: some View {
-        HStack(alignment: .center, spacing: 16) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(activeGroup?.name ?? "Home")
-                    .font(.system(size: 34, weight: .bold))
-                    .accessibilityAddTraits(.isHeader)
-                HStack(spacing: 6) {
-                    Text([String(subscriptions.count) + " channels", feed.statusText?.lowercased()].compactMap { $0 }.joined(separator: " · "))
-                        .contentTransition(.opacity)
-                    if feed.isLoading { ProgressView().controlSize(.mini) }
-                }
-                .animation(.easeOut(duration: 0.2), value: feed.isLoading)
-                    .font(.callout).foregroundStyle(.muted)
-            }
-            Spacer(minLength: 16)
-            FeedFilterBar(groupId: $groupId, hideWatched: $hideWatched, compact: true) { editingGroups = true }
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: 520, alignment: .trailing)
-            GlassEffectContainer {
-                HStack(spacing: 0) {
-                    headerButton(hideWatched ? "eye.slash.fill" : "eye", hideWatched ? "Show Watched Videos" : "Hide Watched Videos") {
-                        hideWatched.toggle()
-                    }
-                    headerButton("folder.badge.gearshape", "Edit Groups") { editingGroups = true }
-                    headerButton("arrow.clockwise", "Refresh") { Task { await feed.refresh(channels: channels) } }
-                        .disabled(feed.isLoading)
-                }
-                .padding(.horizontal, 4)
-                .glassEffect(.regular, in: .capsule)
-            }
-            Button { appState.showPalette = true } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
-                    Text("Search or jump to…")
-                    Spacer(minLength: 8)
-                    Text("⌘K").font(.caption.weight(.semibold))
-                        .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(.primary.opacity(0.08), in: .rect(cornerRadius: 5))
-                }
-                .foregroundStyle(.muted)
-                .padding(.horizontal, 14)
-                .frame(width: 240, height: 40)
-                .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: .capsule)
-            .accessibilityLabel("Search or jump to")
-            ProfileMenu(size: 34)
-        }
+    /// "62 channels · updated 3 min ago" under the window title.
+    private var macSubtitle: String {
+        subscriptions.isEmpty ? "" : [videoChannels, feed.statusText?.lowercased()].compactMap { $0 }.joined(separator: " · ")
     }
 
-    private func headerButton(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol).font(.body.weight(.medium)).frame(width: 38, height: 40).contentShape(Rectangle())
+    private var videoChannels: String { subscriptions.count == 1 ? "1 channel" : "\(subscriptions.count) channels" }
+
+    @ToolbarContentBuilder private var macToolbar: some ToolbarContent {
+        ToolbarItemGroup(placement: .primaryAction) {
+            Button(hideWatched ? "Show Watched Videos" : "Hide Watched Videos",
+                   systemImage: hideWatched ? "eye.slash.fill" : "eye") { hideWatched.toggle() }
+                .symbolEffect(.bounce, value: hideWatched)
+                .help(hideWatched ? "Show Watched Videos" : "Hide Watched Videos")
+            Button("Edit Groups", systemImage: "folder.badge.gearshape") { editingGroups = true }
+                .help("Edit Groups")
+            Button("Refresh", systemImage: "arrow.clockwise") { Task { await feed.refresh(channels: channels) } }
+                .symbolEffect(.rotate, isActive: feed.isLoading)
+                .disabled(feed.isLoading)
+                .help("Refresh")
         }
-        .buttonStyle(.plain)
-        .help(label)
-        .accessibilityLabel(label)
+        ToolbarSpacer(.fixed)
+        ToolbarItem(placement: .primaryAction) {
+            Button { appState.showPalette = true } label: {
+                Label("Search or Jump To…", systemImage: "magnifyingglass")
+            }
+            .help("Search or jump to (⌘K)")
+        }
+        ToolbarItem(placement: .primaryAction) { ProfileMenu(size: 26) }
+            .sharedBackgroundVisibility(.hidden)
     }
     #endif
 
@@ -358,7 +323,7 @@ struct ChannelStrip: View {
                         }
                     }
                     #if os(tvOS)
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.tvAvatar)
                     #else
                     .buttonStyle(.plain)
                     #endif
@@ -398,7 +363,8 @@ struct TVHomeHero: View {
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
-            RemoteImage(url: URL(string: "https://i.ytimg.com/vi/\(record.videoId)/maxresdefault.jpg"), maxPixels: 1920) {
+            RemoteImage(url: URL(string: "https://i.ytimg.com/vi/\(record.videoId)/maxresdefault.jpg"), maxPixels: 1920,
+                        fallback: URL(string: "https://i.ytimg.com/vi/\(record.videoId)/hqdefault.jpg")) {
                 Color.black
             }
             // Softened, so lettering in the artwork never competes with the title over it.

@@ -22,7 +22,7 @@ struct FeedFilterBar: View {
         if !compact || !groups.isEmpty {
             ScrollView(.horizontal) {
                 GlassEffectContainer(spacing: 2) {
-                    HStack(spacing: 10) {
+                    HStack(spacing: ChipLabel.spacing) {
                         if !groups.isEmpty {
                             // A stale group ID (group deleted on another device) reads as All.
                             chip("All", selected: !groups.contains { $0.groupId == groupId }) { groupId = "" }
@@ -35,7 +35,7 @@ struct FeedFilterBar: View {
                             Button(action: onEditGroups) {
                                 ChipLabel(title: groups.isEmpty ? "New Group" : "Edit Groups", symbol: "folder.badge.plus", selected: false)
                             }
-                            .buttonStyle(.plain)
+                            .chipButton()
                         }
                     }
                     .padding(.vertical, 4)
@@ -53,7 +53,7 @@ struct FeedFilterBar: View {
         Button(action: action) {
             ChipLabel(title: title, symbol: symbol, selected: selected)
         }
-        .buttonStyle(.plain)
+        .chipButton()
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
@@ -67,27 +67,69 @@ struct ChipLabel: View {
     var chevron = false
 
     #if os(tvOS)
-    private let height: CGFloat = 72, fontSize: CGFloat = 30, inset: CGFloat = 32
+    /// Between chips: room for a focused chip to grow without touching its neighbours.
+    static let spacing: CGFloat = 28
     #else
     private let height: CGFloat = 34, fontSize: CGFloat = 13.5, inset: CGFloat = 14
+    static let spacing: CGFloat = 10
     #endif
 
     var body: some View {
+        #if os(tvOS)
+        // Apple TV: just the label; the system's bordered capsule button draws the chip, its focus and
+        // its press (see `chipButton()`).
+        HStack(spacing: 12) {
+            // A chosen chip without a symbol of its own (All, a group) shows a tick.
+            if let symbol = symbol ?? (selected ? "checkmark" : nil) {
+                Image(systemName: symbol)
+                    .symbolVariant(selected ? .fill : .none)
+                    .contentTransition(.symbolEffect(.replace))
+            }
+            Text(title).lineLimit(1)
+            if chevron { Image(systemName: "chevron.down").font(.caption.weight(.bold)) }
+        }
+        #else
         HStack(spacing: 6) {
-            if let symbol { Image(systemName: symbol) }
+            if let symbol {
+                Image(systemName: symbol)
+                    .symbolVariant(selected ? .fill : .none)
+                    .contentTransition(.symbolEffect(.replace))
+                    .symbolEffect(.bounce, value: selected)
+            }
             Text(title).lineLimit(1)
             if chevron { Image(systemName: "chevron.down").font(.system(size: fontSize * 0.7, weight: .bold)) }
         }
         .font(.system(size: fontSize, weight: .semibold))
-        // Selected: a solid capsule in the text colour (white in dark mode, near-black in light).
-        .foregroundStyle(selected ? AnyShapeStyle(.background) : AnyShapeStyle(.primary.opacity(0.85)))
+        // Selected: full-strength text on a soft wash of the text colour, rather than a solid (glaring)
+        // white capsule.
+        .foregroundStyle(selected ? AnyShapeStyle(.primary) : AnyShapeStyle(.primary.opacity(0.85)))
         .padding(.horizontal, inset)
         .frame(height: height)
-        // One interactive glass capsule whose tint flips when selected: it morphs (and squashes under
+        // One interactive glass capsule whose tint changes when selected: it morphs (and squashes under
         // the finger) instead of swapping fills.
-        .glassCapsule(tint: selected ? Color.primary.opacity(0.92) : nil)
+        .glassCapsule(tint: selected ? Color.primary.opacity(0.24) : nil)
         .contentShape(Capsule())
         .animation(.morph, value: selected)
+        #endif
+    }
+}
+
+/// Buttons whose label is a `ChipLabel` draw nothing around it except their pressed state.
+struct ChipButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.8 : 1)
+    }
+}
+
+extension View {
+    /// The button style for a `ChipLabel`: the glass chip draws itself on iPhone, iPad and Mac; on Apple
+    /// TV it's the system's bordered capsule, so focus, press and spacing are exactly the system's.
+    @ViewBuilder func chipButton() -> some View {
+        #if os(tvOS)
+        buttonStyle(.bordered).buttonBorderShape(.capsule)
+        #else
+        buttonStyle(ChipButtonStyle())
+        #endif
     }
 }
 
@@ -100,55 +142,134 @@ struct AnyPrimitiveButtonStyle: PrimitiveButtonStyle {
 
 /// Create, rename, delete groups and pick their channels.
 struct GroupsEditor: View {
-    /// Open straight on a new group (the feed's New Group chip, when there are none yet).
-    var startsNewGroup = false
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @Query(filter: ChannelGroup.inProfile, sort: \ChannelGroup.name) private var groups: [ChannelGroup]
     @State private var creating = false
+    /// Opened from the feed's New Group chip (no groups yet): the sheet *is* the new-group form, rather
+    /// than a list that pushes one while it's still presenting (which sent UIKit into a layout loop).
+    /// Fixed at presentation, so creating the first group doesn't swap the screen out from under it.
+    @State private var onlyNewGroup: Bool
+
+    init(startsNewGroup: Bool = false) {
+        _onlyNewGroup = State(initialValue: startsNewGroup)
+    }
 
     var body: some View {
         NavigationStack {
-            List {
-                if groups.isEmpty {
-                    ContentUnavailableView("No Groups Yet", systemImage: "folder",
-                                           description: Text("Filter Home by groups of channels, like “Music” or “Tech”."))
+            #if os(tvOS)
+            // Across the room: the whole screen, channels as large tiles to tick.
+            if onlyNewGroup {
+                TVGroupForm(onCancel: { dismiss() }) { name, channels in
+                    insertGroup(name, channels)
+                    dismiss()
                 }
-                ForEach(groups) { group in
-                    NavigationLink {
-                        GroupEditor(group: group)
-                    } label: {
-                        LabeledContent(group.name) { Text("\(group.channelIds.count)").monospacedDigit() }
-                    }
-                }
-                .onDelete { offsets in
-                    offsets.map { groups[$0] }.forEach(context.delete)
-                    try? context.save()
-                }
-                Button("New Group", systemImage: "plus") { creating = true }
+            } else {
+                tvList
             }
-            .navigationTitle("Groups")
-            .navigationDestination(isPresented: $creating) {
-                NewGroupForm { name, channels in
-                    context.insert(ChannelGroup(name: name, channelIds: channels))
-                    try? context.save()
-                    creating = false
-                    if startsNewGroup { dismiss() }
+            #else
+            if onlyNewGroup {
+                NewGroupForm(onCancel: { dismiss() }) { name, channels in
+                    insertGroup(name, channels)
+                    dismiss()
                 }
+            } else {
+                list
             }
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
-            }
-            .onAppear { if startsNewGroup, groups.isEmpty { creating = true } }
+            #endif
         }
         #if os(macOS)
         .frame(minWidth: 420, minHeight: 480)
+        #elseif os(tvOS)
+        // A full-screen cover on Apple TV is see-through by default; this one has its own backdrop.
+        .background {
+            LinearGradient(colors: [Color(white: 0.13), Color(white: 0.05)], startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea()
+        }
         #endif
+    }
+
+    #if os(tvOS)
+    private var tvList: some View {
+        List {
+            Section {
+                ForEach(groups) { group in
+                    NavigationLink {
+                        TVGroupForm(editing: group, onCancel: { creating = false }) { name, channels in
+                            group.name = name
+                            group.channelIds = channels
+                            try? context.save()
+                        }
+                    } label: {
+                        LabeledContent(group.name) { Text(RecapFormat.count(group.channelIds.count, "channel")) }
+                    }
+                }
+                Button("New Group", systemImage: "plus") { creating = true }
+            } footer: {
+                Text("Filter Home by groups of channels, like “Music” or “Tech”.")
+            }
+        }
+        .navigationTitle("Groups")
+        .navigationDestination(isPresented: $creating) {
+            TVGroupForm(onCancel: { creating = false }) { name, channels in
+                insertGroup(name, channels)
+                creating = false
+            }
+        }
+    }
+    #endif
+
+    private var list: some View {
+        List {
+            if groups.isEmpty {
+                ContentUnavailableView("No Groups Yet", systemImage: "folder",
+                                       description: Text("Filter Home by groups of channels, like “Music” or “Tech”."))
+            }
+            ForEach(groups) { group in
+                NavigationLink {
+                    GroupEditor(group: group)
+                } label: {
+                    LabeledContent(group.name) { Text("\(group.channelIds.count)").monospacedDigit() }
+                }
+            }
+            .onDelete { offsets in
+                offsets.map { groups[$0] }.forEach(context.delete)
+                try? context.save()
+            }
+            Button("New Group", systemImage: "plus") { creating = true }
+        }
+        .navigationTitle("Groups")
+        .navigationDestination(isPresented: $creating) {
+            NewGroupForm { name, channels in
+                insertGroup(name, channels)
+                creating = false
+            }
+        }
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+        }
+    }
+
+    private func insertGroup(_ name: String, _ channelIds: [String]) {
+        context.insert(ChannelGroup(name: name, channelIds: channelIds))
+        try? context.save()
     }
 }
 
+/// Channel pictures in the group forms: list-row size, larger across the room on Apple TV.
+private let groupAvatarSize: CGFloat = {
+    #if os(tvOS)
+    48
+    #else
+    24
+    #endif
+}()
+
 /// A new group: its name and channels first, and only saved on Create.
 private struct NewGroupForm: View {
+    static var avatarSize: CGFloat { groupAvatarSize }
+    /// Set when the form is the sheet's first screen (there's no back button to leave by).
+    var onCancel: (() -> Void)? = nil
     let onCreate: (_ name: String, _ channelIds: [String]) -> Void
     @Query(filter: Subscription.inProfile, sort: \Subscription.name) private var subscriptions: [Subscription]
     @State private var name = ""
@@ -168,24 +289,35 @@ private struct NewGroupForm: View {
                 ForEach(subscriptions) { sub in
                     Toggle(isOn: Binding(get: { chosen.contains(sub.channelId) },
                                          set: { on in if on { chosen.insert(sub.channelId) } else { chosen.remove(sub.channelId) } })) {
-                        Label { Text(sub.name) } icon: { AvatarView(url: sub.avatarURL, size: 24) }
+                        Label { Text(sub.name) } icon: { AvatarView(url: sub.avatarURL, size: Self.avatarSize) }
                     }
                 }
             }
         }
         .formStyle(.grouped)
         .navigationTitle("New Group")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
         .toolbar {
+            if let onCancel {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: onCancel) }
+            }
             ToolbarItem(placement: .confirmationAction) {
                 Button("Create") { onCreate(trimmed, subscriptions.map(\.channelId).filter(chosen.contains)) }
                     .disabled(trimmed.isEmpty)
             }
         }
-        .onAppear { nameFocused = true }
+        // The keyboard once the sheet or push has settled, not in the middle of its animation.
+        .task {
+            try? await Task.sleep(for: .milliseconds(450))
+            nameFocused = true
+        }
     }
 }
 
 private struct GroupEditor: View {
+    static var avatarSize: CGFloat { groupAvatarSize }
     @Bindable var group: ChannelGroup
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
@@ -204,7 +336,7 @@ private struct GroupEditor: View {
                             if on { group.channelIds.append(sub.channelId) } else { group.channelIds.removeAll { $0 == sub.channelId } }
                             try? context.save()
                         })) {
-                        Label { Text(sub.name) } icon: { AvatarView(url: sub.avatarURL, size: 24) }
+                        Label { Text(sub.name) } icon: { AvatarView(url: sub.avatarURL, size: Self.avatarSize) }
                     }
                 }
             }
@@ -249,6 +381,101 @@ struct ChannelGroupsMenu: View {
         } label: {
             Label("Groups", systemImage: "folder")
         }
+        #if os(tvOS)
+        .fullScreenCover(isPresented: $editing) { GroupsEditor() }
+        #else
         .sheet(isPresented: $editing) { GroupsEditor() }
+        #endif
     }
 }
+
+
+#if os(tvOS)
+/// A group on Apple TV, new or existing: its name, Save and Cancel on the left; every channel on the
+/// right as a large tile, ticked when it's in the group.
+private struct TVGroupForm: View {
+    var editing: ChannelGroup?
+    let onCancel: () -> Void
+    let onSave: (_ name: String, _ channelIds: [String]) -> Void
+    @Environment(\.modelContext) private var context
+    @Environment(\.dismiss) private var dismiss
+    @Query(filter: Subscription.inProfile, sort: \Subscription.name) private var subscriptions: [Subscription]
+    @State private var name: String
+    @State private var chosen: Set<String>
+
+    init(editing: ChannelGroup? = nil, onCancel: @escaping () -> Void,
+         onSave: @escaping (_ name: String, _ channelIds: [String]) -> Void) {
+        self.editing = editing
+        self.onCancel = onCancel
+        self.onSave = onSave
+        _name = State(initialValue: editing?.name ?? "")
+        _chosen = State(initialValue: Set(editing?.channelIds ?? []))
+    }
+
+    private var trimmed: String { name.trimmingCharacters(in: .whitespaces) }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 80) {
+            VStack(alignment: .leading, spacing: 32) {
+                Text(editing == nil ? "New Group" : "Edit Group").font(.largeTitle.weight(.bold))
+                TextField("Group Name", text: $name)
+                Text(chosen.isEmpty ? "Choose its channels" : RecapFormat.count(chosen.count, "channel"))
+                    .foregroundStyle(.secondary)
+                    .contentTransition(.numericText())
+                    .animation(.smooth, value: chosen.count)
+                Button(editing == nil ? "Create" : "Save") {
+                    onSave(trimmed, subscriptions.map(\.channelId).filter(chosen.contains))
+                    if editing != nil { dismiss() }
+                }
+                .disabled(trimmed.isEmpty)
+                Button("Cancel", role: .cancel) { editing == nil ? onCancel() : dismiss() }
+                if let editing {
+                    Button("Delete Group", role: .destructive) {
+                        context.delete(editing)
+                        try? context.save()
+                        dismiss()
+                    }
+                }
+            }
+            .frame(width: 520, alignment: .leading)
+            .focusSection()
+
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 210), spacing: 40)], spacing: 48) {
+                    ForEach(subscriptions) { sub in
+                        let on = chosen.contains(sub.channelId)
+                        Button {
+                            if on { chosen.remove(sub.channelId) } else { chosen.insert(sub.channelId) }
+                        } label: {
+                            VStack(spacing: 14) {
+                                AvatarView(url: sub.avatarURL, name: sub.name, size: 130)
+                                    .overlay(alignment: .bottomTrailing) {
+                                        Image(systemName: on ? "checkmark.circle.fill" : "circle")
+                                            .font(.system(size: 40, weight: .semibold))
+                                            .symbolRenderingMode(.palette)
+                                            .foregroundStyle(on ? Color.white : Color.white.opacity(0.7),
+                                                             on ? Color.metubeRed : Color.black.opacity(0.4))
+                                            .contentTransition(.symbolEffect(.replace))
+                                            .symbolEffect(.bounce, value: on)
+                                    }
+                                Text(sub.name).font(.system(size: 26, weight: .medium)).lineLimit(1)
+                            }
+                            .frame(width: 210)
+                        }
+                        .buttonStyle(.tvAvatar)
+                        .accessibilityAddTraits(on ? .isSelected : [])
+                    }
+                }
+                .padding(.vertical, 40)
+                .padding(.horizontal, 20)
+            }
+            .scrollClipDisabled()
+            .focusSection()
+        }
+        .padding(.horizontal, 80)
+        .padding(.top, 70)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .toolbar(.hidden, for: .navigationBar)
+    }
+}
+#endif

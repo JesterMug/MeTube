@@ -167,7 +167,11 @@ struct WatchView: View {
     let summary: VideoSummary
 
     @Environment(\.modelContext) private var context
+    @Environment(\.dismiss) private var dismiss
     @State private var model: WatchModel
+    /// Back was pressed in the player: once it has closed, this page goes too, so Back returns to where
+    /// the video was started from.
+    @State private var leavingWithPlayer = false
     #if DEBUG
     /// `--demo-detail` opens the detail page without the player (for checking the page itself).
     @State private var showPlayer = !CommandLine.arguments.contains("--demo-detail")
@@ -228,18 +232,31 @@ struct WatchView: View {
         }
         .background {
             // Content-layer backdrop: the video's artwork, softened so text stays legible.
-            RemoteImage(url: URL(string: "https://i.ytimg.com/vi/\(model.summary.id)/maxresdefault.jpg"), maxPixels: 1280) { Color.black }
+            RemoteImage(url: URL(string: "https://i.ytimg.com/vi/\(model.summary.id)/maxresdefault.jpg"), maxPixels: 1280,
+                        fallback: URL(string: "https://i.ytimg.com/vi/\(model.summary.id)/hqdefault.jpg")) { Color.black }
                 .overlay(LinearGradient(colors: [.black.opacity(0.2), .black.opacity(0.85)], startPoint: .top, endPoint: .bottom))
                 // Darker behind the text column, so artwork with its own lettering never competes.
                 .overlay(LinearGradient(colors: [.black.opacity(0.75), .black.opacity(0.1)], startPoint: .leading, endPoint: .trailing))
                 .blur(radius: 6)
                 .ignoresSafeArea()
         }
-        .fullScreenCover(isPresented: $showPlayer, onDismiss: { model.playback?.pause() }) {
+        .fullScreenCover(isPresented: $showPlayer, onDismiss: {
+            model.playback?.pause()
+            if leavingWithPlayer { dismiss() }
+        }) {
             ZStack {
-                Color.black.ignoresSafeArea()
+                // The video's artwork until its first frame is drawn (the player's own background is
+                // clear), rather than a black screen while the stream starts.
+                RemoteImage(url: URL(string: "https://i.ytimg.com/vi/\(model.summary.id)/maxresdefault.jpg"), maxPixels: 1280,
+                            fallback: URL(string: "https://i.ytimg.com/vi/\(model.summary.id)/hqdefault.jpg")) { Color.black }
+                    .overlay(Color.black.opacity(0.35))
+                    .blur(radius: 18)
+                    .ignoresSafeArea()
                 if let playback = model.playback {
-                    PlayerView(session: playback).ignoresSafeArea()
+                    PlayerView(session: playback, onClose: {
+                        leavingWithPlayer = true
+                        showPlayer = false
+                    }).ignoresSafeArea()
                 } else if let error = model.errorMessage {
                     ContentUnavailableView("Can't Play This Video", systemImage: "exclamationmark.triangle", description: Text(error))
                 } else {
@@ -757,6 +774,7 @@ struct WatchView: View {
                 Button { withAnimation(.morph) { queue.autoplay.toggle() } } label: {
                     Label("Autoplay", systemImage: queue.autoplay ? "play.circle.fill" : "play.circle")
                         .contentTransition(.symbolEffect(.replace))
+                        .symbolEffect(.bounce, value: queue.autoplay)
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(queue.autoplay ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
                         .padding(.horizontal, 12)
@@ -888,6 +906,7 @@ private struct SavePill: View {
         Menu { SaveMenuItems(video: video) } label: {
             Label(isSaved ? "Saved" : "Save", systemImage: isSaved ? "bookmark.fill" : "bookmark")
                 .contentTransition(.symbolEffect(.replace))
+                .symbolEffect(.bounce, value: isSaved)
                 .pillStyle()
         }
         .menuStyle(.button)

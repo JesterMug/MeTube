@@ -31,9 +31,12 @@ final class RecapNote {
 
 extension Recap {
     /// Changes when anything the captions mention would (more videos, a different favourite…).
+    /// `v2`: KoTube viewing told apart from imported history (captions written before then may count
+    /// YouTube's ads, or an imported subscription list as new finds).
     var fingerprint: String {
-        [String(videoCount), String(sittings), String(Int(totalSeconds / 300)), topChannels.first?.id ?? "",
-         topVideos.first?.id ?? "", personality.rawValue].joined(separator: "/")
+        ["v2", String(videoCount), String(sittings), String(Int(totalSeconds / 300)), topChannels.first?.id ?? "",
+         topVideos.first?.id ?? "", personality.rawValue, String(appViewings), String(estimatedAds / 10),
+         String(newChannels.count)].joined(separator: "/")
     }
 }
 
@@ -118,7 +121,7 @@ final class RecapWriter {
             return nil
             #else
             guard AppleIntelligence.isReady, recap.hasEnough,
-                  let written = await Self.write(recap) else { return nil }
+                  let written = await Self.write(recap, interests: Interests.saved(profile: profile).map(\.name)) else { return nil }
             await maintenance.save(written, for: recap, profile: profile)
             return written.applied(to: rules)
             #endif
@@ -143,7 +146,7 @@ final class RecapWriter {
     #if !os(tvOS)
     @Generable
     struct Writing {
-        @Guide(description: "A playful title of 2 to 5 words naming what this stretch of viewing was about, drawn from the top channels and videos, like Openings and Overclocks. No numbers, no year, no quotation marks.")
+        @Guide(description: "A playful title of 2 to 5 words naming what this stretch of viewing was about, drawn from the top channels, videos and interests, like Openings and Overclocks. No numbers, no year, no quotation marks.")
         var theme: String
         @Guide(description: "Opening caption that welcomes the viewer to their recap.")
         var intro: String
@@ -169,8 +172,8 @@ final class RecapWriter {
         var personality: String
     }
 
-    private static func write(_ recap: Recap) async -> WrittenCaptions? {
-        let facts = facts(for: recap)
+    private static func write(_ recap: Recap, interests: [String]) async -> WrittenCaptions? {
+        let facts = facts(for: recap, interests: interests)
         let session = LanguageModelSession(instructions: """
             You write the captions for a viewer's personal video recap in KoTube, a YouTube app. Each card \
             already shows its figures in large type, so your caption never mentions a number, amount, \
@@ -237,7 +240,9 @@ final class RecapWriter {
     }
 
     /// Everything the model may mention, worded the way the cards show it.
-    nonisolated static func facts(for recap: Recap) -> String {
+    /// `interests`: the topics found in what the profile watches lately (broader than this period's
+    /// figures), so captions can say what the watching was *about*.
+    nonisolated static func facts(for recap: Recap, interests: [String] = []) -> String {
         var lines: [String] = []
         let period = recap.period
         lines.append("Period: \(period.title)\(period.interval().contains(.now) ? " (so far)" : "")")
@@ -247,15 +252,28 @@ final class RecapWriter {
             let previous = period.previous
             lines.append("Compared with \(previous.isYear ? previous.title : previous.shortTitle): \(RecapFormat.percent(abs(change))) \(change > 0 ? "more" : "less")")
         }
+        func amount(_ channel: RecapChannel) -> String {
+            var parts = [RecapFormat.count(channel.videos, "video")]
+            if channel.seconds >= 60 { parts.insert(RecapFormat.duration(channel.seconds), at: 0) }
+            if channel.days >= 2 { parts.append("on \(channel.days) days") }
+            return parts.joined(separator: ", ")
+        }
         if let top = recap.topChannels.first {
-            let share = recap.totalSeconds > 0 ? " (\(RecapFormat.percent(top.seconds / recap.totalSeconds)) of all watching)" : ""
-            lines.append("Number one channel: \(top.name), \(RecapFormat.duration(top.seconds)) over \(RecapFormat.count(top.videos, "video"))\(share)")
+            let share = recap.totalWeight > 0 ? " (\(RecapFormat.percent(top.weight / recap.totalWeight)) of all watching)" : ""
+            lines.append("Number one channel: \(top.name), \(amount(top))\(share)")
         }
         if recap.topChannels.count > 1 {
-            lines.append("Top channels: " + recap.topChannels.map { "\($0.name) (\(RecapFormat.duration($0.seconds)))" }.joined(separator: ", "))
+            lines.append("Top channels: " + recap.topChannels.map { "\($0.name) (\(amount($0)))" }.joined(separator: "; "))
+        }
+        if !interests.isEmpty {
+            lines.append("What they watch lately is mostly about: " + interests.prefix(6).map(Self.clipped).joined(separator: ", "))
+        }
+        if recap.hasImported {
+            lines.append("Where: \(RecapFormat.percent(recap.appShare)) of viewings were in KoTube; the rest is history imported "
+                         + "from YouTube, watched there with its ads, so never call all of it ad-free")
         }
         if !recap.topVideos.isEmpty {
-            lines.append("Most watched videos: " + recap.topVideos.prefix(3).map { video in
+            lines.append("Most watched videos: " + recap.topVideos.prefix(5).map { video in
                 var text = "“\(Self.clipped(video.title))”"
                 if let channel = video.channelName { text += " by \(channel)" }
                 if video.sittings > 1 { text += ", watched \(video.sittings) times" }
@@ -281,7 +299,7 @@ final class RecapWriter {
         if let longest = recap.longestSitting {
             lines.append("Longest sitting: \(RecapFormat.duration(longest.seconds)) of “\(Self.clipped(longest.title))”")
         }
-        var spared = ["0 ads watched (about \(recap.estimatedAds.formatted()) on YouTube)"]
+        var spared = ["0 ads watched in KoTube (about \(recap.estimatedAds.formatted()) had the same been watched on YouTube)"]
         if recap.skippedSeconds >= 60 { spared.append("\(RecapFormat.duration(recap.skippedSeconds)) of sponsor segments skipped") }
         if recap.shortsHidden { spared.append("no Shorts") }
         lines.append("Without the noise: " + spared.joined(separator: ", "))

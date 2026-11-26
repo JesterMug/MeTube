@@ -15,6 +15,9 @@ final class Subscription {
     var subscribedAt: Date = Date.now
     /// Whose (see `Profiles`).
     var profileId: String = ""
+    /// Where it came from when it wasn't followed in KoTube: `takeout` or `freetube` (see `ImportOrigin`).
+    /// Nil for a channel followed here, and for anything from before this was recorded.
+    var origin: String?
 
     init(channelId: String, name: String, avatarURL: String? = nil, subscribedAt: Date = .now) {
         profileId = Profiles.currentId
@@ -23,6 +26,13 @@ final class Subscription {
         self.avatarURL = avatarURL
         self.subscribedAt = subscribedAt
     }
+}
+
+/// Where something in the library came from when it wasn't done in KoTube itself. Recap counts only
+/// what happened here as yours this year (a subscription imported today isn't a new find).
+enum ImportOrigin {
+    static let takeout = "takeout"
+    static let freeTube = "freetube"
 }
 
 /// One entry per watched video: powers History and "resume where you left off".

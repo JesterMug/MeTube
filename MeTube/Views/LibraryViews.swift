@@ -44,8 +44,15 @@ struct HistoryView: View {
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: Layout.sectionSpacing) {
-                        #if os(macOS)
-                        MacPageHeader(title: "History", subtitle: "\(records.count) video\(records.count == 1 ? "" : "s")")
+                        #if os(tvOS)
+                        // In the page, not the navigation bar: tvOS floats bar items over the content as
+                        // it scrolls. A standard button, focused and drawn by the system.
+                        HStack {
+                            Text("History").font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
+                            Spacer()
+                            Button("Clear History", systemImage: "trash", role: .destructive) { confirmClear = true }
+                        }
+                        .focusSection()
                         #endif
                         ForEach(groupedByDay, id: \.day) { group in
                             VStack(alignment: .leading, spacing: 18) {
@@ -58,19 +65,14 @@ struct HistoryView: View {
                     }
                     .padding(Layout.pagePadding)
                 }
-                #if os(macOS)
-                .scrollAwayTitle()
-                #endif
             }
         }
         .navigationTitle("History")
+        #if os(macOS)
+        .navigationSubtitle(videoCount(records.count))
+        #endif
         #if os(tvOS)
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button(role: .destructive) { confirmClear = true } label: { Label("Clear History", systemImage: "trash") }
-                    .disabled(records.isEmpty)
-            }
-        }
+        .toolbar(.hidden, for: .navigationBar)
         #else
         .searchable(text: $query, prompt: "Search History")
         .toolbar { toolbarContent }
@@ -416,6 +418,10 @@ struct ChannelView: View {
             }
         }
         .navigationTitle(page?.name ?? fallbackName ?? "Channel")
+        #if os(tvOS)
+        // The header below the banner names the channel; tvOS would also float the title over the artwork.
+        .toolbar(.hidden, for: .navigationBar)
+        #endif
         #if os(macOS)
         // The name is in the header; over the banner the toolbar title only clashes with the artwork.
         .toolbar(removing: .title)
@@ -629,7 +635,7 @@ struct ChannelView: View {
                 ChipLabel(title: sort.label, symbol: "arrow.up.arrow.down", selected: sort != .latest, chevron: true)
             }
             .menuStyle(.button)
-            .buttonStyle(.plain)
+            .chipButton()
             .menuIndicator(.hidden)
             .accessibilityLabel("Sort by")
             .accessibilityValue(sort.label)

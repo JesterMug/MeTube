@@ -45,6 +45,8 @@ final class PlaylistItem {
     var lengthSeconds: Int?
     var addedAt: Date = Date.now
     var profileId: String = ""
+    /// Where it came from when it wasn't saved in KoTube: `takeout` or `freetube` (see `ImportOrigin`).
+    var origin: String?
 
     init(playlistId: String, video: VideoSummary, lengthSeconds: Int? = nil, addedAt: Date = .now) {
         profileId = Profiles.currentId

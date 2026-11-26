@@ -87,6 +87,102 @@ private struct HoverLift: ViewModifier {
 }
 #endif
 
+#if os(iOS)
+/// Switches keep KoTube's red when the rest of the controls are neutral (a white switch on a dark
+/// background would hide its knob).
+struct AccentSwitch: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Toggle(configuration).toggleStyle(.switch).tint(.metubeRed)
+    }
+}
+#endif
+
+#if os(tvOS)
+/// A whole row as one focusable item on Apple TV: when focused it lifts onto a soft plate, like rows
+/// in the system's own apps, instead of the default effect landing on one image inside it.
+struct TVRowButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        TVRow(label: configuration.label, pressed: configuration.isPressed)
+    }
+
+    private struct TVRow<Label: View>: View {
+        let label: Label
+        let pressed: Bool
+        @Environment(\.isFocused) private var focused
+
+        var body: some View {
+            label
+                .padding(.horizontal, 24)
+                .padding(.vertical, 16)
+                .background(.white.opacity(focused ? 0.16 : 0), in: .rect(cornerRadius: 24, style: .continuous))
+                .scaleEffect(pressed ? 0.98 : focused ? 1.03 : 1)
+                .shadow(color: .black.opacity(focused ? 0.3 : 0), radius: 18, y: 10)
+                .animation(.smooth(duration: 0.2), value: focused)
+                .animation(.smooth(duration: 0.12), value: pressed)
+        }
+    }
+}
+
+extension ButtonStyle where Self == TVRowButtonStyle {
+    static var tvRow: TVRowButtonStyle { TVRowButtonStyle() }
+}
+
+/// A channel picture with its name on Apple TV: focus lifts and enlarges the whole item and brightens
+/// the name, with no plate behind it (round pictures look wrong on a square one).
+struct TVAvatarButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        TVAvatar(label: configuration.label, pressed: configuration.isPressed)
+    }
+
+    private struct TVAvatar<Label: View>: View {
+        let label: Label
+        let pressed: Bool
+        @Environment(\.isFocused) private var focused
+
+        var body: some View {
+            label
+                .foregroundStyle(focused ? .primary : .secondary)
+                .scaleEffect(pressed ? 1.04 : focused ? 1.14 : 1)
+                .shadow(color: .black.opacity(focused ? 0.4 : 0), radius: 20, y: 12)
+                .animation(.smooth(duration: 0.2), value: focused)
+                .animation(.smooth(duration: 0.12), value: pressed)
+        }
+    }
+}
+
+/// A tile that draws its own rounded shape (Recap, Library, Browse) on Apple TV: focus lifts and
+/// enlarges the tile itself. The system's card style puts a plate of its own behind it, whose
+/// different corners showed as a grey rim around the tile's.
+struct TVTileButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        TVTile(label: configuration.label, pressed: configuration.isPressed)
+    }
+
+    private struct TVTile<Label: View>: View {
+        let label: Label
+        let pressed: Bool
+        @Environment(\.isFocused) private var focused
+
+        var body: some View {
+            label
+                .scaleEffect(pressed ? 1.02 : focused ? 1.06 : 1)
+                .shadow(color: .black.opacity(focused ? 0.45 : 0.15), radius: focused ? 28 : 8, y: focused ? 18 : 4)
+                .brightness(focused ? 0.04 : 0)
+                .animation(.smooth(duration: 0.22), value: focused)
+                .animation(.smooth(duration: 0.12), value: pressed)
+        }
+    }
+}
+
+extension ButtonStyle where Self == TVTileButtonStyle {
+    static var tvTile: TVTileButtonStyle { TVTileButtonStyle() }
+}
+
+extension ButtonStyle where Self == TVAvatarButtonStyle {
+    static var tvAvatar: TVAvatarButtonStyle { TVAvatarButtonStyle() }
+}
+#endif
+
 extension Color {
     /// MeTube's accent (selected tabs, progress, prominent actions).
     static let metubeRed = Color(red: 1.0, green: 0.27, blue: 0.23)
@@ -122,17 +218,46 @@ enum Layout {
 #if os(tvOS)
 struct PlayerView: UIViewControllerRepresentable {
     let session: PlaybackSession
+    #if os(tvOS)
+    /// Back/Menu on the remote: the page that shows the player closes it, so SwiftUI knows the player
+    /// is gone. (Left to itself, the player dismisses its own screen behind SwiftUI's back, which can
+    /// leave an empty black cover in its place.)
+    var onClose: (() -> Void)? = nil
+    #endif
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let controller = AVPlayerViewController()
         controller.player = session.player
+        #if os(tvOS)
+        controller.delegate = context.coordinator
+        // Clear until the first frame, so what's behind (the artwork) shows instead of black.
+        controller.view.backgroundColor = .clear
+        #endif
         session.attach(controller)
         return controller
     }
 
     func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
         if controller.player !== session.player { controller.player = session.player }
+        #if os(tvOS)
+        context.coordinator.onClose = onClose
+        #endif
     }
+
+    #if os(tvOS)
+    func makeCoordinator() -> Coordinator { Coordinator(onClose: onClose) }
+
+    final class Coordinator: NSObject, AVPlayerViewControllerDelegate {
+        var onClose: (() -> Void)?
+        init(onClose: (() -> Void)?) { self.onClose = onClose }
+
+        func playerViewControllerShouldDismiss(_ playerViewController: AVPlayerViewController) -> Bool {
+            guard let onClose else { return true }
+            onClose()
+            return false
+        }
+    }
+    #endif
 }
 #endif
 
@@ -174,46 +299,6 @@ struct ThumbnailRowLayout {
     }
 }
 
-#if os(macOS)
-/// The Mac's large page title (as on Subscriptions): title and a quiet subtitle on the left, actions on
-/// the right. The window toolbar shows the title only once this has scrolled away (`scrollAwayTitle`).
-struct MacPageHeader<Actions: View>: View {
-    let title: String
-    var subtitle: String? = nil
-    @ViewBuilder var actions: Actions
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 16) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 34, weight: .bold)).lineLimit(1).accessibilityAddTraits(.isHeader)
-                if let subtitle { Text(subtitle).font(.callout).foregroundStyle(.muted).lineLimit(1) }
-            }
-            Spacer(minLength: 16)
-            actions
-        }
-    }
-}
-
-extension MacPageHeader where Actions == EmptyView {
-    init(title: String, subtitle: String? = nil) { self.init(title: title, subtitle: subtitle) { EmptyView() } }
-}
-
-private struct ScrollAwayTitle: ViewModifier {
-    @State private var away = false
-    func body(content: Content) -> some View {
-        content
-            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 56 } action: { _, now in
-                withAnimation(.easeOut(duration: 0.2)) { away = now }
-            }
-            .toolbar(removing: away ? nil : .title)
-    }
-}
-
-extension View {
-    /// For a scroll view with a `MacPageHeader` at its top: the toolbar title appears once it's gone.
-    func scrollAwayTitle() -> some View { modifier(ScrollAwayTitle()) }
-}
-#endif
 
 /// "1 video", "12 videos"
 func videoCount(_ count: Int) -> String { count == 1 ? "1 video" : "\(count.formatted()) videos" }
@@ -236,10 +321,10 @@ extension ButtonStyle where Self == PressableButtonStyle {
 
 #if os(iOS)
 extension View {
-    /// The title of a tab's own page: small and inline in the bar on iPhone; large under the tab bar on
-    /// iPad, where the tabs sit at the top and an inline title would have nowhere to show.
+    /// The title of a tab's own page: the system's large title, on the leading side, shrinking into the
+    /// bar as the page scrolls (as in Apple's own apps).
     func tabPageTitle() -> some View {
-        navigationBarTitleDisplayMode(UIDevice.current.userInterfaceIdiom == .phone ? .inline : .large)
+        navigationBarTitleDisplayMode(.large)
     }
 }
 #endif

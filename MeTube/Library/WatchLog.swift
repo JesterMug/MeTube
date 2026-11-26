@@ -27,6 +27,15 @@ final class WatchSession {
     var source: String = WatchSession.measured
 
     static let measured = "app"
+    /// Estimated from History when the log began (see `backfillWatchLog`).
+    static let fromHistory = "history"
+
+    /// Watched in KoTube: measured as it played, or (from before the log began) a History entry with
+    /// progress in it. A History entry without any came from an import (YouTube history says what was
+    /// watched, not how far), and imports themselves were watched elsewhere.
+    var watchedInKoTube: Bool {
+        source == Self.measured || (source == Self.fromHistory && seconds > 0)
+    }
 
     init(sessionId: String = UUID().uuidString, videoId: String, title: String, channelId: String?, channelName: String?,
          startedAt: Date = .now, seconds: Double = 0, lengthSeconds: Int?, source: String = WatchSession.measured) {

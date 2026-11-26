@@ -32,6 +32,9 @@ struct RecapCaptions: Sendable, Hashable, Codable {
     }
 
     private static func time(_ recap: Recap) -> String {
+        if recap.hasImported, recap.appViewings > 0, recap.totalSeconds > recap.appSeconds + 60 {
+            return "Time from your imported history is as far as it was played; YouTube doesn't say how long the rest lasted."
+        }
         let days = recap.totalSeconds / 86_400
         if days >= 1 {
             return "That's \(days.formatted(.number.precision(.fractionLength(0...1)))) whole days, end to end, across \(RecapFormat.count(recap.videoCount, "video"))."
@@ -46,9 +49,12 @@ struct RecapCaptions: Sendable, Hashable, Codable {
 
     private static func topChannel(_ recap: Recap) -> String {
         guard let top = recap.topChannels.first else { return "" }
-        let share = recap.totalSeconds > 0 ? top.seconds / recap.totalSeconds : 0
+        let share = recap.totalWeight > 0 ? top.weight / recap.totalWeight : 0
         if share >= 0.15 {
             return "\(RecapFormat.percent(share)) of everything you watched was \(top.name)."
+        }
+        if top.days >= 10 {
+            return "You came back to \(top.name) on \(top.days) different days."
         }
         if top.videos >= 5 {
             return "\(RecapFormat.count(top.videos, "video")), and you kept coming back for more."
@@ -58,8 +64,8 @@ struct RecapCaptions: Sendable, Hashable, Codable {
 
     private static func channels(_ recap: Recap) -> String {
         guard recap.topChannels.count >= 2 else { return "" }
-        let topFive = recap.topChannels.reduce(0) { $0 + $1.seconds }
-        let share = recap.totalSeconds > 0 ? topFive / recap.totalSeconds : 0
+        let topFive = recap.topChannels.reduce(0) { $0 + $1.weight }
+        let share = recap.totalWeight > 0 ? topFive / recap.totalWeight : 0
         return share >= 0.5
             ? "These \(recap.topChannels.count) made up \(RecapFormat.percent(share)) of your watching."
             : "Your favourites, out of \(RecapFormat.count(recap.channelCount, "channel")) you watched."
@@ -111,10 +117,13 @@ struct RecapCaptions: Sendable, Hashable, Codable {
     }
 
     private static func koTube(_ recap: Recap) -> String {
-        // About 15 seconds an ad: what the ads alone would have cost.
+        // About 15 seconds an ad: what the ads alone would have cost. Only what was watched in KoTube.
         let adTime = Double(recap.estimatedAds) * 15 + recap.skippedSeconds
-        guard adTime >= 120 else { return "Just the videos you chose, with nothing in between." }
-        return "That's about \(RecapFormat.duration(adTime)) of your life back, spent on the videos instead."
+        let since = recap.kotubeSince.flatMap { date in
+            recap.period.interval().contains(date) ? " since you started on \(date.formatted(.dateTime.month(.wide).day()))" : nil
+        } ?? ""
+        guard adTime >= 120 else { return "Just the videos you chose, with nothing in between\(since)." }
+        return "That's about \(RecapFormat.duration(adTime)) of your life back\(since), spent on the videos instead."
     }
 
     private static func discoveries(_ recap: Recap) -> String {
@@ -140,8 +149,8 @@ struct RecapCaptions: Sendable, Hashable, Codable {
         case .deepDiver:
             "Your videos ran \(RecapFormat.duration(recap.averageLength)) on average. You don't skim, you settle in."
         case .loyalist:
-            if let top = recap.topChannels.first, recap.totalSeconds > 0 {
-                "\(top.name) had \(RecapFormat.percent(top.seconds / recap.totalSeconds)) of your attention. You know who your people are."
+            if let top = recap.topChannels.first, recap.totalWeight > 0 {
+                "\(top.name) had \(RecapFormat.percent(top.weight / recap.totalWeight)) of your attention. You know who your people are."
             } else {
                 "You know who your people are, and you keep coming back."
             }

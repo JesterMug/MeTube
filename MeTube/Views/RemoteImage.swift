@@ -17,13 +17,21 @@ final class ImageCache: @unchecked Sendable {
     }()
     private let lock = NSLock()
     private var inFlight: [String: Task<CGImage?, Never>] = [:]
-    private let session: URLSession = {
+    /// Addresses the server said don't exist (a size a video wasn't given), so they're not asked again
+    /// this run and the caller's fallback is used straight away.
+    private var missing: Set<URL> = []
+    private let urlCache: URLCache
+    private let session: URLSession
+
+    private init() {
+        urlCache = URLCache(memoryCapacity: 32 * 1024 * 1024, diskCapacity: 512 * 1024 * 1024)
         let config = URLSessionConfiguration.default
-        config.urlCache = URLCache(memoryCapacity: 32 * 1024 * 1024, diskCapacity: 512 * 1024 * 1024)
+        config.urlCache = urlCache
         config.requestCachePolicy = .returnCacheDataElseLoad
         config.httpMaximumConnectionsPerHost = 8
-        return URLSession(configuration: config)
-    }()
+        config.timeoutIntervalForRequest = 20
+        session = URLSession(configuration: config)
+    }
 
     private static func key(_ url: URL, _ maxPixels: Int) -> String { "\(maxPixels)|\(url.absoluteString)" }
 
@@ -31,15 +39,32 @@ final class ImageCache: @unchecked Sendable {
         memory.object(forKey: Self.key(url, maxPixels) as NSString)
     }
 
+    /// Whether `url` is known not to exist, so the fallback can be drawn without waiting.
+    func isMissing(_ url: URL) -> Bool { lock.withLock { missing.contains(url) } }
+
+    /// The image at `url`, or nil if there's none: a "not found" (whatever picture the server sends with
+    /// it) is never shown or cached, and a dropped connection is tried again before giving up.
     func image(for url: URL, maxPixels: Int) async -> CGImage? {
         let key = Self.key(url, maxPixels)
         if let hit = memory.object(forKey: key as NSString) { return hit }
         let task: Task<CGImage?, Never> = lock.withLock {
+            if missing.contains(url) { return Task { nil } }
             if let running = inFlight[key] { return running }
-            let session = session
-            let task = Task.detached(priority: .userInitiated) { () -> CGImage? in
-                guard let (data, _) = try? await session.data(from: url) else { return nil }
-                return Self.decode(data, maxPixels: maxPixels)
+            let session = session, urlCache = urlCache
+            let task = Task.detached(priority: .userInitiated) { [weak self] () -> CGImage? in
+                switch await Self.fetch(url, session: session, cache: urlCache) {
+                case .image(let data):
+                    guard !Self.isPlaceholder(data, for: url), let image = Self.decode(data, maxPixels: maxPixels) else {
+                        self?.markMissing(url, cache: urlCache)
+                        return nil
+                    }
+                    return image
+                case .notFound:
+                    self?.markMissing(url, cache: urlCache)
+                    return nil
+                case .failed:
+                    return nil
+                }
             }
             inFlight[key] = task
             return task
@@ -50,6 +75,54 @@ final class ImageCache: @unchecked Sendable {
             memory.setObject(image, forKey: key as NSString, cost: image.bytesPerRow * image.height)
         }
         return image
+    }
+
+    private enum Fetched { case image(Data), notFound, failed }
+
+    private static func fetch(_ url: URL, session: URLSession, cache: URLCache) async -> Fetched {
+        var request = URLRequest(url: url)
+        for attempt in 0..<3 {
+            if attempt > 0 {
+                // Second and third tries skip the cache, so a bad answer saved earlier doesn't come back.
+                request.cachePolicy = .reloadIgnoringLocalCacheData
+                try? await Task.sleep(for: .milliseconds(attempt == 1 ? 400 : 1500))
+                if Task.isCancelled { return .failed }
+            }
+            do {
+                let (data, response) = try await session.data(for: request)
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 200
+                switch status {
+                case 200..<300 where !data.isEmpty: return .image(data)
+                case 404, 410: return .notFound
+                case 429, 500...: cache.removeCachedResponse(for: request); continue  // busy: try again
+                default: cache.removeCachedResponse(for: request); return .failed
+                }
+            } catch let error as URLError where [.cancelled, .badURL, .unsupportedURL].contains(error.code) {
+                return .failed
+            } catch {
+                continue  // offline for a moment, timed out, connection lost
+            }
+        }
+        return .failed
+    }
+
+    private func markMissing(_ url: URL, cache: URLCache) {
+        cache.removeCachedResponse(for: URLRequest(url: url))
+        lock.withLock { _ = missing.insert(url) }
+    }
+
+    /// YouTube's grey "no thumbnail" picture (120×90), which some servers send with a success status
+    /// for a size a video doesn't have.
+    /// Judged by the file's own pixel size (read from its header, before any downsampling), so a real
+    /// thumbnail drawn small is never mistaken for it.
+    private static func isPlaceholder(_ data: Data, for url: URL) -> Bool {
+        guard url.host()?.hasSuffix("ytimg.com") == true,
+              url.deletingPathExtension().lastPathComponent != "default",
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int else { return false }
+        return width <= 120 && height <= 90
     }
 
     /// Downsamples and fully decodes, so drawing it later costs nothing.
@@ -90,11 +163,13 @@ struct RemoteImage<Placeholder: View>: View {
             }
         }
         .animation(.easeOut(duration: 0.18), value: image == nil)
+        // Runs again whenever the image comes back on screen without one, so a thumbnail that failed
+        // (offline, a busy server) loads the next time it's seen.
         .task(id: url) {
             guard let url, current == nil else { return }
             var image = await ImageCache.shared.image(for: url, maxPixels: maxPixels)
             if image == nil, let fallback { image = await ImageCache.shared.image(for: fallback, maxPixels: maxPixels) }
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, let image else { return }
             loaded = image
             loadedURL = url
         }
@@ -105,6 +180,7 @@ struct RemoteImage<Placeholder: View>: View {
     private var current: CGImage? {
         guard let url else { return nil }
         if loadedURL == url, let loaded { return loaded }
-        return ImageCache.shared.cached(url, maxPixels: maxPixels) ?? fallback.flatMap { ImageCache.shared.cached($0, maxPixels: maxPixels) }
+        let cache = ImageCache.shared
+        return cache.cached(url, maxPixels: maxPixels) ?? fallback.flatMap { cache.cached($0, maxPixels: maxPixels) }
     }
 }

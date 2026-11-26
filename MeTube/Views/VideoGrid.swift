@@ -329,6 +329,7 @@ struct SubscribeButton: View {
             pill {
                 Image(systemName: notifies ? "bell.fill" : "bell")
                     .contentTransition(.symbolEffect(.replace))
+                    .symbolEffect(.wiggle, value: notifies)
                 Text("Subscribed")
                 Image(systemName: "chevron.down")
                     .font(.system(size: 10, weight: .bold))

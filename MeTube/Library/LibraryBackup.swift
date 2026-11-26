@@ -297,15 +297,19 @@ extension Backupable {
 extension Subscription: Backupable {
     struct Backup: BackupRecord {
         var channelId: String, name: String, avatarURL: String?, subscribedAt: Date, profileId: String
-        enum CodingKeys: String, CodingKey, CaseIterable { case channelId, name, avatarURL, subscribedAt, profileId }
+        var origin: String?  // absent from backups made before it was recorded
+        enum CodingKeys: String, CodingKey, CaseIterable { case channelId, name, avatarURL, subscribedAt, profileId, origin }
         typealias Fields = CodingKeys
     }
     static var backupName: String { "subscriptions" }
     static var backupNoun: BackupNoun? { BackupNoun("subscription") }
-    var backup: Backup { Backup(channelId: channelId, name: name, avatarURL: avatarURL, subscribedAt: subscribedAt, profileId: profileId) }
+    var backup: Backup {
+        Backup(channelId: channelId, name: name, avatarURL: avatarURL, subscribedAt: subscribedAt, profileId: profileId, origin: origin)
+    }
     static func make(from backup: Backup) -> Subscription {
         let model = Subscription(channelId: backup.channelId, name: backup.name, avatarURL: backup.avatarURL, subscribedAt: backup.subscribedAt)
         model.profileId = backup.profileId
+        model.origin = backup.origin
         return model
     }
     static func key(of backup: Backup) -> String { "\(backup.profileId)/\(backup.channelId)" }
@@ -396,8 +400,9 @@ extension PlaylistItem: Backupable {
     struct Backup: BackupRecord {
         var playlistId: String, videoId: String, title: String, author: String?, channelId: String?
         var lengthSeconds: Int?, addedAt: Date, profileId: String
+        var origin: String?  // absent from backups made before it was recorded
         enum CodingKeys: String, CodingKey, CaseIterable {
-            case playlistId, videoId, title, author, channelId, lengthSeconds, addedAt, profileId
+            case playlistId, videoId, title, author, channelId, lengthSeconds, addedAt, profileId, origin
         }
         typealias Fields = CodingKeys
     }
@@ -405,13 +410,14 @@ extension PlaylistItem: Backupable {
     static var backupNoun: BackupNoun? { BackupNoun("playlist video") }
     var backup: Backup {
         Backup(playlistId: playlistId, videoId: videoId, title: title, author: author, channelId: channelId,
-               lengthSeconds: lengthSeconds, addedAt: addedAt, profileId: profileId)
+               lengthSeconds: lengthSeconds, addedAt: addedAt, profileId: profileId, origin: origin)
     }
     static func make(from backup: Backup) -> PlaylistItem {
         let video = VideoSummary(id: backup.videoId, title: backup.title, author: backup.author, channelId: backup.channelId,
                                  duration: nil, thumbnail: nil, views: nil, published: nil)
         let model = PlaylistItem(playlistId: backup.playlistId, video: video, lengthSeconds: backup.lengthSeconds, addedAt: backup.addedAt)
         model.profileId = backup.profileId
+        model.origin = backup.origin
         return model
     }
     static func key(of backup: Backup) -> String { "\(backup.profileId)/\(backup.playlistId)/\(backup.videoId)" }

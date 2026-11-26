@@ -28,8 +28,8 @@ struct SearchView: View {
     @State private var searchActive = false
 
     #if os(iOS)
-    /// The system's own place for it: in the search tab's bar at the bottom (the Apple Music way).
-    private static let fieldPlacement = SearchFieldPlacement.automatic
+    /// Under the large title and always showing, never tucked away as the page scrolls.
+    private static let fieldPlacement = SearchFieldPlacement.navigationBarDrawer(displayMode: .always)
     #else
     private static let fieldPlacement = SearchFieldPlacement.automatic
     #endif
@@ -39,7 +39,7 @@ struct SearchView: View {
             // Always "Search": what was searched is already in the field.
             .navigationTitle("Search")
             #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)  // the field is the header; a large title only adds a gap
+            .tabPageTitle()
             #endif
             // The system search field: under the title on iPhone, in the toolbar on Mac, the keyboard on TV.
             #if os(tvOS)
@@ -263,7 +263,7 @@ struct SearchView: View {
     private var filterBar: some View {
         ScrollView(.horizontal) {
             GlassEffectContainer(spacing: 2) {
-                HStack(spacing: 10) {
+                HStack(spacing: ChipLabel.spacing) {
                     menuChip("Upload date", value: filters.uploadDate?.label) {
                         optionButton("Any", selected: filters.uploadDate == nil) { filters.uploadDate = nil }
                         ForEach(SearchFilters.UploadDate.allCases) { option in
@@ -286,7 +286,7 @@ struct SearchView: View {
                         Button { filters = SearchFilters() } label: {
                             ChipLabel(title: "Clear", symbol: "xmark", selected: false)
                         }
-                        .buttonStyle(.plain)
+                        .chipButton()
                     }
                 }
                 .padding(.vertical, 4)
@@ -313,7 +313,7 @@ struct SearchView: View {
             ChipLabel(title: value ?? title, selected: selected, chevron: true)
         }
         .menuStyle(.button)
-        .buttonStyle(.plain)
+        .chipButton()
         .menuIndicator(.hidden)
         .accessibilityLabel(title)
         .accessibilityValue(value ?? "Any")

@@ -92,7 +92,7 @@ struct BrowseGrid: View {
             ForEach(model.tiles) { tile in
                 NavigationLink(value: Route.browse(tile.destination)) { BrowseTileView(tile: tile) }
                     #if os(tvOS)
-                    .buttonStyle(.card)
+                    .buttonStyle(.tvTile)
                     #else
                     .buttonStyle(.pressable)
                     .hoverLift()
@@ -179,9 +179,7 @@ struct BrowsePage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Layout.sectionSpacing) {
-                #if os(macOS)
-                MacPageHeader(title: title, subtitle: subtitle)
-                #else
+                #if !os(macOS)
                 Text(subtitle).foregroundStyle(.muted)
                 #endif
                 if let fromChannels {
@@ -211,10 +209,10 @@ struct BrowsePage: View {
             }
             .padding(Layout.pagePadding)
         }
-        #if os(macOS)
-        .scrollAwayTitle()
-        #endif
         .navigationTitle(title)
+        #if os(macOS)
+        .navigationSubtitle(subtitle)
+        #endif
         .task { await load() }
     }
 
@@ -269,7 +267,6 @@ struct BrowseHome: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                MacPageHeader(title: "Browse", subtitle: "Picked by what you watch")
                 if model.tiles.isEmpty {
                     if model.isLoaded {
                         ContentUnavailableView("Nothing to Browse Yet", systemImage: "square.grid.2x2",
@@ -284,8 +281,8 @@ struct BrowseHome: View {
             }
             .padding(Layout.pagePadding)
         }
-        .scrollAwayTitle()
         .navigationTitle("Browse")
+        .navigationSubtitle("Picked by what you watch")
         .task(id: feed.videos.count) { await model.refresh(feed: feed.videos, progress: progress) }
     }
 }

@@ -40,8 +40,10 @@ enum FreeTubeImporter {
         let allChannels = profiles.first { $0["_id"] as? String == "allChannels" }
         for channel in allChannels?["subscriptions"] as? [[String: Any]] ?? [] {
             guard let id = channel["id"] as? String, context.subscription(for: id) == nil else { continue }
-            context.insert(Subscription(channelId: id, name: channel["name"] as? String ?? id,
-                                        avatarURL: channel["thumbnail"] as? String))
+            let subscription = Subscription(channelId: id, name: channel["name"] as? String ?? id,
+                                            avatarURL: channel["thumbnail"] as? String)
+            subscription.origin = ImportOrigin.freeTube
+            context.insert(subscription)
             result.subscriptionsAdded += 1
         }
 
@@ -116,7 +118,9 @@ enum FreeTubeImporter {
                                            channelId: video["authorId"] as? String, duration: nil, thumbnail: nil, views: nil, published: nil)
                 let length = (video["lengthSeconds"] as? Double).map(Int.init) ?? video["lengthSeconds"] as? Int
                 let added = (video["timeAdded"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) } ?? .now
-                context.insert(PlaylistItem(playlistId: playlist.playlistId, video: summary, lengthSeconds: length, addedAt: added))
+                let item = PlaylistItem(playlistId: playlist.playlistId, video: summary, lengthSeconds: length, addedAt: added)
+                item.origin = ImportOrigin.freeTube
+                context.insert(item)
                 result.playlistVideosAdded += 1
             }
         }

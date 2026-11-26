@@ -78,6 +78,7 @@ struct PlaylistView: View {
                 .frame(maxWidth: fill ? .infinity : nil)
         }
         .buttonStyle(.glassProminent)
+        .tint(.metubeRed)
         NavigationLink(value: Route.playAll(playlistId: playlistId, shuffled: true)) {
             Label("Shuffle", systemImage: "shuffle")
                 .lineLimit(1).fixedSize()
@@ -134,9 +135,7 @@ struct PlaylistView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         #if os(macOS)
-                        MacPageHeader(title: pageTitle, subtitle: summaryLine) {
-                            HStack(spacing: 10) { playButtons(fill: false) }.controlSize(.large)
-                        }
+                        HStack(spacing: 10) { playButtons(fill: false) }.controlSize(.large)
                         #else
                         // One row when it fits; otherwise the count goes above and the buttons share the
                         // width. Buttons never shrink or wrap their labels.
@@ -171,11 +170,11 @@ struct PlaylistView: View {
                     }
                     .padding(Layout.pagePadding)
                 }
-                #if os(macOS)
-                .scrollAwayTitle()
-                #endif
             }
         }
+        #if os(macOS)
+        .navigationSubtitle(items.isEmpty ? "" : summaryLine)
+        #endif
         .environment(\.playlistContext, playlistId)
         .sheet(isPresented: $pickingForMe, onDismiss: playPicked) {
             PickForMeView { pickedVideo = $0 }
@@ -270,7 +269,7 @@ struct LibraryView: View {
             VStack(alignment: .leading, spacing: Layout.sectionSpacing) {
                 NavigationLink(value: Route.recap) { RecapBanner() }
                     #if os(tvOS)
-                    .buttonStyle(.card)
+                    .buttonStyle(.tvTile)
                     #else
                     .buttonStyle(.pressable)
                     #endif
@@ -306,7 +305,7 @@ struct LibraryView: View {
                     ForEach(playlists.filter { !$0.isBuiltIn }) { list in
                         NavigationLink(value: Route.playlist(list.playlistId)) { playlistRow(list) }
                             #if os(tvOS)
-                            .buttonStyle(.borderless)
+                            .buttonStyle(.tvRow)
                             #else
                             .buttonStyle(.plain)
                             #endif
@@ -316,6 +315,9 @@ struct LibraryView: View {
             .padding(Layout.pagePadding)
         }
         .navigationTitle("Library")
+        #if os(tvOS)
+        .toolbar(.hidden, for: .navigationBar)  // the tab bar already says where you are
+        #endif
         #if os(iOS)
         .tabPageTitle()
         #endif
@@ -413,7 +415,7 @@ struct LibraryView: View {
                         in: .rect(cornerRadius: 24, style: .continuous))
         }
         #if os(tvOS)
-        .buttonStyle(.card)
+        .buttonStyle(.tvTile)
         #else
         .buttonStyle(.pressable)
         #endif
@@ -448,7 +450,9 @@ struct LibraryView: View {
                     .font(rowDetailFont).foregroundStyle(.muted)
             }
             Spacer()
+            #if !os(tvOS)
             Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+            #endif
         }
         .contentShape(Rectangle())
     }
@@ -472,6 +476,7 @@ struct WatchLaterButton: View {
         Button { context.toggleWatchLater(video) } label: {
             Label(saved ? "Saved" : "Watch Later", systemImage: saved ? "checkmark" : "clock")
                 .contentTransition(.symbolEffect(.replace))
+                .symbolEffect(.bounce, value: saved)
         }
     }
 }

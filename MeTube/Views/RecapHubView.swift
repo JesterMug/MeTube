@@ -19,9 +19,6 @@ struct RecapHubView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Layout.sectionSpacing) {
-                #if os(macOS)
-                MacPageHeader(title: "Recap", subtitle: "Your watching, looked back on")
-                #endif
                 if let availability {
                     if availability.isEmpty {
                         empty
@@ -36,7 +33,7 @@ struct RecapHubView: View {
             .padding(Layout.pagePadding)
         }
         #if os(macOS)
-        .scrollAwayTitle()
+        .navigationSubtitle("Your watching, looked back on")
         #endif
         .navigationTitle("Recap")
         .task {
@@ -173,7 +170,7 @@ struct RecapHubView: View {
 private extension View {
     @ViewBuilder func recapTileStyle() -> some View {
         #if os(tvOS)
-        buttonStyle(.card)
+        buttonStyle(.tvTile)
         #else
         buttonStyle(.pressable).hoverLift()
         #endif
@@ -287,23 +284,33 @@ private struct HouseholdChart: View {
 
 /// Library's way in: a wide card above Watch Later and the rest.
 struct RecapBanner: View {
+    /// Sized like the Library tiles around it (Apple TV's are read from across the room).
+    #if os(tvOS)
+    fileprivate static let scale: CGFloat = 2.1
+    #else
+    fileprivate static let scale: CGFloat = RecapMetrics.scale
+    #endif
+    fileprivate static func font(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
+        .system(size: size * scale, weight: weight)
+    }
+
     var body: some View {
         HStack(spacing: 14 * RecapMetrics.scale) {
             Image(systemName: "sparkles")
-                .font(RecapMetrics.font(26, .semibold))
+                .font(RecapBanner.font(26, .semibold))
                 .symbolEffect(.pulse, options: .repeat(2))
             VStack(alignment: .leading, spacing: 2) {
-                Text("Your \(RecapPeriod.year(of: .now).title) Recap").font(RecapMetrics.font(17, .bold))
+                Text("Your \(RecapPeriod.year(of: .now).title) Recap").font(RecapBanner.font(17, .bold))
                 Text("Top channels, favourite videos, your viewing personality and more")
-                    .font(RecapMetrics.font(13))
+                    .font(RecapBanner.font(13))
                     .opacity(0.8)
                     .lineLimit(2)
             }
             Spacer(minLength: 0)
-            Image(systemName: "chevron.right").font(RecapMetrics.font(14, .semibold)).opacity(0.7)
+            Image(systemName: "chevron.right").font(RecapBanner.font(14, .semibold)).opacity(0.7)
         }
         .foregroundStyle(.white)
-        .padding(16 * RecapMetrics.scale)
+        .padding(16 * RecapBanner.scale)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background { RecapBackground(theme: RecapCard.intro.theme, animated: false) }
         .clipShape(.rect(cornerRadius: 24, style: .continuous))

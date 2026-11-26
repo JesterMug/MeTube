@@ -29,6 +29,8 @@ enum RecapCard: Int, CaseIterable, Identifiable {
             case .rhythm: recap.totalSeconds > 0
             case .finish: recap.finishRate != nil || recap.longestSitting != nil
             case .discoveries: !recap.newChannels.isEmpty || recap.likes > 0 || recap.watchLaterAdded > 0
+            // What KoTube spared you, so only when something was watched in it.
+            case .koTube: recap.appViewings > 0
             default: true
             }
         }
@@ -100,6 +102,10 @@ struct RecapStoryView: View {
     #endif
 
     private var card: RecapCard? { cards.indices.contains(index) ? cards[index] : nil }
+    /// Which way the last move went, so cards slide in from that side.
+    @State private var forward = true
+    /// The top bar's height (progress, title and close), which the cards start below.
+    @State private var barHeight: CGFloat = 0
 
     /// Not moving on: held, in the background, with VoiceOver (it reads at its own pace), or at the end.
     private var paused: Bool {
@@ -108,23 +114,33 @@ struct RecapStoryView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            ZStack {
-                RecapBackground(theme: card?.theme ?? RecapCard.intro.theme)
+            content
+                .frame(maxWidth: RecapMetrics.columnWidth)
+                .padding(.horizontal, RecapMetrics.sidePadding)
+                // Clear of the progress bar and title, whatever their size on this device.
+                .padding(.top, max(RecapMetrics.topPadding, barHeight + RecapMetrics.barGap))
+                .padding(.bottom, RecapMetrics.bottomPadding)
+                // Exactly the safe area: a card that asks for more room is fitted or clipped, never
+                // allowed to push the story (or its close button) past the edges. The bar is laid
+                // out in this same frame, so the two can't drift apart.
+                .frame(width: geometry.size.width, height: geometry.size.height)
+                .clipped()
+                .overlay(alignment: .top) {
+                    topBar.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
+                }
+                // Behind it, to the very edges of the display; each card's colours cross-fade into the next.
+                .background {
+                    ZStack {
+                        RecapBackground(theme: card?.theme ?? RecapCard.intro.theme)
+                            .id(card)
+                            .transition(.opacity)
+                    }
                     .ignoresSafeArea()
-                    .id(card)
-                    .transition(.opacity)
-                content
-                    .frame(maxWidth: RecapMetrics.columnWidth)
-                    .padding(.horizontal, RecapMetrics.sidePadding)
-                    .padding(.top, RecapMetrics.topPadding)
-                    .padding(.bottom, RecapMetrics.bottomPadding)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .contentShape(Rectangle())
+                }
+                .contentShape(Rectangle())
             #if !os(tvOS)
             .storyGestures(width: geometry.size.width, pressing: $pressing, next: next, previous: previous, close: close)
             #endif
-            .overlay(alignment: .top) { topBar }
         }
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
@@ -174,8 +190,10 @@ struct RecapStoryView: View {
                 RecapCardView(card: card, recap: recap, captions: captions, owner: owner,
                               onPlay: play, onReplay: replay, onDone: close)
                     .id(card)
-                    .transition(.asymmetric(insertion: .opacity.combined(with: .scale(scale: 1.04)),
-                                            removal: .opacity.combined(with: .scale(scale: 0.97))))
+                    // Slides the way the story is going (on to the next card, or back), cross-fading,
+                    // so one card hands over to the next rather than vanishing and reappearing.
+                    .transition(.asymmetric(insertion: .opacity.combined(with: .offset(x: forward ? 44 : -44)),
+                                            removal: .opacity.combined(with: .offset(x: forward ? -44 : 44))))
             } else {
                 NotEnoughCard(period: period, onDone: close)
             }
@@ -201,12 +219,7 @@ struct RecapStoryView: View {
                         .opacity(0.85)
                 }
                 Spacer()
-                Button("Close", systemImage: "xmark") { close() }
-                    .labelStyle(.iconOnly)
-                    .font(.body.weight(.semibold))
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.circle)
-                    .keyboardShortcut(.cancelAction)
+                RecapCloseButton(action: close)
             }
             #endif
         }
@@ -257,7 +270,8 @@ struct RecapStoryView: View {
 
     private func next() {
         guard index < cards.count - 1 else { return }
-        withAnimation(.smooth(duration: 0.45)) { index += 1 }
+        forward = true
+        withAnimation(.smooth(duration: 0.5)) { index += 1 }
     }
 
     private func previous() {
@@ -267,10 +281,12 @@ struct RecapStoryView: View {
             runStart = .now
             return
         }
-        withAnimation(.smooth(duration: 0.45)) { index -= 1 }
+        forward = false
+        withAnimation(.smooth(duration: 0.5)) { index -= 1 }
     }
 
     private func replay() {
+        forward = false
         withAnimation(.smooth(duration: 0.6)) { index = 0 }
     }
 
@@ -372,15 +388,41 @@ private struct StoryProgress: View {
 // MARK: Look
 
 /// Sizes that read on a phone, in a Mac sheet, and across the room.
+#if !os(tvOS)
+/// The story's close button: a small frosted circle with a crisp white cross, the same on every card
+/// whatever its colours. (Apple TV closes with Menu/Back.)
+private struct RecapCloseButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 32, height: 32)
+                .glassEffect(.regular.tint(.black.opacity(0.18)).interactive(), in: .circle)
+                .contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .frame(width: 44, height: 44)  // a full-size target around the smaller circle
+        .contentShape(.rect)
+        .accessibilityLabel("Close")
+        .keyboardShortcut(.cancelAction)
+    }
+}
+#endif
+
 enum RecapMetrics {
     #if os(tvOS)
-    static let scale: CGFloat = 1.5
-    static let columnWidth: CGFloat = 1240
+    /// Read from across the room: as large as the fullest card (five videos and a caption) allows.
+    static let scale: CGFloat = 1.65
+    static let columnWidth: CGFloat = 1320
     static let sidePadding: CGFloat = 80
-    static let topPadding: CGFloat = 110
-    static let bottomPadding: CGFloat = 70
+    // Inside the TV's own safe area (already a generous margin).
+    static let topPadding: CGFloat = 40
+    static let bottomPadding: CGFloat = 10
     static let barPadding: CGFloat = 90
-    static let barTop: CGFloat = 50
+    static let barTop: CGFloat = 0
     static let progressHeight: CGFloat = 6
     #elseif os(iOS)
     /// iPad's bigger screen gets bigger cards; iPhone stays at 1.
@@ -404,6 +446,9 @@ enum RecapMetrics {
     static let barTop: CGFloat = 40
     static let progressHeight: CGFloat = 4
     #endif
+
+    /// Between the top bar and a card's first line.
+    static let barGap: CGFloat = 28 * scale
 
     static func font(_ size: CGFloat, _ weight: Font.Weight = .regular, rounded: Bool = false) -> Font {
         .system(size: size * scale, weight: weight, design: rounded ? .rounded : .default)
@@ -471,10 +516,12 @@ private struct Entrance: ViewModifier {
     func body(content: Content) -> some View {
         content
             .opacity(shown ? 1 : 0)
-            .offset(y: shown || reduceMotion ? 0 : 22)
-            .blur(radius: shown || reduceMotion ? 0 : 8)
+            .offset(y: shown || reduceMotion ? 0 : 14)
+            .blur(radius: shown || reduceMotion ? 0 : 5)
             .onAppear {
-                withAnimation(.smooth(duration: 0.7).delay(0.1 + 0.12 * Double(order))) { shown = true }
+                // Begins with the card's own slide in, so the card never arrives empty; later pieces
+                // follow close behind.
+                withAnimation(.smooth(duration: 0.55).delay(0.04 + 0.07 * Double(order))) { shown = true }
             }
     }
 }
@@ -523,34 +570,56 @@ private struct CardLayout<Content: View>: View {
     var hint: String? = nil
     @ViewBuilder var content: Content
 
+    /// The card's own height, and its content's natural height: content taller than the room it has
+    /// (a long caption, a small screen, large text) is scaled down to fit rather than running up under
+    /// the progress bar.
+    @State private var room: CGFloat = 0
+    @State private var natural: CGFloat = 0
+    @State private var hintHeight: CGFloat = 0
+    private var spacing: CGFloat { 22 * RecapMetrics.scale }
+
+    private var fit: CGFloat {
+        let available = room - (hint == nil ? 0 : hintHeight + spacing)
+        guard natural > 0, available > 0, natural > available else { return 1 }
+        return max(0.6, available / natural)
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 22 * RecapMetrics.scale) {
+        VStack(alignment: .leading, spacing: spacing) {
             Spacer(minLength: 0)
-            Text(eyebrow.uppercased())
-                .font(RecapMetrics.font(13, .bold))
-                .tracking(1.6)
-                .opacity(0.78)
-                .entrance(0)
-                .accessibilityAddTraits(.isHeader)
-            content
-            if !caption.isEmpty {
-                Text(caption)
-                    .font(RecapMetrics.font(20, .semibold))
-                    .lineSpacing(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .contentTransition(.opacity)
-                    .entrance(6)
+            VStack(alignment: .leading, spacing: spacing) {
+                Text(eyebrow.uppercased())
+                    .font(RecapMetrics.font(13, .bold))
+                    .tracking(1.6)
+                    .opacity(0.78)
+                    .entrance(0)
+                    .accessibilityAddTraits(.isHeader)
+                content
+                if !caption.isEmpty {
+                    Text(caption)
+                        .font(RecapMetrics.font(20, .semibold))
+                        .lineSpacing(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .contentTransition(.opacity)
+                        .entrance(6)
+                }
             }
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { natural = $0 }
+            .scaleEffect(fit, anchor: .topLeading)
+            .frame(height: natural > 0 ? natural * fit : nil, alignment: .topLeading)
             Spacer(minLength: 0)
             if let hint {
                 Text(hint)
                     .font(RecapMetrics.font(13, .medium))
                     .opacity(0.6)
                     .frame(maxWidth: .infinity)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { hintHeight = $0 }
                     .entrance(8)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room = $0 }
     }
 }
 
@@ -614,7 +683,7 @@ private struct StatTile: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(value).font(RecapMetrics.font(24, .heavy, rounded: true)).lineLimit(1).minimumScaleFactor(0.6)
-            Text(label).font(RecapMetrics.font(12, .semibold)).opacity(0.75).lineLimit(1)
+            Text(label).font(RecapMetrics.font(12, .semibold)).opacity(0.75).lineLimit(1).minimumScaleFactor(0.75)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14 * RecapMetrics.scale)
@@ -717,6 +786,13 @@ private struct TimeCard: View {
                 Text(headline.unit).font(RecapMetrics.font(34, .heavy)).fixedSize()
             }
             .entrance(2)
+            if recap.hasImported {
+                Text(sourceLine)
+                    .font(RecapMetrics.font(15, .semibold))
+                    .opacity(0.85)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .entrance(3)
+            }
             if let change = recap.change, abs(change) >= 0.05 {
                 Label(changeText(change), systemImage: change > 0 ? "arrow.up.right" : "arrow.down.right")
                     .font(RecapMetrics.font(15, .semibold))
@@ -733,6 +809,12 @@ private struct TimeCard: View {
         }
     }
 
+    /// "3 hr in KoTube · 412 videos from your YouTube history"
+    private var sourceLine: String {
+        let app = recap.appSeconds >= 60 ? "\(RecapFormat.duration(recap.appSeconds)) in KoTube" : "Nothing in KoTube yet"
+        return "\(app) · \(RecapFormat.count(recap.importedVideos, "video")) from your imported history"
+    }
+
     private func changeText(_ change: Double) -> String {
         let previous = recap.period.previous
         let name = previous.isYear ? previous.title : previous.shortTitle
@@ -743,6 +825,15 @@ private struct TimeCard: View {
 private struct TopChannelCard: View {
     let recap: Recap
     let caption: String
+
+    /// Time when it's known; otherwise (watched mostly on YouTube) how often.
+    private func detail(_ channel: RecapChannel) -> String {
+        var parts: [String] = []
+        if channel.seconds >= 60 { parts.append(RecapFormat.duration(channel.seconds)) }
+        parts.append(RecapFormat.count(channel.videos, "video"))
+        if channel.days >= 2 { parts.append("\(channel.days) days") }
+        return parts.joined(separator: " · ")
+    }
 
     var body: some View {
         if let top = recap.topChannels.first {
@@ -755,7 +846,7 @@ private struct TopChannelCard: View {
                     .lineLimit(2)
                     .minimumScaleFactor(0.6)
                     .entrance(2)
-                Text("\(RecapFormat.duration(top.seconds)) · \(RecapFormat.count(top.videos, "video"))")
+                Text(detail(top))
                     .font(RecapMetrics.font(18, .semibold))
                     .opacity(0.85)
                     .entrance(3)
@@ -771,7 +862,7 @@ private struct ChannelsCard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let most = max(recap.topChannels.first?.seconds ?? 1, 1)
+        let most = max(recap.topChannels.first?.weight ?? 1, 1)
         CardLayout(eyebrow: "Top channels", caption: caption) {
             VStack(alignment: .leading, spacing: 16 * RecapMetrics.scale) {
                 ForEach(Array(recap.topChannels.enumerated()), id: \.element.id) { offset, channel in
@@ -785,12 +876,13 @@ private struct ChannelsCard: View {
                             HStack {
                                 Text(channel.name).font(RecapMetrics.font(16, .semibold)).lineLimit(1)
                                 Spacer(minLength: 8)
-                                Text(RecapFormat.duration(channel.seconds)).font(RecapMetrics.font(13, .semibold)).opacity(0.8)
+                                Text(channel.seconds >= 60 ? RecapFormat.duration(channel.seconds) : RecapFormat.count(channel.videos, "video"))
+                                    .font(RecapMetrics.font(13, .semibold)).opacity(0.8).fixedSize()
                             }
                             GeometryReader { geometry in
                                 Capsule()
                                     .fill(.white.opacity(offset == 0 ? 0.95 : 0.55))
-                                    .frame(width: max(6, geometry.size.width * (grown ? channel.seconds / most : 0)))
+                                    .frame(width: max(6, geometry.size.width * (grown ? min(1, channel.weight / most) : 0)))
                             }
                             .frame(height: 6 * RecapMetrics.scale)
                         }
@@ -999,6 +1091,8 @@ private struct FinishCard: View {
 private struct KoTubeCard: View {
     let recap: Recap
     let caption: String
+    @State private var grown = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         CardLayout(eyebrow: "Only on KoTube", caption: caption) {
@@ -1008,16 +1102,51 @@ private struct KoTubeCard: View {
             }
             .entrance(1)
             VStack(spacing: 10) {
-                row("xmark.octagon.fill", "About \(recap.estimatedAds.formatted()) ads", "you'd likely have seen on YouTube", order: 2)
+                if recap.estimatedAds > 0 {
+                    row("xmark.octagon.fill", "About \(recap.estimatedAds.formatted()) ads",
+                        "you'd likely have seen watching the same on YouTube", order: 2)
+                }
                 if recap.skippedSeconds >= 60 {
                     row("forward.end.fill", RecapFormat.duration(recap.skippedSeconds), "of sponsor segments skipped for you", order: 3)
                 }
-                if recap.shortsHidden {
+                if recap.hasImported {
+                    whereYouWatched.entrance(4)
+                } else if recap.shortsHidden {
                     row("rectangle.portrait.slash", "No Shorts", "only what you chose to watch", order: 4)
                 }
                 row("lock.fill", "Private", "this recap was worked out on your device", order: 5)
             }
         }
+        .onAppear {
+            if reduceMotion { grown = true; return }
+            withAnimation(.spring(duration: 1, bounce: 0.15).delay(0.6)) { grown = true }
+        }
+    }
+
+    /// How the period's viewings split between KoTube and the history you imported (which was watched
+    /// on YouTube, so none of it counts above).
+    private var whereYouWatched: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("\(RecapFormat.percent(recap.appShare)) in KoTube").font(RecapMetrics.font(17, .bold))
+                Spacer(minLength: 8)
+                Text("the rest on YouTube").font(RecapMetrics.font(13)).opacity(0.75)
+            }
+            GeometryReader { geometry in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(.white.opacity(0.2))
+                    Capsule().fill(.white)
+                        .frame(width: max(8, geometry.size.width * (grown ? recap.appShare : 0)))
+                }
+            }
+            .frame(height: 8 * RecapMetrics.scale)
+            Text("Imported history counts toward your favourites, not toward what KoTube saved you.")
+                .font(RecapMetrics.font(12)).opacity(0.7)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(14 * RecapMetrics.scale)
+        .background(.white.opacity(0.1), in: .rect(cornerRadius: 16 * RecapMetrics.scale, style: .continuous))
+        .accessibilityElement(children: .combine)
     }
 
     private func row(_ symbol: String, _ title: String, _ detail: String, order: Int) -> some View {
@@ -1027,7 +1156,7 @@ private struct KoTubeCard: View {
                 .frame(width: 30 * RecapMetrics.scale)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(RecapMetrics.font(17, .bold))
-                Text(detail).font(RecapMetrics.font(13)).opacity(0.75)
+                Text(detail).font(RecapMetrics.font(13)).opacity(0.75).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
         }
@@ -1044,18 +1173,9 @@ private struct DiscoveriesCard: View {
     var body: some View {
         CardLayout(eyebrow: "New finds", caption: caption) {
             if !recap.newChannels.isEmpty {
-                HStack(spacing: -14 * RecapMetrics.scale) {
-                    ForEach(Array(recap.newChannels.prefix(7))) { channel in
-                        AvatarView(url: channel.avatarURL, name: channel.name, size: 58 * RecapMetrics.scale)
-                            .overlay(Circle().stroke(.white.opacity(0.9), lineWidth: 2.5))
-                    }
-                    if recap.newChannels.count > 7 {
-                        Text("+\(recap.newChannels.count - 7)")
-                            .font(RecapMetrics.font(16, .bold))
-                            .frame(width: 58 * RecapMetrics.scale, height: 58 * RecapMetrics.scale)
-                            .background(.white.opacity(0.2), in: .circle)
-                            .padding(.leading, 20 * RecapMetrics.scale)
-                    }
+                // As many faces as the width takes (seven at most), then a "+N" for the rest.
+                ViewThatFits(in: .horizontal) {
+                    ForEach([7, 6, 5, 4, 3], id: \.self) { shown in avatars(shown) }
                 }
                 .entrance(1)
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -1077,6 +1197,27 @@ private struct DiscoveriesCard: View {
             }
             .entrance(3)
         }
+    }
+
+    private func avatars(_ limit: Int) -> some View {
+        let size = 58 * RecapMetrics.scale
+        let rest = recap.newChannels.count - min(limit, recap.newChannels.count)
+        return HStack(spacing: -14 * RecapMetrics.scale) {
+            ForEach(Array(recap.newChannels.prefix(limit))) { channel in
+                AvatarView(url: channel.avatarURL, name: channel.name, size: size)
+                    .overlay(Circle().stroke(.white.opacity(0.9), lineWidth: 2.5))
+            }
+            if rest > 0 {
+                Text("+\(rest)")
+                    .font(RecapMetrics.font(16, .bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .frame(width: size, height: size)
+                    .background(.white.opacity(0.2), in: .circle)
+                    .padding(.leading, 20 * RecapMetrics.scale)
+            }
+        }
+        .fixedSize()
     }
 }
 

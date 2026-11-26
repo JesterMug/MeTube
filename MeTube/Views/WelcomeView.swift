@@ -2,8 +2,11 @@ import SwiftData
 import SwiftUI
 
 /// Shown once, on first launch: what MeTube is, in the style of Apple's own welcome screens
-/// (icon, large title, a few features with symbols, one prominent Continue).
+/// (icon, large title, a few features with symbols, one prominent Continue). After an update that
+/// brings something new, the same screen says what's new instead (`kind: .whatsNew`).
 struct WelcomeView: View {
+    enum Kind: Identifiable { case welcome, whatsNew; var id: Self { self } }
+    var kind: Kind = .welcome
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
     @Environment(AppState.self) private var appState
@@ -20,7 +23,33 @@ struct WelcomeView: View {
         var id: String { title }
     }
 
+    private var title: String { kind == .welcome ? "Welcome to KoTube" : "What's New in KoTube" }
+
+    /// Since 0.2.0.
+    private var whatsNew: [Feature] {
+        var list = [
+            Feature(symbol: "sparkles", color: Color(red: 0.95, green: 0.35, blue: 0.65), title: "Your Recap",
+                    detail: "Your year and every month, told in cards: top channels, favourite videos, your viewing personality. Written with Apple Intelligence where it's available."),
+            Feature(symbol: "person.2.crop.square.stack.fill", color: Color(red: 0.25, green: 0.55, blue: 1), title: "Profiles",
+                    detail: "Everyone at home gets their own subscriptions, history, playlists and recommendations."),
+            Feature(symbol: "square.grid.2x2.fill", color: .orange, title: "Browse and For You",
+                    detail: "New uploads picked for you, and topics from what you watch, before you search."),
+            Feature(symbol: "wand.and.sparkles", color: .purple, title: "A smarter library",
+                    detail: "Find something you watched by describing it, and let Pick for Me choose from Watch Later."),
+            Feature(symbol: "moon.zzz.fill", color: .indigo, title: "Audio Only and a sleep timer",
+                    detail: "Listen without the picture, and let a video fade out when it's time to stop."),
+        ]
+        #if !os(tvOS)
+        list.append(Feature(symbol: "arrow.triangle.2.circlepath", color: .green, title: "Stay in sync with YouTube",
+                            detail: "Import from Google Takeout again to catch up, Music Library included, and back up your whole library."))
+        list.append(Feature(symbol: "bell.badge.fill", color: .metubeRed, title: "New-video notifications",
+                            detail: "Turn on the bell for a channel to hear when it posts."))
+        #endif
+        return list
+    }
+
     private var features: [Feature] {
+        if kind == .whatsNew { return whatsNew }
         var list = [
             Feature(symbol: "play.rectangle.fill", color: .metubeRed, title: "Just the videos",
                     detail: "No ads, no Shorts and no tracking. Sponsor segments are skipped for you."),
@@ -51,7 +80,7 @@ struct WelcomeView: View {
         HStack(alignment: .center, spacing: 120) {
             VStack(spacing: 40) {
                 AppMark().frame(width: 280, height: 280).shadow(color: .black.opacity(0.5), radius: 30, y: 14)
-                Text("Welcome to KoTube").font(.system(size: 68, weight: .bold)).multilineTextAlignment(.center)
+                Text(title).font(.system(size: 68, weight: .bold)).multilineTextAlignment(.center)
             }
             .frame(maxWidth: 640)
             VStack(alignment: .leading, spacing: 44) {
@@ -71,10 +100,7 @@ struct WelcomeView: View {
                     .offset(y: appeared ? 0 : 16)
                     .animation(.smooth(duration: 0.5).delay(0.15 + Double(index) * 0.08), value: appeared)
                 }
-                Button {
-                    UserDefaults.standard.set(true, forKey: "welcome.seen")
-                    dismiss()
-                } label: {
+                Button { finish() } label: {
                     Text("Continue").font(.system(size: 36, weight: .semibold)).frame(minWidth: 360).padding(.vertical, 6)
                 }
                 .buttonStyle(.glassProminent)
@@ -105,7 +131,7 @@ struct WelcomeView: View {
                         AppMark()
                             .frame(width: iconSize, height: iconSize)
                             .shadow(color: .black.opacity(0.35), radius: 16, y: 8)
-                        Text("Welcome to KoTube")
+                        Text(title)
                             .font(.system(size: titleSize, weight: .bold))
                             .multilineTextAlignment(.center)
                     }
@@ -138,12 +164,12 @@ struct WelcomeView: View {
             .scrollBounceBehavior(.basedOnSize)
 
             VStack(spacing: 14) {
-                #if !os(tvOS)
-                Button("Import Subscriptions from YouTube") { importFromYouTube() }
-                    .buttonStyle(.borderless)
-                    .font(.callout.weight(.semibold))
-                #endif
-                Button { UserDefaults.standard.set(true, forKey: "welcome.seen"); dismiss() } label: {
+                if kind == .welcome {
+                    Button("Import Subscriptions from YouTube") { importFromYouTube() }
+                        .buttonStyle(.borderless)
+                        .font(.callout.weight(.semibold))
+                }
+                Button { finish() } label: {
                     Text("Continue")
                         .font(.headline)
                         .frame(maxWidth: 420)
@@ -172,6 +198,13 @@ struct WelcomeView: View {
         #endif
     }
     #endif
+
+    /// Done with this screen: neither it nor (after a welcome) this version's What's New shows again.
+    private func finish() {
+        UserDefaults.standard.set(true, forKey: "welcome.seen")
+        UserDefaults.standard.set(WhatsNew.current, forKey: WhatsNew.seenKey)
+        dismiss()
+    }
 
     #if !os(tvOS)
     private func importFromYouTube() {
@@ -230,28 +263,52 @@ extension View {
     func firstLaunchWelcome() -> some View { modifier(FirstLaunchWelcome()) }
 }
 
+/// Which version's What's New has been seen, so it shows once after an update that brings something.
+enum WhatsNew {
+    static let seenKey = "whatsNew.seenVersion"
+    /// The last version with something to tell; bumped when the screen's list changes.
+    static let introducedIn = "0.3.0"
+    static var current: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? introducedIn }
+
+    /// Not seen yet: an earlier version's (or no) record of it.
+    static func isDue(seen: String?) -> Bool {
+        guard let seen else { return true }
+        return seen.compare(introducedIn, options: .numeric) == .orderedAscending
+    }
+}
+
 private struct FirstLaunchWelcome: ViewModifier {
     @AppStorage("welcome.seen") private var seen = false
-    @State private var showing = false
+    @State private var showing: WelcomeView.Kind?
 
     func body(content: Content) -> some View {
         content
             .onAppear {
                 #if DEBUG
-                if CommandLine.arguments.contains("--demo-welcome") { showing = true; return }
+                if CommandLine.arguments.contains("--demo-welcome") { showing = .welcome; return }
+                if CommandLine.arguments.contains("--demo-whats-new") { showing = .whatsNew; return }
                 #endif
-                if !seen { showing = true }
+                if !seen {
+                    showing = .welcome
+                } else if WhatsNew.isDue(seen: UserDefaults.standard.string(forKey: WhatsNew.seenKey)) {
+                    showing = .whatsNew
+                }
             }
             #if os(tvOS)
-            .fullScreenCover(isPresented: $showing, onDismiss: { seen = true }) { WelcomeView() }
+            .fullScreenCover(item: $showing, onDismiss: markSeen) { WelcomeView(kind: $0) }
             #else
-            .sheet(isPresented: $showing, onDismiss: { seen = true }) {
-                WelcomeView()
+            .sheet(item: $showing, onDismiss: markSeen) { kind in
+                WelcomeView(kind: kind)
                     .interactiveDismissDisabled()
                     #if os(iOS)
                     .presentationDetents([.large])
                     #endif
             }
             #endif
+    }
+
+    private func markSeen() {
+        seen = true
+        UserDefaults.standard.set(WhatsNew.current, forKey: WhatsNew.seenKey)
     }
 }

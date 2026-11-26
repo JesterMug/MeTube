@@ -47,6 +47,8 @@ struct RootView: View {
     @State private var progressByVideo: [String: Double] = [:]
     @State private var progressRefresh: Task<Void, Never>?
     @State private var selection: AppTab = .feed
+    /// Each tab's symbol bounces when the tab is picked.
+    @State private var tabBounces: [AppTab: Int] = [:]
     @Namespace private var videoTransition
     @State private var newPlaylistName = ""
     @State private var feedPath: [Route] = []
@@ -103,7 +105,12 @@ struct RootView: View {
         #if os(tvOS)
         .tint(.white)  // Apple TV controls are white; focus does the highlighting
         #else
-        .tint(.metubeRed)
+        // Neutral controls (white in dark mode, black in light), as in Apple's TV app: red is kept for
+        // the moments that are KoTube's own (the selected tab, Play All, Subscribe, progress, switches).
+        .tint(.primary)
+        #if os(iOS)
+        .toggleStyle(AccentSwitch())
+        #endif
         #endif
         .onChange(of: SharePlayModel.shared.openRequests) {
             // Someone in the SharePlay session picked a video: open it here too.
@@ -255,32 +262,39 @@ struct RootView: View {
         #endif
     }
 
+    private func tabLabel(_ title: String, _ symbol: String, _ tab: AppTab) -> some View {
+        Label(title, systemImage: symbol)
+            .symbolEffect(.bounce, value: tabBounces[tab, default: 0])
+    }
+
     private var tabView: some View {
         TabView(selection: Binding(get: { selection }, set: { new in
             // Picking Search shows the page (recent searches and the browse tiles); the keyboard waits
             // for a tap in the field, or a second tap on the tab (see `TabBarTapWatcher` below).
             NowPlaying.shared.tabBarCollapsed = false
+            if new != selection { tabBounces[new, default: 0] += 1 }
             selection = new
         })) {
-            Tab("Home", systemImage: "play.rectangle", value: AppTab.feed) {
-                NavigationStack(path: stack($feedPath)) { FeedView().withRoutes().modifier(TabBarCollapseTracker()) }.miniPlayerInset(open: openNowPlaying)
-            }
-            Tab("Library", systemImage: "books.vertical", value: AppTab.library) {
-                NavigationStack(path: stack($libraryPath)) { LibraryView().withRoutes().modifier(TabBarCollapseTracker()) }.miniPlayerInset(open: openNowPlaying)
-            }
-            Tab("Channels", systemImage: "person.2", value: AppTab.channels) {
-                NavigationStack(path: stack($channelsPath)) { ChannelListView().withRoutes().modifier(TabBarCollapseTracker()) }.miniPlayerInset(open: openNowPlaying)
-            }
+            Tab(value: AppTab.feed) {
+                NavigationStack(path: stack($feedPath)) { FeedView().withRoutes().modifier(TabBarCollapseTracker()) }.miniPlayerInset(open: openNowPlaying).tint(.primary)
+            } label: { tabLabel("Home", "play.rectangle", .feed) }
+            Tab(value: AppTab.library) {
+                NavigationStack(path: stack($libraryPath)) { LibraryView().withRoutes().modifier(TabBarCollapseTracker()) }.miniPlayerInset(open: openNowPlaying).tint(.primary)
+            } label: { tabLabel("Library", "books.vertical", .library) }
+            Tab(value: AppTab.channels) {
+                NavigationStack(path: stack($channelsPath)) { ChannelListView().withRoutes().modifier(TabBarCollapseTracker()) }.miniPlayerInset(open: openNowPlaying).tint(.primary)
+            } label: { tabLabel("Channels", "person.2", .channels) }
             #if os(tvOS)
             Tab("Settings", systemImage: "gearshape", value: AppTab.settings) {
                 NavigationStack { SettingsView() }
             }
             #endif
-            Tab("Search", systemImage: "magnifyingglass", value: AppTab.search, role: Self.searchRole) {
-                NavigationStack(path: stack($searchPath)) { SearchView(initialQuery: demoSearch).withRoutes().modifier(TabBarCollapseTracker()) }.miniPlayerInset(open: openNowPlaying)
-            }
+            Tab(value: AppTab.search, role: Self.searchRole) {
+                NavigationStack(path: stack($searchPath)) { SearchView(initialQuery: demoSearch).withRoutes().modifier(TabBarCollapseTracker()) }.miniPlayerInset(open: openNowPlaying).tint(.primary)
+            } label: { tabLabel("Search", "magnifyingglass", .search) }
         }
         #if os(iOS)
+        .tint(.metubeRed)  // the selected tab; each tab's own page is neutral (see above)
         .modifier(AdaptiveTabStyle())
         // Tapping Search again while on it: the system doesn't say, so watch the bar. The detached
         // search button sits at the bar's right end.
@@ -612,6 +626,8 @@ struct ChannelListView: View {
         .navigationTitle("Channels")
         #if os(iOS)
         .tabPageTitle()
+        #elseif os(tvOS)
+        .toolbar(.hidden, for: .navigationBar)  // the tab bar already says where you are
         #endif
     }
 }

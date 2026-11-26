@@ -172,6 +172,7 @@ enum TakeoutImporter {
         for (id, name) in exported.sorted(by: { $0.key < $1.key }) where have.insert(id).inserted {
             let subscription = Subscription(channelId: id, name: name)
             subscription.profileId = profile
+            subscription.origin = ImportOrigin.takeout
             context.insert(subscription)
             result.subscriptionsAdded += 1
         }
@@ -270,6 +271,7 @@ enum TakeoutImporter {
             // A millisecond apart keeps the export's order without dating anything noticeably earlier.
             let item = PlaylistItem(playlistId: id, video: summary, addedAt: video.addedAt ?? start.addingTimeInterval(-Double(index) / 1000))
             item.profileId = profile
+            item.origin = ImportOrigin.takeout
             context.insert(item)
             have[video.id] = item
             added += 1

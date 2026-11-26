@@ -102,6 +102,28 @@ extension EngineCheck {
                 let (four, _) = try await library.importTakeout(from: third, profile: profile, previous: snapshot3)
                 expect("left out of the export: songs stay", [four.songsRemoved, context.items(in: Playlist.musicLibraryId).count], [0, 2])
 
+                // Recap: what was watched in KoTube is told apart from imported YouTube history.
+                let watchedHere = WatchSession(videoId: "app1aaaaaaa", title: "Here", channelId: "UCcccccccccccccccccccccc",
+                                               channelName: "Gamma", startedAt: .now, seconds: 900, lengthSeconds: 1200)
+                watchedHere.profileId = profile
+                context.insert(watchedHere)
+                // From History, before the log began: played here (it has progress), so it's KoTube's.
+                let fromHistory = WatchSession(sessionId: "history:\(profile)/old1aaaaaaa", videoId: "old1aaaaaaa", title: "Before",
+                                               channelId: nil, channelName: nil, startedAt: .now.addingTimeInterval(-3600),
+                                               seconds: 20, lengthSeconds: 600, source: WatchSession.fromHistory)
+                fromHistory.profileId = profile
+                context.insert(fromHistory)
+                try context.save()
+                let thisYear = await library.recap(for: .year(of: .now), profile: profile)
+                expect("recap: viewings in KoTube", thisYear.appViewings, 2)
+                expect("recap: ads only for KoTube viewing", thisYear.estimatedAds, 2)
+                expect("recap: imported subscriptions aren't new finds", thisYear.newChannels.map(\.name), ["Gamma"])
+                expect("recap: saved in KoTube only", thisYear.watchLaterAdded, 1)
+                let historyYear = await library.recap(for: .year(of: t1), profile: profile)
+                expect("recap: imported history is imported", [historyYear.importedViewings, historyYear.appViewings], [3, 0])
+                expect("recap: no ads counted for YouTube history", historyYear.estimatedAds, 0)
+                expect("recap: no KoTube card for YouTube history", RecapCard.cards(for: historyYear).contains(.koTube), false)
+
                 // Backup and restore into an empty library, twice.
                 expect("backup covers every model", LibraryBackup.coverageProblems(), [String]())
                 let data = try await library.makeBackup()

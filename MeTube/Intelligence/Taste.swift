@@ -65,6 +65,14 @@ enum Interests {
     /// Versioned: interests saved by an earlier way of finding them are found again.
     private nonisolated static func key(for profile: String) -> String { "interests.v4.\(profile.isEmpty ? "main" : profile)" }
 
+    /// The interests last found for a profile, without working anything out (one small read). For
+    /// context elsewhere, such as the Recap's captions.
+    static func saved(profile: String) -> [Interest] {
+        guard let data = UserDefaults.standard.data(forKey: key(for: profile)),
+              let saved = try? JSONDecoder().decode(Saved.self, from: data) else { return [] }
+        return saved.interests
+    }
+
     /// A deleted profile's interests go with it.
     nonisolated static func forget(profile: String) {
         UserDefaults.standard.removeObject(forKey: key(for: profile))

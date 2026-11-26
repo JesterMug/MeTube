@@ -74,6 +74,9 @@ final class PlaybackSession {
     /// The length last reported, so the lock screen learns it once the stream has loaded.
     @ObservationIgnored private var reportedDuration: Double?
     @ObservationIgnored private var backgroundObserver: NSObjectProtocol?
+    #if !os(macOS)
+    @ObservationIgnored private var foregroundObserver: NSObjectProtocol?
+    #endif
     @ObservationIgnored private var lastSaved: Double = 0
     @ObservationIgnored private var skipped: Set<String> = []
     @ObservationIgnored private var clearSkipTask: Task<Void, Never>?
@@ -164,6 +167,17 @@ final class PlaybackSession {
                                                                     queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { guard let self else { return }; self.savePosition(self.currentPosition, force: true) }
         }
+        #if !os(macOS)
+        // Back from the background: the system paused the video and may have let go of its picture,
+        // which then shows as black until the next frame. Asking for the frame at the same time draws it.
+        foregroundObserver = NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification,
+                                                                    object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, !self.isStopped, self.player.currentItem?.status == .readyToPlay else { return }
+                self.player.seek(to: self.player.currentTime(), toleranceBefore: .zero, toleranceAfter: .zero)
+            }
+        }
+        #endif
         observe(item)
         SharePlayModel.shared.register(player: player, videoId: details.id)
         source.onQualitiesLoaded = { [weak self] options in
@@ -301,6 +315,10 @@ final class PlaybackSession {
         endObserver = nil
         if let backgroundObserver { NotificationCenter.default.removeObserver(backgroundObserver) }
         backgroundObserver = nil
+        #if !os(macOS)
+        if let foregroundObserver { NotificationCenter.default.removeObserver(foregroundObserver) }
+        foregroundObserver = nil
+        #endif
         rateObservation = nil
         if PlaybackSession.current === self { PlaybackSession.current = nil }
     }

@@ -183,6 +183,9 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .navigationTitle("Settings")
+        #if os(tvOS)
+        .toolbar(.hidden, for: .navigationBar)  // the tab bar already says where you are
+        #endif
         #if os(macOS)
         .frame(width: 520)
         .frame(minHeight: 560)

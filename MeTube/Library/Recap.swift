@@ -77,8 +77,14 @@ struct RecapChannel: Sendable, Hashable, Identifiable {
     let id: String
     let name: String
     let avatarURL: String?
+    /// Time known to have been spent on it (watched in KoTube, or a position an import carried).
     let seconds: Double
     let videos: Int
+    /// What it's ranked by: `seconds`, plus an estimate for viewings an import brought in without a
+    /// time (YouTube history says what was watched, not for how long).
+    var weight: Double = 0
+    /// Different days it was watched on.
+    var days: Int = 0
 }
 
 struct RecapVideo: Sendable, Hashable, Identifiable {
@@ -88,6 +94,8 @@ struct RecapVideo: Sendable, Hashable, Identifiable {
     let seconds: Double
     let sittings: Int
     let lengthSeconds: Int?
+    /// What it's ranked by (see `RecapChannel.weight`).
+    var weight: Double = 0
 
     var summary: VideoSummary {
         VideoSummary(id: id, title: title, author: channelName, channelId: nil, duration: lengthSeconds.map(formatDuration),
@@ -135,7 +143,20 @@ struct Recap: Sendable {
     let skippedSeconds: Double
     /// A cautious guess at what YouTube would have shown: one ad before most videos, and one every ten
     /// minutes into long ones.
+    /// Ads you'd likely have seen had the videos watched in KoTube been watched on YouTube. Imported
+    /// history isn't counted: it *was* watched on YouTube, ads and all.
     let estimatedAds: Int
+    /// Watched in KoTube itself (measured as it played), as opposed to brought in from YouTube history,
+    /// FreeTube or older history.
+    let appSeconds: Double
+    let appViewings: Int
+    /// Viewings an import brought in (YouTube history, FreeTube), and how many different videos.
+    let importedViewings: Int
+    let importedVideos: Int
+    /// The first time anything was watched in KoTube (any period), for "watching in KoTube since…".
+    let kotubeSince: Date?
+    /// Everything's ranking weight together (see `RecapChannel.weight`), for shares of your watching.
+    let totalWeight: Double
     let newChannels: [RecapChannel]
     let likes: Int
     let watchLaterAdded: Int
@@ -149,6 +170,15 @@ struct Recap: Sendable {
 
     /// Enough to be worth a story (a couple of videos on a quiet day isn't a recap yet).
     var hasEnough: Bool { videoCount >= 3 && (totalSeconds >= 600 || sittings >= 10) }
+
+    /// Some of the period's watching came from an import, so the story says which part was KoTube.
+    var hasImported: Bool { importedViewings > 0 }
+
+    /// Share of the period's viewings that happened in KoTube.
+    var appShare: Double {
+        let all = appViewings + importedViewings
+        return all > 0 ? Double(appViewings) / Double(all) : 0
+    }
 
     /// The hour viewings most often start in.
     var peakHour: Int? {
@@ -263,32 +293,56 @@ extension LibraryMaintenance {
         let previousInterval = period.previous.interval(in: calendar)
         let previous = self.sessions(profile: profile, in: previousInterval)
 
+        // A viewing an import brought in without a time counts, for ranking only, as a typical sitting
+        // of yours (or the video's length, if shorter): enough that a channel watched mostly on YouTube
+        // still places, never enough to invent hours that weren't measured.
+        let typicalSitting = Self.typicalSitting(in: sessions)
+
         // Per video and per channel.
-        var videos: [String: (title: String, channel: String?, seconds: Double, sittings: Int, length: Int?)] = [:]
-        var channels: [String: (name: String, seconds: Double, videos: Set<String>)] = [:]
+        var videos: [String: VideoTally] = [:]
+        var channels: [String: (name: String, seconds: Double, weight: Double, videos: Set<String>, days: Set<Date>)] = [:]
         var days: [Date: (seconds: Double, videos: Set<String>)] = [:]
         var clock = [Int](repeating: 0, count: 7 * 24)
         var total = 0.0, skipped = 0.0, ads = 0
+        var appSeconds = 0.0, appViewings = 0, importedViewings = 0
+        var importedVideos: Set<String> = []
         var longest: WatchSession?
         for session in sessions {
             let seconds = max(0, session.seconds)
+            let inApp = session.watchedInKoTube
+            let weight = seconds > 0 || inApp ? seconds : min(typicalSitting, Double(session.lengthSeconds ?? .max))
+            let day = calendar.startOfDay(for: session.startedAt)
             total += seconds
             skipped += max(0, session.skippedSeconds)
-            var video = videos[session.videoId] ?? (session.title, session.channelName, 0, 0, session.lengthSeconds)
+            if inApp {
+                appSeconds += seconds
+                appViewings += 1
+                // An ad before a video you stayed with, then one per ten minutes of a long one.
+                if seconds >= 30 {
+                    ads += 1
+                    if (session.lengthSeconds ?? 0) >= 8 * 60 { ads += Int(seconds / 600) }
+                }
+            } else {
+                importedViewings += 1
+                importedVideos.insert(session.videoId)
+            }
+            var video = videos[session.videoId] ?? VideoTally(title: session.title, channel: session.channelName, length: session.lengthSeconds)
             video.seconds += seconds
+            video.weight += weight
             video.sittings += 1
             if video.title.isEmpty { video.title = session.title }
             if video.channel == nil { video.channel = session.channelName }
             if video.length == nil { video.length = session.lengthSeconds }
             videos[session.videoId] = video
             if let channelId = session.channelId, !channelId.isEmpty {
-                var channel = channels[channelId] ?? (session.channelName ?? "", 0, [])
+                var channel = channels[channelId] ?? (session.channelName ?? "", 0, 0, [], [])
                 channel.seconds += seconds
+                channel.weight += weight
                 channel.videos.insert(session.videoId)
+                channel.days.insert(day)
                 if channel.name.isEmpty, let name = session.channelName { channel.name = name }
                 channels[channelId] = channel
             }
-            let day = calendar.startOfDay(for: session.startedAt)
             var dayTotal = days[day] ?? (0, [])
             dayTotal.seconds += seconds
             dayTotal.videos.insert(session.videoId)
@@ -296,23 +350,19 @@ extension LibraryMaintenance {
             let parts = calendar.dateComponents([.weekday, .hour], from: session.startedAt)
             if let weekday = parts.weekday, let hour = parts.hour { clock[(weekday - 1) * 24 + hour] += 1 }
             if seconds > (longest?.seconds ?? 0) { longest = session }
-            // An ad before a video you stayed with, then one per ten minutes of a long one.
-            if seconds >= 30 || session.source != WatchSession.measured {
-                ads += 1
-                if (session.lengthSeconds ?? 0) >= 8 * 60 { ads += Int(seconds / 600) }
-            }
         }
 
         let avatars = subscriptionAvatars(profile: profile)
         let topChannels = channels
-            .map { RecapChannel(id: $0.key, name: $0.value.name, avatarURL: avatars[$0.key], seconds: $0.value.seconds, videos: $0.value.videos.count) }
+            .map { RecapChannel(id: $0.key, name: $0.value.name, avatarURL: avatars[$0.key], seconds: $0.value.seconds,
+                                videos: $0.value.videos.count, weight: $0.value.weight, days: $0.value.days.count) }
             .filter { !$0.name.isEmpty }
-            .sorted { ($0.seconds, $0.videos, $1.name) > ($1.seconds, $1.videos, $0.name) }
+            .sorted { ($0.weight, $0.videos, $1.name) > ($1.weight, $1.videos, $0.name) }
         let rankedVideos = videos
             .map { RecapVideo(id: $0.key, title: $0.value.title, channelName: $0.value.channel, seconds: $0.value.seconds,
-                              sittings: $0.value.sittings, lengthSeconds: $0.value.length) }
+                              sittings: $0.value.sittings, lengthSeconds: $0.value.length, weight: $0.value.weight) }
             .filter { !$0.title.isEmpty }
-            .sorted { ($0.seconds, $0.sittings, $1.title) > ($1.seconds, $1.sittings, $0.title) }
+            .sorted { ($0.weight, $0.sittings, $1.title) > ($1.weight, $1.sittings, $0.title) }
 
         // Finished: watched to within the last tenth (credits and end screens) across its sittings.
         let known = videos.values.filter { ($0.length ?? 0) > 0 && $0.seconds > 0 }
@@ -342,9 +392,10 @@ extension LibraryMaintenance {
         let previousTotal = previous.reduce(0) { $0 + max(0, $1.seconds) }
         let viewings = sessions.count
 
+        let totalWeight = channels.values.reduce(0) { $0 + $1.weight }
         let traits = RecapTraits(clock: clock, videoCount: videos.count, channelCount: channels.count,
                                  averageLength: Self.averageLength(of: Array(videos.values)),
-                                 topChannelShare: total > 0 ? (topChannels.first?.seconds ?? 0) / total : 0,
+                                 topChannelShare: totalWeight > 0 ? (topChannels.first?.weight ?? 0) / totalWeight : 0,
                                  finishRate: finishRate, longestStreak: best)
         let ranked = traits.ranked()
 
@@ -354,11 +405,44 @@ extension LibraryMaintenance {
                      topChannels: Array(topChannels.prefix(5)), topVideos: Array(rankedVideos.prefix(5)), clock: clock,
                      buckets: buckets(for: period, sessions: sessions, calendar: calendar), finishRate: finishRate,
                      longestSitting: (longestSitting?.seconds ?? 0) >= 60 ? longestSitting : nil,
-                     skippedSeconds: skipped.rounded(), estimatedAds: ads, newChannels: library.newChannels,
+                     skippedSeconds: skipped.rounded(), estimatedAds: ads,
+                     appSeconds: appSeconds.rounded(), appViewings: appViewings, importedViewings: importedViewings,
+                     importedVideos: importedVideos.count, kotubeSince: firstAppViewing(profile: profile), totalWeight: totalWeight,
+                     newChannels: library.newChannels,
                      likes: library.likes, watchLaterAdded: library.watchLaterAdded,
                      watchLaterBacklog: library.backlog, watchLaterBacklogSeconds: library.backlogSeconds,
                      shortsHidden: !PlaybackPreferences.showShorts, averageLength: traits.averageLength,
                      personality: ranked.first ?? .regular, runnerUp: ranked.dropFirst().first)
+    }
+
+    /// One video's totals while the recap is worked out.
+    struct VideoTally {
+        var title: String
+        var channel: String?
+        var length: Int?
+        var seconds = 0.0
+        var weight = 0.0
+        var sittings = 0
+    }
+
+    /// The middle length of a sitting watched in KoTube this period (ten minutes when there's too little
+    /// to go on).
+    nonisolated static func typicalSitting(in sessions: [WatchSession]) -> Double {
+        let measured = sessions.filter { $0.source == WatchSession.measured && $0.seconds >= 30 }.map(\.seconds).sorted()
+        guard measured.count >= 5 else { return 600 }
+        return min(measured[measured.count / 2], 3600)
+    }
+
+    /// When this profile first watched something in KoTube (two one-row reads, whatever the log's size).
+    private func firstAppViewing(profile: String) -> Date? {
+        func earliest(_ source: String) -> Date? {
+            var descriptor = FetchDescriptor<WatchSession>(
+                predicate: #Predicate { $0.profileId == profile && $0.source == source && $0.seconds >= 10 },
+                sortBy: [SortDescriptor(\.startedAt)])
+            descriptor.fetchLimit = 1
+            return (try? modelContext.fetch(descriptor))?.first?.startedAt
+        }
+        return [earliest(WatchSession.measured), earliest(WatchSession.fromHistory)].compactMap { $0 }.min()
     }
 
     /// Every year and month with anything logged for the profile, newest first.
@@ -418,21 +502,46 @@ extension LibraryMaintenance {
         return Dictionary(subscriptions.compactMap { sub in sub.avatarURL.map { (sub.channelId, $0) } }, uniquingKeysWith: { first, _ in first })
     }
 
+    /// Channels followed, videos liked and saved in the period: only what was done in KoTube. An import
+    /// carries YouTube's own dates (or the day of the import), so counting it would make a whole
+    /// subscription list "new finds" and every like on YouTube one of this year's.
     private func libraryActivity(profile: String, in interval: DateInterval, avatars: [String: String])
         -> (newChannels: [RecapChannel], likes: Int, watchLaterAdded: Int, backlog: Int, backlogSeconds: Int) {
         let start = interval.start, end = interval.end
-        let subscribed = (try? modelContext.fetch(FetchDescriptor<Subscription>(
+        let imported = LegacyImports(profile: profile)
+        let subscribed = ((try? modelContext.fetch(FetchDescriptor<Subscription>(
             predicate: #Predicate { $0.profileId == profile && $0.subscribedAt >= start && $0.subscribedAt < end },
-            sortBy: [SortDescriptor(\.subscribedAt)]))) ?? []
+            sortBy: [SortDescriptor(\.subscribedAt)]))) ?? [])
+            .filter { $0.origin == nil && !imported.subscriptions.contains($0.channelId) }
+        let followed = Self.withoutBatches(subscribed)
         let liked = Playlist.likedId, later = Playlist.watchLaterId
-        let likes = (try? modelContext.fetchCount(FetchDescriptor<PlaylistItem>(
-            predicate: #Predicate { $0.profileId == profile && $0.playlistId == liked && $0.addedAt >= start && $0.addedAt < end }))) ?? 0
-        let added = (try? modelContext.fetchCount(FetchDescriptor<PlaylistItem>(
-            predicate: #Predicate { $0.profileId == profile && $0.playlistId == later && $0.addedAt >= start && $0.addedAt < end }))) ?? 0
+        func addedHere(to playlistId: String) -> Int {
+            let items = (try? modelContext.fetch(FetchDescriptor<PlaylistItem>(
+                predicate: #Predicate { $0.profileId == profile && $0.playlistId == playlistId && $0.addedAt >= start && $0.addedAt < end }))) ?? []
+            return items.filter { $0.origin == nil && !imported.contains($0) }.count
+        }
         let backlog = (try? modelContext.fetch(FetchDescriptor<PlaylistItem>(
             predicate: #Predicate { $0.profileId == profile && $0.playlistId == later }))) ?? []
-        let channels = subscribed.map { RecapChannel(id: $0.channelId, name: $0.name, avatarURL: $0.avatarURL ?? avatars[$0.channelId], seconds: 0, videos: 0) }
-        return (channels, likes, added, backlog.count, backlog.compactMap(\.lengthSeconds).reduce(0, +))
+        let channels = followed.map { RecapChannel(id: $0.channelId, name: $0.name, avatarURL: $0.avatarURL ?? avatars[$0.channelId], seconds: 0, videos: 0) }
+        return (channels, addedHere(to: liked), addedHere(to: later), backlog.count, backlog.compactMap(\.lengthSeconds).reduce(0, +))
+    }
+
+    /// Leaves out subscriptions that arrived in a batch (five or more within a couple of seconds of each
+    /// other): an import from before imports were marked, or a restored list, not channels found one
+    /// by one.
+    nonisolated static func withoutBatches(_ subscriptions: [Subscription]) -> [Subscription] {
+        var kept: [Subscription] = []
+        var run: [Subscription] = []
+        func flush() {
+            if run.count < 5 { kept += run }
+            run = []
+        }
+        for subscription in subscriptions {  // in date order
+            if let last = run.last, subscription.subscribedAt.timeIntervalSince(last.subscribedAt) > 2 { flush() }
+            run.append(subscription)
+        }
+        flush()
+        return kept
     }
 
     /// Months of a year, or days of a month.
@@ -451,7 +560,7 @@ extension LibraryMaintenance {
     }
 
     /// Typical length of what you watched, in seconds (only videos whose length is known).
-    private static func averageLength(of videos: [(title: String, channel: String?, seconds: Double, sittings: Int, length: Int?)]) -> Double {
+    private static func averageLength(of videos: [VideoTally]) -> Double {
         let lengths = videos.compactMap(\.length).filter { $0 > 0 }
         return lengths.isEmpty ? 0 : Double(lengths.reduce(0, +)) / Double(lengths.count)
     }
@@ -495,5 +604,31 @@ struct RecapTraits {
             .sorted { $0.1 > $1.1 }
             .map(\.0)
         return scored.isEmpty ? [.regular] : scored
+    }
+}
+
+
+/// What a Google Takeout import on this device brought in before imports were marked on the items
+/// themselves (`origin`), read from the import's own record of it.
+struct LegacyImports {
+    let subscriptions: Set<String>
+    private let playlists: [String: Set<String>]
+    private let importedAt: Date
+
+    init(profile: String) {
+        #if os(tvOS)
+        subscriptions = []
+        playlists = [:]
+        importedAt = .distantPast
+        #else
+        let snapshot = TakeoutImporter.Snapshot.load(profile: profile)
+        subscriptions = snapshot?.subscriptions ?? []
+        playlists = snapshot?.playlists ?? [:]
+        importedAt = snapshot?.importedAt ?? .distantPast
+        #endif
+    }
+
+    func contains(_ item: PlaylistItem) -> Bool {
+        item.addedAt < importedAt && playlists[item.playlistId]?.contains(item.videoId) == true
     }
 }

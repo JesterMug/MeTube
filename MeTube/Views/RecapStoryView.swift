@@ -106,6 +106,8 @@ struct RecapStoryView: View {
     @State private var forward = true
     /// The top bar's height (progress, title and close), which the cards start below.
     @State private var barHeight: CGFloat = 0
+    /// A touch that has stayed down long enough to be a hold (a pause), not a tap.
+    @State private var held = false
 
     /// Not moving on: held, in the background, with VoiceOver (it reads at its own pace), or at the end.
     private var paused: Bool {
@@ -157,7 +159,8 @@ struct RecapStoryView: View {
             elapsed = 0
             runStart = .now
         }
-        .storyHaptics(index: index)
+        .storyHaptics(index: index, held: held)
+        .task(id: pressing) { await noteHold() }
         #if os(macOS)
         .focusable()
         .focused($focused)
@@ -268,6 +271,13 @@ struct RecapStoryView: View {
         next()
     }
 
+    /// A touch counts as a hold once it has stayed down a third of a second; a tap never does.
+    private func noteHold() async {
+        guard pressing else { held = false; return }
+        try? await Task.sleep(for: .seconds(0.3))
+        if !Task.isCancelled { held = true }
+    }
+
     private func next() {
         guard index < cards.count - 1 else { return }
         forward = true
@@ -344,15 +354,49 @@ private extension View {
 #endif
 
 private extension View {
-    /// A light tick as each card arrives (iPhone and iPad).
-    @ViewBuilder func storyHaptics(index: Int) -> some View {
+    /// The story's own haptics (iPhone): a soft tap as it opens, a slightly firmer one as each card
+    /// arrives (lighter going back), and a click when a hold pauses it and when it lets go.
+    @ViewBuilder func storyHaptics(index: Int, held: Bool) -> some View {
         #if os(iOS)
-        sensoryFeedback(.selection, trigger: index)
+        sensoryFeedback(trigger: index) { old, new in
+            .impact(flexibility: .soft, intensity: new > old ? 0.75 : 0.45)
+        }
+        .sensoryFeedback(trigger: held) { _, now in
+            now ? .impact(flexibility: .rigid, intensity: 0.55) : .impact(flexibility: .soft, intensity: 0.35)
+        }
+        .haptic(.impact(weight: .medium, intensity: 0.7), after: 0.05)
+        #else
+        self
+        #endif
+    }
+
+    /// Plays `feedback` once, `delay` seconds after the view appears: timed to the moment a number
+    /// stops counting or a bar finishes growing. Nothing plays if the view has gone by then.
+    @ViewBuilder func haptic(_ feedback: SensoryFeedback, after delay: Double) -> some View {
+        #if os(iOS)
+        modifier(TimedHaptic(feedback: feedback, delay: delay))
         #else
         self
         #endif
     }
 }
+
+#if os(iOS)
+private struct TimedHaptic: ViewModifier {
+    let feedback: SensoryFeedback
+    let delay: Double
+    @State private var due = false
+
+    func body(content: Content) -> some View {
+        content
+            .sensoryFeedback(feedback, trigger: due) { _, now in now }
+            .task {
+                try? await Task.sleep(for: .seconds(delay))
+                if !Task.isCancelled { due = true }
+            }
+    }
+}
+#endif
 
 /// The segmented bar along the top: one segment per card, the current one filling up.
 private struct StoryProgress: View {
@@ -560,6 +604,90 @@ private struct CountUp: View {
                 if reduceMotion { shown = target; return }
                 withAnimation(.easeOut(duration: 1.3).delay(delay)) { shown = target }
             }
+            // As the number stops on its value.
+            .haptic(.impact(flexibility: .solid, intensity: 0.85), after: reduceMotion ? 0.3 : delay + 1.2)
+    }
+}
+
+/// A bar that fills `fraction` of its track from the leading edge. It is laid out at its full length
+/// from the start and slid into view, so nothing changes size while it animates and it can't pass
+/// its length.
+private struct RecapBar: View {
+    /// 0...1 of the track.
+    let fraction: Double
+    /// Its place in a list: later bars start a little after earlier ones.
+    var order = 0
+    var opacity = 1.0
+    /// In points, before the device's scale.
+    var height: CGFloat = 6
+    /// Draws the faint track behind the bar.
+    var track = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var grown = false
+
+    private static let duration = 0.8
+    private static func delay(order: Int) -> Double { 0.4 + 0.08 * Double(order) }
+    /// When the bar at `order` has all but arrived (for a haptic timed to it).
+    static func landing(order: Int) -> Double { delay(order: max(0, order)) + duration * 0.8 }
+
+    var body: some View {
+        let clamped = min(1, max(0, fraction))
+        Capsule()
+            .fill(.white.opacity(track ? 0.2 : 0))
+            .overlay(alignment: .leading) {
+                GeometryReader { geometry in
+                    Capsule()
+                        .fill(.white.opacity(opacity))
+                        .frame(width: clamped > 0 ? max(height * RecapMetrics.scale, geometry.size.width * clamped) : 0)
+                        .revealed(grown, from: .leading)
+                        .animation(reduceMotion ? nil : .easeOut(duration: Self.duration).delay(Self.delay(order: order)),
+                                   value: grown)
+                }
+            }
+            .frame(height: height * RecapMetrics.scale)
+            .accessibilityHidden(true)
+            .growsOnceShown($grown)
+    }
+}
+
+/// Slides a view in from one edge of its own frame, which clips it: a bar appears to grow from that
+/// edge without its size, or anything around it, changing. Progress outside 0...1 is ignored, so
+/// however the animation is driven the view never travels past its place.
+private struct Reveal: ViewModifier, Animatable {
+    /// 0 hidden beyond the edge, 1 in place.
+    var progress: Double
+    let edge: Edge
+
+    var animatableData: Double {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        let hidden = 1 - min(1, max(0, progress))
+        let edge = edge
+        content
+            .visualEffect { view, proxy in
+                view.offset(x: edge == .leading ? -proxy.size.width * hidden : 0,
+                            y: edge == .bottom ? proxy.size.height * hidden : 0)
+            }
+            .clipped()
+    }
+}
+
+extension View {
+    /// In place when `shown`, otherwise out of sight beyond `edge` of its own (clipping) frame.
+    fileprivate func revealed(_ shown: Bool, from edge: Edge) -> some View {
+        modifier(Reveal(progress: shown ? 1 : 0, edge: edge))
+    }
+}
+
+extension View {
+    /// Sets `grown` just after the view is first on screen, on its own, so the growth it starts is
+    /// driven by that view's animation alone. Set as the view appears, the change also rode the
+    /// card's arrival animation, and the two together carried bars past their size before settling.
+    fileprivate func growsOnceShown(_ grown: Binding<Bool>) -> some View {
+        task { grown.wrappedValue = true }
     }
 }
 
@@ -606,8 +734,13 @@ private struct CardLayout<Content: View>: View {
             }
             .fixedSize(horizontal: false, vertical: true)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { natural = $0 }
-            .scaleEffect(fit, anchor: .topLeading)
-            .frame(height: natural > 0 ? natural * fit : nil, alignment: .topLeading)
+            // Fitted at once: the measurement arrives a moment after the card does, and animating
+            // that would show the card too large and then shrinking.
+            .animation(nil) { content in
+                content
+                    .scaleEffect(fit, anchor: .topLeading)
+                    .frame(height: natural > 0 ? natural * fit : nil, alignment: .topLeading)
+            }
             Spacer(minLength: 0)
             if let hint {
                 Text(hint)
@@ -858,8 +991,6 @@ private struct TopChannelCard: View {
 private struct ChannelsCard: View {
     let recap: Recap
     let caption: String
-    @State private var grown = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let most = max(recap.topChannels.first?.weight ?? 1, 1)
@@ -879,22 +1010,17 @@ private struct ChannelsCard: View {
                                 Text(channel.seconds >= 60 ? RecapFormat.duration(channel.seconds) : RecapFormat.count(channel.videos, "video"))
                                     .font(RecapMetrics.font(13, .semibold)).opacity(0.8).fixedSize()
                             }
-                            GeometryReader { geometry in
-                                Capsule()
-                                    .fill(.white.opacity(offset == 0 ? 0.95 : 0.55))
-                                    .frame(width: max(6, geometry.size.width * (grown ? min(1, channel.weight / most) : 0)))
-                            }
-                            .frame(height: 6 * RecapMetrics.scale)
+                            RecapBar(fraction: channel.weight / most, order: offset,
+                                     opacity: offset == 0 ? 0.95 : 0.55, height: 6)
                         }
                     }
                     .entrance(offset + 1)
                 }
             }
         }
-        .onAppear {
-            if reduceMotion { grown = true; return }
-            withAnimation(.spring(duration: 1, bounce: 0.15).delay(0.45)) { grown = true }
-        }
+        // As the last bar settles.
+        .haptic(.impact(weight: .light, intensity: 0.8),
+                after: RecapBar.landing(order: recap.topChannels.count - 1))
     }
 }
 
@@ -987,7 +1113,7 @@ private struct ClockCard: View {
             .accessibilityElement()
             .accessibilityLabel("A grid of when you started videos, by weekday and hour")
         }
-        .onAppear { shown = true }
+        .growsOnceShown($shown)
     }
 }
 
@@ -1004,10 +1130,13 @@ private struct RhythmCard: View {
             HStack(alignment: .bottom, spacing: (recap.period.isYear ? 6 : 2.5) * RecapMetrics.scale) {
                 ForEach(recap.buckets) { bucket in
                     VStack(spacing: 6) {
+                        // Laid out at its full height from the start and slid up into view, so the chart
+                        // never changes size while it animates and no bar can pass its height.
                         Capsule()
                             .fill(.white.opacity(bucket.id == busiest ? 1 : 0.5))
-                            .frame(height: max(4, 170 * RecapMetrics.scale * (grown ? bucket.seconds / most : 0)))
-                            .animation(reduceMotion ? nil : .spring(duration: 0.9, bounce: 0.2)
+                            .frame(height: max(4, 170 * RecapMetrics.scale * bucket.seconds / most))
+                            .revealed(grown, from: .bottom)
+                            .animation(reduceMotion ? nil : .easeOut(duration: 0.7)
                                 .delay(0.3 + Double(bucket.id) * (recap.period.isYear ? 0.05 : 0.018)), value: grown)
                         // Every month; every fifth day (the rest keep the row's height).
                         // Centred under its bar without widening it (two-digit days are wider than a bar).
@@ -1033,7 +1162,10 @@ private struct RhythmCard: View {
             }
             .entrance(2)
         }
-        .onAppear { grown = true }
+        .growsOnceShown($grown)
+        // As the last bar reaches its height.
+        .haptic(.impact(weight: .light, intensity: 0.8),
+                after: 1.0 + Double(recap.buckets.count) * (recap.period.isYear ? 0.05 : 0.018))
     }
 }
 
@@ -1091,8 +1223,6 @@ private struct FinishCard: View {
 private struct KoTubeCard: View {
     let recap: Recap
     let caption: String
-    @State private var grown = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         CardLayout(eyebrow: "Only on KoTube", caption: caption) {
@@ -1117,10 +1247,8 @@ private struct KoTubeCard: View {
                 row("lock.fill", "Private", "this recap was worked out on your device", order: 5)
             }
         }
-        .onAppear {
-            if reduceMotion { grown = true; return }
-            withAnimation(.spring(duration: 1, bounce: 0.15).delay(0.6)) { grown = true }
-        }
+        // As the zero lands.
+        .haptic(.impact(weight: .heavy, intensity: 0.8), after: 0.45)
     }
 
     /// How the period's viewings split between KoTube and the history you imported (which was watched
@@ -1132,14 +1260,7 @@ private struct KoTubeCard: View {
                 Spacer(minLength: 8)
                 Text("the rest on YouTube").font(RecapMetrics.font(13)).opacity(0.75)
             }
-            GeometryReader { geometry in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(.white.opacity(0.2))
-                    Capsule().fill(.white)
-                        .frame(width: max(8, geometry.size.width * (grown ? recap.appShare : 0)))
-                }
-            }
-            .frame(height: 8 * RecapMetrics.scale)
+            RecapBar(fraction: recap.appShare, order: 2, height: 8, track: true)
             Text("Imported history counts toward your favourites, not toward what KoTube saved you.")
                 .font(RecapMetrics.font(12)).opacity(0.7)
                 .fixedSize(horizontal: false, vertical: true)
@@ -1264,17 +1385,8 @@ private struct PersonalityCard: View {
         .onAppear {
             withAnimation(reduceMotion ? .easeOut(duration: 0.3) : .spring(duration: 1.1, bounce: 0.35).delay(0.35)) { revealed = true }
         }
-        .revealHaptic(revealed)
-    }
-}
-
-private extension View {
-    @ViewBuilder func revealHaptic(_ trigger: Bool) -> some View {
-        #if os(iOS)
-        sensoryFeedback(.success, trigger: trigger) { _, new in new }
-        #else
-        self
-        #endif
+        // As the badge springs up to full size.
+        .haptic(.success, after: reduceMotion ? 0.2 : 0.7)
     }
 }
 

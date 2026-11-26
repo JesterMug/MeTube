@@ -225,8 +225,12 @@ struct RootView: View {
         #if os(macOS)
         MacSplitView(selection: $selection, feedPath: $feedPath, onOpenNowPlaying: openNowPlaying)
             // The Recap story fills the window, toolbar and all, as it fills the screen elsewhere.
+            // What it covers is out of reach of VoiceOver and other assistive apps while it's up.
+            .accessibilityHidden(appState.presentedRecap != nil)
             .overlay { macRecap }
-            .toolbar(appState.presentedRecap == nil ? .automatic : .hidden, for: .windowToolbar)
+            // Nor does a full-screen video keep the toolbar: set here, on the window's root, because
+            // the watch page's own request for a hidden toolbar lost to this one.
+            .toolbar(appState.presentedRecap == nil && !appState.playerFullScreen ? .automatic : .hidden, for: .windowToolbar)
         #else
         tabView
         #endif
@@ -238,7 +242,10 @@ struct RootView: View {
             let id = Profiles.currentId
             RecapStoryView(period: period, owner: RecapOwner(profiles.first { $0.profileId == id }),
                            onPlay: { recapVideo = $0 }, onClose: closeRecap)
+                // A different recap asked for while one is up (a shortcut, a link) starts afresh.
+                .id(period)
                 .ignoresSafeArea()
+                .accessibilityAddTraits(.isModal)
                 .transition(.opacity.combined(with: .scale(scale: 0.98)))
         }
     }

@@ -289,7 +289,7 @@ private struct NewGroupForm: View {
                 ForEach(subscriptions) { sub in
                     Toggle(isOn: Binding(get: { chosen.contains(sub.channelId) },
                                          set: { on in if on { chosen.insert(sub.channelId) } else { chosen.remove(sub.channelId) } })) {
-                        Label { Text(sub.name) } icon: { AvatarView(url: sub.avatarURL, size: Self.avatarSize) }
+                        Label { Text(sub.name) } icon: { AvatarView(url: sub.avatarURL, name: sub.name, size: Self.avatarSize) }
                     }
                 }
             }
@@ -336,7 +336,7 @@ private struct GroupEditor: View {
                             if on { group.channelIds.append(sub.channelId) } else { group.channelIds.removeAll { $0 == sub.channelId } }
                             try? context.save()
                         })) {
-                        Label { Text(sub.name) } icon: { AvatarView(url: sub.avatarURL, size: Self.avatarSize) }
+                        Label { Text(sub.name) } icon: { AvatarView(url: sub.avatarURL, name: sub.name, size: Self.avatarSize) }
                     }
                 }
             }

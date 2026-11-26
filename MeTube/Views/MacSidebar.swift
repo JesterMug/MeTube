@@ -83,8 +83,7 @@ struct MacSplitView: View {
                 }
             }
         } icon: {
-            Image(systemName: symbol)
-                .foregroundStyle(tab == .feed ? Color.metubeRed : Color.primary)
+            SidebarSymbol(name: symbol)
                 .bounceWhenSelected(selection == tab)
         }
         .tag(tab)
@@ -171,6 +170,18 @@ struct MacSplitView: View {
         default:
             FeedView()
         }
+    }
+}
+
+/// A sidebar row's symbol: the text colour rather than the accent, and white with the title on the
+/// selected row's highlight. (A red symbol disappeared into the red highlight.)
+private struct SidebarSymbol: View {
+    let name: String
+    @Environment(\.backgroundProminence) private var prominence
+
+    var body: some View {
+        Image(systemName: name)
+            .foregroundStyle(prominence == .increased ? Color.white : Color.primary)
     }
 }
 

@@ -149,7 +149,12 @@ struct FeedView: View {
         subscriptions.isEmpty ? "" : [videoChannels, feed.statusText?.lowercased()].compactMap { $0 }.joined(separator: " · ")
     }
 
-    private var videoChannels: String { subscriptions.count == 1 ? "1 channel" : "\(subscriptions.count) channels" }
+    /// The channels the page is showing: the picked group's (those still subscribed to), or all of them.
+    private var videoChannels: String {
+        let subscribed = Set(subscriptions.map(\.channelId))
+        let count = activeGroup.map { $0.channelIds.count(where: subscribed.contains) } ?? subscriptions.count
+        return count == 1 ? "1 channel" : "\(count) channels"
+    }
 
     @ToolbarContentBuilder private var macToolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {

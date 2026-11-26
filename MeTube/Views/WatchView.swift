@@ -657,12 +657,16 @@ struct WatchView: View {
                             onToggleFullScreen: { setPhoneFullScreen(true) })
                 #endif
             } else {
+                // The artwork fills the box without shaping it: placed beside the other layers, a 4:3
+                // thumbnail made the player open too tall and then shrink once the video loaded.
                 Rectangle().fill(.black)
-                RemoteImage(url: model.summary.thumbnail.flatMap(URL.init(string:)) ?? URL(string: "https://i.ytimg.com/vi/\(model.summary.id)/hqdefault.jpg"),
-                            maxPixels: 720) { Color.black }
-                    .scaledToFill()
+                    .overlay {
+                        RemoteImage(url: model.summary.thumbnail.flatMap(URL.init(string:)) ?? URL(string: "https://i.ytimg.com/vi/\(model.summary.id)/hqdefault.jpg"),
+                                    maxPixels: 720) { Color.black }
+                            .scaledToFill()
+                            .opacity(model.errorMessage == nil ? 1 : 0.25)
+                    }
                     .clipped()
-                    .opacity(model.errorMessage == nil ? 1 : 0.25)
                 if let error = model.errorMessage {
                     ContentUnavailableView("Can't Play This Video", systemImage: "exclamationmark.triangle", description: Text(error))
                         .foregroundStyle(.white)

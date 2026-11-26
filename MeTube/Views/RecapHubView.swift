@@ -25,10 +25,12 @@ struct RecapHubView: View {
                     } else {
                         sections(availability)
                     }
+                    // Arrives with the page, in its place: shown while loading, it slid down across
+                    // the tiles as they appeared.
+                    footer
                 } else {
                     ProgressView().frame(maxWidth: .infinity, minHeight: 240)
                 }
-                footer
             }
             .padding(Layout.pagePadding)
         }

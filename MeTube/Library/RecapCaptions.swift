@@ -1,98 +1,204 @@
 import Foundation
 
-/// The words on each recap card. Written from rules here, the same on every device; a device with
-/// Apple Intelligence writes its own on top (`RecapWriter`), keeping these for anything it leaves out.
+/// One card's caption in its two parts: what the figures say, exactly, and the dry remark after it.
+/// Apple Intelligence may write the remark; the fact is always the app's own.
+struct RecapLine: Sendable, Hashable {
+    var fact: String
+    var aside = ""
+
+    var text: String { [fact, aside].filter { !$0.isEmpty }.joined(separator: " ") }
+    var isEmpty: Bool { fact.isEmpty && aside.isEmpty }
+
+    init(_ fact: String, _ aside: String = "") {
+        self.fact = fact
+        self.aside = aside
+    }
+}
+
+/// The words on each recap card, as shown.
 struct RecapCaptions: Sendable, Hashable, Codable {
-    /// A short title for the stretch ("The Year of Chess"), only when Apple Intelligence wrote one.
+    /// A short title for the stretch ("Openings and Overclocks"), only when Apple Intelligence wrote one.
     var theme: String?
-    /// Written by Apple Intelligence (on this device or another of yours).
+    /// Some of it written by Apple Intelligence (on this device or another of yours).
     var isWritten = false
     var intro: String
     var time: String
     var topChannel: String
     var channels: String
     var videos: String
+    var music = ""
+    var podcasts = ""
     var clock: String
     var rhythm: String
+    var binge = ""
     var finish: String
     var koTube: String
     var discoveries: String
     var personality: String
 
-    static func rules(for recap: Recap) -> RecapCaptions {
-        RecapCaptions(theme: nil, isWritten: false, intro: intro(recap), time: time(recap), topChannel: topChannel(recap), channels: channels(recap),
-                      videos: videos(recap), clock: clock(recap), rhythm: rhythm(recap), finish: finish(recap),
-                      koTube: koTube(recap), discoveries: discoveries(recap), personality: personality(recap))
+    /// The captions for a recap: the standard ones, the same on every device, made more particular by
+    /// what Apple Intelligence read in it (when it has).
+    static func rules(for recap: Recap, reading: RecapReading? = nil) -> RecapCaptions {
+        var captions = RecapLines.rules(for: recap, reading: reading).captions
+        captions.theme = reading?.theme
+        captions.isWritten = reading?.isEmpty == false
+        return captions
+    }
+}
+
+/// What Apple Intelligence read in a recap: a title for it, and in a word or two what the watching
+/// was about. It names things; it doesn't write the captions. Every word of a caption is the app's
+/// own, with these slotted in, so nothing on a card can be invented.
+struct RecapReading: Codable, Sendable, Hashable {
+    /// "Openings and Overclocks"
+    var theme: String?
+    /// What the number one channel is about: "chess".
+    var topChannelTopic: String?
+    /// What most of the watching was about: "chess and pc building".
+    var mainTopic: String?
+
+    var isEmpty: Bool { theme == nil && topChannelTopic == nil && mainTopic == nil }
+}
+
+/// Every card's caption in its two parts, written from rules. With a reading from Apple Intelligence
+/// (`RecapWriter`) a few of them name what the watching was about.
+///
+/// The tone is a friend's: the figure first, then a dry aside. It teases the habit, never the person.
+struct RecapLines: Sendable, Hashable {
+    var intro, time, topChannel, channels, videos, music, podcasts, clock, rhythm, binge, finish, koTube, discoveries, personality: RecapLine
+
+    var captions: RecapCaptions {
+        RecapCaptions(theme: nil, isWritten: false, intro: intro.text, time: time.text, topChannel: topChannel.text, channels: channels.text,
+                      videos: videos.text, music: music.text, podcasts: podcasts.text, clock: clock.text, rhythm: rhythm.text,
+                      binge: binge.text, finish: finish.text, koTube: koTube.text, discoveries: discoveries.text,
+                      personality: personality.text)
     }
 
-    private static func intro(_ recap: Recap) -> String {
-        recap.period.isYear
-            ? "Your year of watching, from the first play to the last. Worked out on this device, for you alone."
-            : "A look back at \(recap.period.shortTitle): what you watched, when, and who kept you watching."
+    static func rules(for recap: Recap, reading: RecapReading? = nil) -> RecapLines {
+        RecapLines(intro: intro(recap, reading), time: time(recap, reading), topChannel: topChannel(recap, reading), channels: channels(recap),
+                   videos: videos(recap), music: music(recap), podcasts: podcasts(recap), clock: clock(recap), rhythm: rhythm(recap),
+                   binge: binge(recap), finish: finish(recap), koTube: koTube(recap), discoveries: discoveries(recap),
+                   personality: personality(recap))
     }
 
-    private static func time(_ recap: Recap) -> String {
+    private static let none = RecapLine("")
+
+    /// One of several remarks for the same situation, always the same one for the same recap and card,
+    /// so a recap reads the same each time it's opened while one month's doesn't repeat the last's.
+    private static func one(of remarks: [String], for recap: Recap, card: Int) -> String {
+        let seed = recap.period.id.unicodeScalars.reduce(card &* 31) { ($0 &* 33) &+ Int($1.value) }
+        return remarks[abs(seed) % remarks.count]
+    }
+
+    /// The opening has no figure of its own: the whole line is the remark.
+    private static func intro(_ recap: Recap, _ reading: RecapReading?) -> RecapLine {
+        if let topic = reading?.mainTopic {
+            return RecapLine("", recap.period.isYear
+                ? "Your year of watching, start to finish. Mostly \(topic), which will surprise nobody."
+                : "A look back at \(recap.period.shortTitle). Mostly \(topic), which will surprise nobody.")
+        }
+        return RecapLine("", recap.period.isYear
+            ? "Your year of watching, start to finish. Worked out on this device, so nobody else has to know."
+            : "A look back at \(recap.period.shortTitle): what you watched, when, and who you couldn't stay away from.")
+    }
+
+    private static func time(_ recap: Recap, _ reading: RecapReading?) -> RecapLine {
         if recap.hasImported, recap.appViewings > 0, recap.totalSeconds > recap.appSeconds + 60 {
-            return "Time from your imported history is as far as it was played; YouTube doesn't say how long the rest lasted."
+            return RecapLine("Time from your imported history is as far as it was played; YouTube doesn't say how long the rest lasted.")
         }
         let days = recap.totalSeconds / 86_400
         if days >= 1 {
-            return "That's \(days.formatted(.number.precision(.fractionLength(0...1)))) whole days, end to end, across \(RecapFormat.count(recap.videoCount, "video"))."
+            return RecapLine("That's \(days.formatted(.number.precision(.fractionLength(0...1)))) whole days, end to end, across \(RecapFormat.count(recap.videoCount, "video")).",
+                             one(of: ["Time well spent, obviously.", "Not that anyone was counting. Well, one of us was.",
+                                      "You could have walked somewhere far. You stayed in."], for: recap, card: 1))
         }
         let minutes = Int(recap.totalSeconds / 60)
         if minutes >= 120 {
-            return "That's \(minutes.formatted()) minutes, across \(RecapFormat.count(recap.videoCount, "video"))."
+            return RecapLine("That's \(minutes.formatted()) minutes, across \(RecapFormat.count(recap.videoCount, "video")).",
+                             one(of: ["You could have learned the cello. You chose this.", "All of it essential viewing, no doubt.",
+                                      "Roughly a part-time job, without the pay."], for: recap, card: 1))
         }
         let perDay = recap.totalSeconds / Double(max(recap.daysWatched, 1))
-        return "About \(RecapFormat.duration(perDay)) on each day you watched."
+        return RecapLine("About \(RecapFormat.duration(perDay)) on each day you watched.",
+                         one(of: ["Practically restraint.", "A model of moderation. For now."], for: recap, card: 1))
     }
 
-    private static func topChannel(_ recap: Recap) -> String {
-        guard let top = recap.topChannels.first else { return "" }
+    private static func topChannel(_ recap: Recap, _ reading: RecapReading?) -> RecapLine {
+        guard let top = recap.topChannels.first else { return none }
         let share = recap.totalWeight > 0 ? top.weight / recap.totalWeight : 0
+        // With the channel's subject known, the remark is about that; otherwise about the habit.
+        let aboutTopic = reading?.topChannelTopic.map { topic in
+            one(of: ["That is a lot of \(topic), even for \(topic).", "You could teach \(topic) by now.",
+                     "At this point \(topic) should be paying you."], for: recap, card: 2)
+        }
         if share >= 0.15 {
-            return "\(RecapFormat.percent(share)) of everything you watched was \(top.name)."
+            return RecapLine("\(RecapFormat.percent(share)) of everything you watched was \(top.name).",
+                             aboutTopic ?? one(of: ["Variety is overrated anyway.", "Everyone else was just passing through."], for: recap, card: 2))
         }
         if top.days >= 10 {
-            return "You came back to \(top.name) on \(top.days) different days."
+            return RecapLine("You came back to \(top.name) on \(top.days) different days.", aboutTopic ?? "They should know your name by now.")
         }
         if top.videos >= 5 {
-            return "\(RecapFormat.count(top.videos, "video")), and you kept coming back for more."
+            return RecapLine("\(RecapFormat.count(top.videos, "video")), and you kept coming back.", aboutTopic ?? "Just one more, presumably.")
         }
-        return "Out of \(RecapFormat.count(recap.channelCount, "channel")), this one came out on top."
+        return RecapLine("Out of \(RecapFormat.count(recap.channelCount, "channel")), this one came out on top.", "Narrowly, but a win is a win.")
     }
 
-    private static func channels(_ recap: Recap) -> String {
-        guard recap.topChannels.count >= 2 else { return "" }
+    private static func channels(_ recap: Recap) -> RecapLine {
+        guard recap.topChannels.count >= 2 else { return none }
         let topFive = recap.topChannels.reduce(0) { $0 + $1.weight }
         let share = recap.totalWeight > 0 ? topFive / recap.totalWeight : 0
         return share >= 0.5
-            ? "These \(recap.topChannels.count) made up \(RecapFormat.percent(share)) of your watching."
-            : "Your favourites, out of \(RecapFormat.count(recap.channelCount, "channel")) you watched."
+            ? RecapLine("These \(recap.topChannels.count) made up \(RecapFormat.percent(share)) of your watching.", "The rest never stood a chance.")
+            : RecapLine("Your favourites, out of \(RecapFormat.count(recap.channelCount, "channel")) you watched.", "You do get around.")
     }
 
-    private static func videos(_ recap: Recap) -> String {
-        guard let top = recap.topVideos.first else { return "" }
+    private static func videos(_ recap: Recap) -> RecapLine {
+        guard let top = recap.topVideos.first else { return none }
         if let repeated = recap.topVideos.max(by: { $0.sittings < $1.sittings }), repeated.sittings >= 3 {
-            return "You came back to “\(repeated.title)” \(repeated.sittings) times."
+            return RecapLine("You came back to “\(repeated.title)” \(repeated.sittings) times.", one(of: ["In case it had changed, presumably.", "It ends the same way every time, you know."], for: recap, card: 4))
         }
         return top.seconds >= 60
-            ? "Your most-watched video held you for \(RecapFormat.duration(top.seconds))."
-            : "The videos you spent the most time with."
+            ? RecapLine("Your most-watched video held you for \(RecapFormat.duration(top.seconds)).", one(of: ["It must have been important.", "Riveting stuff, evidently."], for: recap, card: 4))
+            : RecapLine("The videos you spent the most time with.")
+    }
+
+    private static func music(_ recap: Recap) -> RecapLine {
+        guard let music = recap.music else { return none }
+        if let song = music.onRepeat {
+            let artist = WatchKind.artistName(fromChannel: song.channelName ?? "")
+            return RecapLine("You played “\(WatchKind.songTitle(song.title, artist: artist))” \(song.sittings) times.",
+                             "It isn't stuck in your head, you put it there.")
+        }
+        if let artist = music.topArtists.first, artist.videos >= 3 {
+            return RecapLine("\(artist.name) led the way, \(RecapFormat.count(artist.videos, "song")) deep.", "The neighbours know the words by now.")
+        }
+        return RecapLine("\(RecapFormat.count(music.songs, "song")), \(RecapFormat.count(music.plays, "play")).", "A soundtrack, more or less.")
+    }
+
+    private static func podcasts(_ recap: Recap) -> RecapLine {
+        guard let podcasts = recap.podcasts else { return none }
+        if podcasts.seconds >= 3600 {
+            return RecapLine("\(RecapFormat.duration(podcasts.seconds)) of other people talking.", "You listened to nearly all of it.")
+        }
+        if let show = podcasts.topShows.first {
+            return RecapLine("\(show.name) did most of the talking.", "You did most of the nodding.")
+        }
+        return RecapLine("\(RecapFormat.count(podcasts.episodes, "episode")).", "Some of it was even about the topic.")
     }
 
     /// The card's headline already names the day and hour; this says what kind of watcher that makes you.
-    private static func clock(_ recap: Recap) -> String {
-        guard recap.peakHour != nil else { return "" }
+    private static func clock(_ recap: Recap) -> RecapLine {
+        guard recap.peakHour != nil else { return none }
         let night = recap.share(hours: Recap.nightHours), morning = recap.share(hours: Recap.morningHours)
         let weekend = recap.share(hours: Array(0..<24), weekdays: Recap.weekend)
-        if night >= 0.3 { return "\(RecapFormat.percent(night)) of your videos started after \(RecapFormat.hour(22)). Late nights suit you." }
-        if morning >= 0.25 { return "\(RecapFormat.percent(morning)) started before \(RecapFormat.hour(9)). An early start." }
-        if weekend >= 0.45 { return "\(RecapFormat.percent(weekend)) of your watching was at the weekend." }
-        return "Your favourite time to press play, from every video you started."
+        if night >= 0.3 { return RecapLine("\(RecapFormat.percent(night)) of your videos started after \(RecapFormat.hour(22)).", one(of: ["Sleep is for other people.", "Tomorrow can look after itself."], for: recap, card: 7)) }
+        if morning >= 0.25 { return RecapLine("\(RecapFormat.percent(morning)) started before \(RecapFormat.hour(9)).", "Videos before breakfast: bold.") }
+        if weekend >= 0.45 { return RecapLine("\(RecapFormat.percent(weekend)) of your watching was at the weekend.", "Big plans, clearly.") }
+        return RecapLine("Your favourite time to press play.", "Very consistent of you.")
     }
 
-    private static func rhythm(_ recap: Recap) -> String {
+    private static func rhythm(_ recap: Recap) -> RecapLine {
         var parts: [String] = []
         if recap.period.isYear, let busiest = recap.buckets.max(by: { $0.seconds < $1.seconds }), busiest.seconds > 0 {
             let name = Calendar.current.monthSymbols[busiest.id % 12]
@@ -102,70 +208,80 @@ struct RecapCaptions: Sendable, Hashable, Codable {
             parts.append("Your longest run was \(recap.longestStreak) days in a row.")
         }
         parts.append("You watched on \(recap.daysWatched) of \(RecapFormat.count(recap.daysInPeriod, "day")).")
-        return parts.joined(separator: " ")
+        let everyDay = recap.daysInPeriod >= 7 && Double(recap.daysWatched) >= Double(recap.daysInPeriod) * 0.8
+        return RecapLine(parts.joined(separator: " "), everyDay ? "Days off are clearly not your style." : "")
     }
 
-    private static func finish(_ recap: Recap) -> String {
+    private static func binge(_ recap: Recap) -> RecapLine {
+        guard let binge = recap.binge else { return none }
+        return RecapLine("\(RecapFormat.count(binge.videos, "video")) from \(binge.channel.name) in one day.",
+                         "“Just one more” has a lot to answer for.")
+    }
+
+    private static func finish(_ recap: Recap) -> RecapLine {
         guard let rate = recap.finishRate else {
-            return recap.longestSitting.map { "Your longest sitting: \(RecapFormat.duration($0.seconds)) in one go." } ?? ""
+            return recap.longestSitting.map { RecapLine("Your longest sitting: \(RecapFormat.duration($0.seconds)) in one go.", "Do stretch occasionally.") } ?? none
         }
         switch rate {
-        case 0.7...: return "You see things through: \(RecapFormat.percent(rate)) of videos watched to the end."
-        case ..<0.35: return "You know what you like, fast. Only \(RecapFormat.percent(rate)) made it to the end."
-        default: return "\(RecapFormat.percent(rate)) of the videos you started, you finished."
+        case 0.7...: return RecapLine("You see things through: \(RecapFormat.percent(rate)) of videos watched to the end.", one(of: ["Even the outros, apparently.", "Someone has to read the credits."], for: recap, card: 10))
+        case ..<0.35: return RecapLine("Only \(RecapFormat.percent(rate)) made it to the end.", one(of: ["You have places to be, clearly.", "The endings will have to manage without you."], for: recap, card: 10))
+        default: return RecapLine("\(RecapFormat.percent(rate)) of the videos you started, you finished.", "The others know what they did.")
         }
     }
 
-    private static func koTube(_ recap: Recap) -> String {
+    private static func koTube(_ recap: Recap) -> RecapLine {
         // About 15 seconds an ad: what the ads alone would have cost. Only what was watched in KoTube.
         let adTime = Double(recap.estimatedAds) * 15 + recap.skippedSeconds
         let since = recap.kotubeSince.flatMap { date in
             recap.period.interval().contains(date) ? " since you started on \(date.formatted(.dateTime.month(.wide).day()))" : nil
         } ?? ""
-        guard adTime >= 120 else { return "Just the videos you chose, with nothing in between\(since)." }
-        return "That's about \(RecapFormat.duration(adTime)) of your life back\(since), spent on the videos instead."
+        guard adTime >= 120 else { return RecapLine("Just the videos you chose, with nothing in between\(since).", "The advertisers will cope.") }
+        return RecapLine("That's about \(RecapFormat.duration(adTime)) of your life back\(since).", one(of: ["The advertisers send their regards.", "The advertisers will recover, eventually."], for: recap, card: 11))
     }
 
-    private static func discoveries(_ recap: Recap) -> String {
-        var parts: [String] = []
+    private static func discoveries(_ recap: Recap) -> RecapLine {
+        var fact = "", aside = ""
         if let latest = recap.newChannels.last {
-            parts.append("Your latest find: \(latest.name).")
+            fact = "Your latest find: \(latest.name)."
         }
         let backlog = Double(recap.watchLaterBacklogSeconds)
         if backlog >= 86_400 {
-            parts.append("Watch Later would take \(RecapFormat.duration(backlog)) to get through. No rush.")
+            fact += (fact.isEmpty ? "" : " ") + "Watch Later would take \(RecapFormat.duration(backlog)) to get through."
+            aside = "Any day now."
         } else if backlog >= 600 {
-            parts.append("\(RecapFormat.duration(backlog)) of Watch Later, saved for a quiet evening.")
+            fact += (fact.isEmpty ? "" : " ") + "\(RecapFormat.duration(backlog)) of Watch Later, saved for a quiet evening."
+            aside = "It keeps not arriving."
         }
-        return parts.joined(separator: " ")
+        return RecapLine(fact, aside)
     }
 
-    private static func personality(_ recap: Recap) -> String {
+    private static func personality(_ recap: Recap) -> RecapLine {
         switch recap.personality {
         case .nightOwl:
-            "\(RecapFormat.percent(recap.share(hours: Recap.nightHours))) of your videos started after \(RecapFormat.hour(22)). The best ones come out at night."
+            RecapLine("\(RecapFormat.percent(recap.share(hours: Recap.nightHours))) of your videos started after \(RecapFormat.hour(22)).", "Who needs mornings.")
         case .earlyBird:
-            "\(RecapFormat.percent(recap.share(hours: Recap.morningHours))) of your videos started before \(RecapFormat.hour(9)). A video with the first coffee."
+            RecapLine("\(RecapFormat.percent(recap.share(hours: Recap.morningHours))) of your videos started before \(RecapFormat.hour(9)).",
+                      "A video with the first coffee, like someone with their life together.")
         case .deepDiver:
-            "Your videos ran \(RecapFormat.duration(recap.averageLength)) on average. You don't skim, you settle in."
+            RecapLine("Your videos ran \(RecapFormat.duration(recap.averageLength)) on average.", "You don't skim, you move in.")
         case .loyalist:
             if let top = recap.topChannels.first, recap.totalWeight > 0 {
-                "\(top.name) had \(RecapFormat.percent(top.weight / recap.totalWeight)) of your attention. You know who your people are."
+                RecapLine("\(top.name) had \(RecapFormat.percent(top.weight / recap.totalWeight)) of your attention.", "Everyone else is just visiting.")
             } else {
-                "You know who your people are, and you keep coming back."
+                RecapLine("You know who your people are, and you keep coming back.", "Everyone else is just visiting.")
             }
         case .explorer:
-            "\(RecapFormat.count(recap.channelCount, "channel")) across \(RecapFormat.count(recap.videoCount, "video")). Always after something new."
+            RecapLine("\(RecapFormat.count(recap.channelCount, "channel")) across \(RecapFormat.count(recap.videoCount, "video")).", "Commitment is for other people.")
         case .completionist:
-            "\(RecapFormat.percent(recap.finishRate ?? 0)) of videos watched to the very end. Not a second wasted."
+            RecapLine("\(RecapFormat.percent(recap.finishRate ?? 0)) of videos watched to the very end.", "Credits and all.")
         case .sampler:
-            "You try a lot and keep only the best. Life's too short for the wrong video."
+            RecapLine("You try a lot and keep only the best.", "Thirty seconds is a fair trial.")
         case .marathoner:
-            "A \(recap.longestStreak)-day streak. Once you start, you keep going."
+            RecapLine("A \(recap.longestStreak)-day streak.", "Rest days are a rumour.")
         case .weekender:
-            "\(RecapFormat.percent(recap.share(hours: Array(0..<24), weekdays: Recap.weekend))) of your watching happened on weekends."
+            RecapLine("\(RecapFormat.percent(recap.share(hours: Array(0..<24), weekdays: Recap.weekend))) of your watching happened on weekends.", "Monday wouldn't understand.")
         case .regular:
-            "A little, often. Steady, in a good way: the classic way to watch."
+            RecapLine("A little, often.", "Suspiciously well-adjusted.")
         }
     }
 }

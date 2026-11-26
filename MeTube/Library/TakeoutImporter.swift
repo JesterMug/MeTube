@@ -31,6 +31,8 @@ enum TakeoutImporter {
         var songsAdded = 0
         var songsRemoved = 0
         var historyAdded = 0
+        /// Plays from YouTube Music's history, kept for Recap's music card (they aren't History entries).
+        var musicPlaysAdded = 0
         var historyUpdated = 0
         var historyRemoved = 0
         var historyWasHTML = false
@@ -47,6 +49,7 @@ enum TakeoutImporter {
             }
             if songsAdded > 0 { added.append(counted(songsAdded, "song") + " to Music Library") }
             if historyAdded > 0 { added.append(counted(historyAdded, "history entry", "history entries")) }
+            if musicPlaysAdded > 0 { added.append(counted(musicPlaysAdded, "YouTube Music play") + " for Recap") }
             var lines = [added.isEmpty ? "Nothing new to add." : "Added \(added.formatted(.list(type: .and)))."]
             if historyUpdated > 0 {
                 lines.append("Updated when you last watched \(counted(historyUpdated, "video")).")
@@ -402,21 +405,25 @@ enum TakeoutImporter {
         let channelId: String?
         let channelName: String?
         let watched: Date?
+        /// Played in YouTube Music: it counts in Recap's music, and isn't a video to resume in History.
+        let isMusic: Bool
     }
 
     private static func importHistory(from file: URL, into context: ModelContext, profile: String, result: inout Result) {
         guard let data = try? Data(contentsOf: file, options: .mappedIfSafe),
               let entries = try? JSONDecoder().decode([HistoryEntry].self, from: data) else { return }
-        // Ads appear in history as "From Google Ads"; YouTube Music plays aren't videos to resume.
+        // Ads appear in history as "From Google Ads". YouTube Music plays come along for Recap only.
         let viewings: [Viewing] = entries.compactMap { entry in
-            guard entry.header == "YouTube", entry.details?.contains(where: { $0.name == "From Google Ads" }) != true,
+            let isMusic = entry.header == "YouTube Music"
+            guard entry.header == "YouTube" || isMusic, entry.details?.contains(where: { $0.name == "From Google Ads" }) != true,
                   let videoId = entry.titleUrl.flatMap(videoId(fromWatchURL:)) else { return nil }
             let channel = entry.subtitles?.first
             return Viewing(videoId: videoId,
                            title: (entry.title ?? "").replacingOccurrences(of: #"^Watched\s+"#, with: "", options: .regularExpression),
                            channelId: channel?.url.flatMap { URL(string: $0)?.pathComponents.last }.flatMap { $0.hasPrefix("UC") ? $0 : nil },
                            channelName: channel?.name,
-                           watched: entry.time.flatMap(parseDate))
+                           watched: entry.time.flatMap(parseDate),
+                           isMusic: isMusic)
         }
 
         var records: [String: WatchRecord] = [:]
@@ -441,11 +448,16 @@ enum TakeoutImporter {
                     let session = WatchSession(sessionId: id, videoId: viewing.videoId, title: viewing.title, channelId: viewing.channelId,
                                                channelName: viewing.channelName, startedAt: watched, lengthSeconds: nil, source: source)
                     session.profileId = profile
+                    if viewing.isMusic {
+                        session.kind = WatchKind.music
+                        result.musicPlaysAdded += 1
+                    }
                     context.insert(session)
                 }
             }
-            // History: the most recent viewing of each video (the export lists newest first).
-            guard seen.insert(viewing.videoId).inserted else { continue }
+            // History: the most recent viewing of each video (the export lists newest first). A song
+            // played in YouTube Music isn't something to pick up where you left off.
+            guard !viewing.isMusic, seen.insert(viewing.videoId).inserted else { continue }
             let watched = viewing.watched ?? .now
             if let record = records[viewing.videoId] {
                 if record.title.isEmpty { record.title = viewing.title }

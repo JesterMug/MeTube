@@ -114,6 +114,24 @@ enum DemoLaunch {
             session.skippedSeconds = day % 4 == 0 ? 45 : 0
             context.insert(session)
         }
+        // Podcast episodes (long, and saying so), and one day spent on a single channel.
+        let episodes: [(id: String, title: String, length: Int)] = [
+            ("LXb3EKWsInQ", "The Deep Dive Podcast #41: Why Everything Takes Longer", 4_920),
+            ("ScMzIvxBSi4", "The Deep Dive Podcast #42: The Planning Fallacy", 5_340),
+            ("YE7VzlLtp-4", "The Deep Dive Podcast #43: Sleep, Allegedly", 3_780),
+        ]
+        for (offset, episode) in episodes.enumerated() {
+            guard let date = calendar.date(from: DateComponents(year: year, month: 2 + offset * 3, day: 9, hour: 18)), date < .now else { continue }
+            context.insert(WatchSession(videoId: episode.id, title: episode.title, channelId: "UCdemoPodcast000000000000", channelName: "The Deep Dive Podcast",
+                                        startedAt: date, seconds: Double(episode.length) * 0.8, lengthSeconds: episode.length))
+        }
+        if let bingeDay = calendar.date(from: DateComponents(year: year, month: 3, day: 14, hour: 10)), bingeDay < .now {
+            for part in 0..<6 {
+                context.insert(WatchSession(videoId: "bingeDemo0\(part)", title: "Building a Desk, Part \(part + 1)", channelId: "UCdemoWorkshop00000000000",
+                                            channelName: "Slow Workshop", startedAt: bingeDay.addingTimeInterval(Double(part) * 1_500),
+                                            seconds: 1_200, lengthSeconds: 1_320))
+            }
+        }
         try? context.save()
     }
 

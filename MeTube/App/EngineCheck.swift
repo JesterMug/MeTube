@@ -6,7 +6,7 @@ import SwiftData
 /// HLS index, related, comments, channel) and exits. Used after engine updates and in CI-style runs.
 enum EngineCheck {
     static var isRequested: Bool {
-        ["--engine-check", "--feed-check", "--engine-update", "--takeout-check", "--library-check", "--hls-dump", "--download-test", "--find-in-info", "--license-check"].contains { CommandLine.arguments.contains($0) }
+        ["--engine-check", "--feed-check", "--engine-update", "--takeout-check", "--library-check", "--hls-dump", "--download-test", "--find-in-info", "--license-check", "--recap-write-check"].contains { CommandLine.arguments.contains($0) }
     }
 
     static func runAndExit() -> Never {
@@ -23,6 +23,9 @@ enum EngineCheck {
         #if !os(tvOS)
         if CommandLine.arguments.contains("--takeout-check") { takeoutCheckAndExit() }
         if CommandLine.arguments.contains("--library-check") { libraryCheckAndExit() }
+        #if DEBUG
+        if CommandLine.arguments.contains("--recap-write-check") { recapWriteCheckAndExit() }
+        #endif
         #endif
         let done = DispatchSemaphore(value: 0)
         var failures = 0

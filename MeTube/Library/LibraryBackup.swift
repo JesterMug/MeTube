@@ -111,7 +111,7 @@ struct LibraryBackup: Sendable {
     /// The settings backed up: everything under these prefixes (each a group of KoTube's settings),
     /// except what belongs to one device.
     private static let settingPrefixes = ["playback.", "content.", "display.", "sponsorBlock.", "notify.", "feed.hideWatched",
-                                          "intelligence.", "watchLog.enabled", "autoplay", "downloads.", "pickForMe.", "search.recent"]
+                                          "intelligence.", "watchLog.enabled", "recap.", "autoplay", "downloads.", "pickForMe.", "search.recent"]
     private static let deviceSettings: Set<String> = ["playback.volume"]
 
     static func isBackedUpSetting(_ key: String) -> Bool {
@@ -483,15 +483,18 @@ extension WatchSession: Backupable {
     struct Backup: BackupRecord {
         var sessionId: String, profileId: String, videoId: String, title: String, channelId: String?, channelName: String?
         var startedAt: Date, seconds: Double, skippedSeconds: Double, lengthSeconds: Int?, source: String
+        /// Optional, so backups made before viewings had a kind still read.
+        var kind: String?
         enum CodingKeys: String, CodingKey, CaseIterable {
-            case sessionId, profileId, videoId, title, channelId, channelName, startedAt, seconds, skippedSeconds, lengthSeconds, source
+            case sessionId, profileId, videoId, title, channelId, channelName, startedAt, seconds, skippedSeconds, lengthSeconds, source, kind
         }
         typealias Fields = CodingKeys
     }
     static var backupName: String { "watchTime" }
     var backup: Backup {
         Backup(sessionId: sessionId, profileId: profileId, videoId: videoId, title: title, channelId: channelId, channelName: channelName,
-               startedAt: startedAt, seconds: seconds, skippedSeconds: skippedSeconds, lengthSeconds: lengthSeconds, source: source)
+               startedAt: startedAt, seconds: seconds, skippedSeconds: skippedSeconds, lengthSeconds: lengthSeconds, source: source,
+               kind: kind)
     }
     static func make(from backup: Backup) -> WatchSession {
         let model = WatchSession(sessionId: backup.sessionId, videoId: backup.videoId, title: backup.title, channelId: backup.channelId,
@@ -499,6 +502,7 @@ extension WatchSession: Backupable {
                                  lengthSeconds: backup.lengthSeconds, source: backup.source)
         model.skippedSeconds = backup.skippedSeconds
         model.profileId = backup.profileId
+        model.kind = backup.kind
         return model
     }
     static func key(of backup: Backup) -> String { backup.sessionId }

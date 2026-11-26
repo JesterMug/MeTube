@@ -24,6 +24,7 @@ struct SettingsView: View {
     #endif
     @State private var confirmClearSearches = false
     @AppStorage(WatchLog.enabledKey) private var recordsWatchTime = true
+    @AppStorage(RecapSoundtrack.enabledKey) private var recapSoundtrack = true
 
     var body: some View {
         Form {
@@ -121,6 +122,7 @@ struct SettingsView: View {
 
             Section {
                 Toggle("Record Watch Time", isOn: $recordsWatchTime)
+                Toggle("Recap Soundtrack", isOn: $recapSoundtrack)
                 Button("Clear Search History", systemImage: "magnifyingglass", role: .destructive) {
                     confirmClearSearches = true
                 }
@@ -133,7 +135,7 @@ struct SettingsView: View {
             } header: {
                 Text("History")
             } footer: {
-                Text("Watch time is kept for your yearly recap, in your iCloud. Clearing history clears it too.")
+                Text("Watch time is kept for your yearly recap, in your iCloud. Clearing history clears it too. The soundtrack plays your top song quietly under the recap.")
             }
 
             #if !os(tvOS)

@@ -116,6 +116,44 @@ struct RecapDay: Sendable, Hashable {
     let videos: Int
 }
 
+/// The period's music: songs played in YouTube Music (imported) or recognised among what was watched.
+struct RecapMusic: Sendable, Hashable {
+    /// Time known to have been spent listening (imported plays carry no time).
+    let seconds: Double
+    let plays: Int
+    /// Different songs.
+    let songs: Int
+    let topSongs: [RecapVideo]
+    /// The artists behind them: `videos` is how many different songs, `days` how many days.
+    let topArtists: [RecapChannel]
+    /// Music's share of all the period's watching (by ranking weight).
+    let share: Double
+
+    /// The song played most, when it was played more than a couple of times.
+    var onRepeat: RecapVideo? {
+        topSongs.max { $0.sittings < $1.sittings }.flatMap { $0.sittings >= 3 ? $0 : nil }
+    }
+}
+
+/// The period's podcasts: long episodes from shows that say they are one.
+struct RecapPodcasts: Sendable, Hashable {
+    let seconds: Double
+    /// Different episodes.
+    let episodes: Int
+    let topShows: [RecapChannel]
+    /// The episode listened to for longest in one go.
+    let longest: RecapVideo?
+    let share: Double
+}
+
+/// The most videos from one channel in a single day.
+struct RecapBinge: Sendable, Hashable {
+    let channel: RecapChannel
+    let date: Date
+    let videos: Int
+    let seconds: Double
+}
+
 /// What a period looked like. Everything a story card shows, precomputed.
 struct Recap: Sendable {
     let period: RecapPeriod
@@ -167,6 +205,11 @@ struct Recap: Sendable {
     let averageLength: Double
     let personality: RecapPersonality
     let runnerUp: RecapPersonality?
+    /// Present when there was enough music to tell apart: then the top channels and videos above
+    /// leave it out, and it has a card of its own.
+    var music: RecapMusic? = nil
+    var podcasts: RecapPodcasts? = nil
+    var binge: RecapBinge? = nil
 
     /// Enough to be worth a story (a couple of videos on a quiet day isn't a recap yet).
     var hasEnough: Bool { videoCount >= 3 && (totalSeconds >= 600 || sittings >= 10) }
@@ -298,20 +341,66 @@ extension LibraryMaintenance {
         // still places, never enough to invent hours that weren't measured.
         let typicalSitting = Self.typicalSitting(in: sessions)
 
+        // Songs and podcast episodes, told apart from ordinary videos. With enough music to speak of
+        // it gets its own card and stays out of the top channels and videos (a few songs don't).
+        let classifier = WatchKind.Classifier(viewings: sessions.map(\.viewing), knownSongs: musicLibrarySongs(profile: profile))
+        let kinds = sessions.map { classifier.kind(of: $0.viewing) }
+        let songPlays = zip(sessions, kinds).filter { $0.1 == WatchKind.music }.map(\.0.videoId)
+        let musicApart = songPlays.count >= 5 && Set(songPlays).count >= 3
+
         // Per video and per channel.
+        typealias ChannelTally = (name: String, seconds: Double, weight: Double, videos: Set<String>, days: Set<Date>)
         var videos: [String: VideoTally] = [:]
-        var channels: [String: (name: String, seconds: Double, weight: Double, videos: Set<String>, days: Set<Date>)] = [:]
+        var channels: [String: ChannelTally] = [:]
+        var songs: [String: VideoTally] = [:]
+        var artists: [String: ChannelTally] = [:]
+        var episodes: [String: VideoTally] = [:]
+        var shows: [String: ChannelTally] = [:]
+        var channelDays: [String: [Date: (videos: Set<String>, seconds: Double)]] = [:]
+        var allVideos: Set<String> = [], allChannels: Set<String> = []
         var days: [Date: (seconds: Double, videos: Set<String>)] = [:]
         var clock = [Int](repeating: 0, count: 7 * 24)
-        var total = 0.0, skipped = 0.0, ads = 0
+        var total = 0.0, skipped = 0.0, ads = 0, allWeight = 0.0
+        var musicSeconds = 0.0, musicWeight = 0.0, podcastSeconds = 0.0, podcastWeight = 0.0
         var appSeconds = 0.0, appViewings = 0, importedViewings = 0
         var importedVideos: Set<String> = []
-        var longest: WatchSession?
-        for session in sessions {
+        var longest: WatchSession?, longestEpisode: WatchSession?
+
+        func add(_ session: WatchSession, seconds: Double, weight: Double, to tally: inout [String: VideoTally]) {
+            var video = tally[session.videoId] ?? VideoTally(title: session.title, channel: session.channelName, length: session.lengthSeconds)
+            video.seconds += seconds
+            video.weight += weight
+            video.sittings += 1
+            if video.title.isEmpty { video.title = session.title }
+            if video.channel == nil { video.channel = session.channelName }
+            if video.length == nil { video.length = session.lengthSeconds }
+            tally[session.videoId] = video
+        }
+        func add(_ session: WatchSession, key: String, name: String, seconds: Double, weight: Double, day: Date, to tally: inout [String: ChannelTally]) {
+            var channel = tally[key] ?? (name, 0, 0, [], [])
+            channel.seconds += seconds
+            channel.weight += weight
+            channel.videos.insert(session.videoId)
+            channel.days.insert(day)
+            if channel.name.isEmpty { channel.name = name }
+            tally[key] = channel
+        }
+
+        for (session, kind) in zip(sessions, kinds) {
             let seconds = max(0, session.seconds)
             let inApp = session.watchedInKoTube
-            let weight = seconds > 0 || inApp ? seconds : min(typicalSitting, Double(session.lengthSeconds ?? .max))
+            let isMusic = kind == WatchKind.music, isPodcast = kind == WatchKind.podcast
+            // A viewing without a time counts, for ranking only, as a typical sitting (or the video's
+            // length, if shorter); a song without one as a song's length, not a ten-minute sitting.
+            let assumedLength = Double(session.lengthSeconds ?? (isMusic ? 210 : .max))
+            let weight = seconds > 0 || inApp ? seconds : min(typicalSitting, assumedLength)
             let day = calendar.startOfDay(for: session.startedAt)
+            let hasChannel = !(session.channelId ?? "").isEmpty
+            allVideos.insert(session.videoId)
+            if let channelId = session.channelId, hasChannel {
+                allChannels.insert(channelId)
+                allWeight += weight
+            }
             total += seconds
             skipped += max(0, session.skippedSeconds)
             if inApp {
@@ -326,22 +415,33 @@ extension LibraryMaintenance {
                 importedViewings += 1
                 importedVideos.insert(session.videoId)
             }
-            var video = videos[session.videoId] ?? VideoTally(title: session.title, channel: session.channelName, length: session.lengthSeconds)
-            video.seconds += seconds
-            video.weight += weight
-            video.sittings += 1
-            if video.title.isEmpty { video.title = session.title }
-            if video.channel == nil { video.channel = session.channelName }
-            if video.length == nil { video.length = session.lengthSeconds }
-            videos[session.videoId] = video
-            if let channelId = session.channelId, !channelId.isEmpty {
-                var channel = channels[channelId] ?? (session.channelName ?? "", 0, 0, [], [])
-                channel.seconds += seconds
-                channel.weight += weight
-                channel.videos.insert(session.videoId)
-                channel.days.insert(day)
-                if channel.name.isEmpty, let name = session.channelName { channel.name = name }
-                channels[channelId] = channel
+            if isMusic, musicApart {
+                musicSeconds += seconds
+                musicWeight += weight
+                add(session, seconds: seconds, weight: weight, to: &songs)
+                // By artist: the channel, or (a play with no channel) the name alone.
+                let artist = WatchKind.artistName(fromChannel: session.channelName ?? "")
+                if let key = hasChannel ? session.channelId : (artist.isEmpty ? nil : "name:" + artist.lowercased()) {
+                    add(session, key: key, name: artist, seconds: seconds, weight: weight, day: day, to: &artists)
+                }
+            } else {
+                add(session, seconds: seconds, weight: weight, to: &videos)
+                if let channelId = session.channelId, hasChannel {
+                    add(session, key: channelId, name: session.channelName ?? "", seconds: seconds, weight: weight, day: day, to: &channels)
+                    var onDay = channelDays[channelId, default: [:]][day] ?? ([], 0)
+                    onDay.videos.insert(session.videoId)
+                    onDay.seconds += seconds
+                    channelDays[channelId, default: [:]][day] = onDay
+                }
+            }
+            if isPodcast {
+                podcastSeconds += seconds
+                podcastWeight += weight
+                add(session, seconds: seconds, weight: weight, to: &episodes)
+                if let channelId = session.channelId, hasChannel {
+                    add(session, key: channelId, name: session.channelName ?? "", seconds: seconds, weight: weight, day: day, to: &shows)
+                }
+                if seconds > (longestEpisode?.seconds ?? 0) { longestEpisode = session }
             }
             var dayTotal = days[day] ?? (0, [])
             dayTotal.seconds += seconds
@@ -353,16 +453,22 @@ extension LibraryMaintenance {
         }
 
         let avatars = subscriptionAvatars(profile: profile)
-        let topChannels = channels
-            .map { RecapChannel(id: $0.key, name: $0.value.name, avatarURL: avatars[$0.key], seconds: $0.value.seconds,
-                                videos: $0.value.videos.count, weight: $0.value.weight, days: $0.value.days.count) }
-            .filter { !$0.name.isEmpty }
-            .sorted { ($0.weight, $0.videos, $1.name) > ($1.weight, $1.videos, $0.name) }
-        let rankedVideos = videos
-            .map { RecapVideo(id: $0.key, title: $0.value.title, channelName: $0.value.channel, seconds: $0.value.seconds,
-                              sittings: $0.value.sittings, lengthSeconds: $0.value.length, weight: $0.value.weight) }
-            .filter { !$0.title.isEmpty }
-            .sorted { ($0.weight, $0.sittings, $1.title) > ($1.weight, $1.sittings, $0.title) }
+        func ranked(_ tally: [String: ChannelTally]) -> [RecapChannel] {
+            tally
+                .map { RecapChannel(id: $0.key, name: $0.value.name, avatarURL: avatars[$0.key], seconds: $0.value.seconds,
+                                    videos: $0.value.videos.count, weight: $0.value.weight, days: $0.value.days.count) }
+                .filter { !$0.name.isEmpty }
+                .sorted { ($0.weight, $0.videos, $1.name) > ($1.weight, $1.videos, $0.name) }
+        }
+        func ranked(_ tally: [String: VideoTally]) -> [RecapVideo] {
+            tally
+                .map { RecapVideo(id: $0.key, title: $0.value.title, channelName: $0.value.channel, seconds: $0.value.seconds,
+                                  sittings: $0.value.sittings, lengthSeconds: $0.value.length, weight: $0.value.weight) }
+                .filter { !$0.title.isEmpty }
+                .sorted { ($0.weight, $0.sittings, $1.title) > ($1.weight, $1.sittings, $0.title) }
+        }
+        let topChannels = ranked(channels)
+        let rankedVideos = ranked(videos)
 
         // Finished: watched to within the last tenth (credits and end screens) across its sittings.
         let known = videos.values.filter { ($0.length ?? 0) > 0 && $0.seconds > 0 }
@@ -392,17 +498,44 @@ extension LibraryMaintenance {
         let previousTotal = previous.reduce(0) { $0 + max(0, $1.seconds) }
         let viewings = sessions.count
 
-        let totalWeight = channels.values.reduce(0) { $0 + $1.weight }
-        let traits = RecapTraits(clock: clock, videoCount: videos.count, channelCount: channels.count,
+        // Shares are of everything watched, music included.
+        let totalWeight = allWeight
+        let music: RecapMusic? = musicApart ? RecapMusic(
+            seconds: musicSeconds.rounded(), plays: songPlays.count, songs: songs.count,
+            // Songs by how often they were played (a song's weight is its plays, near enough).
+            topSongs: Array(ranked(songs).sorted { ($0.sittings, $0.weight) > ($1.sittings, $1.weight) }.prefix(5)),
+            topArtists: Array(ranked(artists).prefix(5)),
+            share: totalWeight > 0 ? musicWeight / totalWeight : 0) : nil
+        let podcasts: RecapPodcasts? = episodes.count >= 2 ? RecapPodcasts(
+            seconds: podcastSeconds.rounded(), episodes: episodes.count, topShows: Array(ranked(shows).prefix(3)),
+            longest: longestEpisode.flatMap { $0.seconds >= 60 ? RecapVideo(
+                id: $0.videoId, title: $0.title, channelName: $0.channelName, seconds: $0.seconds, sittings: 1, lengthSeconds: $0.lengthSeconds) : nil },
+            share: totalWeight > 0 ? podcastWeight / totalWeight : 0) : nil
+        // The day one channel got the most of your attention: four videos or more, most videos first.
+        let binge: RecapBinge? = channelDays
+            .flatMap { channel, days in days.map { (channel: channel, date: $0.key, videos: $0.value.videos.count, seconds: $0.value.seconds) } }
+            .filter { $0.videos >= 4 }
+            .max { ($0.videos, $0.seconds, $1.date) < ($1.videos, $1.seconds, $0.date) }
+            .flatMap { best in
+                guard let tally = channels[best.channel], !tally.name.isEmpty else { return nil }
+                return RecapBinge(channel: RecapChannel(id: best.channel, name: tally.name, avatarURL: avatars[best.channel], seconds: tally.seconds,
+                                                        videos: tally.videos.count, weight: tally.weight, days: tally.days.count),
+                                  date: best.date, videos: best.videos, seconds: best.seconds.rounded())
+            }
+
+        let traits = RecapTraits(clock: clock, videoCount: allVideos.count, channelCount: allChannels.count,
                                  averageLength: Self.averageLength(of: Array(videos.values)),
                                  topChannelShare: totalWeight > 0 ? (topChannels.first?.weight ?? 0) / totalWeight : 0,
                                  finishRate: finishRate, longestStreak: best)
-        let ranked = traits.ranked()
+        let personalities = traits.ranked()
 
         return Recap(period: period, totalSeconds: total.rounded(), previousSeconds: previous.isEmpty ? nil : previousTotal,
-                     sittings: viewings, videoCount: videos.count, channelCount: channels.count, daysWatched: days.count,
+                     sittings: viewings, videoCount: allVideos.count, channelCount: allChannels.count, daysWatched: days.count,
                      daysInPeriod: daysInPeriod, longestStreak: best, biggestDay: biggest,
-                     topChannels: Array(topChannels.prefix(5)), topVideos: Array(rankedVideos.prefix(5)), clock: clock,
+                     topChannels: Array(topChannels.prefix(5)),
+                     // Episodes have their own card when there are podcasts to speak of; the shows stay
+                     // among the channels, where they belong.
+                     topVideos: Array(rankedVideos.filter { podcasts == nil || episodes[$0.id] == nil }.prefix(5)), clock: clock,
                      buckets: buckets(for: period, sessions: sessions, calendar: calendar), finishRate: finishRate,
                      longestSitting: (longestSitting?.seconds ?? 0) >= 60 ? longestSitting : nil,
                      skippedSeconds: skipped.rounded(), estimatedAds: ads,
@@ -412,7 +545,16 @@ extension LibraryMaintenance {
                      likes: library.likes, watchLaterAdded: library.watchLaterAdded,
                      watchLaterBacklog: library.backlog, watchLaterBacklogSeconds: library.backlogSeconds,
                      shortsHidden: !PlaybackPreferences.showShorts, averageLength: traits.averageLength,
-                     personality: ranked.first ?? .regular, runnerUp: ranked.dropFirst().first)
+                     personality: personalities.first ?? .regular, runnerUp: personalities.dropFirst().first,
+                     music: music, podcasts: podcasts, binge: binge)
+    }
+
+    /// The songs saved in the Music Library (brought in from YouTube Music, or added since).
+    private func musicLibrarySongs(profile: String) -> Set<String> {
+        let id = Playlist.musicLibraryId
+        var descriptor = FetchDescriptor<PlaylistItem>(predicate: #Predicate { $0.profileId == profile && $0.playlistId == id })
+        descriptor.propertiesToFetch = [\.videoId]
+        return Set(((try? modelContext.fetch(descriptor)) ?? []).map(\.videoId))
     }
 
     /// One video's totals while the recap is worked out.

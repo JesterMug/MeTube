@@ -124,6 +124,78 @@ extension EngineCheck {
                 expect("recap: no ads counted for YouTube history", historyYear.estimatedAds, 0)
                 expect("recap: no KoTube card for YouTube history", RecapCard.cards(for: historyYear).contains(.koTube), false)
 
+                // Music and podcasts are told apart from ordinary videos.
+                func viewing(_ title: String, by channel: String?, length: Int?, tagged: String? = nil, id: String = UUID().uuidString) -> WatchKind.Viewing {
+                    WatchKind.Viewing(videoId: id, title: title, channelId: channel.map { "UC" + $0 }, channelName: channel, length: length, tagged: tagged)
+                }
+                let alone = WatchKind.Classifier(viewings: [])
+                expect("kind: a Topic channel is music", alone.kind(of: viewing("Bohemian Rhapsody", by: "Queen - Topic", length: 355)), "Optional(\"music\")")
+                expect("kind: Artist – Song on the artist's channel", alone.kind(of: viewing("Queen – Bohemian Rhapsody", by: "Queen Official", length: 359)), "Optional(\"music\")")
+                expect("kind: an official video", alone.kind(of: viewing("Never Gonna Give You Up (Official Video)", by: "Rick Astley", length: 213)), "Optional(\"music\")")
+                expect("kind: a two-hour concert isn't a song", alone.kind(of: viewing("Queen – Live at Wembley (Official Video)", by: "Queen Official", length: 7200)), "nil")
+                expect("kind: a podcast says so", alone.kind(of: viewing("The Deep Dive Podcast #42", by: "Deep Dive", length: 5000)), "Optional(\"podcast\")")
+                expect("kind: a long numbered episode", alone.kind(of: viewing("Ep. 12: Sleep", by: "Night Talks", length: 3600)), "Optional(\"podcast\")")
+                expect("kind: a short podcast clip isn't an episode", alone.kind(of: viewing("Podcast clip: the best bit", by: "Deep Dive", length: 120)), "nil")
+                expect("kind: an ordinary video", alone.kind(of: viewing("Building a Desk, Part 3", by: "Slow Workshop", length: 1300)), "nil")
+                expect("kind: a title that only mentions a number", alone.kind(of: viewing("Top 10 Chess Openings", by: "Chess Talk", length: 1800)), "nil")
+                let artistVideos = [viewing("Queen – Somebody to Love", by: "Queen Official", length: 300), viewing("Queen – Radio Ga Ga", by: "Queen Official", length: 340),
+                                    viewing("A Kind of Magic", by: "Queen Official", length: 260)]
+                expect("kind: an artist's channel carries its plainly titled songs",
+                       WatchKind.Classifier(viewings: artistVideos).kind(of: artistVideos[2]), "Optional(\"music\")")
+                expect("song title without its labels", WatchKind.songTitle("Queen – Bohemian Rhapsody (Official Video Remastered)", artist: "Queen"), "Bohemian Rhapsody")
+                expect("artist from a channel name", [WatchKind.artistName(fromChannel: "Queen - Topic"), WatchKind.artistName(fromChannel: "QueenVEVO"),
+                                                      WatchKind.artistName(fromChannel: "officialpsy")], ["Queen", "Queen", "psy"])
+
+                // Recap: music gets its own figures and stays out of the top videos and channels.
+                let musicBox = try ModelContainer(for: LibraryStore.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+                let musicLibrary = LibraryMaintenance(modelContainer: musicBox)
+                let start = Calendar.current.date(from: DateComponents(year: 2023, month: 5, day: 6, hour: 12)) ?? t1
+                @MainActor func log(_ id: String, _ title: String, _ channel: String, at offset: TimeInterval, seconds: Double, length: Int?, kind: String? = nil, source: String = WatchSession.measured) {
+                    let session = WatchSession(videoId: id, title: title, channelId: "UC" + channel, channelName: channel,
+                                               startedAt: start + offset, seconds: seconds, lengthSeconds: length, source: source)
+                    session.profileId = profile
+                    session.kind = kind
+                    musicBox.mainContext.insert(session)
+                }
+                for play in 0..<4 { log("song1aaaaaa", "Bohemian Rhapsody", "Queen - Topic", at: Double(play) * day, seconds: 0, length: nil, kind: WatchKind.music, source: "takeout") }
+                log("song2aaaaaa", "Radio Ga Ga", "Queen - Topic", at: 5 * day, seconds: 0, length: nil, kind: WatchKind.music, source: "takeout")
+                log("song3aaaaaa", "Rick Astley - Never Gonna Give You Up (Official Video)", "Rick Astley", at: 6 * day, seconds: 200, length: 213)
+                log("pod1aaaaaaa", "The Deep Dive Podcast #41", "The Deep Dive Podcast", at: 7 * day, seconds: 3000, length: 4900)
+                log("pod2aaaaaaa", "The Deep Dive Podcast #42", "The Deep Dive Podcast", at: 8 * day, seconds: 4000, length: 5300)
+                for part in 0..<4 { log("desk\(part)aaaaaa", "Building a Desk, Part \(part + 1)", "Slow Workshop", at: 10 * day + Double(part) * 1500, seconds: 1200, length: 1320) }
+                try musicBox.mainContext.save()
+                let musicYear = await musicLibrary.recap(for: .year(2023), profile: profile)
+                expect("recap music: plays and songs", [musicYear.music?.plays ?? 0, musicYear.music?.songs ?? 0], [6, 3])
+                expect("recap music: top artist", musicYear.music?.topArtists.first?.name ?? "", "Queen")
+                expect("recap music: on repeat", [musicYear.music?.onRepeat?.id ?? "", "\(musicYear.music?.onRepeat?.sittings ?? 0)"], ["song1aaaaaa", "4"])
+                expect("recap music: songs stay out of the top videos", musicYear.topVideos.contains { $0.id.hasPrefix("song") }, false)
+                expect("recap music: artists stay out of the top channels", musicYear.topChannels.map(\.name).contains("Queen - Topic"), false)
+                expect("recap: every video and channel still counted", [musicYear.videoCount, musicYear.channelCount], [9, 4])
+                expect("recap podcasts: episodes and top show", "\(musicYear.podcasts?.episodes ?? 0) \(musicYear.podcasts?.topShows.first?.name ?? "")", "2 The Deep Dive Podcast")
+                expect("recap podcasts: longest listen", musicYear.podcasts?.longest?.id ?? "", "pod2aaaaaaa")
+                expect("recap binge: the one-channel day", "\(musicYear.binge?.videos ?? 0) \(musicYear.binge?.channel.name ?? "")", "4 Slow Workshop")
+                let musicCards = RecapCard.cards(for: musicYear)
+                expect("recap: music, podcast and binge cards", [musicCards.contains(.music), musicCards.contains(.podcasts), musicCards.contains(.binge)], [true, true, true])
+                let musicCaptions = RecapCaptions.rules(for: musicYear)
+                expect("recap: captions for the new cards", [musicCaptions.music.isEmpty, musicCaptions.podcasts.isEmpty, musicCaptions.binge.isEmpty], [false, false, false])
+                expect("recap soundtrack: the top song", RecapSoundtrack.pick(for: musicYear)?.videoId ?? "", "song1aaaaaa")
+                expect("recap: a few songs don't make a music card", RecapCard.cards(for: thisYear).contains(.music), false)
+
+                // YouTube Music plays in an export: kept for Recap, not put in History.
+                let fifth = root.appending(path: "fifth/Takeout/YouTube and YouTube Music")
+                try write(fifth, "history/watch-history.json", """
+                    [{"header":"YouTube Music","title":"Watched Radio Ga Ga","titleUrl":"https://music.youtube.com/watch?v=song2aaaaaa",\
+                    "subtitles":[{"name":"Queen - Topic","url":"https://www.youtube.com/channel/UCqqqqqqqqqqqqqqqqqqqqqq"}],"time":"\(t2.formatted(.iso8601))"},\
+                    {"header":"YouTube","title":"Watched A Video","titleUrl":"https://www.youtube.com/watch?v=vid9aaaaaaa",\
+                    "subtitles":[{"name":"Alpha","url":"https://www.youtube.com/channel/UCaaaaaaaaaaaaaaaaaaaaaa"}],"time":"\(t1.formatted(.iso8601))"}]
+                    """)
+                let playsBox = try ModelContainer(for: LibraryStore.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+                let (plays, _) = try await LibraryMaintenance(modelContainer: playsBox).importTakeout(from: fifth, profile: profile, previous: nil)
+                let playSessions = try playsBox.mainContext.fetch(FetchDescriptor<WatchSession>(sortBy: [SortDescriptor(\.videoId)]))
+                expect("YouTube Music: plays kept for Recap", [plays.musicPlaysAdded, plays.historyAdded], [1, 1])
+                expect("YouTube Music: marked as music", playSessions.map { $0.kind ?? "-" }, ["music", "-"])
+                expect("YouTube Music: not in History", try playsBox.mainContext.fetch(FetchDescriptor<WatchRecord>()).map(\.videoId), ["vid9aaaaaaa"])
+
                 // Backup and restore into an empty library, twice.
                 expect("backup covers every model", LibraryBackup.coverageProblems(), [String]())
                 let data = try await library.makeBackup()

@@ -25,6 +25,9 @@ final class WatchSession {
     var lengthSeconds: Int?
     /// `app` (measured), or `history` / `takeout` / `freetube` (estimated from what was imported).
     var source: String = WatchSession.measured
+    /// `music` when it's known to have been a song (a play from YouTube Music's history); otherwise
+    /// nil, and Recap works it out from the title and channel (see `WatchKind`).
+    var kind: String?
 
     static let measured = "app"
     /// Estimated from History when the log began (see `backfillWatchLog`).

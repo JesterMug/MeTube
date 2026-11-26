@@ -248,6 +248,10 @@ cd engine && npm i youtubei.js@latest && npm run build && npm test
    - **When**: fetched once per period and pick, unhurried and one at a time, while the Recap page
      is open or the app is idle; never again unless the pick changes. Played from disk; streaming
      only as a fallback when nothing is saved yet.
+   - **Expiry** (asked 2026-11-27): saved sound and pictures are removed after a while to save
+     space: anything not played for a set time (say 30 days), and a past period's once its story
+     hasn't been opened for that long; fetched again if the story is played later. The system may
+     also clear them when the device is short of space, so keep them in the caches folder.
    - **Housekeeping**: a size limit and removal of excerpts for picks no longer in any recap; kept
      per device (not synced, not in backups); cleared with Clear History and when a profile is
      deleted; nothing fetched on mobile data if the user has limited that.

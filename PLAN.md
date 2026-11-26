@@ -204,6 +204,14 @@ cd engine && npm i youtubei.js@latest && npm run build && npm test
    - **Check that edits made after a profile is created (name, colour, photo) reach the other
      devices**, including the profile menu and Recap, which draw the picture themselves.
    - Test all three on two real devices signed in to the same iCloud account, not simulators.
+10. **Next up: saved and cached images sharp and no bigger than needed** (asked 2026-11-27, not started)
+   - Go through every image the app saves or caches (profile photos, channel avatars, video
+     thumbnails, widget thumbnails, download artwork, Top Picks, Recap) and check each is stored at
+     a size that is sharp where it is shown largest, in an efficient format, and not larger than that.
+   - Known to be too small: the profile photo is saved as a 256 px JPEG, but Apple TV draws it at
+     300 pt and Retina screens need two to three times the point size, so it will look soft there.
+   - Check which thumbnail size is asked of YouTube for each place (a small one stretched in a
+     large card is the usual cause of blur), and what the widgets keep in the shared folder.
 
 ## Apple account requirements
 | Goal | Free Apple ID | Apple Developer Program ($99/yr) |

@@ -5,7 +5,7 @@ enum BrowseDestination: Hashable {
     /// The best new uploads from your channels (`ForYou`).
     case forYou
     /// One of your interests: new uploads about it from your channels, then more from YouTube.
-    case topic(name: String, keywords: [String], isWritten: Bool)
+    case topic(Interest)
 }
 
 /// The Search page before you search, as in Apple Music: big tiles to browse, picked from what you
@@ -58,11 +58,11 @@ final class BrowseModel {
         var usedNames = Set(tiles.map { $0.title.lowercased() })
         for interest in interests where usedNames.insert(interest.name.lowercased()).inserted {
             guard tiles.count < 10 else { break }
-            let fits = { (video: VideoSummary) in !Set(TitleWords.of(video.title)).isDisjoint(with: interest.keywords) }
             // Artwork: something new about it, else something you watched about it.
-            let art = feed.first { fits($0) && !usedArt.contains($0.id) } ?? taste.recentVideos.first { fits($0) && !usedArt.contains($0.id) }
+            let art = feed.first { interest.fits($0) && !usedArt.contains($0.id) }
+                ?? taste.recentVideos.first { interest.fits($0) && !usedArt.contains($0.id) }
             if let art { usedArt.insert(art.id) }
-            tiles.append(Tile(destination: .topic(name: interest.name, keywords: interest.keywords, isWritten: interest.isWritten),
+            tiles.append(Tile(destination: .topic(interest),
                               title: interest.name, artwork: art, color: Self.palette[(tiles.count) % Self.palette.count]))
         }
         builtFor = key
@@ -172,7 +172,7 @@ struct BrowsePage: View {
     private var title: String {
         switch destination {
         case .forYou: "For You"
-        case .topic(let name, _, _): name
+        case .topic(let interest): interest.name
         }
     }
 
@@ -223,8 +223,8 @@ struct BrowsePage: View {
     private var subtitle: String {
         switch destination {
         case .forYou: "New uploads picked by what you watch most"
-        case .topic(_, _, let isWritten):
-            isWritten ? "Picked by what you watch, with Apple Intelligence" : "Picked by what you watch"
+        case .topic(let interest):
+            interest.isWritten ? "Picked by what you watch, with Apple Intelligence" : "Picked by what you watch"
         }
     }
 
@@ -235,16 +235,16 @@ struct BrowsePage: View {
         switch destination {
         case .forYou:
             fromChannels = await ForYou.picks(for: feed.videos, progress: progress, limit: 40)
-        case .topic(let name, let keywords, _):
-            let fits = { (video: VideoSummary) in !Set(TitleWords.of(video.title)).isDisjoint(with: keywords) }
-            let channels = Array(feed.videos.filter { fits($0) && !watched($0.id) && $0.isShort != true }
+        case .topic(let interest):
+            let channels = Array(feed.videos.filter { interest.fits($0) && !watched($0.id) && $0.isShort != true }
                 .sorted { ($0.publishedDate ?? .distantPast) > ($1.publishedDate ?? .distantPast) }
                 .prefix(12))
             let shown = Set(channels.map(\.id))
             var more: [VideoSummary] = []
             var failed = false
             do {
-                more = try await YouTubeEngine.shared.search(name).videos.filter { !shown.contains($0.id) && !watched($0.id) }
+                more = try await YouTubeEngine.shared.search(interest.searchQuery).videos
+                    .filter { !shown.contains($0.id) && !watched($0.id) && $0.isShort != true }
             } catch {
                 failed = true
             }

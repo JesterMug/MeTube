@@ -196,6 +196,32 @@ extension EngineCheck {
                 expect("YouTube Music: marked as music", playSessions.map { $0.kind ?? "-" }, ["music", "-"])
                 expect("YouTube Music: not in History", try playsBox.mainContext.fetch(FetchDescriptor<WatchRecord>()).map(\.videoId), ["vid9aaaaaaa"])
 
+                // Search: what Apple Intelligence returns is held to the titles and words it was given.
+                func watched(_ id: String, _ title: String, _ channel: String) -> VideoSummary {
+                    VideoSummary(id: id, title: title, author: channel, channelId: "UC" + channel, duration: nil, thumbnail: nil, views: nil, published: nil)
+                }
+                let recent = [watched("a", "Chess opening traps", "ChessTalk"), watched("b", "Chess endgames explained", "ChessTalk"),
+                              watched("c", "World Chess Championship", "Corner"), watched("d", "Sourdough bread at home", "Kitchen"),
+                              watched("e", "Pasta sauce in ten minutes", "Kitchen"), watched("f", "Apple pie from scratch", "Kitchen")]
+                let topics = Interests.interests(from: [("Chess", [0, 1, 2, 99]), ("Videos", [3, 4]), ("Cooking", [3, 4, 5, 0])], videos: recent)
+                expect("topics: only real, unclaimed titles, and no formats", topics.map(\.name), ["Chess", "Cooking"])
+                expect("topics: words that set the topic apart", topics.first?.keywords ?? [], ["chess"])
+                expect("topics: a channel that is mostly the topic", topics.last?.channels ?? [], ["UCKitchen"])
+                expect("topics: a cooking video fits Cooking, not Chess",
+                       [topics[1].fits(watched("g", "Apple crumble", "Kitchen")), topics[0].fits(watched("g", "Apple crumble", "Kitchen"))], [true, false])
+                let asked = LibrarySearch.grounded(keywords: ["chess", "tournament", "long"], channel: "Magnus Carlsen", place: .liked, when: .thisWeek,
+                                                   unfinished: true, length: .long, request: "the long chess video I didn't finish last week",
+                                                   knownChannels: ["ChessCorner"])
+                expect("request: only words that were typed", asked.keywords, ["chess"])
+                expect("request: no channel or place the request didn't name", "\(asked.channel ?? "-") \(asked.place)", "- anywhere")
+                expect("request: when, unfinished and length were asked for", "\(asked.when) \(asked.unfinished) \(asked.length)", "thisWeek true long")
+                let named = LibrarySearch.grounded(keywords: ["corner"], channel: "chesscorner", place: .watchLater, when: .anytime, unfinished: true,
+                                                   length: .any, request: "something from ChessCorner I saved for later", knownChannels: ["ChessCorner"])
+                expect("request: a channel the library has, a place that was named, nothing else",
+                       "\(named.channel ?? "-") \(named.place) \(named.unfinished) \(named.keywords)", "ChessCorner watchLater false []")
+                expect("request: a word or two is just a search", [LibrarySearch.isRequest("chess"), LibrarySearch.isRequest("gpu review"),
+                                                                  LibrarySearch.isRequest("videos from yesterday")], [false, false, true])
+
                 // Backup and restore into an empty library, twice.
                 expect("backup covers every model", LibraryBackup.coverageProblems(), [String]())
                 let data = try await library.makeBackup()

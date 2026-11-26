@@ -1,3 +1,4 @@
+import os
 import SwiftData
 import SwiftUI
 #if !os(tvOS)
@@ -13,7 +14,7 @@ enum LibrarySearch {
     }
 
     enum When: String, Sendable, CaseIterable {
-        case anytime, today, thisWeek, thisMonth, thisYear, longAgo
+        case anytime, today, yesterday, thisWeek, thisMonth, thisYear, longAgo
     }
 
     enum Length: String, Sendable, CaseIterable {
@@ -49,7 +50,9 @@ enum LibrarySearch {
     static func search(_ text: String) async -> (matches: [Match], filter: Filter) {
         var filter = Filter.words(of: text)
         #if !os(tvOS)
-        if AppleIntelligence.isReady, let understood = await understand(text) { filter = understood }
+        // A word or two is a search, not a request: nothing for the model to understand, and no reason
+        // to wait for it.
+        if AppleIntelligence.isReady, isRequest(text), let understood = await understand(text) { filter = understood }
         #endif
         let matches = await LibraryMaintenance.background().searchLibrary(filter, profile: Profiles.currentId)
         // Understood too narrowly (nothing found): fall back to the words themselves.
@@ -68,7 +71,7 @@ enum LibrarySearch {
 
     @Generable
     enum GeneratedWhen {
-        case anytime, today, thisWeek, thisMonth, thisYear, longAgo
+        case anytime, today, yesterday, thisWeek, thisMonth, thisYear, longAgo
     }
 
     @Generable
@@ -93,27 +96,82 @@ enum LibrarySearch {
     }
 
     private static func understand(_ text: String) async -> Filter? {
+        await understand(text, knownChannels: await LibraryMaintenance.background().knownChannelNames(profile: Profiles.currentId))
+    }
+
+    #if DEBUG
+    /// The search check's way in, with channel names given instead of read from the library.
+    static func understandForCheck(_ text: String, knownChannels: [String]) async -> Filter? { await understand(text, knownChannels: knownChannels) }
+    #endif
+
+    private static func understand(_ text: String, knownChannels known: [String]) async -> Filter? {
         let session = LanguageModelSession(instructions: """
             You turn a person's request for a video in their own library into a search. Only use what \
             the request says; leave anything it doesn't mention at its default (anywhere, anytime, any \
-            length, not unfinished, no channel).
+            length, not unfinished, no channel). Keywords are words from the request itself: never add \
+            a word, a synonym or a channel the request doesn't contain.
             """)
         do {
             let request = try await session.respond(to: text, generating: Request.self,
                                                     options: GenerationOptions(temperature: 0)).content
-            let keywords = Set(request.keywords.flatMap(TitleWords.of)).filter { $0.count >= 2 && !TitleWords.common.contains($0) }
-            let channel = request.channel.trimmingCharacters(in: .whitespacesAndNewlines)
-            return Filter(keywords: keywords.sorted(), channel: channel.isEmpty ? nil : channel,
-                          place: Place(request.place), when: When(request.when), unfinished: request.unfinished,
-                          length: Length(request.length), isWritten: true)
+            return grounded(keywords: request.keywords, channel: request.channel, place: Place(request.place), when: When(request.when),
+                            unfinished: request.unfinished, length: Length(request.length), request: text, knownChannels: known)
         } catch {
-            #if DEBUG
-            print("[library search] Apple Intelligence: \(error)")
-            #endif
+            Log.intelligence.error("library search: \(String(describing: error), privacy: .public)")
             return nil
         }
     }
     #endif
+
+    /// More than a word or two, or asking for something by when, where or how long: worth understanding.
+    nonisolated static func isRequest(_ text: String) -> Bool {
+        let words = TitleWords.of(text)
+        return words.count >= 3 || words.contains(where: Cues.all.contains)
+    }
+
+    /// What the model understood, held to the request: a filter stays only if the request has a word
+    /// that could have meant it, keywords only if the request contains them, and a channel only if
+    /// it's one in the library. The model picks among meanings; it can't add one.
+    nonisolated static func grounded(keywords: [String], channel: String, place: Place, when: When, unfinished: Bool, length: Length,
+                                     request: String, knownChannels: [String]) -> Filter {
+        let said = TitleWords.of(request)
+        let saidSet = Set(said)
+        func mentions(_ words: Set<String>) -> Bool { !saidSet.isDisjoint(with: words) }
+
+        var filter = Filter(isWritten: true)
+        filter.place = mentions(Cues.place) ? place : .anywhere
+        filter.when = mentions(Cues.when) ? when : .anytime
+        filter.unfinished = unfinished && mentions(Cues.unfinished)
+        filter.length = mentions(Cues.length) ? length : .any
+
+        // A channel the request names and the library has: its full name as the library spells it.
+        let asked = channel.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let flat = request.lowercased()
+        if !asked.isEmpty, flat.contains(asked) || asked.split(separator: " ").allSatisfy({ flat.contains($0) }) {
+            filter.channel = knownChannels.first { $0.lowercased() == asked }
+                ?? knownChannels.first { $0.lowercased().contains(asked) || asked.contains($0.lowercased()) }
+        }
+        let channelWords = Set(TitleWords.of(filter.channel ?? ""))
+        // Topic words: the request's own, minus the ones that only said when, where or how long. A
+        // channel the library doesn't have is still something they typed, so its words are looked for.
+        let unknownChannel = filter.channel == nil ? TitleWords.of(asked) : []
+        let topic = Set((keywords + unknownChannel).flatMap(TitleWords.of)).filter { word in
+            word.count >= 2 && saidSet.contains(word) && !TitleWords.common.contains(word) && !Cues.all.contains(word) && !channelWords.contains(word)
+        }
+        filter.keywords = topic.sorted()
+        return filter
+    }
+
+    /// The words in a request that can justify each kind of filter.
+    enum Cues {
+        static let place: Set<String> = ["history", "watched", "saw", "seen", "liked", "like", "saved", "save", "later", "playlist", "playlists", "queue"]
+        static let when: Set<String> = ["today", "yesterday", "week", "weeks", "month", "months", "year", "years", "ago", "recently", "recent",
+                                        "lately", "last", "earlier", "old", "older", "while", "tonight", "morning", "weekend"]
+        static let unfinished: Set<String> = ["finish", "finished", "unfinished", "half", "halfway", "started", "start", "left", "stopped",
+                                              "paused", "midway", "continue", "resume", "didn", "never", "didnt"]
+        static let length: Set<String> = ["long", "short", "quick", "brief", "lengthy", "hour", "hours", "minute", "minutes", "min", "mins", "longer", "shorter"]
+        static let all = place.union(when).union(unfinished).union(length)
+    }
 }
 
 #if !os(tvOS)
@@ -134,6 +192,7 @@ private extension LibrarySearch.When {
         switch generated {
         case .anytime: self = .anytime
         case .today: self = .today
+        case .yesterday: self = .yesterday
         case .thisWeek: self = .thisWeek
         case .thisMonth: self = .thisMonth
         case .thisYear: self = .thisYear
@@ -155,6 +214,16 @@ private extension LibrarySearch.Length {
 #endif
 
 extension LibraryMaintenance {
+    /// Every channel the library knows by name: the ones followed, and the ones watched.
+    func knownChannelNames(profile: String) -> [String] {
+        let followed = ((try? modelContext.fetch(FetchDescriptor<Subscription>(predicate: #Predicate { $0.profileId == profile }))) ?? []).map(\.name)
+        var history = FetchDescriptor<WatchRecord>(predicate: #Predicate { $0.profileId == profile })
+        history.propertiesToFetch = [\.author]
+        let watched = ((try? modelContext.fetch(history)) ?? []).compactMap(\.author)
+        var seen = Set<String>()
+        return (followed + watched).filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
+    }
+
     /// Runs a library search: every place the filter allows, best matches first, one entry per video.
     func searchLibrary(_ filter: LibrarySearch.Filter, profile: String, now: Date = .now, limit: Int = 40) -> [LibrarySearch.Match] {
         guard !filter.keywords.isEmpty || filter.channel != nil || filter.place != .anywhere
@@ -196,6 +265,7 @@ extension LibraryMaintenance {
             switch filter.when {
             case .anytime: break
             case .today: guard calendar.isDateInToday(candidate.date) else { continue }
+            case .yesterday: guard calendar.isDateInYesterday(candidate.date) else { continue }
             case .thisWeek: guard now.timeIntervalSince(candidate.date) <= 7 * 86_400 else { continue }
             case .thisMonth: guard now.timeIntervalSince(candidate.date) <= 31 * 86_400 else { continue }
             case .thisYear: guard calendar.isDate(candidate.date, equalTo: now, toGranularity: .year) else { continue }

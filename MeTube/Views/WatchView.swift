@@ -272,7 +272,7 @@ struct WatchView: View {
             #if DEBUG
             if CommandLine.arguments.contains("--demo-detail") { return }
             #endif
-            dismiss()
+            withTransaction(Self.instant) { dismiss() }
         }) {
             ZStack {
                 // The video's artwork until its first frame is drawn (the player's own background is
@@ -282,7 +282,11 @@ struct WatchView: View {
                     .blur(radius: 18)
                     .ignoresSafeArea()
                 if let playback = model.playback {
-                    PlayerView(session: playback, onClose: { showPlayer = false }).ignoresSafeArea()
+                    PlayerView(session: playback, onClose: {
+                        // Back cuts straight to where the video was started from: the player and this
+                        // page go in the same instant, rather than one sliding away after the other.
+                        withTransaction(Self.instant) { showPlayer = false }
+                    }).ignoresSafeArea()
                 } else if let error = model.errorMessage {
                     ContentUnavailableView("Can't Play This Video", systemImage: "exclamationmark.triangle", description: Text(error))
                 } else {
@@ -299,6 +303,12 @@ struct WatchView: View {
         }
         // Presenting the player covers this page (which fires onDisappear): only leave for real.
         .onDisappear { if !showPlayer { model.playback?.leave() } }
+    }
+
+    private static var instant: Transaction {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        return transaction
     }
 
     private var resumeTitle: String {

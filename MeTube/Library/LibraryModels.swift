@@ -154,10 +154,62 @@ enum LibraryStore {
               let containers = entitlements["com.apple.developer.icloud-container-identifiers"] as? [String]
         else { return false }
         return containers.contains(cloudContainer)
+        #elseif targetEnvironment(simulator)
+        // A simulator build signed without iCloud (signing off) would otherwise trap inside CloudKit at
+        // launch. Device builds are always signed with it.
+        return signedEntitlements()?.contains("<string>\(cloudContainer)</string>") ?? false
         #else
         return true
         #endif
     }
+
+    #if targetEnvironment(simulator)
+    /// The entitlements in this executable's own code signature, as plist text (nil when it has none).
+    /// Reads the Mach-O load commands and the signature's blob index; the file is mapped, not read.
+    private static func signedEntitlements() -> String? {
+        guard let url = Bundle.main.executableURL,
+              let data = try? Data(contentsOf: url, options: .alwaysMapped) else { return nil }
+        func word(_ offset: Int, bigEndian: Bool = false) -> UInt32? {
+            guard offset >= 0, offset + 4 <= data.count else { return nil }
+            let raw = data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: offset, as: UInt32.self) }
+            return bigEndian ? UInt32(bigEndian: raw) : UInt32(littleEndian: raw)
+        }
+        // A universal binary: the slice for this Mac's architecture.
+        var base = 0
+        if word(0, bigEndian: true) == 0xcafebabe, let count = word(4, bigEndian: true) {
+            #if arch(arm64)
+            let wanted: UInt32 = 0x0100000c
+            #else
+            let wanted: UInt32 = 0x01000007
+            #endif
+            for index in 0..<Int(count) where word(8 + index * 20, bigEndian: true) == wanted {
+                base = Int(word(8 + index * 20 + 8, bigEndian: true) ?? 0)
+            }
+        }
+        guard word(base) == 0xfeedfacf, let commands = word(base + 16) else { return nil }
+        var offset = base + 32
+        for _ in 0..<commands {
+            guard let command = word(offset), let size = word(offset + 4), size > 0 else { return nil }
+            if command == 0x1d {  // LC_CODE_SIGNATURE
+                guard let signatureOffset = word(offset + 8) else { return nil }
+                let signature = base + Int(signatureOffset)
+                guard let blobs = word(signature + 8, bigEndian: true) else { return nil }
+                for index in 0..<Int(blobs) {
+                    guard let type = word(signature + 12 + index * 8, bigEndian: true),
+                          let blobOffset = word(signature + 16 + index * 8, bigEndian: true) else { return nil }
+                    let start = signature + Int(blobOffset)
+                    // Slot 5 holds the entitlements (magic 0xfade7171, then the plist).
+                    guard type == 5, word(start, bigEndian: true) == 0xfade7171,
+                          let length = word(start + 4, bigEndian: true), start + Int(length) <= data.count else { continue }
+                    return String(data: data.subdata(in: (start + 8)..<(start + Int(length))), encoding: .utf8)
+                }
+                return nil
+            }
+            offset += Int(size)
+        }
+        return nil
+    }
+    #endif
 
     /// CloudKit can deliver the same channel or video from two devices. Keep one of each:
     /// the earliest subscription (with any avatar we know) and the most recently watched record.

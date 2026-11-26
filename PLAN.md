@@ -212,6 +212,30 @@ cd engine && npm i youtubei.js@latest && npm run build && npm test
      300 pt and Retina screens need two to three times the point size, so it will look soft there.
    - Check which thumbnail size is asked of YouTube for each place (a small one stretched in a
      large card is the usual cause of blur), and what the widgets keep in the shared folder.
+11. **Next up: syncing for people who update, not just fresh installs** (asked 2026-11-27, not started)
+   Everything above has to hold for a device that already has a library from an older version,
+   alongside devices on other versions. To cover:
+   - **Devices on different versions at once** (phone on 0.3.4, TV still on 0.3.3): a newer build
+     writes values an older one doesn't know (`WatchSession.kind` now holds "podcast" and
+     "yt:<category>"); confirm older builds ignore them and never overwrite them with nil.
+   - **Records each device made for itself before they met**: the blank main profile, the same
+     channel, video, playlist or history entry added on two devices. Go through `mergeDuplicates`
+     model by model: which copy wins, is anything only the loser has carried over (photo, progress,
+     watch time, notes), and is the choice the same on every device so they don't undo each other.
+   - **Per-device settings that newer code reads differently**: the old `profile.setUp` flag, the
+     What's New version last seen, the one-time backfills (`watchLog.backfilled.*`), the cached
+     interests and Top Picks. An updater must not be asked again, nor skip something they need.
+   - **Two devices doing the same one-time job**: both backfilling the watch log or asking YouTube
+     for video kinds; IDs must be built so the results fold into one, not double the Recap.
+   - **Edits made on two devices before either synced** (rename on one, new photo on the other;
+     history cleared on one while the other was watching): decide what should win and check it does.
+   - **Store upgrades**: opening a library written by each earlier TestFlight version (0.3.0 on)
+     with the new build, with and without iCloud, and restoring a backup made by an older version.
+   - **iCloud schema**: nothing new is synced unless the production schema has been deployed first;
+     list every synced field against what production has.
+   - **How to test**: keep a library from each earlier version to upgrade from; add `--library-check`
+     cases for each merge above; then two real devices on the same iCloud account, one updated and
+     one freshly installed, since simulators don't sync.
 
 ## Apple account requirements
 | Goal | Free Apple ID | Apple Developer Program ($99/yr) |

@@ -6,8 +6,8 @@ import Foundation
 /// A viewing brought in from YouTube Music's history is marked as music when it's imported
 /// (`WatchSession.kind`). Everything else is worked out here from what the log already has: the
 /// title, the channel's name, the length, and the songs saved in the Music Library. YouTube's own
-/// category isn't available to the app, so this is a careful guess: each rule needs a clear sign,
-/// and anything unclear stays an ordinary video.
+/// category isn't available to the app, so each rule needs a plain sign, and anything unclear stays
+/// an ordinary video: a recap that says "no podcasts" is right far more often than one that guesses.
 enum WatchKind {
     static let music = "music"
     static let podcast = "podcast"
@@ -90,20 +90,25 @@ enum WatchKind {
         if length != nil, title.contains(" ft. ") || title.contains(" feat. ") || title.contains("(feat. ") || title.contains("(ft. ") {
             return true
         }
-        // "Queen – Bohemian Rhapsody" on "Queen Official".
+        // "Queen – Bohemian Rhapsody" on "Queen Official": only at a song's length, which must be known
+        // (plenty of channels put their own name before a dash on ordinary videos).
         let artist = artistName(fromChannel: viewing.channelName ?? "").lowercased()
-        guard artist.count >= 2 else { return false }
+        guard artist.count >= 2, let length, length <= 7 * 60 else { return false }
         return [" - ", " – ", " — "].contains { title.hasPrefix(artist + $0) }
     }
 
-    /// A podcast episode: it says so (in its title or its channel's name), or it's a long, numbered
-    /// episode. Short clips cut from a podcast aren't episodes.
+    /// A podcast episode only when it says it is one: the show's own channel is named a podcast, or a
+    /// long video's title is. An episode number proves nothing (a gaming series has those too), and a
+    /// short video that mentions a podcast is a clip or a reaction, not an episode.
     static func looksLikePodcast(_ viewing: Viewing) -> Bool {
-        let length = viewing.length
-        let title = viewing.title.lowercased(), channel = (viewing.channelName ?? "").lowercased()
-        if title.contains("podcast") || channel.contains("podcast") { return (length ?? .max) >= 8 * 60 }
-        guard let length, length >= 25 * 60 else { return false }
-        return title.range(of: #"(\bep(isode)?\.?\s*#?\d+)|(^|[\s|:–—-])#\d{1,4}\b"#, options: .regularExpression) != nil
+        func saysPodcast(_ text: String) -> Bool {
+            text.range(of: #"\bpodcasts?\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+        }
+        if saysPodcast(viewing.channelName ?? "") { return (viewing.length ?? .max) >= 10 * 60 }
+        guard saysPodcast(viewing.title) else { return false }
+        if let length = viewing.length { return length >= 20 * 60 }
+        // No length to go by (imported history): the title must also number the episode.
+        return viewing.title.range(of: #"(\bep(isode)?\.?\s*#?\d+)|#\d{1,4}\b"#, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     /// The artist a music channel belongs to: "Queen - Topic", "QueenVEVO" and "Queen Official" are Queen.

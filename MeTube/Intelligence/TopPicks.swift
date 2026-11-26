@@ -169,6 +169,9 @@ final class TopPicksModel {
     private func publish(_ new: [TopPick]) {
         guard new != picks else { return }
         withAnimation(.smooth(duration: 0.35)) { picks = new }
+        #if !os(tvOS)
+        WidgetShelfWriter.setTopPicks(new)
+        #endif
     }
 }
 
@@ -215,12 +218,16 @@ struct TopPicksRow: View {
     #if os(tvOS)
     static let cardWidth: CGFloat = 560
     static let spacing: CGFloat = 48
+    static let captionHeight: CGFloat = 130
     #elseif os(iOS)
     static let cardWidth: CGFloat = UIDevice.current.userInterfaceIdiom == .pad ? 340 : 300
     static let spacing: CGFloat = 16
+    /// Room for two lines of title and the channel, so the row keeps one height as cards scroll in.
+    static let captionHeight: CGFloat = 70
     #else
     static let cardWidth: CGFloat = 300
     static let spacing: CGFloat = 22
+    static let captionHeight: CGFloat = 62
     #endif
 }
 
@@ -242,9 +249,12 @@ private struct TopPickCard: View {
             #else
             NavigationLink(value: Route.video(pick.video)) {
                 VStack(alignment: .leading, spacing: 10) {
+                    // Sized outright, so every card's picture is the same whatever its image or title.
                     VideoThumbnail(video: pick.video, progress: progress, cornerRadius: 16)
+                        .frame(width: TopPicksRow.cardWidth, height: TopPicksRow.cardWidth * 9 / 16)
                         .shadow(color: .black.opacity(0.3), radius: 14, y: 8)
                     captions
+                        .frame(height: TopPicksRow.captionHeight, alignment: .top)
                 }
                 .contentShape(Rectangle())
             }

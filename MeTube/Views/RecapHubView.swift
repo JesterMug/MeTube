@@ -154,7 +154,7 @@ struct RecapHubView: View {
                 Label("Record Watch Time is off in Settings › History, so nothing new is being added.", systemImage: "pause.circle")
                     .font(.footnote.weight(.semibold))
             }
-            Text("Recaps are worked out on this device from your watch history. Nothing is sent anywhere.")
+            Text("Recaps are worked out on this device from your watch history.")
                 .font(.footnote)
                 .foregroundStyle(.muted)
         }

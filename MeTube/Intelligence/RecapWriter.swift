@@ -34,10 +34,11 @@ extension Recap {
     /// Changes when anything the captions mention would (more videos, a different favourite…).
     /// `v2`: KoTube viewing told apart from imported history (captions written before then may count
     /// YouTube's ads, or an imported subscription list as new finds). `v3`: music, podcasts and the
-    /// binge day have captions, and the wording is drier.
+    /// binge day have captions, and the wording is drier. `v4`: the top channel's topic is taken from
+    /// that channel alone.
     var fingerprint: String {
-        ["v3", String(videoCount), String(sittings), String(Int(totalSeconds / 300)), topChannels.first?.id ?? "",
-         topVideos.first?.id ?? "", personality.rawValue, String(appViewings), String(estimatedAds / 10),
+        ["v4", String(videoCount), String(sittings), String(Int(totalSeconds / 300)), topChannels.first?.id ?? "",
+         topVideos.first?.id ?? "", personality.rawValue + (runnerUp?.rawValue ?? ""), String(appViewings), String(estimatedAds / 10),
          String(newChannels.count), music?.topSongs.first?.id ?? "", music?.topArtists.first?.id ?? "",
          podcasts?.topShows.first?.id ?? "", binge.map { "\($0.channel.id)\($0.videos)" } ?? ""].joined(separator: "/")
     }
@@ -155,7 +156,10 @@ final class RecapWriter {
         let main = reading.mainTopic
             .replacingOccurrences(of: " and ", with: ",").replacingOccurrences(of: "&", with: ",")
             .split(separator: ",").compactMap { topic(String($0), maxWords: 3, in: facts) }
-        return RecapReading(theme: nil, topChannelTopic: topic(reading.topChannelTopic, maxWords: 3, in: facts),
+        // The number-one channel's subject must come from that channel's own name and titles (the
+        // first line of the facts): a topic borrowed from the rest described a podcast as PC building.
+        let channelLine = facts.split(separator: "\n").first.map(String.init) ?? ""
+        return RecapReading(theme: nil, topChannelTopic: topic(reading.topChannelTopic, maxWords: 3, in: channelLine),
                             mainTopic: main.isEmpty ? nil : main.prefix(2).joined(separator: " and "))
     }
     #endif

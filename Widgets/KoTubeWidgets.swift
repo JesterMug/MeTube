@@ -1,39 +1,31 @@
 import SwiftUI
 import WidgetKit
-#if canImport(UIKit)
-import UIKit
-typealias PlatformImage = UIImage
-#else
-import AppKit
-typealias PlatformImage = NSImage
-#endif
+
+// KoTube's widgets: four lists of videos (Continue Watching, Watch Later, Top Picks, New from Your
+// Channels) and the year's Recap. This file is the WidgetKit side: which widgets there are, their
+// timelines and their thumbnails. What they draw is in Shared/WidgetViews.swift.
 
 @main
 struct KoTubeWidgets: WidgetBundle {
     var body: some Widget {
         ContinueWatchingWidget()
+        TopPicksWidget()
+        LatestUploadsWidget()
         WatchLaterWidget()
+        RecapWidget()
     }
 }
-
-/// The red used through the app.
-private let koTubeRed = Color(red: 1, green: 0.2, blue: 0.24)
 
 // MARK: - Widgets
 
 struct ContinueWatchingWidget: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: WidgetShelf.Kind.continueWatching, provider: ShelfProvider(list: .continueWatching)) { entry in
-            ShelfWidgetView(entry: entry)
-        }
-        .configurationDisplayName("Continue Watching")
-        .description("Pick up where you left off.")
-        .supportedFamilies(Self.families)
+        ShelfConfiguration(list: .continueWatching, families: Self.families).body
     }
 
     private static var families: [WidgetFamily] {
         #if os(iOS)
-        [.systemSmall, .systemMedium, .systemLarge, .accessoryRectangular]
+        [.systemSmall, .systemMedium, .systemLarge, .accessoryRectangular, .accessoryInline]
         #else
         [.systemSmall, .systemMedium, .systemLarge]
         #endif
@@ -42,60 +34,75 @@ struct ContinueWatchingWidget: Widget {
 
 struct WatchLaterWidget: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: WidgetShelf.Kind.watchLater, provider: ShelfProvider(list: .watchLater)) { entry in
+        ShelfConfiguration(list: .watchLater, families: Self.families).body
+    }
+
+    private static var families: [WidgetFamily] {
+        #if os(iOS)
+        [.systemSmall, .systemMedium, .systemLarge, .accessoryCircular]
+        #else
+        [.systemSmall, .systemMedium, .systemLarge]
+        #endif
+    }
+}
+
+struct TopPicksWidget: Widget {
+    var body: some WidgetConfiguration {
+        ShelfConfiguration(list: .topPicks, families: [.systemSmall, .systemMedium, .systemLarge]).body
+    }
+}
+
+struct LatestUploadsWidget: Widget {
+    var body: some WidgetConfiguration {
+        ShelfConfiguration(list: .latest, families: [.systemSmall, .systemMedium, .systemLarge]).body
+    }
+}
+
+struct RecapWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: WidgetShelf.Kind.recap, provider: RecapProvider()) { entry in
+            RecapWidgetView(entry: entry)
+        }
+        .configurationDisplayName("Recap")
+        .description("Your year of watching at a glance.")
+        .supportedFamilies([.systemSmall, .systemMedium])
+    }
+}
+
+/// The configuration the four list widgets share.
+private struct ShelfConfiguration {
+    let list: WidgetList
+    let families: [WidgetFamily]
+
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: list.kind, provider: ShelfProvider(list: list)) { entry in
             ShelfWidgetView(entry: entry)
         }
-        .configurationDisplayName("Watch Later")
-        .description("What's next on your Watch Later list.")
-        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+        .configurationDisplayName(list.title)
+        .description(list.summary)
+        .supportedFamilies(families)
     }
 }
 
-// MARK: - Timeline
-
-enum ShelfList {
-    case continueWatching, watchLater
-
-    var title: String {
-        switch self {
-        case .continueWatching: "Continue Watching"
-        case .watchLater: "Watch Later"
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .continueWatching: "play.circle.fill"
-        case .watchLater: "clock.fill"
-        }
-    }
-}
+// MARK: - Timelines
 
 struct ShelfEntry: TimelineEntry {
     let date: Date
-    let list: ShelfList
-    let videos: [WidgetShelf.Video]
-    /// Everything in the list (Watch Later can hold more than the widget shows).
-    let total: Int
-    let thumbnails: [String: PlatformImage]
+    let content: ShelfContent
     /// Sample content for the widget gallery.
     var isPlaceholder = false
 }
 
 struct ShelfProvider: TimelineProvider {
-    let list: ShelfList
+    let list: WidgetList
 
     func placeholder(in context: Context) -> ShelfEntry {
-        let samples = (1...4).map {
-            WidgetShelf.Video(id: "sample\($0)", title: "A video you saved to watch later", author: "Channel",
-                              progress: list == .continueWatching ? 0.4 : nil, duration: "12:34")
-        }
-        return ShelfEntry(date: .now, list: list, videos: samples, total: 4, thumbnails: [:], isPlaceholder: true)
+        ShelfEntry(date: .now, content: .samples(for: list), isPlaceholder: true)
     }
 
     func getSnapshot(in context: Context, completion: @escaping (ShelfEntry) -> Void) {
         let shelf = WidgetShelf.load()
-        if context.isPreview && (shelf.map { videos(in: $0).isEmpty } ?? true) {
+        if context.isPreview && (shelf.map { list.videos(in: $0).isEmpty } ?? true) {
             completion(placeholder(in: context))
             return
         }
@@ -107,37 +114,34 @@ struct ShelfProvider: TimelineProvider {
         Task { completion(Timeline(entries: [await entry(for: context.family)], policy: .never)) }
     }
 
-    private func videos(in shelf: WidgetShelf) -> [WidgetShelf.Video] {
-        switch list {
-        case .continueWatching: shelf.continueWatching
-        case .watchLater: shelf.watchLater
-        }
-    }
-
     private func entry(for family: WidgetFamily) async -> ShelfEntry {
         let shelf = WidgetShelf.load() ?? WidgetShelf()
-        let videos = Array(videos(in: shelf).prefix(family.videoCount))
-        let total = list == .watchLater ? shelf.watchLaterCount : shelf.continueWatching.count
-        let thumbnails = family.showsThumbnails ? await ThumbnailCache.images(for: videos) : [:]
-        return ShelfEntry(date: .now, list: list, videos: videos, total: total, thumbnails: thumbnails)
+        let videos = Array(list.videos(in: shelf).prefix(family.videoCount))
+        // Only the pictures this size draws: the first for small, the first plus the rows for large.
+        let pictured = family == .systemLarge || family == .systemExtraLarge ? videos : Array(videos.prefix(1))
+        let thumbnails = family.showsThumbnails ? await ThumbnailCache.images(for: pictured) : [:]
+        return ShelfEntry(date: .now, content: ShelfContent(list: list, videos: videos, total: list.total(in: shelf), thumbnails: thumbnails))
     }
 }
 
-extension WidgetFamily {
-    var videoCount: Int {
-        switch self {
-        case .systemMedium: 2
-        case .systemLarge, .systemExtraLarge: 4
-        default: 1  // small, and the Lock Screen
-        }
+struct RecapEntry: TimelineEntry {
+    let date: Date
+    let recap: WidgetShelf.Recap?
+    var isPlaceholder = false
+}
+
+struct RecapProvider: TimelineProvider {
+    func placeholder(in context: Context) -> RecapEntry {
+        RecapEntry(date: .now, recap: RecapWidgetBody.sample, isPlaceholder: true)
     }
 
-    /// The Lock Screen shows text only.
-    var showsThumbnails: Bool {
-        switch self {
-        case .systemSmall, .systemMedium, .systemLarge, .systemExtraLarge: true
-        default: false
-        }
+    func getSnapshot(in context: Context, completion: @escaping (RecapEntry) -> Void) {
+        let recap = WidgetShelf.load()?.recap
+        completion(context.isPreview && recap == nil ? placeholder(in: context) : RecapEntry(date: .now, recap: recap))
+    }
+
+    func getTimeline(in context: Context, completion: @escaping (Timeline<RecapEntry>) -> Void) {
+        completion(Timeline(entries: [RecapEntry(date: .now, recap: WidgetShelf.load()?.recap)], policy: .never))
     }
 }
 
@@ -163,7 +167,9 @@ enum ThumbnailCache {
             }
             for await (id, image) in group { images[id] = image }
         }
-        prune(directory, keeping: Set(WidgetShelf.load().map { ($0.continueWatching + $0.watchLater).map(\.id) } ?? []))
+        // Every list's videos are kept: each widget downloads only its own, and all share the folder.
+        let shown = WidgetShelf.load().map { shelf in WidgetList.allCases.flatMap { $0.videos(in: shelf) }.map(\.id) } ?? []
+        prune(directory, keeping: Set(shown))
         return images
     }
 
@@ -182,194 +188,19 @@ struct ShelfWidgetView: View {
     @Environment(\.widgetFamily) private var family
 
     var body: some View {
-        Group {
-            switch family {
-            #if os(iOS)
-            case .accessoryRectangular: accessory
-            #endif
-            case .systemSmall: small
-            default: shelf
-            }
-        }
-        .containerBackground(.background, for: .widget)
-        .redacted(reason: entry.isPlaceholder ? .placeholder : [])
-    }
-
-    // Small: the next video, tapping plays it (Continue Watching) or Watch Later from the top.
-    @ViewBuilder private var small: some View {
-        if let video = entry.videos.first {
-            VStack(alignment: .leading, spacing: 8) {
-                Thumbnail(video: video, image: entry.thumbnails[video.id], showsDuration: false)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(video.title)
-                        .font(.system(size: 13, weight: .semibold))
-                        .lineLimit(3)
-                    if let author = video.author {
-                        Text(author).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                }
-                Spacer(minLength: 0)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .widgetURL(entry.list == .watchLater ? DeepLink.watchLater(shuffled: false).url
-                                                 : DeepLink.video(id: video.id, title: video.title).url)
-        } else {
-            empty
-        }
-    }
-
-    // Medium (two videos) and large (four): a header and a grid of videos, each opening its own.
-    @ViewBuilder private var shelf: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            header
-            if entry.videos.isEmpty {
-                empty
-            } else {
-                let columns = [GridItem(.flexible(), spacing: 12, alignment: .top), GridItem(.flexible(), spacing: 12, alignment: .top)]
-                LazyVGrid(columns: columns, alignment: .leading, spacing: family == .systemLarge ? 14 : 12) {
-                    ForEach(entry.videos) { video in
-                        Link(destination: DeepLink.video(id: video.id, title: video.title).url) {
-                            VideoTile(video: video, image: entry.thumbnails[video.id], showsAuthor: family == .systemLarge)
-                        }
-                    }
-                }
-                Spacer(minLength: 0)
-            }
-        }
-    }
-
-    private var header: some View {
-        HStack(spacing: 6) {
-            Image(systemName: entry.list.symbol)
-                .foregroundStyle(koTubeRed)
-                .widgetAccentable()
-            Text(entry.list.title)
-                .font(.system(size: 14, weight: .bold))
-            if entry.list == .watchLater, entry.total > 0 {
-                Text(entry.total, format: .number)
-                    .font(.system(size: 13, weight: .medium).monospacedDigit())
-                    .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 4)
-            if entry.list == .watchLater, entry.total > 0 {
-                Link(destination: DeepLink.watchLater(shuffled: false).url) {
-                    Label("Play All", systemImage: "play.fill")
-                        .font(.system(size: 12, weight: .semibold))
-                        .labelStyle(.titleAndIcon)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background(koTubeRed.opacity(0.16), in: .capsule)
-                        .foregroundStyle(koTubeRed)
-                }
-                .accessibilityLabel("Play all \(entry.total) videos")
-            }
-        }
-    }
-
-    private var empty: some View {
-        VStack(spacing: 6) {
-            Image(systemName: entry.list.symbol)
-                .font(.system(size: family == .systemSmall ? 26 : 30))
-                .foregroundStyle(koTubeRed.opacity(0.85))
-                .widgetAccentable()
-            Text(entry.list == .continueWatching ? "Nothing in progress" : "Watch Later is empty")
-                .font(.system(size: 13, weight: .semibold))
-            Text(entry.list == .continueWatching ? "Videos you start appear here." : "Save videos to watch them here.")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-        }
-        .multilineTextAlignment(.center)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .widgetURL(DeepLink.search("").url)
-    }
-
-    #if os(iOS)
-    // Lock Screen: the title and how far through it you are.
-    @ViewBuilder private var accessory: some View {
-        if let video = entry.videos.first {
-            VStack(alignment: .leading, spacing: 3) {
-                Label("Continue", systemImage: "play.fill")
-                    .font(.system(size: 12, weight: .semibold))
-                    .widgetAccentable()
-                Text(video.title).font(.system(size: 13)).lineLimit(2)
-                if let progress = video.progress {
-                    ProgressView(value: progress).progressViewStyle(.linear)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .widgetURL(DeepLink.video(id: video.id, title: video.title).url)
-        } else {
-            Label("Nothing to continue", systemImage: "play.circle")
-                .font(.system(size: 13))
-        }
-    }
-    #endif
-}
-
-private struct VideoTile: View {
-    let video: WidgetShelf.Video
-    let image: PlatformImage?
-    var showsAuthor = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Thumbnail(video: video, image: image, showsDuration: true)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(video.title)
-                    .font(.system(size: 12, weight: .semibold))
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                if showsAuthor, let author = video.author {
-                    Text(author).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
-                }
-            }
-        }
+        ShelfWidgetBody(content: entry.content, family: family)
+            .containerBackground(for: .widget) { ShelfWidgetBackdrop(content: entry.content, family: family) }
+            .redacted(reason: entry.isPlaceholder ? .placeholder : [])
     }
 }
 
-/// 16:9, rounded, with the red progress bar along the bottom when the video's been started.
-private struct Thumbnail: View {
-    let video: WidgetShelf.Video
-    let image: PlatformImage?
-    let showsDuration: Bool
+struct RecapWidgetView: View {
+    let entry: RecapEntry
+    @Environment(\.widgetFamily) private var family
 
     var body: some View {
-        Rectangle()
-            .fill(.quaternary)
-            .aspectRatio(16 / 9, contentMode: .fit)
-            .overlay {
-                if let image {
-                    #if canImport(UIKit)
-                    Image(uiImage: image).resizable().widgetAccentedRenderingMode(.accentedDesaturated).scaledToFill()
-                    #else
-                    Image(nsImage: image).resizable().widgetAccentedRenderingMode(.accentedDesaturated).scaledToFill()
-                    #endif
-                }
-            }
-            .overlay(alignment: .bottomTrailing) {
-                if showsDuration, video.progress == nil, let duration = video.duration {
-                    Text(duration)
-                        .font(.system(size: 9.5, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 1.5)
-                        .background(.black.opacity(0.7), in: .rect(cornerRadius: 4))
-                        .padding(4)
-                }
-            }
-            .overlay(alignment: .bottom) {
-                if let progress = video.progress {
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Rectangle().fill(.white.opacity(0.35))
-                            Rectangle().fill(koTubeRed).frame(width: geo.size.width * progress)
-                                .widgetAccentable()
-                        }
-                    }
-                    .frame(height: 3)
-                }
-            }
-            .clipShape(.rect(cornerRadius: 9, style: .continuous))
+        RecapWidgetBody(recap: entry.recap, family: family)
+            .containerBackground(for: .widget) { RecapWidgetBackdrop() }
+            .redacted(reason: entry.isPlaceholder ? .placeholder : [])
     }
 }

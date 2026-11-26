@@ -15,7 +15,7 @@ struct RecapOwner {
 
 /// The cards of a recap, in the order they're told. Cards with nothing to say are left out.
 enum RecapCard: Int, CaseIterable, Identifiable {
-    case intro, time, topChannel, channels, videos, music, podcasts, clock, rhythm, binge, finish, koTube, discoveries, personality, summary
+    case intro, time, topChannel, channels, videos, music, podcasts, noListening, clock, rhythm, binge, finish, koTube, discoveries, personality, summary
 
     var id: Int { rawValue }
 
@@ -27,6 +27,8 @@ enum RecapCard: Int, CaseIterable, Identifiable {
             case .videos: !recap.topVideos.isEmpty
             case .music: recap.music != nil
             case .podcasts: recap.podcasts != nil
+            // Neither: one short card says so, rather than the story passing over it.
+            case .noListening: recap.music == nil && recap.podcasts == nil
             case .binge: recap.binge != nil
             case .clock: recap.sittings >= 5
             case .rhythm: recap.totalSeconds > 0
@@ -42,7 +44,7 @@ enum RecapCard: Int, CaseIterable, Identifiable {
     /// How long the card stays before moving on by itself.
     var duration: TimeInterval {
         switch self {
-        case .intro: 5
+        case .intro, .noListening: 5
         case .channels, .videos, .music, .podcasts, .clock, .personality: 9
         default: 7
         }
@@ -68,6 +70,7 @@ enum RecapCard: Int, CaseIterable, Identifiable {
         case .videos: RecapTheme(0.95, 0.2, 0.25, 0.95, 0.5, 0.15, 0.3, 0.05, 0.1)
         case .music: RecapTheme(0.1, 0.8, 0.45, 0.05, 0.45, 0.55, 0.02, 0.1, 0.14)
         case .podcasts: RecapTheme(0.95, 0.5, 0.15, 0.6, 0.2, 0.55, 0.14, 0.05, 0.22)
+        case .noListening: RecapTheme(0.3, 0.42, 0.55, 0.16, 0.22, 0.4, 0.05, 0.07, 0.16)
         case .binge: RecapTheme(0.98, 0.3, 0.35, 0.75, 0.15, 0.5, 0.2, 0.04, 0.16)
         case .clock: RecapTheme(0.2, 0.2, 0.6, 0.45, 0.25, 0.85, 0.05, 0.05, 0.2)
         case .rhythm: RecapTheme(0.1, 0.7, 0.45, 0.1, 0.5, 0.6, 0.03, 0.2, 0.2)
@@ -116,7 +119,7 @@ struct RecapStoryView: View {
     @State private var barHeight: CGFloat = 0
     /// A touch that has stayed down long enough to be a hold (a pause), not a tap.
     @State private var held = false
-    /// The period's top song, quietly, under the cards.
+    /// What each card is about, quietly, under the cards.
     @State private var soundtrack = RecapSoundtrack()
     @AppStorage(RecapSoundtrack.enabledKey) private var soundtrackOn = true
 
@@ -175,8 +178,9 @@ struct RecapStoryView: View {
         // The soundtrack rests while the story is held or out of sight, and ends with it.
         .onChange(of: held || pausedByUser || scenePhase != .active) { _, resting in soundtrack.setPaused(resting) }
         .onChange(of: soundtrackOn) { _, on in
-            if on, let recap, recap.hasEnough { soundtrack.start(for: recap) } else { soundtrack.stop() }
+            if on { followSoundtrack() } else { soundtrack.stop() }
         }
+        .onChange(of: index) { followSoundtrack() }
         .onDisappear { soundtrack.stop() }
         #if os(macOS)
         .focusable()
@@ -238,17 +242,13 @@ struct RecapStoryView: View {
                         Text(period.isYear ? "\(period.title) Recap" : period.title)
                             .font(.subheadline.weight(.semibold))
                             .opacity(0.85)
-                        if let playing = soundtrack.label {
-                            Label(playing, systemImage: "music.note")
-                                .font(.caption.weight(.medium))
-                                .labelStyle(.titleAndIcon)
-                                .lineLimit(1)
-                                .opacity(0.7)
+                        if let playing = soundtrack.playing {
+                            RecapNowPlaying(pick: playing)
+                                .id(playing)
                                 .transition(.opacity)
-                                .accessibilityLabel("Playing \(playing)")
                         }
                     }
-                    .animation(.smooth(duration: 0.4), value: soundtrack.label)
+                    .animation(.smooth(duration: 0.5), value: soundtrack.playing)
                 }
                 Spacer(minLength: 8)
                 if recap?.hasEnough == true {
@@ -257,6 +257,15 @@ struct RecapStoryView: View {
                 }
                 RecapBarButton(symbol: "xmark", label: "Close", action: close)
                     .keyboardShortcut(.cancelAction)
+            }
+            #else
+            // Apple TV has no bar buttons: what's playing sits alone under the progress bar.
+            if let playing = soundtrack.playing {
+                RecapNowPlaying(pick: playing)
+                    .id(playing)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .transition(.opacity)
+                    .animation(.smooth(duration: 0.5), value: soundtrack.playing)
             }
             #endif
         }
@@ -291,12 +300,18 @@ struct RecapStoryView: View {
         #endif
         withAnimation(.smooth(duration: 0.4)) { recap = built }
         runStart = .now
-        if built.hasEnough { soundtrack.start(for: built) }
+        followSoundtrack()
         // Apple Intelligence's wording (saved, or written now) replaces the rules' as it arrives.
         guard AppleIntelligence.isEnabled,
               let written = await RecapWriter.shared.captions(for: built, profile: Profiles.currentId)
         else { return }
         withAnimation(.smooth(duration: 0.6)) { captions = written }
+    }
+
+    /// The card showing decides what plays (and the one after is fetched ahead).
+    private func followSoundtrack() {
+        guard soundtrackOn, let recap, recap.hasEnough, let card else { return }
+        soundtrack.show(card, next: cards.indices.contains(index + 1) ? cards[index + 1] : nil, in: recap)
     }
 
     private func autoAdvance() async {
@@ -469,6 +484,32 @@ private struct StoryProgress: View {
 // MARK: Look
 
 /// Sizes that read on a phone, in a Mac sheet, and across the room.
+/// What the soundtrack is playing: its artwork, its name and whose it is, so the sound under a card
+/// is never a mystery.
+private struct RecapNowPlaying: View {
+    let pick: RecapSoundtrack.Pick
+
+    var body: some View {
+        HStack(spacing: 8 * RecapMetrics.scale) {
+            RemoteImage(url: URL(string: thumbnailURL(for: pick.videoId)), maxPixels: 160) {
+                Rectangle().fill(.white.opacity(0.15))
+            }
+            .frame(width: 36 * RecapMetrics.scale, height: 20.25 * RecapMetrics.scale)
+            .clipShape(.rect(cornerRadius: 4 * RecapMetrics.scale, style: .continuous))
+            Image(systemName: "waveform")
+                .font(RecapMetrics.font(11, .bold))
+                .symbolEffect(.variableColor.iterative, options: .repeating)
+                .accessibilityHidden(true)
+            Text(pick.byline.map { "\(pick.title) · \($0)" } ?? pick.title)
+                .font(RecapMetrics.font(12, .medium))
+                .lineLimit(1)
+        }
+        .opacity(0.8)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Playing \(pick.title)\(pick.byline.map { " by \($0)" } ?? "")")
+    }
+}
+
 #if !os(tvOS)
 /// The story's close button: a small frosted circle with a crisp white cross, the same on every card
 /// whatever its colours. (Apple TV closes with Menu/Back.)
@@ -894,6 +935,7 @@ private struct RecapCardView: View {
         case .videos: VideosCard(recap: recap, caption: captions.videos, onPlay: onPlay)
         case .music: MusicCard(recap: recap, caption: captions.music, onPlay: onPlay)
         case .podcasts: PodcastsCard(recap: recap, caption: captions.podcasts, onPlay: onPlay)
+        case .noListening: NoListeningCard(recap: recap, caption: captions.listening)
         case .binge: BingeCard(recap: recap, caption: captions.binge)
         case .clock: ClockCard(recap: recap, caption: captions.clock)
         case .rhythm: RhythmCard(recap: recap, caption: captions.rhythm)
@@ -1102,7 +1144,8 @@ private struct VideosCard: View {
     }
 }
 
-/// The period's music: how much, the songs played most, and who made them.
+/// The period's music: time listened (when KoTube measured any) or plays, the songs played most, and
+/// who made them.
 private struct MusicCard: View {
     let recap: Recap
     let caption: String
@@ -1110,37 +1153,39 @@ private struct MusicCard: View {
 
     var body: some View {
         if let music = recap.music {
+            let timed = music.seconds >= 600
             CardLayout(eyebrow: "Your music", caption: caption) {
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    CountUp(target: Double(music.plays)).font(RecapMetrics.font(84, .black, rounded: true))
-                    Text(music.plays == 1 ? "play" : "plays").font(RecapMetrics.font(30, .heavy))
+                    if timed {
+                        let headline = RecapFormat.headline(music.seconds)
+                        CountUp(target: headline.value) { RecapFormat.number($0, digits: headline.digits) }
+                            .font(RecapMetrics.font(84, .black, rounded: true))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.5)
+                        Text("\(headline.unit) of music").font(RecapMetrics.font(24, .heavy)).lineLimit(1).minimumScaleFactor(0.6)
+                    } else {
+                        CountUp(target: Double(music.plays)).font(RecapMetrics.font(84, .black, rounded: true))
+                        Text(music.plays == 1 ? "play" : "plays").font(RecapMetrics.font(30, .heavy))
+                    }
                 }
                 .entrance(1)
-                Text(summary(music))
-                    .font(RecapMetrics.font(15, .semibold))
-                    .opacity(0.85)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .entrance(2)
+                HStack(spacing: 10) {
+                    if timed { StatTile(value: music.plays.formatted(), label: music.plays == 1 ? "play" : "plays") }
+                    StatTile(value: music.songs.formatted(), label: music.songs == 1 ? "song" : "songs")
+                    StatTile(value: music.topArtists.first?.name ?? "–", label: "top artist")
+                }
+                .entrance(2)
                 VStack(alignment: .leading, spacing: 12 * RecapMetrics.scale) {
                     ForEach(Array(music.topSongs.prefix(3).enumerated()), id: \.element.id) { offset, song in
                         RecapVideoRow(video: named(song), detail: detail(song), rank: offset + 1, onPlay: onPlay)
                             .entrance(offset + 3)
                     }
                 }
+                if recap.podcasts == nil {
+                    RecapAbsence(text: "No podcasts \(recap.periodPhrase).").entrance(6)
+                }
             }
         }
-    }
-
-    /// "32 songs by 9 artists · 1 hr 4 min measured"
-    private func summary(_ music: RecapMusic) -> String {
-        var parts = [RecapFormat.count(music.songs, "song")]
-        if music.topArtists.count > 1, let top = music.topArtists.first {
-            parts[0] += ", mostly \(top.name)"
-        } else if let only = music.topArtists.first {
-            parts[0] += " by \(only.name)"
-        }
-        if music.seconds >= 60 { parts.append("\(RecapFormat.duration(music.seconds)) listened in KoTube") }
-        return parts.joined(separator: " · ")
     }
 
     /// The song under its own name: "Bohemian Rhapsody", not "Queen – Bohemian Rhapsody (Official Video)".
@@ -1156,6 +1201,41 @@ private struct MusicCard: View {
         if !artist.isEmpty { parts.append(artist) }
         parts.append(RecapFormat.count(song.sittings, "play"))
         return parts.joined(separator: " · ")
+    }
+}
+
+/// A quiet line for what a period didn't have ("No podcasts this year"): said, not skipped.
+private struct RecapAbsence: View {
+    let text: String
+
+    var body: some View {
+        Label(text, systemImage: "minus.circle")
+            .font(RecapMetrics.font(13, .semibold))
+            .opacity(0.7)
+    }
+}
+
+/// A period with neither music nor podcasts: one short card that says so.
+private struct NoListeningCard: View {
+    let recap: Recap
+    let caption: String
+
+    var body: some View {
+        CardLayout(eyebrow: "Music and podcasts", caption: caption) {
+            Image(systemName: "headphones")
+                .font(.system(size: 64 * RecapMetrics.scale, weight: .bold))
+                .symbolRenderingMode(.hierarchical)
+                .opacity(0.85)
+                .entrance(1)
+                .accessibilityHidden(true)
+            Text("None").font(RecapMetrics.font(96, .black, rounded: true)).entrance(2)
+            HStack(spacing: 10) {
+                StatTile(value: "0", label: "songs")
+                StatTile(value: "0", label: "podcast episodes")
+                StatTile(value: recap.videoCount.formatted(), label: recap.videoCount == 1 ? "video" : "videos")
+            }
+            .entrance(3)
+        }
     }
 }
 
@@ -1190,6 +1270,9 @@ private struct PodcastsCard: View {
                 if let longest = podcasts.longest {
                     RecapVideoRow(video: longest, detail: "Your longest listen · \(RecapFormat.duration(longest.seconds))", onPlay: onPlay)
                         .entrance(5)
+                }
+                if recap.music == nil {
+                    RecapAbsence(text: "No music \(recap.periodPhrase).").entrance(6)
                 }
             }
         }
@@ -1558,13 +1641,15 @@ private struct PersonalityCard: View {
             }
             .frame(maxWidth: .infinity)
             .accessibilityHidden(true)
-            Text(recap.personality.title)
-                .font(RecapMetrics.font(46, .black))
-                .lineLimit(1)
+            Text(recap.personalityTitle)
+                .font(RecapMetrics.font(42, .black))
+                .lineLimit(2)
                 .minimumScaleFactor(0.6)
+                .fixedSize(horizontal: false, vertical: true)
                 .entrance(4)
-            if let runnerUp = recap.runnerUp {
-                Text("with \(runnerUp.trait)")
+            // The second trait is in the title; a third, when there is one, is named here.
+            if let also = recap.alsoTrait {
+                Text("with \(also.trait)")
                     .font(RecapMetrics.font(15, .semibold))
                     .padding(.horizontal, 14).padding(.vertical, 8)
                     .background(.white.opacity(0.16), in: .capsule)
@@ -1667,7 +1752,7 @@ struct RecapSummaryContent: View {
                         Text("\(RecapFormat.number(headline.value, digits: headline.digits)) \(headline.unit)")
                     }
                     tile("Personality") {
-                        Label(recap.personality.title.replacingOccurrences(of: "The ", with: ""), systemImage: recap.personality.symbol)
+                        Label(recap.personality.noun, systemImage: recap.personality.symbol)
                     }
                 }
                 GridRow {

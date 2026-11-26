@@ -81,6 +81,9 @@ struct RootView: View {
         .firstLaunchWelcome()
         .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { _ in scheduleProgressRefresh() }
         .task { await refreshProgress() }
+        #if !os(tvOS)
+        .task { await WidgetShelfWriter.updateRecap() }
+        #endif
         .onAppear {
             #if !os(tvOS)
             WidgetShelfWriter.update(from: context)
@@ -187,6 +190,12 @@ struct RootView: View {
             playFromTop(Playlist.watchLaterId, shuffled: shuffled)
         case .liked(let shuffled):
             playFromTop(Playlist.likedId, shuffled: shuffled)
+        case .recap:
+            revealPages()
+            show(.recap)
+        case .home:
+            revealPages()
+            selection = .feed
         case .search(let query):
             revealPages()
             if query.isEmpty {

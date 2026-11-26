@@ -85,6 +85,8 @@ struct RecapChannel: Sendable, Hashable, Identifiable {
     var weight: Double = 0
     /// Different days it was watched on.
     var days: Int = 0
+    /// Its most-watched video in the period (what the story plays under this channel's card).
+    var topVideo: RecapVideo? = nil
 }
 
 struct RecapVideo: Sendable, Hashable, Identifiable {
@@ -205,11 +207,28 @@ struct Recap: Sendable {
     let averageLength: Double
     let personality: RecapPersonality
     let runnerUp: RecapPersonality?
+    /// The third trait past its threshold, when there is one.
+    var alsoTrait: RecapPersonality? = nil
+    /// The share of viewings that were of something already watched in the period.
+    var repeatShare: Double = 0
     /// Present when there was enough music to tell apart: then the top channels and videos above
     /// leave it out, and it has a card of its own.
     var music: RecapMusic? = nil
     var podcasts: RecapPodcasts? = nil
     var binge: RecapBinge? = nil
+
+    /// The personality as shown: the strongest trait, described by the second ("The Late-Night
+    /// Marathoner"). Fifteen traits make a couple of hundred of these, so two people's rarely match.
+    var personalityTitle: String {
+        guard let runnerUp else { return personality.title }
+        return "The \(runnerUp.adjective) \(personality.noun)"
+    }
+
+    /// "this year", "this month", or "in March 2025" for a period that's over.
+    var periodPhrase: String {
+        guard period.interval().contains(.now) else { return "in \(period.title)" }
+        return period.isYear ? "this year" : "this month"
+    }
 
     /// Enough to be worth a story (a couple of videos on a quiet day isn't a recap yet).
     var hasEnough: Bool { videoCount >= 3 && (totalSeconds >= 600 || sittings >= 10) }
@@ -276,21 +295,54 @@ struct RecapHouseholdEntry: Sendable, Hashable, Identifiable {
 // MARK: Personality
 
 /// A light-hearted read of how you watched, from simple rules (the same everywhere, no AI needed).
+/// Each trait has a measure and a threshold; the one furthest past its threshold is the personality,
+/// the next describes it (see `Recap.personalityTitle`).
 enum RecapPersonality: String, Sendable, CaseIterable {
-    case nightOwl, earlyBird, deepDiver, loyalist, explorer, completionist, sampler, marathoner, weekender, regular
+    case nightOwl, earlyBird, deepDiver, loyalist, explorer, completionist, sampler, marathoner, weekender
+    case binger, rewatcher, collector, musicLover, podcastListener, regular
 
-    var title: String {
+    /// "Night Owl"
+    var noun: String {
         switch self {
-        case .nightOwl: "The Night Owl"
-        case .earlyBird: "The Early Bird"
-        case .deepDiver: "The Deep Diver"
-        case .loyalist: "The Loyalist"
-        case .explorer: "The Explorer"
-        case .completionist: "The Completionist"
-        case .sampler: "The Sampler"
-        case .marathoner: "The Marathoner"
-        case .weekender: "The Weekender"
-        case .regular: "The Regular"
+        case .nightOwl: "Night Owl"
+        case .earlyBird: "Early Bird"
+        case .deepDiver: "Deep Diver"
+        case .loyalist: "Loyalist"
+        case .explorer: "Explorer"
+        case .completionist: "Completionist"
+        case .sampler: "Sampler"
+        case .marathoner: "Marathoner"
+        case .weekender: "Weekender"
+        case .binger: "Binge Watcher"
+        case .rewatcher: "Rewatcher"
+        case .collector: "Collector"
+        case .musicLover: "Music Lover"
+        case .podcastListener: "Podcast Listener"
+        case .regular: "Regular"
+        }
+    }
+
+    var title: String { "The \(noun)" }
+
+    /// The trait as a describing word, for when it comes second: "The Late-Night Marathoner". (Hyphens
+    /// here are non-breaking, so a title wraps between words, never inside one.)
+    var adjective: String {
+        switch self {
+        case .nightOwl: "Late\u{2011}Night"
+        case .earlyBird: "Early\u{2011}Rising"
+        case .deepDiver: "Long\u{2011}Form"
+        case .loyalist: "Devoted"
+        case .explorer: "Wandering"
+        case .completionist: "Thorough"
+        case .sampler: "Restless"
+        case .marathoner: "Relentless"
+        case .weekender: "Weekend"
+        case .binger: "Bingeing"
+        case .rewatcher: "Nostalgic"
+        case .collector: "Stockpiling"
+        case .musicLover: "Musical"
+        case .podcastListener: "Well\u{2011}Briefed"
+        case .regular: "Steady"
         }
     }
 
@@ -305,11 +357,16 @@ enum RecapPersonality: String, Sendable, CaseIterable {
         case .sampler: "square.grid.3x3.fill"
         case .marathoner: "flame.fill"
         case .weekender: "sofa.fill"
+        case .binger: "popcorn.fill"
+        case .rewatcher: "arrow.counterclockwise.circle.fill"
+        case .collector: "tray.full.fill"
+        case .musicLover: "music.note"
+        case .podcastListener: "mic.fill"
         case .regular: "cup.and.saucer.fill"
         }
     }
 
-    /// A short trait, for "with a streak of …".
+    /// A short trait, for "with …".
     var trait: String {
         switch self {
         case .nightOwl: "a late-night streak"
@@ -321,6 +378,11 @@ enum RecapPersonality: String, Sendable, CaseIterable {
         case .sampler: "a quick trigger finger"
         case .marathoner: "serious stamina"
         case .weekender: "a weekend ritual"
+        case .binger: "whole days given over to it"
+        case .rewatcher: "old favourites on repeat"
+        case .collector: "a Watch Later list out of hand"
+        case .musicLover: "music on most of the time"
+        case .podcastListener: "a podcast always going"
         case .regular: "a steady rhythm"
         }
     }
@@ -376,7 +438,10 @@ extension LibraryMaintenance {
             if video.length == nil { video.length = session.lengthSeconds }
             tally[session.videoId] = video
         }
+        // Each channel's (artist's, show's) videos by weight, for its most-watched one.
+        var channelVideos: [String: [String: Double]] = [:]
         func add(_ session: WatchSession, key: String, name: String, seconds: Double, weight: Double, day: Date, to tally: inout [String: ChannelTally]) {
+            channelVideos[key, default: [:]][session.videoId, default: 0] += max(weight, 1)
             var channel = tally[key] ?? (name, 0, 0, [], [])
             channel.seconds += seconds
             channel.weight += weight
@@ -453,12 +518,28 @@ extension LibraryMaintenance {
         }
 
         let avatars = subscriptionAvatars(profile: profile)
+        func video(_ id: String) -> RecapVideo? {
+            guard let tally = videos[id] ?? songs[id] ?? episodes[id], !tally.title.isEmpty else { return nil }
+            return RecapVideo(id: id, title: tally.title, channelName: tally.channel, seconds: tally.seconds,
+                              sittings: tally.sittings, lengthSeconds: tally.length, weight: tally.weight)
+        }
+        func topVideo(of channel: String) -> RecapVideo? {
+            channelVideos[channel]?.max { ($0.value, $1.key) < ($1.value, $0.key) }.flatMap { video($0.key) }
+        }
         func ranked(_ tally: [String: ChannelTally]) -> [RecapChannel] {
             tally
                 .map { RecapChannel(id: $0.key, name: $0.value.name, avatarURL: avatars[$0.key], seconds: $0.value.seconds,
                                     videos: $0.value.videos.count, weight: $0.value.weight, days: $0.value.days.count) }
                 .filter { !$0.name.isEmpty }
                 .sorted { ($0.weight, $0.videos, $1.name) > ($1.weight, $1.videos, $0.name) }
+        }
+        /// The first few, each with its most-watched video (looked up only for those shown).
+        func top(_ channels: [RecapChannel], _ count: Int) -> [RecapChannel] {
+            channels.prefix(count).map { channel in
+                var channel = channel
+                channel.topVideo = topVideo(of: channel.id)
+                return channel
+            }
         }
         func ranked(_ tally: [String: VideoTally]) -> [RecapVideo] {
             tally
@@ -504,10 +585,12 @@ extension LibraryMaintenance {
             seconds: musicSeconds.rounded(), plays: songPlays.count, songs: songs.count,
             // Songs by how often they were played (a song's weight is its plays, near enough).
             topSongs: Array(ranked(songs).sorted { ($0.sittings, $0.weight) > ($1.sittings, $1.weight) }.prefix(5)),
-            topArtists: Array(ranked(artists).prefix(5)),
+            topArtists: top(ranked(artists), 5),
             share: totalWeight > 0 ? musicWeight / totalWeight : 0) : nil
-        let podcasts: RecapPodcasts? = episodes.count >= 2 ? RecapPodcasts(
-            seconds: podcastSeconds.rounded(), episodes: episodes.count, topShows: Array(ranked(shows).prefix(3)),
+        // A couple of episodes with real time in them, or a few: one stray video isn't "your podcasts".
+        let hasPodcasts = episodes.count >= 3 || (episodes.count >= 2 && podcastSeconds >= 1800)
+        let podcasts: RecapPodcasts? = hasPodcasts ? RecapPodcasts(
+            seconds: podcastSeconds.rounded(), episodes: episodes.count, topShows: top(ranked(shows), 3),
             longest: longestEpisode.flatMap { $0.seconds >= 60 ? RecapVideo(
                 id: $0.videoId, title: $0.title, channelName: $0.channelName, seconds: $0.seconds, sittings: 1, lengthSeconds: $0.lengthSeconds) : nil },
             share: totalWeight > 0 ? podcastWeight / totalWeight : 0) : nil
@@ -519,20 +602,26 @@ extension LibraryMaintenance {
             .flatMap { best in
                 guard let tally = channels[best.channel], !tally.name.isEmpty else { return nil }
                 return RecapBinge(channel: RecapChannel(id: best.channel, name: tally.name, avatarURL: avatars[best.channel], seconds: tally.seconds,
-                                                        videos: tally.videos.count, weight: tally.weight, days: tally.days.count),
+                                                        videos: tally.videos.count, weight: tally.weight, days: tally.days.count,
+                                                        topVideo: topVideo(of: best.channel)),
                                   date: best.date, videos: best.videos, seconds: best.seconds.rounded())
             }
 
+        // Coming back to something already watched this period (songs aside: those are meant to repeat).
+        let videoSittings = videos.values.reduce(0) { $0 + $1.sittings }
+        let repeatShare = videoSittings > 0 ? 1 - Double(videos.count) / Double(videoSittings) : 0
         let traits = RecapTraits(clock: clock, videoCount: allVideos.count, channelCount: allChannels.count,
                                  averageLength: Self.averageLength(of: Array(videos.values)),
                                  topChannelShare: totalWeight > 0 ? (topChannels.first?.weight ?? 0) / totalWeight : 0,
-                                 finishRate: finishRate, longestStreak: best)
+                                 finishRate: finishRate, longestStreak: best,
+                                 biggestDaySeconds: biggest?.seconds ?? 0, bingeVideos: binge?.videos ?? 0, repeatShare: repeatShare,
+                                 backlog: library.backlog, musicShare: music?.share ?? 0, podcastShare: podcasts?.share ?? 0)
         let personalities = traits.ranked()
 
         return Recap(period: period, totalSeconds: total.rounded(), previousSeconds: previous.isEmpty ? nil : previousTotal,
                      sittings: viewings, videoCount: allVideos.count, channelCount: allChannels.count, daysWatched: days.count,
                      daysInPeriod: daysInPeriod, longestStreak: best, biggestDay: biggest,
-                     topChannels: Array(topChannels.prefix(5)),
+                     topChannels: top(topChannels, 5),
                      // Episodes have their own card when there are podcasts to speak of; the shows stay
                      // among the channels, where they belong.
                      topVideos: Array(rankedVideos.filter { podcasts == nil || episodes[$0.id] == nil }.prefix(5)), clock: clock,
@@ -546,6 +635,7 @@ extension LibraryMaintenance {
                      watchLaterBacklog: library.backlog, watchLaterBacklogSeconds: library.backlogSeconds,
                      shortsHidden: !PlaybackPreferences.showShorts, averageLength: traits.averageLength,
                      personality: personalities.first ?? .regular, runnerUp: personalities.dropFirst().first,
+                     alsoTrait: personalities.dropFirst(2).first, repeatShare: repeatShare,
                      music: music, podcasts: podcasts, binge: binge)
     }
 
@@ -718,6 +808,13 @@ struct RecapTraits {
     let topChannelShare: Double
     let finishRate: Double?
     let longestStreak: Int
+    var biggestDaySeconds: Double = 0
+    var bingeVideos: Int = 0
+    var repeatShare: Double = 0
+    /// Videos waiting in Watch Later.
+    var backlog: Int = 0
+    var musicShare: Double = 0
+    var podcastShare: Double = 0
 
     private func share(hours: [Int], weekdays: [Int] = Array(1...7)) -> Double {
         Recap.share(of: clock, hours: hours, weekdays: weekdays)
@@ -734,6 +831,13 @@ struct RecapTraits {
         case .sampler: finishRate.map { (1 - $0) / 0.75 } ?? 0
         case .marathoner: Double(longestStreak) / 10
         case .weekender: share(hours: Array(0..<24), weekdays: Recap.weekend) / 0.5
+        // Five hours in a day, or ten videos from one channel in a day.
+        case .binger: max(biggestDaySeconds / (5 * 3600), Double(bingeVideos) / 10)
+        case .rewatcher: videoCount >= 10 ? repeatShare / 0.25 : 0
+        // More saved than could be watched: half again as many waiting as were watched.
+        case .collector: backlog >= 30 ? Double(backlog) / Double(max(videoCount, 1)) / 1.5 : 0
+        case .musicLover: musicShare / 0.4
+        case .podcastListener: podcastShare / 0.3
         case .regular: 1
         }
     }

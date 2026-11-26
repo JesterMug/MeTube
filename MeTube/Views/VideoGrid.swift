@@ -50,11 +50,9 @@ struct VideoCard: View {
             .buttonStyle(.plain)
             .contextMenu { VideoContextMenu(video: video) }
             HStack(alignment: .top, spacing: 12) {
+                channelAvatar
                 NavigationLink(value: Route.video(video)) {
                     HStack(alignment: .top, spacing: 12) {
-                        if hasChannel {
-                            AvatarView(url: video.channelId.flatMap { avatars[$0] }, name: video.author ?? "", size: 36)
-                        }
                         captions
                         Spacer(minLength: 0)
                     }
@@ -78,24 +76,45 @@ struct VideoCard: View {
             }
         }
         #else
-        NavigationLink(value: Route.video(video)) {
-            VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 14) {
+            NavigationLink(value: Route.video(video)) {
                 VideoThumbnail(video: video, progress: progress)
                     .shadow(color: .black.opacity(0.35), radius: 16, y: 8)
                     .hoverLift()
-                HStack(alignment: .top, spacing: 12) {
-                    if hasChannel {
-                            AvatarView(url: video.channelId.flatMap { avatars[$0] }, name: video.author ?? "", size: 36)
-                        }
-                    captions
-                }
+                    .contentShape(Rectangle())
             }
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            HStack(alignment: .top, spacing: 12) {
+                channelAvatar
+                NavigationLink(value: Route.video(video)) {
+                    captions
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
         }
-        .buttonStyle(.plain)
         .contextMenu { VideoContextMenu(video: video) }
         #endif
     }
+
+    #if !os(tvOS)
+    /// The channel's picture: a way to the channel when the card knows which it is (a card on the
+    /// channel's own page doesn't show one).
+    @ViewBuilder private var channelAvatar: some View {
+        if hasChannel {
+            let avatar = AvatarView(url: video.channelId.flatMap { avatars[$0] }, name: video.author ?? "", size: 36)
+            if let channelId = video.channelId, !channelId.isEmpty {
+                NavigationLink(value: Route.channel(id: channelId, name: video.author)) { avatar.contentShape(Circle()) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(video.author.map { "\($0)'s channel" } ?? "Channel")
+                    .help(video.author.map { "Go to \($0)" } ?? "Go to channel")
+            } else {
+                avatar
+            }
+        }
+    }
+    #endif
 
     /// Videos listed on their own channel's page carry no channel; skip the avatar there.
     private var hasChannel: Bool {

@@ -89,6 +89,9 @@ struct FeedView: View {
         #endif
         .task(id: subscriptions.count) { await feed.refreshIfStale(channels: channels) }
         .task(id: feed.videos.count) {
+            #if !os(tvOS)
+            WidgetShelfWriter.setLatest(feed.videos, progress: progress)
+            #endif
             await TopPicksModel.shared.refresh(feed: feed.videos, subscribed: Set(subscriptions.map(\.channelId)))
         }
         .onChange(of: appState.feedRefreshRequests) { Task { await feed.refresh(channels: channels) } }

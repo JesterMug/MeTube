@@ -50,34 +50,78 @@ extension ModelContext {
 }
 
 #if !os(tvOS)
-/// Keeps the widgets' copy of Continue Watching and Watch Later current. Called after the library
-/// saves (debounced by the caller); only reloads widgets when what they show actually changed.
+/// Keeps the widgets' copy of the library current: Continue Watching and Watch Later after the library
+/// saves (debounced by the caller), Top Picks and the newest uploads when Home works them out, and
+/// the year's Recap now and then. Widgets are reloaded only when what they show actually changed.
 @MainActor
 enum WidgetShelfWriter {
-    static func update(from context: ModelContext) {
-        func video(_ summary: VideoSummary, progress: Double?) -> WidgetShelf.Video {
-            // Rounded, so the position saved every few seconds while playing doesn't reload widgets each time.
-            WidgetShelf.Video(id: summary.id, title: summary.displayTitle, author: summary.author,
-                              progress: progress.map { ($0 * 50).rounded() / 50 }, duration: summary.duration)
+    private static func video(_ summary: VideoSummary, progress: Double? = nil, note: String? = nil) -> WidgetShelf.Video {
+        // Rounded, so the position saved every few seconds while playing doesn't reload widgets each time.
+        WidgetShelf.Video(id: summary.id, title: summary.displayTitle, author: summary.author,
+                          progress: progress.map { ($0 * 50).rounded() / 50 }, duration: summary.duration, note: note)
+    }
+
+    /// Changes the shelf and reloads the widgets whose lists are different afterwards.
+    private static func write(_ change: (inout WidgetShelf) -> Void) {
+        let previous = WidgetShelf.load() ?? WidgetShelf()
+        var shelf = previous
+        change(&shelf)
+        guard shelf != previous, shelf.save() else { return }
+        for list in WidgetList.allCases where list.videos(in: shelf) != list.videos(in: previous) || list.total(in: shelf) != list.total(in: previous) {
+            WidgetCenter.shared.reloadTimelines(ofKind: list.kind)
         }
+        if shelf.recap != previous.recap { WidgetCenter.shared.reloadTimelines(ofKind: WidgetShelf.Kind.recap) }
+    }
+
+    static func update(from context: ModelContext) {
         // Runs after saves (every 15 s while playing): only the four newest and a count, never the
         // whole list.
         let later = Playlist.watchLaterId, profile = Profiles.currentId
         let inWatchLater = #Predicate<PlaylistItem> { $0.playlistId == later && $0.profileId == profile }
         var newest = FetchDescriptor<PlaylistItem>(predicate: inWatchLater, sortBy: [SortDescriptor(\.addedAt, order: .reverse)])
         newest.fetchLimit = 4
-        let shelf = WidgetShelf(
-            continueWatching: context.inProgressRecords(limit: 4).map { video($0.summary, progress: $0.progress) },
-            watchLater: ((try? context.fetch(newest)) ?? []).map { video($0.summary, progress: nil) },
-            watchLaterCount: (try? context.fetchCount(FetchDescriptor<PlaylistItem>(predicate: inWatchLater))) ?? 0)
-        let previous = WidgetShelf.load()
-        guard shelf.save() else { return }
-        if previous?.continueWatching != shelf.continueWatching {
-            WidgetCenter.shared.reloadTimelines(ofKind: WidgetShelf.Kind.continueWatching)
+        let continuing = context.inProgressRecords(limit: 4).map { video($0.summary, progress: $0.progress) }
+        let saved = ((try? context.fetch(newest)) ?? []).map { video($0.summary) }
+        let count = (try? context.fetchCount(FetchDescriptor<PlaylistItem>(predicate: inWatchLater))) ?? 0
+        write { shelf in
+            shelf.continueWatching = continuing
+            shelf.watchLater = saved
+            shelf.watchLaterCount = count
         }
-        if previous?.watchLater != shelf.watchLater || previous?.watchLaterCount != shelf.watchLaterCount {
-            WidgetCenter.shared.reloadTimelines(ofKind: WidgetShelf.Kind.watchLater)
-        }
+    }
+
+    /// Home's Top Picks, with why each is there.
+    static func setTopPicks(_ picks: [TopPick]) {
+        let videos = picks.prefix(4).map { video($0.video, note: $0.reason) }
+        write { $0.topPicks = Array(videos) }
+    }
+
+    /// The newest uploads from followed channels that haven't been watched.
+    static func setLatest(_ feed: [VideoSummary], progress: [String: Double]) {
+        let videos = feed.lazy
+            .filter { $0.isShort != true && (progress[$0.id] ?? 0) < 0.9 }
+            .sorted { ($0.publishedDate ?? .distantPast) > ($1.publishedDate ?? .distantPast) }
+            .prefix(4)
+            .map { video($0, progress: progress[$0.id].flatMap { $0 > 0.03 ? $0 : nil }) }
+        write { $0.latest = Array(videos) }
+    }
+
+    private static var recapFor: (profile: String, at: Date)?
+
+    /// This year's Recap, worked out at most once an hour for the profile showing (it reads the whole
+    /// year's log).
+    static func updateRecap() async {
+        let profile = Profiles.currentId
+        if let recapFor, recapFor.profile == profile, Date.now.timeIntervalSince(recapFor.at) < 3600 { return }
+        recapFor = (profile, .now)
+        let recap = await LibraryMaintenance.background().recap(for: .year(of: .now), profile: profile)
+        guard profile == Profiles.currentId else { return }
+        let headline = RecapFormat.headline(recap.totalSeconds)
+        let summary = recap.hasEnough ? WidgetShelf.Recap(
+            title: recap.period.title, amount: RecapFormat.number(headline.value, digits: headline.digits), unit: headline.unit,
+            videos: recap.videoCount, topChannel: recap.topChannels.first?.name, personality: recap.personalityTitle,
+            symbol: recap.personality.symbol) : nil
+        write { $0.recap = summary }
     }
 }
 #endif

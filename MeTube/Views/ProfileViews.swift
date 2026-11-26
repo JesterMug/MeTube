@@ -53,18 +53,25 @@ struct ProfileAvatar: View {
 }
 
 #if !os(tvOS)
-/// A chosen photo, centre-cropped to a square and shrunk to 256 px for the avatar.
+/// A profile photo on its way in: read upright at a workable size, then the chosen square of it
+/// shrunk to 256 px for the avatar.
 enum ProfilePhoto {
-    nonisolated static func prepare(_ data: Data) -> Data? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                  kCGImageSourceCreateThumbnailFromImageAlways: true,
-                  kCGImageSourceCreateThumbnailWithTransform: true,
-                  kCGImageSourceThumbnailMaxPixelSize: 512,
-              ] as CFDictionary) else { return nil }
-        let side = min(image.width, image.height)
-        let crop = CGRect(x: (image.width - side) / 2, y: (image.height - side) / 2, width: side, height: side)
-        guard let square = image.cropping(to: crop),
+    /// The photo upright (cameras store rotation separately), no larger than 2048 px a side.
+    nonisolated static func load(_ data: Data) -> CGImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 2048,
+        ] as CFDictionary)
+    }
+
+    /// The given square of a photo (kept inside it), as a 256 px JPEG.
+    nonisolated static func crop(_ image: CGImage, to rect: CGRect) -> Data? {
+        let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        let side = min(rect.width, CGFloat(min(image.width, image.height)))
+        let origin = CGPoint(x: min(max(rect.minX, 0), bounds.width - side), y: min(max(rect.minY, 0), bounds.height - side))
+        guard side >= 1, let square = image.cropping(to: CGRect(origin: origin, size: CGSize(width: side, height: side)).integral),
               let context = CGContext(data: nil, width: 256, height: 256, bitsPerComponent: 8, bytesPerRow: 0,
                                       space: CGColorSpaceCreateDeviceRGB(),
                                       bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
@@ -79,25 +86,28 @@ enum ProfilePhoto {
 }
 #endif
 
-/// The profile button on the Home page (iPhone toolbar, Mac toolbar): pick who's watching, or View All
-/// for the page where profiles are added and edited. Nothing else lives here.
+/// The profile button on the Home page (iPhone toolbar, Mac toolbar): the other profiles, each with
+/// its picture, to switch to with one tap; and View All, for the page where profiles are added and
+/// edited. The one showing is the button itself, so it isn't listed.
 struct ProfileMenu: View {
     @Environment(\.modelContext) private var context
+    @Environment(\.displayScale) private var displayScale
     @Query(sort: \Profile.createdAt) private var profiles: [Profile]
     private let state = ProfileState.shared
     var size: CGFloat = 30
     @State private var showingAll = false
 
     private var current: Profile? { profiles.first { $0.profileId == state.currentId } }
+    private var others: [Profile] { profiles.filter { $0.profileId != state.currentId } }
 
     var body: some View {
         Menu {
-            Picker("Profile", selection: Binding(get: { state.currentId }, set: { state.switchTo($0) })) {
-                ForEach(profiles) { profile in
-                    Text(profile.name).tag(profile.profileId)
+            ForEach(others) { profile in
+                Button { state.switchTo(profile.profileId) } label: {
+                    Label { Text(profile.name) } icon: { picture(of: profile) }
                 }
+                .accessibilityHint("Switches to this profile")
             }
-            .pickerStyle(.inline)
             Section {
                 Button("View All", systemImage: "person.2") { showingAll = true }
             }
@@ -114,6 +124,18 @@ struct ProfileMenu: View {
         .help("Switch profile")
         .sheet(isPresented: $showingAll) { ProfilesPage() }
         .onAppear { if profiles.isEmpty { context.mainProfile() } }
+    }
+
+    /// A menu draws images, not views: the avatar (photo, or colour and initial) drawn into one.
+    private func picture(of profile: Profile) -> Image {
+        let renderer = ImageRenderer(content: ProfileAvatar(profile: profile, size: 28))
+        renderer.scale = displayScale
+        #if os(macOS)
+        if let image = renderer.nsImage { return Image(nsImage: image) }
+        #else
+        if let image = renderer.uiImage { return Image(uiImage: image).renderingMode(.original) }
+        #endif
+        return Image(systemName: "person.crop.circle.fill")
     }
 }
 
@@ -205,6 +227,14 @@ struct ProfilesSection: View {
     }
 }
 
+#if !os(tvOS)
+/// A photo picked for a profile, on its way through the cropper.
+struct PickedPhoto: Identifiable {
+    let id = UUID()
+    let image: CGImage
+}
+#endif
+
 /// Adding or editing a profile: photo, name and colour together, and (editing) deleting it.
 struct ProfileEditor: View {
     enum Target: Identifiable {
@@ -231,8 +261,11 @@ struct ProfileEditor: View {
     @State private var photo: Data?
     @State private var colorIndex: Int
     @State private var confirmingDelete = false
+    @State private var saved = false
     #if !os(tvOS)
     @State private var photoItem: PhotosPickerItem?
+    /// A photo just picked, being moved and scaled before it's used.
+    @State private var cropping: PickedPhoto?
     #endif
     @FocusState private var nameFocused: Bool
 
@@ -337,10 +370,14 @@ struct ProfileEditor: View {
             photoItem = nil
             Task {
                 guard let data = try? await item.loadTransferable(type: Data.self) else { return }
-                // Decoding and shrinking a full-size photo is real work: keep it off the main thread.
-                guard let prepared = await Task.detached(priority: .userInitiated, operation: { ProfilePhoto.prepare(data) }).value
-                else { return }
-                withAnimation(.smooth) { photo = prepared }
+                // Decoding a full-size photo is real work: keep it off the main thread.
+                guard let image = await Task.detached(priority: .userInitiated, operation: { ProfilePhoto.load(data) }).value else { return }
+                cropping = PickedPhoto(image: image)
+            }
+        }
+        .sheet(item: $cropping) { picked in
+            ProfilePhotoCropper(image: picked.image) { cropped in
+                if let cropped { withAnimation(.smooth) { photo = cropped } }
             }
         }
         #endif
@@ -404,7 +441,9 @@ struct ProfileEditor: View {
     }
 
     private func save() {
-        guard !trimmedName.isEmpty else { return }
+        // Once: a second tap while the sheet is closing would add the profile again.
+        guard !trimmedName.isEmpty, !saved else { return }
+        saved = true
         let profile = existing ?? context.addProfile(named: trimmedName, colorIndex: colorIndex)
         // Only what changed: an unchanged photo written again would be uploaded to iCloud again.
         if profile.name != trimmedName { profile.name = trimmedName }

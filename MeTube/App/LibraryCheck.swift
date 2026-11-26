@@ -134,7 +134,15 @@ extension EngineCheck {
                 expect("kind: an official video", alone.kind(of: viewing("Never Gonna Give You Up (Official Video)", by: "Rick Astley", length: 213)), "Optional(\"music\")")
                 expect("kind: a two-hour concert isn't a song", alone.kind(of: viewing("Queen – Live at Wembley (Official Video)", by: "Queen Official", length: 7200)), "nil")
                 expect("kind: a podcast says so", alone.kind(of: viewing("The Deep Dive Podcast #42", by: "Deep Dive", length: 5000)), "Optional(\"podcast\")")
-                expect("kind: a long numbered episode", alone.kind(of: viewing("Ep. 12: Sleep", by: "Night Talks", length: 3600)), "Optional(\"podcast\")")
+                expect("kind: a numbered episode of a gaming series isn't a podcast",
+                       [alone.kind(of: viewing("PixelHarbor Grand Theft Auto V in 3 Hours Ep-6", by: "PixelHarbor Editor", length: 10_800)),
+                        alone.kind(of: viewing("Prop Hunt Best Funny Moments Ep.4 Full", by: "PixelHarbor Editor", length: 8_340)),
+                        alone.kind(of: viewing("Ep. 12: Sleep", by: "Night Talks", length: 3600))].map { $0 ?? "-" }, ["-", "-", "-"])
+                expect("kind: a long video that says it's a podcast", alone.kind(of: viewing("Sleep, explained | Night Talks Podcast", by: "Night Talks", length: 3600)), "Optional(\"podcast\")")
+                expect("kind: an imported podcast title needs its episode number",
+                       [alone.kind(of: viewing("Reacting to the worst podcast ever", by: "Clips", length: nil)),
+                        alone.kind(of: viewing("Night Talks Podcast #12", by: "Night Talks", length: nil))].map { $0 ?? "-" }, ["-", "podcast"])
+                expect("kind: a channel's name before a dash isn't a song", alone.kind(of: viewing("Corner - Why I lost this game", by: "Corner", length: 1500)), "nil")
                 expect("kind: a short podcast clip isn't an episode", alone.kind(of: viewing("Podcast clip: the best bit", by: "Deep Dive", length: 120)), "nil")
                 expect("kind: an ordinary video", alone.kind(of: viewing("Building a Desk, Part 3", by: "Slow Workshop", length: 1300)), "nil")
                 expect("kind: a title that only mentions a number", alone.kind(of: viewing("Top 10 Chess Openings", by: "Chess Talk", length: 1800)), "nil")
@@ -178,7 +186,27 @@ extension EngineCheck {
                 expect("recap: music, podcast and binge cards", [musicCards.contains(.music), musicCards.contains(.podcasts), musicCards.contains(.binge)], [true, true, true])
                 let musicCaptions = RecapCaptions.rules(for: musicYear)
                 expect("recap: captions for the new cards", [musicCaptions.music.isEmpty, musicCaptions.podcasts.isEmpty, musicCaptions.binge.isEmpty], [false, false, false])
-                expect("recap soundtrack: the top song", RecapSoundtrack.pick(for: musicYear)?.videoId ?? "", "song1aaaaaa")
+                expect("recap soundtrack: each card plays what it's about",
+                       [RecapCard.intro, .topChannel, .music, .podcasts, .binge, .clock].map { RecapSoundtrack.pick(for: $0, in: musicYear)?.videoId ?? "-" },
+                       ["song1aaaaaa", musicYear.topChannels.first?.topVideo?.id ?? "?", "song1aaaaaa", "pod2aaaaaaa", musicYear.binge?.channel.topVideo?.id ?? "?", "-"])
+                expect("recap: a channel's most-watched video is one of its own", musicYear.binge?.channel.topVideo?.id.hasPrefix("desk") ?? false, true)
+                expect("recap: with music or podcasts there's no 'none' card", musicCards.contains(.noListening), false)
+                expect("recap: with neither, a card says so", [RecapCard.cards(for: thisYear).contains(.noListening), RecapCaptions.rules(for: thisYear).listening.isEmpty], [true, false])
+                // Personalities: the strongest trait named, the second describing it.
+                let binger = RecapTraits(clock: [Int](repeating: 0, count: 168), videoCount: 40, channelCount: 6, averageLength: 600, topChannelShare: 0.2,
+                                         finishRate: 0.5, longestStreak: 12, biggestDaySeconds: 6 * 3600, bingeVideos: 14).ranked()
+                expect("personality: a day of fourteen videos outranks a twelve-day streak", binger.prefix(2).map(\.rawValue), ["binger", "marathoner"])
+                let saver = RecapTraits(clock: [Int](repeating: 0, count: 168), videoCount: 40, channelCount: 6, averageLength: 600, topChannelShare: 0.2,
+                                        finishRate: 0.5, longestStreak: 2, backlog: 200).ranked()
+                expect("personality: more saved than watched", saver.first?.rawValue ?? "", "collector")
+                let quiet = RecapTraits(clock: [Int](repeating: 0, count: 168), videoCount: 12, channelCount: 4, averageLength: 600, topChannelShare: 0.2,
+                                        finishRate: 0.5, longestStreak: 2).ranked()
+                expect("personality: nothing past its threshold is The Regular", quiet.map(\.rawValue), ["regular"])
+                expect("reading: a channel's topic comes from that channel",
+                       [RecapWriter.topic("pc building", maxWords: 3, in: "- Number one channel: The Deep Dive Podcast, with videos such as 'Why Everything Takes Longer'") ?? "-",
+                        RecapWriter.topic("chess", maxWords: 3, in: "- Number one channel: ChessCorner") ?? "-"], ["-", "chess"])
+                expect("personality: every trait has its words",
+                       RecapPersonality.allCases.allSatisfy { !$0.noun.isEmpty && !$0.adjective.isEmpty && !$0.trait.isEmpty && !$0.symbol.isEmpty }, true)
                 expect("recap: a few songs don't make a music card", RecapCard.cards(for: thisYear).contains(.music), false)
 
                 // YouTube Music plays in an export: kept for Recap, not put in History.

@@ -29,7 +29,7 @@ struct WelcomeView: View {
     private var whatsNew: [Feature] {
         var list = [
             Feature(symbol: "sparkles", color: Color(red: 0.95, green: 0.35, blue: 0.65), title: "Your Recap",
-                    detail: "Your year and every month, told in cards: top channels, your music and podcasts, your viewing personality, with your top song playing underneath."),
+                    detail: "Your year and every month, told in cards: top channels, your music and podcasts, your viewing personality, with the sound of what you watched underneath."),
             Feature(symbol: "person.2.crop.square.stack.fill", color: Color(red: 0.25, green: 0.55, blue: 1), title: "Profiles",
                     detail: "Everyone at home gets their own subscriptions, history, playlists and recommendations."),
             Feature(symbol: "square.grid.2x2.fill", color: .orange, title: "Top Picks and Browse",

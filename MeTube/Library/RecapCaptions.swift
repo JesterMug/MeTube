@@ -28,6 +28,8 @@ struct RecapCaptions: Sendable, Hashable, Codable {
     var videos: String
     var music = ""
     var podcasts = ""
+    /// For a period with neither music nor podcasts: it says so.
+    var listening = ""
     var clock: String
     var rhythm: String
     var binge = ""
@@ -65,18 +67,20 @@ struct RecapReading: Codable, Sendable, Hashable {
 ///
 /// The tone is a friend's: the figure first, then a dry aside. It teases the habit, never the person.
 struct RecapLines: Sendable, Hashable {
-    var intro, time, topChannel, channels, videos, music, podcasts, clock, rhythm, binge, finish, koTube, discoveries, personality: RecapLine
+    var intro, time, topChannel, channels, videos, music, podcasts, listening, clock, rhythm, binge, finish, koTube, discoveries, personality: RecapLine
 
     var captions: RecapCaptions {
         RecapCaptions(theme: nil, isWritten: false, intro: intro.text, time: time.text, topChannel: topChannel.text, channels: channels.text,
-                      videos: videos.text, music: music.text, podcasts: podcasts.text, clock: clock.text, rhythm: rhythm.text,
+                      videos: videos.text, music: music.text, podcasts: podcasts.text, listening: listening.text,
+                      clock: clock.text, rhythm: rhythm.text,
                       binge: binge.text, finish: finish.text, koTube: koTube.text, discoveries: discoveries.text,
                       personality: personality.text)
     }
 
     static func rules(for recap: Recap, reading: RecapReading? = nil) -> RecapLines {
         RecapLines(intro: intro(recap, reading), time: time(recap, reading), topChannel: topChannel(recap, reading), channels: channels(recap),
-                   videos: videos(recap), music: music(recap), podcasts: podcasts(recap), clock: clock(recap), rhythm: rhythm(recap),
+                   videos: videos(recap), music: music(recap), podcasts: podcasts(recap), listening: listening(recap),
+                   clock: clock(recap), rhythm: rhythm(recap),
                    binge: binge(recap), finish: finish(recap), koTube: koTube(recap), discoveries: discoveries(recap),
                    personality: personality(recap))
     }
@@ -187,6 +191,13 @@ struct RecapLines: Sendable, Hashable {
         return RecapLine("\(RecapFormat.count(podcasts.episodes, "episode")).", "Some of it was even about the topic.")
     }
 
+    /// Neither music nor podcasts: said plainly, rather than finding some that weren't there.
+    private static func listening(_ recap: Recap) -> RecapLine {
+        guard recap.music == nil, recap.podcasts == nil else { return none }
+        return RecapLine("No music and no podcasts \(recap.periodPhrase): it was all video.",
+                         one(of: ["Your ears had the time off.", "Eyes only, then."], for: recap, card: 6))
+    }
+
     /// The card's headline already names the day and hour; this says what kind of watcher that makes you.
     private static func clock(_ recap: Recap) -> RecapLine {
         guard recap.peakHour != nil else { return none }
@@ -280,6 +291,22 @@ struct RecapLines: Sendable, Hashable {
             RecapLine("A \(recap.longestStreak)-day streak.", "Rest days are a rumour.")
         case .weekender:
             RecapLine("\(RecapFormat.percent(recap.share(hours: Array(0..<24), weekdays: Recap.weekend))) of your watching happened on weekends.", "Monday wouldn't understand.")
+        case .binger:
+            if let day = recap.biggestDay, day.seconds >= 3600 {
+                RecapLine("Your biggest day ran \(RecapFormat.duration(day.seconds)) across \(RecapFormat.count(day.videos, "video")).", "Somebody had the day off.")
+            } else if let binge = recap.binge {
+                RecapLine("\(RecapFormat.count(binge.videos, "video")) from one channel in a single day.", "Somebody had the day off.")
+            } else {
+                RecapLine("When you watch, you really watch.", "Somebody had the day off.")
+            }
+        case .rewatcher:
+            RecapLine("\(RecapFormat.percent(recap.repeatShare)) of your viewing was something you'd already seen.", "You know how it ends. That's the point.")
+        case .collector:
+            RecapLine("Watch Later holds \(RecapFormat.count(recap.watchLaterBacklog, "video")) you haven't started.", "Saving them is the fun part, admittedly.")
+        case .musicLover:
+            RecapLine("\(RecapFormat.percent(recap.music?.share ?? 0)) of what you played was music.", "The videos are what's on between songs.")
+        case .podcastListener:
+            RecapLine("\(RecapFormat.percent(recap.podcasts?.share ?? 0)) of your time went on podcasts.", "You could host one by now.")
         case .regular:
             RecapLine("A little, often.", "Suspiciously well-adjusted.")
         }

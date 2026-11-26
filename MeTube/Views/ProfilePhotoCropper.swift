@@ -1,0 +1,117 @@
+#if !os(tvOS)
+import SwiftUI
+
+/// Move and Scale for a profile photo: drag it and pinch (or use the slider) until the part you want
+/// is in the circle, as when setting a contact's photo. The photo always covers the circle.
+struct ProfilePhotoCropper: View {
+    /// The chosen photo, upright, at a size comfortable to move around.
+    let image: CGImage
+    /// The cropped square as a small JPEG, or nil when cancelled.
+    let onDone: (Data?) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var zoom: CGFloat = 1
+    @State private var offset: CGSize = .zero
+    /// Where the photo was when the gesture in progress began.
+    @State private var zoomAtStart: CGFloat?
+    @State private var offsetAtStart: CGSize?
+
+    private static let side: CGFloat = 280
+    private static let maxZoom: CGFloat = 5
+
+    /// Points per pixel with the photo just covering the circle.
+    private var fit: CGFloat { Self.side / CGFloat(min(image.width, image.height)) }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 28) {
+                Spacer(minLength: 0)
+                Image(decorative: image, scale: 1)
+                    .resizable()
+                    .frame(width: CGFloat(image.width) * fit * zoom, height: CGFloat(image.height) * fit * zoom)
+                    .offset(offset)
+                    .frame(width: Self.side, height: Self.side)
+                    .clipShape(Circle())
+                    .overlay { Circle().strokeBorder(.white.opacity(0.7), lineWidth: 2) }
+                    .shadow(color: .black.opacity(0.35), radius: 20, y: 10)
+                    .contentShape(Rectangle())
+                    .gesture(drag.simultaneously(with: pinch))
+                    .accessibilityLabel("Photo")
+                    .accessibilityHint("Drag to move, pinch to zoom")
+                HStack(spacing: 12) {
+                    Image(systemName: "minus.magnifyingglass")
+                    Slider(value: Binding(get: { zoom }, set: { setZoom($0) }), in: 1...Self.maxZoom)
+                        .accessibilityLabel("Zoom")
+                    Image(systemName: "plus.magnifyingglass")
+                }
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: 320)
+                Text("Drag to move the photo. Pinch or use the slider to zoom.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                Spacer(minLength: 0)
+            }
+            .padding(24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .navigationTitle("Move and Scale")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel", role: .cancel) { onDone(nil); dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Choose") { onDone(ProfilePhoto.crop(image, to: cropRect)); dismiss() }
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 420, minHeight: 520)
+        #endif
+        .interactiveDismissDisabled()
+    }
+
+    private var drag: some Gesture {
+        DragGesture()
+            .onChanged { value in
+                let start = offsetAtStart ?? offset
+                offsetAtStart = start
+                offset = clamped(CGSize(width: start.width + value.translation.width, height: start.height + value.translation.height), zoom: zoom)
+            }
+            .onEnded { _ in offsetAtStart = nil }
+    }
+
+    private var pinch: some Gesture {
+        MagnifyGesture()
+            .onChanged { value in
+                let start = zoomAtStart ?? zoom
+                zoomAtStart = start
+                setZoom(start * value.magnification)
+            }
+            .onEnded { _ in zoomAtStart = nil }
+    }
+
+    private func setZoom(_ new: CGFloat) {
+        zoom = min(max(new, 1), Self.maxZoom)
+        offset = clamped(offset, zoom: zoom)
+    }
+
+    /// As far as the photo can move without uncovering any of the circle.
+    private func clamped(_ offset: CGSize, zoom: CGFloat) -> CGSize {
+        let limitX = max(0, (CGFloat(image.width) * fit * zoom - Self.side) / 2)
+        let limitY = max(0, (CGFloat(image.height) * fit * zoom - Self.side) / 2)
+        return CGSize(width: min(max(offset.width, -limitX), limitX), height: min(max(offset.height, -limitY), limitY))
+    }
+
+    /// The part of the photo inside the frame, in the photo's own pixels.
+    private var cropRect: CGRect {
+        let pixelsPerPoint = 1 / (fit * zoom)
+        let side = Self.side * pixelsPerPoint
+        let centreX = CGFloat(image.width) / 2 - offset.width * pixelsPerPoint
+        let centreY = CGFloat(image.height) / 2 - offset.height * pixelsPerPoint
+        return CGRect(x: centreX - side / 2, y: centreY - side / 2, width: side, height: side)
+    }
+}
+#endif

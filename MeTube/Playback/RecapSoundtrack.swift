@@ -4,12 +4,15 @@ import Observation
 import CoreAudio
 #endif
 
-/// The Recap story's soundtrack: the period's most-played song, quietly, under the cards (or, with no
-/// music in the period, the sound of the most-watched video). Only the sound is fetched.
+/// The Recap story's soundtrack. Each card plays what it's about, quietly: the number-one channel's
+/// most-watched video under the card for that channel, the top song under the music card, the longest
+/// episode under the podcasts card, and so on; cards with nothing of their own carry on with what was
+/// playing. Moving between them cross-fades, and what's playing is named on screen. Only the sound is
+/// fetched.
 ///
 /// It keeps out of the way: nothing plays over a video KoTube is already playing or over another
 /// app's audio, an iPhone's silent switch silences it, and it can be turned off from the story or in
-/// Settings. If the stream can't be had, the story simply goes on without it.
+/// Settings. If a stream can't be had, the story simply goes on with what it has.
 @MainActor
 @Observable
 final class RecapSoundtrack {
@@ -18,142 +21,219 @@ final class RecapSoundtrack {
     /// Settings › Recap Soundtrack (on unless turned off).
     static var isEnabled: Bool { UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true }
 
-    /// What is playing, for the story's label: "Bohemian Rhapsody · Queen".
-    private(set) var label: String?
-
-    private var player: AVPlayer?
-    /// Kept alive while it plays: the stream's playlists are served through it.
-    private var source: HLSSource?
-    private var loading: Task<Void, Never>?
-    private var fade: Task<Void, Never>?
-    private var endObserver: NSObjectProtocol?
-    private var paused = false
-    private var level: Float = 0.45
-    private var tookAudioSession = false
-
-    /// The piece chosen for a recap.
-    struct Pick: Equatable {
+    /// Something to play: a video (or song), and how to play it.
+    struct Pick: Hashable, Sendable {
         let videoId: String
-        let label: String
-        /// Where to start, as a fraction of its length (a video's opening is rarely its best part).
-        let startFraction: Double
-        let level: Float
-    }
+        /// "Bohemian Rhapsody", "All Gmod Prop Hunt in 2017".
+        let title: String
+        /// The artist or channel.
+        let byline: String?
+        let isSong: Bool
 
-    /// The period's top song; without music, its most-watched video, quieter.
-    static func pick(for recap: Recap) -> Pick? {
-        if let song = recap.music?.topSongs.first {
-            let artist = WatchKind.artistName(fromChannel: song.channelName ?? "")
-            let title = WatchKind.songTitle(song.title, artist: artist)
-            return Pick(videoId: song.id, label: artist.isEmpty ? title : "\(title) · \(artist)", startFraction: 0, level: 0.45)
+        /// Where to come in, as a fraction of its length: past the quiet opening of a song, past a
+        /// video's introduction.
+        var startFraction: Double { isSong ? 0.2 : 0.15 }
+        /// Speech sits lower under the cards than music does.
+        var level: Float { isSong ? 0.45 : 0.3 }
+
+        init(video: RecapVideo, isSong: Bool = false) {
+            videoId = video.id
+            if isSong {
+                let artist = WatchKind.artistName(fromChannel: video.channelName ?? "")
+                title = WatchKind.songTitle(video.title, artist: artist)
+                byline = artist.isEmpty ? nil : artist
+            } else {
+                title = video.title
+                byline = video.channelName
+            }
+            self.isSong = isSong
         }
-        guard let video = recap.topVideos.first else { return nil }
-        return Pick(videoId: video.id, label: video.title, startFraction: 0.15, level: 0.22)
     }
 
-    /// Starts the soundtrack for a recap, unless it's off or something is already playing.
-    func start(for recap: Recap) {
-        guard Self.isEnabled, player == nil, loading == nil, let pick = Self.pick(for: recap) else { return }
-        guard PlaybackSession.current?.isPlaying != true, !Self.otherAudioIsPlaying else { return }
-        level = pick.level
-        loading = Task { [weak self] in
+    /// What is playing, for the story to show.
+    private(set) var playing: Pick?
+
+    private struct Track {
+        let player: AVPlayer
+        /// Kept alive while it plays: the stream's playlists are served through it.
+        let source: HLSSource
+        let endObserver: NSObjectProtocol
+    }
+
+    private var tracks: [String: Track] = [:]
+    /// Most recently wanted last: the oldest is let go when there are too many.
+    private var order: [String] = []
+    private var loading: [String: Task<Void, Never>] = [:]
+    private var fades: [String: Task<Void, Never>] = [:]
+    /// The pick the story is on now (it may still be loading, with the last one playing meanwhile).
+    private var wanted: Pick?
+    private var paused = false
+    private var active = false
+    private var tookAudioSession = false
+    private static let maxTracks = 3
+
+    // MARK: What each card plays
+
+    /// What plays under a card, or nil to carry on with whatever is playing.
+    static func pick(for card: RecapCard, in recap: Recap) -> Pick? {
+        func song(_ video: RecapVideo?) -> Pick? { video.map { Pick(video: $0, isSong: true) } }
+        func video(_ video: RecapVideo?) -> Pick? { video.map { Pick(video: $0) } }
+        switch card {
+        // The opening sets the tone: the top song when there's music, else the most-watched video.
+        case .intro, .time, .summary: return song(recap.music?.topSongs.first) ?? video(recap.topVideos.first)
+        case .topChannel, .channels: return video(recap.topChannels.first?.topVideo)
+        case .videos: return video(recap.topVideos.first)
+        case .music: return song(recap.music?.topSongs.first)
+        case .podcasts: return video(recap.podcasts?.longest ?? recap.podcasts?.topShows.first?.topVideo)
+        case .binge: return video(recap.binge?.channel.topVideo)
+        case .finish: return video(recap.longestSitting)
+        default: return nil
+        }
+    }
+
+    // MARK: Following the story
+
+    /// Whether the soundtrack may play at all right now: it's on, and nothing else is making sound.
+    private func mayStart() -> Bool {
+        if active { return true }
+        guard Self.isEnabled, PlaybackSession.current?.isPlaying != true, !Self.otherAudioIsPlaying else { return false }
+        active = true
+        return true
+    }
+
+    /// The story has moved to a card. Its pick fades in over the last one once its stream is ready
+    /// (until then the last keeps playing), and the next card's is fetched ahead so that change is smooth.
+    func show(_ card: RecapCard, next: RecapCard?, in recap: Recap) {
+        guard mayStart() else { return }
+        if let pick = Self.pick(for: card, in: recap), pick != wanted {
+            wanted = pick
+            prepare(pick) { [weak self] in self?.bring(in: pick) }
+        }
+        if let next, let ahead = Self.pick(for: next, in: recap), ahead != wanted { prepare(ahead, then: nil) }
+    }
+
+    /// Makes a pick's player ready (fetching its stream if it isn't here yet), then calls back.
+    private func prepare(_ pick: Pick, then ready: (@MainActor () -> Void)?) {
+        order.removeAll { $0 == pick.videoId }
+        order.append(pick.videoId)
+        if tracks[pick.videoId] != nil { ready?(); return }
+        if loading[pick.videoId] != nil {
+            // Already on its way (fetched ahead): when it lands it's brought in if it's still wanted.
+            return
+        }
+        loading[pick.videoId] = Task { [weak self] in
+            defer { self?.loading[pick.videoId] = nil }
             do {
                 let details = try await YouTubeEngine.shared.video(pick.videoId)
                 let source = try HLSSource(details: details, maxHeight: 360, startHeight: 144)
-                guard !Task.isCancelled, let self else { return }
-                self.begin(source: source, pick: pick, length: details.lengthSeconds)
+                guard !Task.isCancelled, let self, self.active else { return }
+                self.add(pick, source: source, length: details.lengthSeconds)
+                if self.wanted == pick { self.bring(in: pick) }
             } catch {
-                Log.playback.info("recap soundtrack unavailable: \(String(describing: error), privacy: .public)")
+                Log.playback.info("recap soundtrack: a stream wasn't available: \(String(describing: error), privacy: .public)")
             }
-            self?.loading = nil
         }
     }
 
-    private func begin(source: HLSSource, pick: Pick, length: Int?) {
-        // A video may have started while the stream was being fetched.
-        guard PlaybackSession.current?.isPlaying != true else { return }
+    private func add(_ pick: Pick, source: HLSSource, length: Int?) {
         let player = AVPlayer(playerItem: source.makePlayerItem(audioOnly: true))
         player.volume = 0
         player.preventsDisplaySleepDuringVideoPlayback = false
         #if !os(macOS)
         player.allowsExternalPlayback = false
-        // Ambient: silent when the iPhone's switch is, and never the reason another app's audio stops.
-        tookAudioSession = (try? AVAudioSession.sharedInstance().setCategory(.ambient)) != nil
         #endif
-        if let length, length > 60, pick.startFraction > 0 {
+        if let length, length > 60 {
             player.seek(to: CMTime(seconds: Double(length) * pick.startFraction, preferredTimescale: 600))
         }
         // Around again when it ends: a long recap outlasts a short song.
-        endObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification,
-                                                             object: player.currentItem, queue: .main) { [weak player] _ in
+        let observer = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification,
+                                                              object: player.currentItem, queue: .main) { [weak player] _ in
             MainActor.assumeIsolated {
                 player?.seek(to: .zero)
                 player?.play()
             }
         }
-        self.source = source
-        self.player = player
-        label = pick.label
-        if !paused {
-            player.play()
-            fade(to: level, over: 1.6)
+        tracks[pick.videoId] = Track(player: player, source: source, endObserver: observer)
+        // Keep the one playing, the one wanted and the one fetched ahead; let older ones go.
+        while order.count > Self.maxTracks, let oldest = order.first(where: { $0 != playing?.videoId && $0 != wanted?.videoId }) {
+            order.removeAll { $0 == oldest }
+            release(oldest)
         }
+    }
+
+    /// Cross-fades to a pick whose player is ready.
+    private func bring(in pick: Pick) {
+        guard active, wanted == pick, let track = tracks[pick.videoId], playing != pick else { return }
+        // A video may have started while the stream was being fetched.
+        guard PlaybackSession.current?.isPlaying != true else { return }
+        #if !os(macOS)
+        if !tookAudioSession {
+            // Ambient: silent when the iPhone's switch is, and never the reason another app's audio stops.
+            tookAudioSession = (try? AVAudioSession.sharedInstance().setCategory(.ambient)) != nil
+        }
+        #endif
+        if let last = playing, let old = tracks[last.videoId] {
+            fade(last.videoId, old.player, to: 0, over: 0.9) { old.player.pause() }
+        }
+        playing = pick
+        guard !paused else { return }
+        track.player.play()
+        fade(pick.videoId, track.player, to: pick.level, over: 1.2)
     }
 
     /// Follows the story: quiet while it's held or in the background, back when it moves on.
     func setPaused(_ paused: Bool) {
         guard self.paused != paused else { return }
         self.paused = paused
-        guard let player else { return }
+        guard let playing, let track = tracks[playing.videoId] else { return }
         if paused {
-            fade(to: 0, over: 0.35) { player.pause() }
+            fade(playing.videoId, track.player, to: 0, over: 0.35) { track.player.pause() }
         } else {
-            player.play()
-            fade(to: level, over: 0.6)
+            track.player.play()
+            fade(playing.videoId, track.player, to: playing.level, over: 0.6)
         }
     }
 
-    /// Fades out and lets go of the stream. Safe to call when nothing is playing.
+    /// Fades out and lets go of every stream. Safe to call when nothing is playing.
     func stop() {
-        loading?.cancel()
-        loading = nil
-        label = nil
-        guard let player else { return }
-        self.player = nil
-        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
-        endObserver = nil
-        let source = source
-        self.source = nil
-        let restore = tookAudioSession
-        tookAudioSession = false
-        fade?.cancel()
-        fade = Task {
-            await Self.ramp(player, to: 0, over: 0.4)
-            player.pause()
-            player.replaceCurrentItem(with: nil)
-            _ = source  // released only once the player has let go of it
-            #if !os(macOS)
-            // Back to how videos play (with the silent switch on, and in the background), unless one
-            // already started and set that itself.
-            if restore { try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback) }
-            #endif
+        let current = playing.flatMap { tracks[$0.videoId]?.player }
+        letGo(except: playing?.videoId)
+        guard let current, let id = playing?.videoId else { finish(); return }
+        playing = nil
+        fade(id, current, to: 0, over: 0.4) { [weak self] in
+            self?.release(id)
+            self?.finish()
         }
     }
 
     /// Stops at once, with no fade: a video is about to play.
     func stopNow() {
-        loading?.cancel()
-        loading = nil
-        label = nil
-        fade?.cancel()
-        fade = nil
-        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
-        endObserver = nil
-        player?.pause()
-        player?.replaceCurrentItem(with: nil)
-        player = nil
-        source = nil
+        letGo(except: nil)
+        playing = nil
+        finish()
+    }
+
+    private func letGo(except kept: String?) {
+        active = false
+        wanted = nil
+        loading.values.forEach { $0.cancel() }
+        loading = [:]
+        for id in Array(tracks.keys) where id != kept { release(id) }
+        order = order.filter { $0 == kept }
+    }
+
+    private func release(_ id: String) {
+        fades[id]?.cancel()
+        fades[id] = nil
+        guard let track = tracks.removeValue(forKey: id) else { return }
+        NotificationCenter.default.removeObserver(track.endObserver)
+        track.player.pause()
+        track.player.replaceCurrentItem(with: nil)
+    }
+
+    private func finish() {
         #if !os(macOS)
+        // Back to how videos play (with the silent switch on, and in the background).
         if tookAudioSession { try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback) }
         #endif
         tookAudioSession = false
@@ -161,22 +241,17 @@ final class RecapSoundtrack {
 
     // MARK: Volume
 
-    private func fade(to volume: Float, over seconds: Double, then finish: (@MainActor () -> Void)? = nil) {
-        guard let player else { return }
-        fade?.cancel()
-        fade = Task {
-            await Self.ramp(player, to: volume, over: seconds)
-            if !Task.isCancelled { finish?() }
-        }
-    }
-
-    private static func ramp(_ player: AVPlayer, to volume: Float, over seconds: Double) async {
-        let steps = max(1, Int(seconds / 0.04))
-        let from = player.volume
-        for step in 1...steps {
-            try? await Task.sleep(for: .milliseconds(40))
-            if Task.isCancelled { return }
-            player.volume = from + (volume - from) * Float(step) / Float(steps)
+    private func fade(_ id: String, _ player: AVPlayer, to volume: Float, over seconds: Double, then finish: (@MainActor () -> Void)? = nil) {
+        fades[id]?.cancel()
+        fades[id] = Task {
+            let steps = max(1, Int(seconds / 0.04))
+            let from = player.volume
+            for step in 1...steps {
+                try? await Task.sleep(for: .milliseconds(40))
+                if Task.isCancelled { return }
+                player.volume = from + (volume - from) * Float(step) / Float(steps)
+            }
+            finish?()
         }
     }
 

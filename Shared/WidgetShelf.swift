@@ -12,9 +12,25 @@ struct WidgetShelf: Codable, Equatable {
         var progress: Double?
         /// "12:34"
         var duration: String?
+        /// Why it's there, for a Top Pick ("Because you watch ChessCorner").
+        var note: String?
 
         /// The 320 × 180 thumbnail; widgets are small enough that the larger ones only cost memory.
         var thumbnailURL: URL? { URL(string: "https://i.ytimg.com/vi/\(id)/mqdefault.jpg") }
+    }
+
+    /// This year's Recap at a glance.
+    struct Recap: Codable, Equatable, Hashable {
+        /// "2026"
+        var title: String
+        /// "124" and "hours" (or minutes), as the Recap's own headline says it.
+        var amount: String
+        var unit: String
+        var videos: Int
+        var topChannel: String?
+        /// "The Relentless Binge Watcher", and its symbol.
+        var personality: String
+        var symbol: String
     }
 
     /// Started but not finished, most recent first.
@@ -23,6 +39,32 @@ struct WidgetShelf: Codable, Equatable {
     var watchLater: [Video] = []
     /// All of Watch Later, not just the few above.
     var watchLaterCount = 0
+    /// Home's Top Picks for You, in order.
+    var topPicks: [Video] = []
+    /// The newest uploads from followed channels that haven't been watched.
+    var latest: [Video] = []
+    var recap: Recap?
+
+    init(continueWatching: [Video] = [], watchLater: [Video] = [], watchLaterCount: Int = 0, topPicks: [Video] = [],
+         latest: [Video] = [], recap: Recap? = nil) {
+        self.continueWatching = continueWatching
+        self.watchLater = watchLater
+        self.watchLaterCount = watchLaterCount
+        self.topPicks = topPicks
+        self.latest = latest
+        self.recap = recap
+    }
+
+    /// Lists added later are optional in the file, so a shelf written by an older version still reads.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        continueWatching = try container.decodeIfPresent([Video].self, forKey: .continueWatching) ?? []
+        watchLater = try container.decodeIfPresent([Video].self, forKey: .watchLater) ?? []
+        watchLaterCount = try container.decodeIfPresent(Int.self, forKey: .watchLaterCount) ?? 0
+        topPicks = try container.decodeIfPresent([Video].self, forKey: .topPicks) ?? []
+        latest = try container.decodeIfPresent([Video].self, forKey: .latest) ?? []
+        recap = try container.decodeIfPresent(Recap.self, forKey: .recap)
+    }
 
     /// Mac apps use the team-prefixed form; iPhone and iPad need the "group." form.
     #if os(macOS)
@@ -65,6 +107,9 @@ struct WidgetShelf: Codable, Equatable {
     enum Kind {
         static let continueWatching = "ContinueWatching"
         static let watchLater = "WatchLater"
+        static let topPicks = "TopPicks"
+        static let latest = "LatestUploads"
+        static let recap = "Recap"
     }
 }
 
@@ -75,12 +120,16 @@ struct WidgetShelf: Codable, Equatable {
 ///     kotube://watch-later         Watch Later from the top
 ///     kotube://liked               Liked videos from the top
 ///     kotube://search?q=QUERY      search (empty: the search field)
+///     kotube://recap               the Recap page
+///     kotube://home                Home
 enum DeepLink: Equatable, Sendable {
     case video(id: String, title: String?)
     case continueWatching
     case watchLater(shuffled: Bool)
     case liked(shuffled: Bool)
     case search(String)
+    case recap
+    case home
 
     static let scheme = "kotube"
 
@@ -98,6 +147,8 @@ enum DeepLink: Equatable, Sendable {
             case "watch-later": self = .watchLater(shuffled: shuffled)
             case "liked": self = .liked(shuffled: shuffled)
             case "search": self = .search(query("q") ?? "")
+            case "recap": self = .recap
+            case "home": self = .home
             default: return nil
             }
         } else if let id = Self.youTubeVideoId(in: url.absoluteString) {
@@ -126,6 +177,10 @@ enum DeepLink: Equatable, Sendable {
         case .search(let query):
             components.host = "search"
             if !query.isEmpty { components.queryItems = [URLQueryItem(name: "q", value: query)] }
+        case .recap:
+            components.host = "recap"
+        case .home:
+            components.host = "home"
         }
         return components.url!
     }

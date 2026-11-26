@@ -35,6 +35,8 @@ extension EngineCheck {
                 try write(first, "playlists/Old-videos.csv", "Video ID,Playlist video creation timestamp\noldaaaaaaaa,2024-01-01T00:00:00+00:00\n")
                 try write(first, "playlists/Watch later-videos.csv", "Video ID,Playlist video creation timestamp\nwl1aaaaaaaa,2024-01-01T00:00:00+00:00\nwl2aaaaaaaa,2024-01-02T00:00:00+00:00\n")
                 try write(first, "history/watch-history.json", history([("hist1aaaaaa", t3), ("hist2aaaaaa", t2), ("hist1aaaaaa", t1)]))
+                try write(first, "music (library and uploads)/music library songs.csv",
+                          "Video ID,Song Title,Album Title,Artist Name 1,Artist Name 2\nmus1aaaaaaa,\"Song, One\",Album,Artist A,Artist B\nmus2aaaaaaa,Song Two,Album,Artist C,\n")
 
                 // The second: Beta unsubscribed, Old deleted, Mix changed, a Watch Later video watched
                 // and removed, one viewing deleted, one new viewing.
@@ -44,6 +46,12 @@ extension EngineCheck {
                 try write(second, "playlists/Mix-videos.csv", "Video ID,Playlist video creation timestamp\nvid1aaaaaaa,2024-01-01T00:00:00+00:00\nvid3aaaaaaa,2024-01-03T00:00:00+00:00\n")
                 try write(second, "playlists/Watch later-videos.csv", "Video ID,Playlist video creation timestamp\nwl1aaaaaaaa,2024-01-01T00:00:00+00:00\n")
                 try write(second, "history/watch-history.json", history([("hist1aaaaaa", t4), ("hist1aaaaaa", t3), ("hist1aaaaaa", t1)]))
+                try write(second, "music (library and uploads)/music library songs.csv",
+                          "Video ID,Song Title,Album Title,Artist Name 1,Artist Name 2\nmus3aaaaaaa,Song Three,Album,Artist D,\nmus1aaaaaaa,\"Song, One\",Album,Artist A,Artist B\n")
+
+                // A third with only subscriptions: what it leaves out (the music library) stays.
+                let third = root.appending(path: "third/Takeout/YouTube and YouTube Music")
+                try write(third, "subscriptions/subscriptions.csv", "Channel Id,Channel Url,Channel Title\nUCaaaaaaaaaaaaaaaaaaaaaa,u,Alpha\n")
 
                 let container = try ModelContainer(for: LibraryStore.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
                 let library = LibraryMaintenance(modelContainer: container)
@@ -54,6 +62,10 @@ extension EngineCheck {
                 expect("first: new playlists", one.playlistsAdded, 2)
                 expect("first: playlist videos added", one.playlistVideosAdded, 5)
                 expect("first: history added", one.historyAdded, 2)
+                expect("first: songs added", one.songsAdded, 2)
+                let song = context.items(in: Playlist.musicLibraryId).first { $0.videoId == "mus1aaaaaaa" }
+                expect("first: song credited", "\(song?.title ?? "") – \(song?.author ?? "")", "Song, One – Artist A, Artist B")
+                expect("first: Music Library in the export's order", context.items(in: Playlist.musicLibraryId).map(\.videoId), ["mus1aaaaaaa", "mus2aaaaaaa"])
                 expect("first: viewings logged", try context.fetchCount(FetchDescriptor<WatchSession>()), 3)
 
                 // Added in KoTube after the import: must survive the next one.
@@ -68,20 +80,27 @@ extension EngineCheck {
                 expect("second: playlists removed", two.playlistsRemoved, 1)
                 expect("second: playlist videos added", two.playlistVideosAdded, 1)
                 expect("second: playlist videos removed", two.playlistVideosRemoved, 3)
+                expect("second: songs added", two.songsAdded, 1)
+                expect("second: songs removed", two.songsRemoved, 1)
                 expect("second: history updated", two.historyUpdated, 1)
                 expect("second: history removed", two.historyRemoved, 1)
                 expect("subscriptions now", try context.fetch(FetchDescriptor<Subscription>()).map(\.name).sorted(), ["Alpha", "Gamma"])
                 expect("Watch Later now", context.items(in: Playlist.watchLaterId).map(\.videoId).sorted(), ["wl1aaaaaaaa", "wl3aaaaaaaa"])
                 expect("Mix now", context.items(in: "takeout:Mix").map(\.videoId).sorted(), ["vid1aaaaaaa", "vid3aaaaaaa"])
+                expect("Music Library now", context.items(in: Playlist.musicLibraryId).map(\.videoId).sorted(), ["mus1aaaaaaa", "mus3aaaaaaa"])
                 expect("Old gone", context.playlist("takeout:Old") == nil, true)
                 expect("history now", try context.fetch(FetchDescriptor<WatchRecord>()).map(\.videoId), ["hist1aaaaaa"])
                 expect("last watched moved on", context.watchRecord(for: "hist1aaaaaa")?.lastWatched == t4, true)
                 expect("viewings now", try context.fetchCount(FetchDescriptor<WatchSession>()), 3)
 
-                let (three, _) = try await library.importTakeout(from: second, profile: profile, previous: snapshot2)
+                let (three, snapshot3) = try await library.importTakeout(from: second, profile: profile, previous: snapshot2)
                 expect("same export again changes nothing",
                        [three.subscriptionsAdded, three.subscriptionsRemoved, three.playlistVideosAdded, three.playlistVideosRemoved,
-                        three.historyAdded, three.historyUpdated, three.historyRemoved], [0, 0, 0, 0, 0, 0, 0])
+                        three.songsAdded, three.songsRemoved, three.historyAdded, three.historyUpdated, three.historyRemoved],
+                       [0, 0, 0, 0, 0, 0, 0, 0, 0])
+
+                let (four, _) = try await library.importTakeout(from: third, profile: profile, previous: snapshot3)
+                expect("left out of the export: songs stay", [four.songsRemoved, context.items(in: Playlist.musicLibraryId).count], [0, 2])
 
                 // Backup and restore into an empty library, twice.
                 expect("backup covers every model", LibraryBackup.coverageProblems(), [String]())

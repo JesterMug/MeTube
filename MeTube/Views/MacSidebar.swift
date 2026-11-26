@@ -36,7 +36,8 @@ struct MacSplitView: View {
                 if !userPlaylists.isEmpty {
                     Section("Playlists") {
                         ForEach(userPlaylists) { list in
-                            row(.playlist(list.playlistId), list.name, "text.line.first.and.arrowtriangle.forward",
+                            row(.playlist(list.playlistId), list.name,
+                                list.isMusicLibrary ? "music.note.list" : "text.line.first.and.arrowtriangle.forward",
                                 count: itemCounts[list.playlistId])
                         }
                     }

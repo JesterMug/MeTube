@@ -158,7 +158,7 @@ struct SettingsView: View {
             } header: {
                 Text("Import and Backup")
             } footer: {
-                Text("\(Self.takeoutHint) Importing again adds what's new and removes what you've removed on YouTube since. A backup holds everything in KoTube: every profile, and your settings.")
+                Text("\(Self.takeoutHint) Subscriptions, playlists, your YouTube Music library and watch history come in. Importing again adds what's new and removes what you've removed on YouTube since. A backup holds everything in KoTube: every profile, and your settings.")
             }
             .fileImporter(isPresented: $picking, allowedContentTypes: pickKind.types) { result in
                 guard case .success(let url) = result else { return }

@@ -25,7 +25,11 @@ final class Playlist {
     static let watchLaterId = "watch-later"
     /// Videos you've liked in KoTube (your own list, synced through iCloud; YouTube isn't told).
     static let likedId = "liked"
+    /// Songs from the YouTube Music library, brought in by a Google Takeout import. An ordinary
+    /// playlist otherwise: it can be renamed, changed or deleted.
+    static let musicLibraryId = "music-library"
     var isWatchLater: Bool { playlistId == Self.watchLaterId }
+    var isMusicLibrary: Bool { playlistId == Self.musicLibraryId }
     /// Watch Later and Liked: always there, never renamed or deleted, and listed on their own.
     var isBuiltIn: Bool { playlistId == Self.watchLaterId || playlistId == Self.likedId }
 }

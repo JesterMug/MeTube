@@ -326,10 +326,10 @@ extension ButtonStyle where Self == PressableButtonStyle {
 
 #if os(iOS)
 extension View {
-    /// The title of a tab's own page: the system's large title, on the leading side, shrinking into the
-    /// bar as the page scrolls (as in Apple's own apps).
+    /// The title of a tab's own page: large, on the leading side, in the navigation bar itself, on the
+    /// same row as its buttons (as in Apple Music), rather than in a band of its own below them.
     func tabPageTitle() -> some View {
-        navigationBarTitleDisplayMode(.large)
+        toolbarTitleDisplayMode(.inlineLarge)
     }
 }
 #endif

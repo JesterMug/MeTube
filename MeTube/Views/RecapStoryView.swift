@@ -114,30 +114,30 @@ struct RecapStoryView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            content
-                .frame(maxWidth: RecapMetrics.columnWidth)
-                .padding(.horizontal, RecapMetrics.sidePadding)
-                // Clear of the progress bar and title, whatever their size on this device.
-                .padding(.top, max(RecapMetrics.topPadding, barHeight + RecapMetrics.barGap))
-                .padding(.bottom, RecapMetrics.bottomPadding)
-                // Exactly the safe area: a card that asks for more room is fitted or clipped, never
-                // allowed to push the story (or its close button) past the edges. The bar is laid
-                // out in this same frame, so the two can't drift apart.
-                .frame(width: geometry.size.width, height: geometry.size.height)
-                .clipped()
-                .overlay(alignment: .top) {
-                    topBar.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
-                }
-                // Behind it, to the very edges of the display; each card's colours cross-fade into the next.
-                .background {
-                    ZStack {
-                        RecapBackground(theme: card?.theme ?? RecapCard.intro.theme)
-                            .id(card)
-                            .transition(.opacity)
-                    }
+            ZStack {
+                // To the very edges of the display; each card's colours cross-fade into the next. It never
+                // moves: only the card slides, so nothing behind the story can show at its edges.
+                RecapBackground(theme: card?.theme ?? RecapCard.intro.theme)
+                    .id(card)
+                    .transition(.opacity)
                     .ignoresSafeArea()
-                }
-                .contentShape(Rectangle())
+                // The card alone slides, inside the safe area, clipped to it: one that asks for more room
+                // is fitted or clipped, never allowed past the edges.
+                content
+                    .frame(maxWidth: RecapMetrics.columnWidth)
+                    .padding(.horizontal, RecapMetrics.sidePadding)
+                    // Clear of the progress bar and title, whatever their size on this device.
+                    .padding(.top, max(RecapMetrics.topPadding, barHeight + RecapMetrics.barGap))
+                    .padding(.bottom, RecapMetrics.bottomPadding)
+                    .frame(width: geometry.size.width, height: geometry.size.height)
+                    .clipped()
+            }
+            .frame(width: geometry.size.width, height: geometry.size.height)
+            // The bar belongs to the story, not a card: it stays put while cards change.
+            .overlay(alignment: .top) {
+                topBar.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
+            }
+            .contentShape(Rectangle())
             #if !os(tvOS)
             .storyGestures(width: geometry.size.width, pressing: $pressing, next: next, previous: previous, close: close)
             #endif

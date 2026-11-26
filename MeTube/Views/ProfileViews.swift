@@ -82,33 +82,47 @@ enum ProfilePhoto {
 /// Switching profile from the Home page (iPhone toolbar, Mac header). Only there once a second profile
 /// exists; profiles are added and managed in Settings.
 struct ProfileMenu: View {
+    @Environment(\.modelContext) private var context
     @Query(sort: \Profile.createdAt) private var profiles: [Profile]
     private let state = ProfileState.shared
     var size: CGFloat = 30
+    @State private var editing: ProfileEditor.Target?
 
     private var current: Profile? { profiles.first { $0.profileId == state.currentId } }
 
+    /// Always there: who's watching, switching (once there's more than one) and adding or editing one.
     var body: some View {
-        if profiles.count > 1 {
-            Menu {
+        Menu {
+            if profiles.count > 1 {
                 Picker("Profile", selection: Binding(get: { state.currentId }, set: { state.switchTo($0) })) {
                     ForEach(profiles) { profile in
                         Text(profile.name).tag(profile.profileId)
                     }
                 }
                 .pickerStyle(.inline)
-            } label: {
-                ProfileAvatar(profile: current, size: size)
             }
-            .menuIndicator(.hidden)
-            #if os(macOS)
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            #endif
-            .accessibilityLabel("Profile")
-            .accessibilityValue(current?.name ?? "")
-            .help("Switch profile")
+            Section {
+                if let current {
+                    Button("Edit Profile…", systemImage: "pencil") { editing = .existing(current) }
+                }
+                Button("Add Profile…", systemImage: "person.badge.plus") {
+                    context.mainProfile()
+                    editing = .new(color: context.unusedProfileColor())
+                }
+            }
+        } label: {
+            ProfileAvatar(profile: current, size: size)
         }
+        .menuIndicator(.hidden)
+        #if os(macOS)
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        #endif
+        .accessibilityLabel("Profile")
+        .accessibilityValue(current?.name ?? Profiles.mainDefaultName)
+        .help("Switch profile")
+        .sheet(item: $editing) { target in ProfileEditor(target: target) }
+        .onAppear { if profiles.isEmpty { context.mainProfile() } }
     }
 }
 

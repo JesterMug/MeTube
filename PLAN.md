@@ -180,6 +180,11 @@ cd engine && npm i youtubei.js@latest && npm run build && npm test
      would need another route because tvOS has no web view
    - "Play All" / autoplay next for playlists
    - Ad Hoc builds for friends (needs their device UDIDs)
+**Versions** (decided 2026-11-27): small fixes keep the version and go out as a new build (the
+build number is the upload's date and time); the version changes only when there is something worth
+listing in What's New, which is shown per version. Items 9–12 below are fixes: they ship as new
+builds of 0.3.4 unless one of them earns a line in What's New.
+
 9. **Next up: profiles across devices** (asked 2026-11-27, not started)
    - **The setup sheet shows for a moment on a device whose profile was already set up elsewhere.**
      It waits up to 8 s for iCloud's first import, then asks, and closes itself when the profile

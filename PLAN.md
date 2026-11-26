@@ -236,6 +236,23 @@ cd engine && npm i youtubei.js@latest && npm run build && npm test
    - **How to test**: keep a library from each earlier version to upgrade from; add `--library-check`
      cases for each merge above; then two real devices on the same iCloud account, one updated and
      one freshly installed, since simulators don't sync.
+12. **Next up: keep the Recap's pictures and sound on the device** (asked 2026-11-27, not started)
+   So playing a Recap doesn't go back to YouTube every time (slower, and many requests in a row is
+   what gets a network asked to "confirm you're not a bot").
+   - **Pictures**: the thumbnails and channel avatars each period's story shows, saved once at the
+     size they're drawn largest (see item 10), reused by the story, the hub and the Recap widget.
+   - **Sound**: the soundtrack streams each card's audio from YouTube on every play
+     (`RecapSoundtrack`, up to one stream per card). Save a short excerpt per pick instead (the
+     part that plays: from the start point, well under a minute), as audio only in an efficient
+     format at the quality it's heard at under the cards, so it doesn't sound worse than now.
+   - **When**: fetched once per period and pick, unhurried and one at a time, while the Recap page
+     is open or the app is idle; never again unless the pick changes. Played from disk; streaming
+     only as a fallback when nothing is saved yet.
+   - **Housekeeping**: a size limit and removal of excerpts for picks no longer in any recap; kept
+     per device (not synced, not in backups); cleared with Clear History and when a profile is
+     deleted; nothing fetched on mobile data if the user has limited that.
+   - **Also count**: the requests the Recap makes today (stream lookups, video kinds, thumbnails)
+     so there's a before and after, and the kinds catch-up stays inside the same budget.
 
 ## Apple account requirements
 | Goal | Free Apple ID | Apple Developer Program ($99/yr) |

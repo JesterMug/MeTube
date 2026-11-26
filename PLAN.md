@@ -194,6 +194,10 @@ cd engine && npm i youtubei.js@latest && npm run build && npm test
      until `mergeDuplicates` runs (5 s later), and both the check and the auto-close in
      `FirstLaunchWelcome` look at whichever comes first, which can be the blank one. Fix: decide
      from any copy that is set up, merge before asking, and wait for imports to go quiet.
+   - **Reported 2026-11-27: the profile picture doesn't sync** (the user sees it on the device that
+     set it and not on the others). Treat as a bug to find, not a check: is the photo saved on the
+     record at all, does the asset upload, does the merge of duplicate main profiles keep the copy
+     without it, and do the menu and Recap redraw when it arrives.
    - **Check that profile pictures reach the other devices**, and how long they take (the photo is
      an iCloud asset, which arrives after the name and colour). Find out whether pictures set
      before 0.3.4 were lost to the duplicate-profile merge, which could keep the blank copy.

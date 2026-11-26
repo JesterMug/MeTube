@@ -200,14 +200,15 @@ struct DownloadsView: View {
                 } label: {
                     Label("Download Options", systemImage: "ellipsis")
                 }
+                // On the button that asked, not the page.
+                .confirmationDialog("Delete all downloads?", isPresented: $confirmDeleteAll, titleVisibility: .visible) {
+                    Button("Delete \(formatBytes(downloads.totalBytes))", role: .destructive) {
+                        withAnimation(.smooth) { downloads.removeAll() }
+                    }
+                } message: {
+                    Text("They're removed from this device only.")
+                }
             }
-        }
-        .confirmationDialog("Delete all downloads?", isPresented: $confirmDeleteAll) {
-            Button("Delete \(formatBytes(downloads.totalBytes))", role: .destructive) {
-                withAnimation(.smooth) { downloads.removeAll() }
-            }
-        } message: {
-            Text("They're removed from this device only.")
         }
     }
 

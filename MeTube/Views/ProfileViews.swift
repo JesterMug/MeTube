@@ -330,6 +330,11 @@ struct ProfileEditor: View {
                 if !isSetup, let existing, existing.profileId != Profiles.mainId {
                     Section {
                         Button("Delete Profile…", role: .destructive) { confirmingDelete = true }
+                            .confirmationDialog("Delete “\(existing.name)”?", isPresented: $confirmingDelete, titleVisibility: .visible) {
+                                Button("Delete Profile and Its Library", role: .destructive) { delete() }
+                            } message: {
+                                Text("Its subscriptions, history, Watch Later, likes and playlists are deleted on all your devices.")
+                            }
                     }
                 }
             }
@@ -350,11 +355,6 @@ struct ProfileEditor: View {
                     Button(isSetup ? "Continue" : existing == nil ? "Add" : "Done") { save() }
                         .disabled(trimmedName.isEmpty)
                 }
-            }
-            .confirmationDialog("Delete “\(existing?.name ?? "")”?", isPresented: $confirmingDelete, titleVisibility: .visible) {
-                Button("Delete Profile and Its Library", role: .destructive) { delete() }
-            } message: {
-                Text("Its subscriptions, history, Watch Later, likes and playlists are deleted on all your devices.")
             }
         }
         #if os(macOS)

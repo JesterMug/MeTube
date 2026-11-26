@@ -210,6 +210,27 @@ struct PlaylistView: View {
                 } label: {
                     Label("Playlist Options", systemImage: "ellipsis")
                 }
+                // Asked from the button that opened the menu, so each question appears beside it
+                // rather than at the bottom of the page.
+                .confirmationDialog("Delete “\(playlist?.name ?? "")”?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                    Button("Delete Playlist", role: .destructive) { if let playlist { context.deletePlaylist(playlist) } }
+                } message: {
+                    Text("The videos stay on YouTube; only this list is removed, on all your devices.")
+                }
+                .confirmationDialog("Clear Watch Later?", isPresented: $confirmClear, titleVisibility: .visible) {
+                    Button("Remove All \(items.count) Videos", role: .destructive) {
+                        withAnimation(.smooth) { for item in items { context.delete(item) } }
+                        try? context.save()
+                    }
+                } message: {
+                    Text("This removes them on all your devices.")
+                }
+                .confirmationDialog("Remove videos you've finished?", isPresented: $confirmRemoveWatched, titleVisibility: .visible) {
+                    Button("Remove Watched Videos", role: .destructive) {
+                        for item in items where watchedIds.contains(item.videoId) { context.delete(item) }
+                        try? context.save()
+                    }
+                }
             }
         }
         .alert("Rename Playlist", isPresented: $renaming) {
@@ -220,25 +241,6 @@ struct PlaylistView: View {
                 guard let playlist, !name.isEmpty else { return }
                 playlist.name = name
                 playlist.updatedAt = .now
-                try? context.save()
-            }
-        }
-        .confirmationDialog("Delete “\(playlist?.name ?? "")”?", isPresented: $confirmDelete) {
-            Button("Delete Playlist", role: .destructive) { if let playlist { context.deletePlaylist(playlist) } }
-        } message: {
-            Text("The videos stay on YouTube; only this list is removed, on all your devices.")
-        }
-        .confirmationDialog("Clear Watch Later?", isPresented: $confirmClear) {
-            Button("Remove All \(items.count) Videos", role: .destructive) {
-                withAnimation(.smooth) { for item in items { context.delete(item) } }
-                try? context.save()
-            }
-        } message: {
-            Text("This removes them on all your devices.")
-        }
-        .confirmationDialog("Remove videos you've finished?", isPresented: $confirmRemoveWatched) {
-            Button("Remove Watched Videos", role: .destructive) {
-                for item in items where watchedIds.contains(item.videoId) { context.delete(item) }
                 try? context.save()
             }
         }

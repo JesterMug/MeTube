@@ -29,6 +29,20 @@ struct VideoSection: View {
     }
 }
 
+/// "Clear all watch history?", asked from whatever it's attached to.
+private struct ClearHistoryConfirmation: ViewModifier {
+    @Binding var isPresented: Bool
+    let clear: () -> Void
+
+    func body(content: Content) -> some View {
+        content.confirmationDialog("Clear all watch history?", isPresented: $isPresented, titleVisibility: .visible) {
+            Button("Clear History", role: .destructive, action: clear)
+        } message: {
+            Text("Resume positions and watch time are cleared too. This can't be undone.")
+        }
+    }
+}
+
 /// Watch history grouped by day. Mac and iPhone add search, a Select mode for removing several
 /// videos at once, and a menu to clear today or everything; every card can be removed on its own.
 struct HistoryView: View {
@@ -103,18 +117,11 @@ struct HistoryView: View {
         #if os(iOS)
         .sensoryFeedback(.impact(weight: .light), trigger: removals)
         #endif
-        .confirmationDialog("Clear all watch history?", isPresented: $confirmClear) {
-            Button("Clear History", role: .destructive) {
-                withAnimation(.smooth) {
-                    try? context.delete(model: WatchRecord.self, where: WatchRecord.inProfile)
-                    WatchLog.forget(videoIds: nil, in: context)
-                    try? context.save()
-                }
-                removals += 1
-            }
-        } message: {
-            Text("Resume positions and watch time are cleared too. This can't be undone.")
-        }
+        #if os(tvOS)
+        // Apple TV asks in the middle of the screen; elsewhere the question belongs to the button that
+        // asked it (see the toolbar).
+        .modifier(ClearHistoryConfirmation(isPresented: $confirmClear, clear: clearAll))
+        #endif
     }
 
     private func grid(_ records: [WatchRecord]) -> some View {
@@ -170,6 +177,15 @@ struct HistoryView: View {
         removals += 1
     }
 
+    private func clearAll() {
+        withAnimation(.smooth) {
+            try? context.delete(model: WatchRecord.self, where: WatchRecord.inProfile)
+            WatchLog.forget(videoIds: nil, in: context)
+            try? context.save()
+        }
+        removals += 1
+    }
+
     #if !os(tvOS)
     private var todayRecords: [WatchRecord] { records.filter { Calendar.current.isDateInToday($0.lastWatched) } }
     private var selectedRecords: [WatchRecord] { visibleRecords.filter { selection.contains($0.persistentModelID) } }
@@ -208,6 +224,9 @@ struct HistoryView: View {
                     Label("More", systemImage: "ellipsis")
                 }
                 .menuIndicator(.hidden)
+                // On the button that asked: attached to the page, the question appeared at the bottom
+                // of the screen, pointing at nothing.
+                .modifier(ClearHistoryConfirmation(isPresented: $confirmClear, clear: clearAll))
             }
         }
     }

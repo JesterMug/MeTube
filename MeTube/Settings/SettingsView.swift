@@ -127,7 +127,7 @@ struct SettingsView: View {
                     confirmClearSearches = true
                 }
                 .disabled(RecentSearches.shared.items.isEmpty)
-                .confirmationDialog("Clear search history?", isPresented: $confirmClearSearches) {
+                .confirmationDialog("Clear search history?", isPresented: $confirmClearSearches, titleVisibility: .visible) {
                     Button("Clear Search History", role: .destructive) { RecentSearches.shared.clear() }
                 } message: {
                     Text("Your recent searches are removed from this device.")
@@ -325,13 +325,15 @@ private struct DownloadsSettingsSection: View {
             LabeledContent("Space Used", value: formatBytes(downloads.totalBytes))
             Button("Delete All Downloads…", role: .destructive) { confirmDeleteAll = true }
                 .disabled(downloads.items.isEmpty)
+                .confirmationDialog("Delete all downloads?", isPresented: $confirmDeleteAll, titleVisibility: .visible) {
+                    Button("Delete \(formatBytes(downloads.totalBytes))", role: .destructive) { downloads.removeAll() }
+                } message: {
+                    Text("They're removed from this device only.")
+                }
         } header: {
             Text("Downloads")
         } footer: {
             Text("Kept on this device only.")
-        }
-        .confirmationDialog("Delete all downloads?", isPresented: $confirmDeleteAll) {
-            Button("Delete \(formatBytes(downloads.totalBytes))", role: .destructive) { downloads.removeAll() }
         }
     }
 }

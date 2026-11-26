@@ -180,6 +180,19 @@ cd engine && npm i youtubei.js@latest && npm run build && npm test
      would need another route because tvOS has no web view
    - "Play All" / autoplay next for playlists
    - Ad Hoc builds for friends (needs their device UDIDs)
+9. **Next up: profiles across devices** (asked 2026-11-27, not started)
+   - **The setup sheet shows for a moment on a device whose profile was already set up elsewhere.**
+     It waits up to 8 s for iCloud's first import, then asks, and closes itself when the profile
+     arrives. On a fresh install the whole library is being imported and the profile isn't first.
+     Get the profile ahead of everything else (ask CloudKit for the profile record directly at
+     launch, or keep a small "set up" marker in iCloud's key-value store, which arrives in seconds
+     and needs no schema change), and don't show the sheet at all while iCloud is still importing.
+   - **Check that profile pictures reach the other devices**, and how long they take (the photo is
+     an iCloud asset, which arrives after the name and colour). Find out whether pictures set
+     before 0.3.4 were lost to the duplicate-profile merge, which could keep the blank copy.
+   - **Check that edits made after a profile is created (name, colour, photo) reach the other
+     devices**, including the profile menu and Recap, which draw the picture themselves.
+   - Test all three on two real devices signed in to the same iCloud account, not simulators.
 
 ## Apple account requirements
 | Goal | Free Apple ID | Apple Developer Program ($99/yr) |

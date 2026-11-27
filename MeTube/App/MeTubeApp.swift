@@ -380,9 +380,34 @@ final class AppState {
         restoreBackup(from: url)
     }
 
+    /// Library › Import from FreeTube…  The app is sandboxed, so FreeTube's folder can't simply be
+    /// read: the panel opens on it, and choosing it is what gives KoTube the right to.
     func importFromFreeTube(into context: ModelContext) {
+        let panel = NSOpenPanel()
+        panel.title = "Import from FreeTube"
+        panel.message = "Choose FreeTube's folder (the one with history.db in it)."
+        panel.prompt = "Import"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.showsHiddenFiles = true
+        // The real home folder (inside the sandbox, the usual one is KoTube's own container).
+        let home = getpwuid(getuid()).flatMap { $0.pointee.pw_dir }.map { URL(fileURLWithPath: String(cString: $0), isDirectory: true) }
+        panel.directoryURL = home?.appending(path: "Library/Application Support/FreeTube", directoryHint: .isDirectory)
+        guard panel.runModal() == .OK, let folder = panel.url else { return }
+        // History alone, or the lot: someone who already brought their subscriptions and playlists
+        // in from YouTube wants only what they watched.
+        let question = NSAlert()
+        question.messageText = "What should be imported from FreeTube?"
+        question.informativeText = "Everything adds its subscriptions and playlists as well as its watch history. Nothing already in KoTube is replaced."
+        question.addButton(withTitle: "Watch History Only")
+        question.addButton(withTitle: "Everything")
+        question.addButton(withTitle: "Cancel")
+        let answer = question.runModal()
+        guard answer != .alertThirdButtonReturn else { return }
+        let scoped = folder.startAccessingSecurityScopedResource()
+        defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
         do {
-            let result = try FreeTubeImporter.run(into: context)
+            let result = try FreeTubeImporter.run(into: context, from: folder, historyOnly: answer == .alertFirstButtonReturn)
             alert = AlertMessage(title: "Import Complete", message: result.summary)
         } catch {
             alert = AlertMessage(title: "Import Failed", message: error.localizedDescription)

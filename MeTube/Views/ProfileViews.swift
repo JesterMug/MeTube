@@ -214,8 +214,6 @@ struct ProfilesSection: View {
         } header: {
             // The Profiles page already has the word as its title.
             if !showsEditButtons { Text("Profiles") }
-        } footer: {
-            Text("Each profile has its own subscriptions, history, Watch Later, likes and playlists, synced through iCloud.")
         }
     }
 
@@ -479,8 +477,6 @@ struct ProfileEditor: View {
                 if !isSetup, let existing {
                     Section {
                         resetButton(existing)
-                    } footer: {
-                        Text("Erases everything in this profile and keeps its name and picture.")
                     }
                 }
                 if !isSetup, let existing, existing.profileId != Profiles.mainId {

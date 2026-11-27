@@ -13,7 +13,12 @@ enum FreeTubeImporter {
         var historyUpdated = 0
         var playlistsAdded = 0
         var playlistVideosAdded = 0
+        /// Only history was asked for.
+        var historyOnly = false
         var summary: String {
+            if historyOnly {
+                return "Added \(historyAdded) history entries" + (historyUpdated > 0 ? " and updated \(historyUpdated) you'd watched since." : ".")
+            }
             var text = "Added \(subscriptionsAdded) subscriptions and \(historyAdded) history entries"
                 + (historyUpdated > 0 ? " (updated \(historyUpdated) existing)" : "")
             text += ", plus \(playlistVideosAdded) videos in \(playlistsAdded) new playlists."
@@ -23,22 +28,22 @@ enum FreeTubeImporter {
 
     enum ImportError: LocalizedError {
         case notFound
-        var errorDescription: String? { "No FreeTube data was found in ~/Library/Application Support/FreeTube." }
+        var errorDescription: String? { "That folder has no FreeTube data. Choose the FreeTube folder in Library › Application Support." }
     }
 
-    static var defaultDirectory: URL {
-        URL.applicationSupportDirectory.appending(path: "FreeTube", directoryHint: .isDirectory)
-    }
-
+    /// `directory`: FreeTube's folder (the one holding `history.db`), chosen by the person.
     @MainActor
-    static func run(into context: ModelContext, from directory: URL = defaultDirectory) throws -> Result {
-        let profiles = try documents(in: directory.appending(path: "profiles.db"))
+    static func run(into context: ModelContext, from directory: URL, historyOnly: Bool = false) throws -> Result {
+        // Any one of the three is enough: history alone, say, for someone who never subscribed there.
+        let profiles = (try? documents(in: directory.appending(path: "profiles.db"))) ?? []
         let history = (try? documents(in: directory.appending(path: "history.db"))) ?? []
+        let lists = (try? documents(in: directory.appending(path: "playlists.db"))) ?? []
+        guard !(profiles.isEmpty && history.isEmpty && lists.isEmpty) else { throw ImportError.notFound }
         var result = Result()
 
         // "allChannels" is FreeTube's main profile; it holds every subscription.
         let allChannels = profiles.first { $0["_id"] as? String == "allChannels" }
-        for channel in allChannels?["subscriptions"] as? [[String: Any]] ?? [] {
+        for channel in historyOnly ? [] : allChannels?["subscriptions"] as? [[String: Any]] ?? [] {
             guard let id = channel["id"] as? String, context.subscription(for: id) == nil else { continue }
             let subscription = Subscription(channelId: id, name: channel["name"] as? String ?? id,
                                             avatarURL: channel["thumbnail"] as? String)
@@ -83,8 +88,9 @@ enum FreeTubeImporter {
             ))
             result.historyAdded += 1
         }
-        importPlaylists(from: (try? documents(in: directory.appending(path: "playlists.db"))) ?? [], into: context, result: &result)
+        if !historyOnly { importPlaylists(from: lists, into: context, result: &result) }
         try context.save()
+        result.historyOnly = historyOnly
         return result
     }
 

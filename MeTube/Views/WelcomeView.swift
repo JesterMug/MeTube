@@ -32,6 +32,18 @@ struct WelcomeView: View {
     /// shows only what's newer than the last list this person saw.
     private static var everythingNew: [Feature] {
         var list = [
+            Feature(symbol: "sparkles.rectangle.stack.fill", color: .orange, title: "Top Picks tuned to you",
+                    detail: "Your likes count now, and clickbait from outside your channels stays out.",
+                    since: "0.30.6"),
+            Feature(symbol: "play.rectangle.on.rectangle.fill", color: Color(red: 0.2, green: 0.8, blue: 0.5), title: "A Recap you can watch",
+                    detail: "Videos play in a small picture as their cards go by, and each card keeps its own time.",
+                    since: "0.30.6"),
+            Feature(symbol: "link", color: .blue, title: "Descriptions you can tap",
+                    detail: "Links, @channels, hashtags and timestamps in a description all work.",
+                    since: "0.30.6"),
+            Feature(symbol: "clock.fill", color: .indigo, title: "Playlists show how long they run",
+                    detail: "Every playlist has its total, imported ones too.",
+                    since: "0.30.6"),
             Feature(symbol: "person.crop.circle.badge.questionmark.fill", color: Color(red: 0.95, green: 0.35, blue: 0.65), title: "A Recap personality that's really you",
                     detail: "Thirty personalities, from what you watch as well as how. Tap yours to see exactly why.",
                     since: "0.30.6"),
@@ -93,7 +105,18 @@ struct WelcomeView: View {
                     detail: "Listen without the picture, and let a video fade out when it's time to stop.",
                     since: "0.3.0"),
         ]
+        #if os(iOS)
+        list.insert(Feature(symbol: "hand.tap.fill", color: .teal, title: "Hold a video to see it in full",
+                            detail: "The whole title, the channel, and why it was picked for you.",
+                            since: "0.30.6"), at: 1)
+        #endif
         #if !os(tvOS)
+        list.insert(Feature(symbol: "music.note", color: Color(red: 0.98, green: 0.3, blue: 0.4), title: "Music as audio",
+                            detail: "Download a song as sound alone at its best quality, and Audio Only now plays the best audio too.",
+                            since: "0.30.6"), at: 4)
+        list.insert(Feature(symbol: "arrow.counterclockwise.circle.fill", color: .purple, title: "Start afresh",
+                            detail: "Settings can write your Recap again, or empty a profile and keep its name and picture.",
+                            since: "0.30.6"), at: 5)
         list.append(Feature(symbol: "arrow.triangle.2.circlepath", color: .green, title: "Stay in sync with YouTube",
                             detail: "Import from Google Takeout again to catch up, Music Library included, and back up your whole library.",
                             since: "0.3.0"))

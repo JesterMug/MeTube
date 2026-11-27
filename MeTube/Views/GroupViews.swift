@@ -205,8 +205,6 @@ struct GroupsEditor: View {
                     }
                 }
                 Button("New Group", systemImage: "plus") { creating = true }
-            } footer: {
-                Text("Filter Home by groups of channels, like “Music” or “Tech”.")
             }
         }
         .navigationTitle("Groups")

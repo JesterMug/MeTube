@@ -504,6 +504,37 @@ extension EngineCheck {
                 let (again, _) = try await restoring.restore(data)
                 expect("restoring again adds nothing", again.added.map(\.count).reduce(0, +), 0)
                 expect("not a backup is refused", (try? await restoring.restore(Data("{}".utf8))) == nil, true)
+                #if os(macOS)
+                // FreeTube: a made-up folder (history alone, as for someone who never subscribed there),
+                // into its own in-memory library; importing again adds nothing.
+                let tube = root.appending(path: "freetube")
+                try write(tube, "history.db", """
+                    {"videoId":"ft1aaaaaaaa","title":"One","author":"Alpha","authorId":"UCalpha","lengthSeconds":600,"watchProgress":300,"timeWatched":1700000000000,"_id":"a"}
+                    {"videoId":"ft2aaaaaaaa","title":"Two","author":"Beta","authorId":"UCbeta","lengthSeconds":120,"watchProgress":120,"timeWatched":1700086400000,"_id":"b"}
+                    {"videoId":"ft1aaaaaaaa","title":"One","author":"Alpha","authorId":"UCalpha","lengthSeconds":600,"watchProgress":450,"timeWatched":1700090000000,"_id":"a"}
+                    {"$$deleted":true,"_id":"b"}
+
+                    """)
+                let tubeContainer = try ModelContainer(for: LibraryStore.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+                let tubeOnce = try FreeTubeImporter.run(into: tubeContainer.mainContext, from: tube)
+                let tubeRecords = try tubeContainer.mainContext.fetch(FetchDescriptor<WatchRecord>())
+                expect("FreeTube: history without subscriptions, later lines win, deleted ones go",
+                       ["\(tubeOnce.historyAdded)", tubeRecords.first?.videoId ?? "-", "\(Int(tubeRecords.first?.position ?? 0))"], ["1", "ft1aaaaaaaa", "450"])
+                let tubeTwice = try FreeTubeImporter.run(into: tubeContainer.mainContext, from: tube)
+                expect("FreeTube: importing again adds nothing", [tubeTwice.historyAdded, tubeTwice.historyUpdated, try tubeContainer.mainContext.fetchCount(FetchDescriptor<WatchSession>())], [0, 0, 1])
+                try write(tube, "profiles.db", "{\"_id\":\"allChannels\",\"subscriptions\":[{\"id\":\"UCalpha\",\"name\":\"Alpha\"}]}\n")
+                let onlyHistory = try FreeTubeImporter.run(into: tubeContainer.mainContext, from: tube, historyOnly: true)
+                let withSubscriptions = try FreeTubeImporter.run(into: tubeContainer.mainContext, from: tube)
+                expect("FreeTube: history only leaves subscriptions out", [onlyHistory.subscriptionsAdded, withSubscriptions.subscriptionsAdded], [0, 1])
+                expect("FreeTube: an empty folder is refused", (try? FreeTubeImporter.run(into: tubeContainer.mainContext, from: root.appending(path: "nothing-here"))) == nil, true)
+                // (`--freetube <folder>`: the same with a real FreeTube folder, counts only.)
+                if let at = args.firstIndex(of: "--freetube"), at + 1 < args.count {
+                    let real = try ModelContainer(for: LibraryStore.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+                    let found = try FreeTubeImporter.run(into: real.mainContext, from: URL(fileURLWithPath: args[at + 1], isDirectory: true))
+                    let again = try FreeTubeImporter.run(into: real.mainContext, from: URL(fileURLWithPath: args[at + 1], isDirectory: true))
+                    print("FreeTube folder: \(found.summary)  Again: \(again.historyAdded) history, \(again.subscriptionsAdded) subscriptions, \(again.playlistVideosAdded) playlist videos added.")
+                }
+                #endif
             } catch {
                 failures += 1
                 print("✗ error: \(error)")

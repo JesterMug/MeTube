@@ -107,8 +107,6 @@ struct SettingsView: View {
                     #endif
             } header: {
                 Text("Content")
-            } footer: {
-                Text("DeArrow lookups don't reveal which video you're watching. Dislike counts are estimates.")
             }
 
             Section {
@@ -118,8 +116,6 @@ struct SettingsView: View {
                 }
             } header: {
                 Text("SponsorBlock")
-            } footer: {
-                Text("Lookups don't reveal which video you're watching.")
             }
 
             #if !os(tvOS)
@@ -164,14 +160,16 @@ struct SettingsView: View {
                 }
             } header: {
                 Text("History")
-            } footer: {
-                Text("Watch time is kept for your yearly recap, in your iCloud. Clearing history clears it too. The soundtrack plays your top song quietly under the recap.")
             }
 
             #if !os(tvOS)
             Section {
                 Button("Import from YouTube…", systemImage: "square.and.arrow.down") { pick(.takeout) }
                     .disabled(appState.libraryWork != nil)
+                #if os(macOS)
+                Button("Import from FreeTube…", systemImage: "square.and.arrow.down.on.square") { appState.importFromFreeTube(into: context) }
+                    .disabled(appState.libraryWork != nil)
+                #endif
                 Button("Back Up Library…", systemImage: "externaldrive") { Task { await backUp() } }
                     .disabled(appState.libraryWork != nil)
                     .fileExporter(isPresented: $exporting, document: backup, contentType: .json,
@@ -198,7 +196,7 @@ struct SettingsView: View {
             } header: {
                 Text("Import and Backup")
             } footer: {
-                Text("\(Self.takeoutHint) Subscriptions, playlists, your YouTube Music library and watch history come in. Importing again adds what's new and removes what you've removed on YouTube since. A backup holds everything in KoTube: every profile, and your settings.")
+                Text(Self.takeoutHint)
             }
             .fileImporter(isPresented: $picking, allowedContentTypes: pickKind.types) { result in
                 guard case .success(let url) = result else { return }
@@ -307,9 +305,8 @@ private struct AppleIntelligenceSection: View {
         } header: {
             Text("Apple Intelligence")
         } footer: {
-            Text(status == .ready
-                 ? "Writes your Recap, finds your interests for Search, understands what you're looking for in your library and picks from Watch Later. \(AppleIntelligence.statusDescription)"
-                 : AppleIntelligence.statusDescription)
+            // Only when there's something to say: why it can't be used here.
+            if status != .ready { Text(AppleIntelligence.statusDescription) }
         }
     }
 }
@@ -343,8 +340,6 @@ private struct EngineSection: View {
             }
         } header: {
             Text("YouTube Engine")
-        } footer: {
-            Text("Updates itself when YouTube changes.")
         }
         .task { await updater.refreshRunning() }
     }
@@ -370,8 +365,6 @@ private struct DownloadsSettingsSection: View {
                 }
         } header: {
             Text("Downloads")
-        } footer: {
-            Text("Kept on this device only.")
         }
     }
 }
@@ -410,8 +403,6 @@ private struct NotificationsSection: View {
             }
         } header: {
             Text("New Video Notifications")
-        } footer: {
-            Text("Or tap the bell next to Subscribe on a channel.")
         }
         .alert("Notifications Are Off", isPresented: $deniedAlert) {
             Button("OK", role: .cancel) {}

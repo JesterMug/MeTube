@@ -99,20 +99,9 @@ struct VideoCard: View {
     }
 
     #if !os(tvOS)
-    /// The channel's picture: a way to the channel when the card knows which it is (a card on the
-    /// channel's own page doesn't show one).
+    /// The channel's picture (a card on the channel's own page doesn't show one).
     @ViewBuilder private var channelAvatar: some View {
-        if hasChannel {
-            let avatar = AvatarView(url: video.channelId.flatMap { avatars[$0] }, name: video.author ?? "", size: 36)
-            if let channelId = video.channelId, !channelId.isEmpty {
-                NavigationLink(value: Route.channel(id: channelId, name: video.author)) { avatar.contentShape(Circle()) }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(video.author.map { "\($0)'s channel" } ?? "Channel")
-                    .help(video.author.map { "Go to \($0)" } ?? "Go to channel")
-            } else {
-                avatar
-            }
-        }
+        if hasChannel { ChannelAvatarLink(video: video) }
     }
     #endif
 
@@ -555,3 +544,25 @@ struct ShortCard: View {
         .videoMenu(video)
     }
 }
+
+#if !os(tvOS)
+/// A video's channel picture, wherever a video is listed: it opens the channel, never the video
+/// (a picture of a person is a way to them). Only a picture when the channel isn't known.
+struct ChannelAvatarLink: View {
+    let video: VideoSummary
+    var size: CGFloat = 36
+    @Environment(\.channelAvatars) private var avatars
+
+    var body: some View {
+        let avatar = AvatarView(url: video.channelId.flatMap { avatars[$0] }, name: video.author ?? "", size: size)
+        if let channelId = video.channelId, !channelId.isEmpty {
+            NavigationLink(value: Route.channel(id: channelId, name: video.author)) { avatar.contentShape(Circle()) }
+                .buttonStyle(.plain)
+                .accessibilityLabel(video.author.map { "\($0)'s channel" } ?? "Channel")
+                .help(video.author.map { "Go to \($0)" } ?? "Go to channel")
+        } else {
+            avatar
+        }
+    }
+}
+#endif

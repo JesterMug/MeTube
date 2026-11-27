@@ -368,7 +368,7 @@ struct RootView: View {
             coverPath = []
         }) {
             if let coverVideo {
-                NavigationStack(path: stack($coverPath)) {
+                NavigationStack(path: coverStack) {
                     WatchView(summary: coverVideo)
                         .id(coverVideo.id)
                         .withRoutes()
@@ -485,6 +485,22 @@ struct RootView: View {
                 present(last)  // after: opening from inside the layer also clears the layer's own stack
             } else {
                 path.wrappedValue = new
+            }
+        })
+    }
+
+    /// The zoom layer's stack. It holds only the video: another video swaps in, and anything else (a
+    /// channel, a playlist) opens on the tab underneath, as a page of the app, while the video tucks
+    /// into the mini player and plays on. (Pushed inside the layer, a channel page sat above the tabs
+    /// and the mini player, with no way back to either but closing it.)
+    private var coverStack: Binding<[Route]> {
+        Binding(get: { coverPath }, set: { new in
+            guard new.count > coverPath.count, let last = new.last else { coverPath = new; return }
+            if last.isVideoPage {
+                present(last)
+            } else {
+                minimizeVideo()
+                push(last)
             }
         })
     }

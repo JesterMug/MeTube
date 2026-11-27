@@ -350,12 +350,26 @@ private struct HistoryCard: View {
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(isSelected ? .isSelected : [])
             } else {
-                NavigationLink(value: Route.video(video)) { card }
-                    .buttonStyle(.plain)
-                    .videoMenu(video) {
-                        Button("Remove from History", systemImage: "minus.circle", role: .destructive, action: remove)
-                        Divider()
+                // The picture and the words open the video; the channel's picture opens the channel.
+                VStack(alignment: .leading, spacing: Self.captionSpacing) {
+                    NavigationLink(value: Route.video(video)) { thumbnail.contentShape(Rectangle()) }
+                        .buttonStyle(.plain)
+                    HStack(alignment: .top, spacing: 12) {
+                        ChannelAvatarLink(video: video)
+                        NavigationLink(value: Route.video(video)) {
+                            HStack(alignment: .top, spacing: 0) {
+                                captions
+                                Spacer(minLength: 0)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                     }
+                }
+                .videoMenu(video) {
+                    Button("Remove from History", systemImage: "minus.circle", role: .destructive, action: remove)
+                    Divider()
+                }
             }
         }
         #endif

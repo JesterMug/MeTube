@@ -32,6 +32,18 @@ struct WelcomeView: View {
     /// shows only what's newer than the last list this person saw.
     private static var everythingNew: [Feature] {
         var list = [
+            Feature(symbol: "list.and.film", color: .metubeRed, title: "Playlists that play like playlists",
+                    detail: "Start from any video and the rest follow, with the list and your place in it on the watch page. Shuffle and repeat too.",
+                    since: "0.3.5"),
+            Feature(symbol: "music.note.list", color: Color(red: 0.98, green: 0.3, blue: 0.4), title: "Continue Listening, and Found on Apple Music",
+                    detail: "The music you played lately has its own row on Home, and a song's page links to the same song in Apple Music.",
+                    since: "0.3.5"),
+            Feature(symbol: "arrow.counterclockwise.circle.fill", color: .blue, title: "Replay, and a clearer History",
+                    detail: "A finished video offers Replay, History says which videos you left unfinished, and every list can be searched.",
+                    since: "0.3.5"),
+            Feature(symbol: "mic.fill", color: .purple, title: "More to ask Siri",
+                    detail: "Play a playlist, open a channel, save or like what's playing, or ask how much you've watched this week.",
+                    since: "0.3.5"),
             Feature(symbol: "rectangle.3.group.fill", color: .teal, title: "New widgets",
                     detail: "Top Picks, New from Your Channels and your Recap join Continue Watching and Watch Later, all redesigned around the artwork.",
                     since: "0.3.4"),
@@ -68,8 +80,12 @@ struct WelcomeView: View {
                             detail: "Turn on the bell for a channel to hear when it posts.",
                             since: "0.3.0"))
         #else
-        // Widgets and photo editing aren't on Apple TV.
-        list.removeAll { $0.title == "New widgets" }
+        // Widgets, photo editing, Continue Listening and the Apple Music link aren't on Apple TV.
+        list.removeAll { $0.title == "New widgets" || $0.title.hasPrefix("Continue Listening") || $0.title.hasPrefix("Replay") }
+        if let index = list.firstIndex(where: { $0.title.hasPrefix("Playlists that play") }) {
+            list[index] = Feature(symbol: "list.and.film", color: .metubeRed, title: list[index].title,
+                                  detail: "Start from any video in a playlist and the rest follow, in order.", since: "0.3.5")
+        }
         #endif
         return list
     }
@@ -309,7 +325,7 @@ extension View {
 enum WhatsNew {
     static let seenKey = "whatsNew.seenVersion"
     /// The last version with something to tell (the newest `since` in the list).
-    static let introducedIn = "0.3.4"
+    static let introducedIn = "0.3.5"
     static var current: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? introducedIn }
 
     /// Not seen yet: an earlier version's (or no) record of it.
@@ -346,7 +362,8 @@ private struct FirstLaunchWelcome: ViewModifier {
             // The profile turned out to be set up while the question was on screen (iCloud delivered
             // it from another device): the question goes away.
             .onChange(of: currentIsSetUp) { _, isSetUp in
-                guard isSetUp, settingUp != nil else { return }
+                // Not from under someone who has started filling it in: what they typed would be lost.
+                guard isSetUp, settingUp != nil, !Profiles.editingSetup else { return }
                 Profiles.markSetUp()
                 settingUp = nil
             }
@@ -398,6 +415,7 @@ private struct FirstLaunchWelcome: ViewModifier {
             // Two devices each make the main profile: fold the copies together before deciding.
             await LibraryMaintenance.background().mergeDuplicates()
             guard Profiles.needsSetUp(currentProfile()), showing == nil, settingUp == nil else { return }
+            Profiles.editingSetup = false
             settingUp = .setup(currentProfile())
         }
     }

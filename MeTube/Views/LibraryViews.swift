@@ -111,6 +111,8 @@ struct HistoryView: View {
         .onChange(of: isSelecting) { _, selecting in
             withAnimation(.smooth(duration: 0.3)) { NowPlaying.shared.isTuckedAway = selecting }
         }
+        // Coming back to the page still selecting (a video was opened over it): tucked away again.
+        .onAppear { NowPlaying.shared.isTuckedAway = isSelecting }
         .onDisappear { NowPlaying.shared.isTuckedAway = false }
         .onChange(of: records.isEmpty) { _, empty in if empty { endSelecting() } }
         #if os(iOS)
@@ -184,6 +186,7 @@ struct HistoryView: View {
         withAnimation(.smooth) {
             try? context.delete(model: WatchRecord.self, where: WatchRecord.inProfile)
             WatchLog.forget(videoIds: nil, in: context)
+            Task { await AppleMusic.shared.forgetAll() }
             try? context.save()
         }
         removals += 1

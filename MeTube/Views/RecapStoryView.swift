@@ -107,6 +107,7 @@ struct RecapStoryView: View {
     @State private var pausedByUser = false
     /// Time already shown of the current card before the latest pause.
     @State private var elapsed: TimeInterval = 0
+    @State private var restarts = 0
     @State private var runStart = Date.now
     #if os(macOS) || os(tvOS)
     @FocusState private var focused: Bool
@@ -165,7 +166,7 @@ struct RecapStoryView: View {
         .statusBarHidden()
         #endif
         .task { await load() }
-        .task(id: AdvanceKey(index: index, paused: paused)) { await autoAdvance() }
+        .task(id: AdvanceKey(index: index, paused: paused, restarts: restarts)) { await autoAdvance() }
         .onChange(of: paused) { _, nowPaused in
             if nowPaused { elapsed += Date.now.timeIntervalSince(runStart) } else { runStart = .now }
         }
@@ -285,6 +286,8 @@ struct RecapStoryView: View {
     private struct AdvanceKey: Equatable {
         let index: Int
         let paused: Bool
+        /// Bumped when the card showing starts over (back, at the first card): its timer starts over too.
+        let restarts: Int
     }
 
     private func load() async {
@@ -342,6 +345,7 @@ struct RecapStoryView: View {
             // At the first card: start it again.
             elapsed = 0
             runStart = .now
+            restarts += 1
             return
         }
         forward = false
@@ -877,6 +881,15 @@ private struct RecapVideoRow: View {
             }
             Spacer(minLength: 0)
         }
+        #if !os(tvOS)
+        // One stop for VoiceOver, as the row was when all of it played: the title and its figures,
+        // and activating it plays the video (not the story's tap underneath).
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(rank.map { "\($0). " } ?? "")\(video.title), \(detail)")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint("Plays the video")
+        .accessibilityAction { onPlay(video) }
+        #endif
     }
 
     private var thumbnail: some View {

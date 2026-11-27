@@ -64,11 +64,13 @@ struct VideoEntityQuery: EntityStringQuery {
 enum ShortcutError: Error, CustomLocalizedStringResourceConvertible {
     case notAVideoLink
     case nothingPlaying
+    case profileGone
 
     var localizedStringResource: LocalizedStringResource {
         switch self {
         case .notAVideoLink: "That isn't a link to a YouTube video."
         case .nothingPlaying: "Nothing is playing in KoTube."
+        case .profileGone: "That profile isn't in KoTube any more."
         }
     }
 }
@@ -213,10 +215,12 @@ struct PlaylistEntityQuery: EntityStringQuery {
         let profile = Profiles.currentId
         let lists = (try? context.fetch(FetchDescriptor<Playlist>(predicate: #Predicate { $0.profileId == profile }, sortBy: [SortDescriptor(\.name)]))) ?? []
         let builtIn = [Playlist.watchLaterId, Playlist.likedId].filter { id in !lists.contains { $0.playlistId == id } }
-        return (lists.map(\.playlistId) + builtIn).map { id in
-            let playable = context.playable(id)
-            return PlaylistEntity(id: id, name: playable.name, count: playable.videos.count)
+        // Names and counts only: a playlist's videos aren't loaded to say how many there are.
+        func count(_ id: String) -> Int {
+            (try? context.fetchCount(FetchDescriptor<PlaylistItem>(predicate: #Predicate { $0.playlistId == id && $0.profileId == profile }))) ?? 0
         }
+        let named = lists.map { PlaylistEntity(id: $0.playlistId, name: $0.isBuiltIn ? ($0.playlistId == Playlist.watchLaterId ? "Watch Later" : "Liked Videos") : $0.name, count: count($0.playlistId)) }
+        return named + builtIn.map { PlaylistEntity(id: $0, name: $0 == Playlist.watchLaterId ? "Watch Later" : "Liked Videos", count: count($0)) }
     }
 
     @MainActor func entities(for identifiers: [String]) async throws -> [PlaylistEntity] { all().filter { identifiers.contains($0.id) } }
@@ -354,6 +358,8 @@ struct OpenRecapIntent: AppIntent {
 
 struct WhatIsPlayingIntent: AppIntent {
     static let title: LocalizedStringResource = "What's Playing"
+    /// Says or changes something of the library: not from a locked device.
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
     static let description = IntentDescription("Says which video is playing in KoTube.")
 
     @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
@@ -365,6 +371,8 @@ struct WhatIsPlayingIntent: AppIntent {
 
 struct SaveCurrentVideoIntent: AppIntent {
     static let title: LocalizedStringResource = "Add Playing Video to Watch Later"
+    /// Says or changes something of the library: not from a locked device.
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
     static let description = IntentDescription("Saves the video that's playing to Watch Later.")
 
     @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
@@ -377,6 +385,8 @@ struct SaveCurrentVideoIntent: AppIntent {
 
 struct LikeCurrentVideoIntent: AppIntent {
     static let title: LocalizedStringResource = "Like Playing Video"
+    /// Says or changes something of the library: not from a locked device.
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
     static let description = IntentDescription("Adds the video that's playing to your Liked Videos.")
 
     @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
@@ -427,6 +437,8 @@ struct SetSpeedIntent: AppIntent {
 
 struct WatchTimeIntent: AppIntent {
     static let title: LocalizedStringResource = "How Much Have I Watched"
+    /// Says or changes something of the library: not from a locked device.
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
     static let description = IntentDescription("Says how long you've watched in KoTube today, this week, this month or this year.")
 
     @Parameter(title: "Period", default: .today) var period: WatchPeriod
@@ -456,7 +468,10 @@ struct SwitchProfileIntent: AppIntent {
     static var parameterSummary: some ParameterSummary { Summary("Switch to \(\.$profile)") }
 
     @MainActor func perform() async throws -> some IntentResult {
-        ProfileState.shared.switchTo(profile.id == ProfileEntityQuery.mainKey ? Profiles.mainId : profile.id)
+        let id = profile.id == ProfileEntityQuery.mainKey ? Profiles.mainId : profile.id
+        // A saved shortcut can outlive the profile it names.
+        guard LibraryStore.shared.mainContext.profiles().contains(where: { $0.profileId == id }) else { throw ShortcutError.profileGone }
+        ProfileState.shared.switchTo(id)
         return .result()
     }
 }
@@ -497,4 +512,13 @@ struct KoTubeShortcuts: AppShortcutsProvider {
     }
 
     static let shortcutTileColor: ShortcutTileColor = .red
+
+    /// Siri learns the names it can be asked for (playlists, channels) when told they've changed:
+    /// at launch, and at most every half minute after the library saves.
+    @MainActor private static var namesUpdated: ContinuousClock.Instant?
+    @MainActor static func namesMayHaveChanged() {
+        if let last = namesUpdated, ContinuousClock.now - last < .seconds(30) { return }
+        namesUpdated = .now
+        updateAppShortcutParameters()
+    }
 }

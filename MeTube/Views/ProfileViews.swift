@@ -43,11 +43,31 @@ struct ProfileAvatar: View {
             .accessibilityHidden(true)
     }
 
+    /// Decoded photos, kept: the avatar is drawn in toolbars and menus that redraw often, and
+    /// decoding the JPEG each time is wasted work.
+    #if canImport(UIKit)
+    private typealias Picture = UIImage
+    #else
+    private typealias Picture = NSImage
+    #endif
+
+    private static let decoded: NSCache<NSData, Picture> = {
+        let cache = NSCache<NSData, Picture>()
+        cache.countLimit = 12
+        return cache
+    }()
+
     private static func image(from data: Data) -> Image? {
+        let key = data as NSData
+        let image: Picture? = decoded.object(forKey: key) ?? {
+            guard let made = Picture(data: data) else { return nil }
+            decoded.setObject(made, forKey: key)
+            return made
+        }()
         #if canImport(UIKit)
-        UIImage(data: data).map(Image.init(uiImage:))
+        return image.map(Image.init(uiImage:))
         #else
-        NSImage(data: data).map(Image.init(nsImage:))
+        return image.map(Image.init(nsImage:))
         #endif
     }
 }
@@ -182,7 +202,7 @@ struct ProfilesSection: View {
 
     var body: some View {
         Section {
-            ForEach(profiles.distinct) { profile in
+            ForEach(profiles.distinct, id: \.profileId) { profile in
                 row(profile)
             }
             Button("Add Profile…", systemImage: "person.badge.plus") { editing = .new(color: context.unusedProfileColor()) }
@@ -298,9 +318,18 @@ struct ProfileEditor: View {
         }
     }
 
+    /// The profile being edited, looked up afresh: while the sheet is open iCloud can deliver another
+    /// copy of it and the clean-up can fold the one the sheet was opened with into that (a deleted
+    /// model mustn't be read or written).
     private var existing: Profile? {
+        guard let editedId else { return nil }
+        return context.profiles().profile(editedId)
+    }
+
+    /// The ID of the profile being edited (nil: a new one), read once while the model is surely alive.
+    private var editedId: String? {
         switch target {
-        case .existing(let profile), .setup(let profile): profile
+        case .existing(let profile), .setup(let profile): profile.isDeleted || profile.modelContext == nil ? Profiles.currentId : profile.profileId
         case .new: nil
         }
     }
@@ -309,14 +338,23 @@ struct ProfileEditor: View {
         if case .setup = target { true } else { false }
     }
 
+    /// Something has been typed, picked or chosen: the setup sheet is no longer closed from under the
+    /// person if iCloud turns out to have the profile already.
+    private func touched() { if isSetup { Profiles.editingSetup = true } }
+
     private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
-        #if os(tvOS)
-        tvBody
-        #else
-        standardBody
-        #endif
+        Group {
+            #if os(tvOS)
+            tvBody
+            #else
+            standardBody
+            #endif
+        }
+        .onChange(of: name) { touched() }
+        .onChange(of: colorIndex) { touched() }
+        .onChange(of: photo) { touched() }
     }
 
     #if os(tvOS)
@@ -551,6 +589,7 @@ struct ProfileEditor: View {
         if profile.photo != photo { profile.photo = photo }
         if context.hasChanges { try? context.save() }
         if isSetup { Profiles.markSetUp() }
+        Profiles.editingSetup = false
         dismiss()
     }
 
@@ -574,7 +613,7 @@ struct WhoIsWatching: View {
         VStack(spacing: 70) {
             Text("Who's watching?").font(.system(size: 64, weight: .bold))
             HStack(spacing: 60) {
-                ForEach(profiles.distinct) { profile in
+                ForEach(profiles.distinct, id: \.profileId) { profile in
                     Button {
                         ProfileState.shared.switchTo(profile.profileId)
                         dismiss()

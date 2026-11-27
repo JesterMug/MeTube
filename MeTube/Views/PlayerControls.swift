@@ -194,7 +194,8 @@ struct PlayingListSection: View {
             let position = queue.position(of: current)
             // A window around the one playing, so a long playlist doesn't bury the rest of the page.
             let start = showsAll ? 0 : max(0, (position?.index ?? 0) - 1)
-            let shown = showsAll ? list.videos[...] : list.videos[start...].prefix(6)
+            // "Show All" stops at 200: every row carries a thumbnail.
+            let shown = showsAll ? list.videos.prefix(200) : list.videos[min(start, list.videos.count - 1)...].prefix(6)
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -208,7 +209,7 @@ struct PlayingListSection: View {
                     toggle("shuffle", "Shuffle", isOn: list.isShuffled) {
                         queue.setShuffled(!list.isShuffled, current: current, inOrder: context.playable(list.playlistId).videos)
                     }
-                    toggle(queue.repeatsList ? "repeat.circle.fill" : "repeat", "Repeat", isOn: queue.repeatsList) { queue.repeatsList.toggle() }
+                    toggle("repeat", "Repeat", isOn: queue.repeatsList) { queue.repeatsList.toggle() }
                 }
                 ForEach(Array(shown.enumerated()), id: \.element.id) { offset, video in
                     let isCurrent = video.id == current
@@ -238,7 +239,9 @@ struct PlayingListSection: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.bouncy)
+                    .allowsHitTesting(!isCurrent)
                     .accessibilityAddTraits(isCurrent ? .isSelected : [])
+                    .accessibilityRemoveTraits(isCurrent ? .isButton : [])
                     .contextMenu { VideoContextMenu(video: video) }
                 }
                 if list.videos.count > shown.count || showsAll {

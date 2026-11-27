@@ -366,19 +366,26 @@ enum LibraryStore {
             func rank(_ profile: Profile) -> Int { profile.setUpRank }
             for copies in Dictionary(grouping: profiles, by: \.profileId).values where copies.count > 1 {
                 // The same choice on every device: by what the copy holds, then by its own values.
-                let ordered = copies.sorted {
-                    (rank($0), $1.createdAt, $0.name) > (rank($1), $0.createdAt, $1.name)
+                func key(_ profile: Profile) -> (Int, Double, String, Int, Int) {
+                    (rank(profile), -profile.createdAt.timeIntervalSinceReferenceDate, profile.name, profile.colorIndex, profile.photo?.count ?? 0)
                 }
+                let ordered = copies.sorted { key($0) > key($1) }
                 let keeper = ordered[0]
                 for other in ordered.dropFirst() {
+                    // Two copies that say exactly the same thing can't be told apart on any device:
+                    // each device would keep its own and delete the other's, and once both deletions
+                    // had synced the profile would be gone everywhere. They're left alone (only one
+                    // is ever shown, see `[Profile].profile(_:)`); the next edit to either makes them
+                    // differ, and then every device agrees which one stays.
+                    if key(other) == key(keeper), other.photo == keeper.photo { continue }
                     if keeper.photo == nil, let photo = other.photo { keeper.photo = photo }
                     if keeper.name.isEmpty || keeper.name == Profiles.mainDefaultName, other.isSetUp, !other.name.isEmpty {
                         keeper.name = other.name
                         keeper.colorIndex = other.colorIndex
                     }
                     context.delete(other)
+                    changed = true
                 }
-                changed = true
             }
         }
         if changed { try? context.save() }
@@ -398,7 +405,12 @@ actor LibraryMaintenance {
         var descriptor = FetchDescriptor<WatchRecord>(predicate: #Predicate { $0.profileId == profile })
         descriptor.propertiesToFetch = [\.videoId, \.position, \.lengthSeconds]
         let records = (try? modelContext.fetch(descriptor)) ?? []
-        return Dictionary(records.compactMap { record in record.progress.map { (record.videoId, $0) } }, uniquingKeysWith: max)
+        // A finished video (by the one rule, `Watched`) reads as 1, and an unfinished one never as
+        // more than 94%: so "watched" asked of this map alone (`Watched.isFinished(progress:length: nil)`,
+        // which without a length means 95%) agrees with History and Continue Watching.
+        return Dictionary(records.compactMap { record in
+            record.progress.map { (record.videoId, record.isFinished ? 1 : min($0, 0.94)) }
+        }, uniquingKeysWith: max)
     }
 }
 

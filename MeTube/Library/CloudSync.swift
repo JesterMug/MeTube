@@ -16,7 +16,6 @@ final class CloudSync {
     private var running = Set<UUID>()
     private var finishedAny = false
     private var lastActivity = ContinuousClock.now
-    private let started = ContinuousClock.now
 
     /// Starts listening (once). Without iCloud there is nothing to wait for.
     func start() {
@@ -24,17 +23,19 @@ final class CloudSync {
         watching = Task { [weak self] in
             let events = NotificationCenter.default
                 .notifications(named: NSPersistentCloudKitContainer.eventChangedNotification)
-                .compactMap { note -> (id: UUID, ended: Bool)? in
+                .compactMap { note -> (id: UUID, ended: Bool, isImport: Bool)? in
+                    // Setting up comes before the first import (the account, the zone) and can take a
+                    // while on a new device: it counts as iCloud being busy too. Exports don't.
                     guard let event = note.userInfo?[NSPersistentCloudKitContainer.eventNotificationUserInfoKey] as? NSPersistentCloudKitContainer.Event,
-                          event.type == .import else { return nil }
-                    return (event.identifier, event.endDate != nil)
+                          event.type != .export else { return nil }
+                    return (event.identifier, event.endDate != nil, event.type == .import)
                 }
             for await event in events {
                 guard let self else { return }
                 self.lastActivity = .now
                 if event.ended {
                     self.running.remove(event.id)
-                    self.finishedAny = true
+                    if event.isImport { self.finishedAny = true }
                 } else {
                     self.running.insert(event.id)
                 }
@@ -53,7 +54,7 @@ final class CloudSync {
             let now = ContinuousClock.now
             let quietFor = (now - lastActivity) / .seconds(1)
             if finishedAny, running.isEmpty, quietFor >= 2 { return }
-            if !finishedAny, running.isEmpty, (now - max(began, started)) / .seconds(1) >= idle { return }
+            if !finishedAny, running.isEmpty, (now - began) / .seconds(1) >= idle, quietFor >= 2 { return }
             if (now - began) / .seconds(1) >= limit { return }
             try? await Task.sleep(for: .milliseconds(250))
         }

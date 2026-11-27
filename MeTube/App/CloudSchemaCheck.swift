@@ -23,7 +23,6 @@ extension EngineCheck {
             print("✗ Couldn't make the data model."); exit(1)
         }
         let folder = URL.temporaryDirectory.appending(path: "KoTubeSchema-\(UUID().uuidString)", directoryHint: .isDirectory)
-        defer { try? FileManager.default.removeItem(at: folder) }
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let description = NSPersistentStoreDescription(url: folder.appending(path: "Schema.store"))
@@ -39,10 +38,12 @@ extension EngineCheck {
                 print("\(entity.name ?? "?"): \(entity.attributesByName.keys.sorted().joined(separator: ", "))")
             }
             try container.initializeCloudKitSchema(options: dryRun ? [.dryRun, .printSchema] : [])
+            try? FileManager.default.removeItem(at: folder)
             print(dryRun ? "\n✓ Dry run: nothing was sent."
                          : "\n✓ The development schema now has every model and field. Deploy it to production in CloudKit Console.")
             exit(0)
         } catch {
+            try? FileManager.default.removeItem(at: folder)
             print("✗ \(error)")
             exit(1)
         }

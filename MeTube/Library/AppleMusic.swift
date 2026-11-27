@@ -19,10 +19,23 @@ actor AppleMusic {
 
     static let enabledKey = "content.appleMusic"
     /// Settings › Found on Apple Music (on unless turned off).
-    nonisolated static var isEnabled: Bool { UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true }
+    /// Never on Apple TV: there's no row to show it in there, and no switch to turn it off.
+    nonisolated static var isEnabled: Bool {
+        #if os(tvOS)
+        false
+        #else
+        UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true
+        #endif
+    }
 
     /// What's been looked up: the song, or (an empty entry) that there wasn't one.
-    private struct Entry: Codable { var song: AppleMusicSong? }
+    private struct Entry: Codable {
+        var song: AppleMusicSong?
+        /// When it was looked up: the oldest go first when the file is full, and "not there" is asked
+        /// again after a while (songs do arrive on Apple Music).
+        var date = Date.now
+    }
+    private static let notFoundLasts: TimeInterval = 30 * 86_400
     private var known: [String: Entry]?
     /// Lookups under way. Their value is nil when the request failed, and `.some(nil)` when Apple
     /// answered and nothing matched.
@@ -32,10 +45,16 @@ actor AppleMusic {
     private static var file: URL { URL.cachesDirectory.appending(path: "MeTube/apple-music.json") }
 
     /// The song for a video, or nil. `title` and `channel` are the video's; `length` its seconds.
+    /// Forgets every lookup (with Clear History: the file is, in effect, a list of songs watched).
+    func forgetAll() {
+        known = [:]
+        try? FileManager.default.removeItem(at: Self.file)
+    }
+
     func song(videoId: String, title: String, channel: String?, length: Int?) async -> AppleMusicSong? {
         guard Self.isEnabled, !videoId.isEmpty else { return nil }
         if known == nil { known = (try? JSONDecoder().decode([String: Entry].self, from: Data(contentsOf: Self.file))) ?? [:] }
-        if let entry = known?[videoId] { return entry.song }
+        if let entry = known?[videoId], entry.song != nil || Date.now.timeIntervalSince(entry.date) < Self.notFoundLasts { return entry.song }
         if let task = looking[videoId] { return await task.value ?? nil }
         let task = Task { await Self.find(title: title, channel: channel, length: length) }
         looking[videoId] = task
@@ -50,7 +69,9 @@ actor AppleMusic {
 
     private func save() {
         guard var known else { return }
-        if known.count > Self.limit { for key in known.keys.prefix(known.count - Self.limit) { known[key] = nil } }
+        if known.count > Self.limit {
+            for (key, _) in known.sorted(by: { $0.value.date < $1.value.date }).prefix(known.count - Self.limit) { known[key] = nil }
+        }
         self.known = known
         try? FileManager.default.createDirectory(at: Self.file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? JSONEncoder().encode(known).write(to: Self.file, options: .atomic)
@@ -69,24 +90,36 @@ actor AppleMusic {
         let results: [Track]
     }
 
+    private static let session = URLSession(configuration: .ephemeral)
+
+    /// The store to search: the device's country when it is one (a region can also be "419" or "001").
+    private static var storefront: String {
+        let region = Locale.current.region?.identifier ?? ""
+        return region.count == 2 && region.allSatisfy { $0.isASCII && $0.isLetter } ? region.uppercased() : "US"
+    }
+
     /// nil: the request failed. `.some(nil)`: it answered and nothing matched.
     private static func find(title: String, channel: String?, length: Int?) async -> AppleMusicSong?? {
         let artist = WatchKind.artistName(fromChannel: channel ?? "")
         let song = WatchKind.songTitle(title, artist: artist)
-        guard !song.isEmpty else { return .some(nil) }
+        // Without an artist to check a result against, or a length to compare, no result could be
+        // trusted: nothing is asked.
+        guard !song.isEmpty, !artist.isEmpty, length != nil else { return .some(nil) }
         var components = URLComponents(string: "https://itunes.apple.com/search")!
         components.queryItems = [
             URLQueryItem(name: "term", value: artist.isEmpty ? song : "\(song) \(artist)"),
             URLQueryItem(name: "entity", value: "song"),
             URLQueryItem(name: "limit", value: "8"),
-            URLQueryItem(name: "country", value: Locale.current.region?.identifier ?? "US"),
+            URLQueryItem(name: "country", value: storefront),
         ]
         guard let url = components.url else { return .some(nil) }
         var request = URLRequest(url: url)
         request.timeoutInterval = 8
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
-              (response as? HTTPURLResponse)?.statusCode == 200,
-              let decoded = try? JSONDecoder().decode(Response.self, from: data) else { return nil }
+        // A session of its own that keeps nothing: no cookies sent or stored.
+        guard let (data, response) = try? await session.data(for: request), let status = (response as? HTTPURLResponse)?.statusCode else { return nil }
+        // Refused as asked (a country without a store): an answer, not a failure to try again.
+        if (400..<500).contains(status) { return .some(nil) }
+        guard status == 200, let decoded = try? JSONDecoder().decode(Response.self, from: data) else { return nil }
         return .some(best(among: decoded.results, song: song, artist: artist, length: length))
     }
 
@@ -105,21 +138,44 @@ actor AppleMusic {
         return plainCore.isEmpty ? plain(title) : plainCore
     }
 
+    /// Words that make a recording a different one: a title carrying one of these that the other
+    /// doesn't is a remix, a live take, a karaoke backing, not the same song.
+    private static let versionWords = ["instrumental", "karaoke", "acapella", "a cappella", "sped up", "slowed", "remix", "live", "cover",
+                                       "acoustic", "demo", "8d", "nightcore", "tribute"]
+
+    private static func versions(in title: String) -> Set<String> {
+        let lowered = title.lowercased()
+        return Set(versionWords.filter { lowered.range(of: "\\b\(NSRegularExpression.escapedPattern(for: $0))\\b", options: .regularExpression) != nil })
+    }
+
+    /// The same artist: the same name, or one name holding the other as whole words ("Luis Fonsi" in
+    /// "Luis Fonsi & Daddy Yankee"), never a short name found inside a longer word.
+    nonisolated static func sameArtist(_ a: String, _ b: String) -> Bool {
+        let (pa, pb) = (plain(a), plain(b))
+        guard pa.count >= 2, pb.count >= 2 else { return false }
+        if pa == pb { return true }
+        func words(_ text: String) -> [String] {
+            text.folding(options: [.diacriticInsensitive, .caseInsensitive, .widthInsensitive], locale: nil)
+                .components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
+        }
+        let (wa, wb) = (words(a), words(b))
+        let (short, long) = wa.count <= wb.count ? (wa, wb) : (wb, wa)
+        guard !short.isEmpty, short.joined().count >= 4, long.count >= short.count else { return false }
+        return (0...(long.count - short.count)).contains { Array(long[$0..<($0 + short.count)]) == short }
+    }
+
     /// Whether a catalogue track is the video's song: the same artist, the same title (one may carry
     /// more, such as "ft. Daddy Yankee" or "- Remastered"), and about the same length.
     nonisolated static func agrees(track: String, by trackArtist: String, seconds: Int?, song: String, artist: String, length: Int?) -> Bool {
-        let (a, b) = (plain(trackArtist), plain(artist))
         let (t, s) = (core(track), core(song))
-        guard a.count >= 2, b.count >= 2, a.contains(b) || b.contains(a) else { return false }
-        guard !t.isEmpty, t == s else { return false }
+        guard sameArtist(trackArtist, artist) else { return false }
+        guard !t.isEmpty, t == s, versions(in: track) == versions(in: song) else { return false }
         // A music video runs a little longer or shorter than the record (an intro, an outro).
         if let seconds, let length, abs(seconds - length) > 25 { return false }
         return true
     }
 
     private static func best(among tracks: [Response.Track], song: String, artist: String, length: Int?) -> AppleMusicSong? {
-        // Without an artist to check against, a title alone could be anyone's song.
-        guard !artist.isEmpty else { return nil }
         let matches = tracks.compactMap { track -> (AppleMusicSong, Int)? in
             guard let name = track.trackName, let by = track.artistName, let link = track.trackViewUrl.flatMap(URL.init(string:)),
                   agrees(track: name, by: by, seconds: track.trackTimeMillis.map { $0 / 1000 }, song: song, artist: artist, length: length)

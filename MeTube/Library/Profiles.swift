@@ -62,6 +62,9 @@ enum Profiles {
     static var askedHere: Bool { UserDefaults.standard.bool(forKey: setUpKey) }
     static func markSetUp() { UserDefaults.standard.set(true, forKey: setUpKey) }
 
+    /// The setup sheet is up and has been typed in (see `ProfileEditor.touched`).
+    @MainActor static var editingSetup = false
+
     /// Setup is asked for only when no device has done it for this profile.
     static func needsSetUp(_ profile: Profile) -> Bool { !profile.isSetUp && !askedHere }
 }
@@ -80,7 +83,8 @@ final class ProfileState {
     func switchTo(_ id: String) {
         guard id != currentId else { return }
         NowPlaying.shared.stop()
-        PlayQueue.shared.clear()
+        PlayQueue.shared.reset()
+        KoTubeShortcuts.updateAppShortcutParameters()
         UserDefaults.standard.set(id, forKey: Profiles.currentKey)
         UserDefaults.standard.set("", forKey: FeedFilter.groupKey)
         RecentSearches.shared.profileChanged()

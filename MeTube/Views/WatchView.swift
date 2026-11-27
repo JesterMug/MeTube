@@ -49,6 +49,8 @@ final class WatchModel {
     }
 
     /// The video to follow this one: the queue, then (with Autoplay) the first of Up Next.
+    @ObservationIgnored private var announcedOpening = false
+
     /// The same song in Apple Music's catalogue, when this is a song and it's surely there.
     private(set) var appleMusicSong: AppleMusicSong?
 
@@ -111,7 +113,11 @@ final class WatchModel {
     func load(context: ModelContext, autoplay: Bool) async {
         guard details == nil else { return }
         loadContext = context
-        PlayQueue.shared.opening(summary.id)
+        // Once per video: a reload (another stream route, a SharePlay hand-off) isn't the video being opened again.
+        if !announcedOpening {
+            announcedOpening = true
+            PlayQueue.shared.opening(summary.id)
+        }
         #if !os(tvOS)
         let download = DownloadManager.shared.item(summary.id)
         let package = DownloadManager.shared.localPackage(for: summary.id)
@@ -156,7 +162,6 @@ final class WatchModel {
         extras = await extrasTask
         // What YouTube says this is (a song, a podcast episode, its category), for the watch log.
         if let extras { VideoKinds.remember(extras.kind, for: summary.id) }
-        await findOnAppleMusic()
         #if !os(tvOS)
         // Offline: what was saved with the download (no related videos or comments).
         if extras == nil { extras = download?.extras }
@@ -168,6 +173,8 @@ final class WatchModel {
         }
         // Collaboration videos come without an owner avatar; use the saved one for followed channels.
         if let channelId, let saved = context.subscription(for: channelId) { fallbackAvatar = saved.avatarURL }
+        // Last, and on its own: nothing on the page waits for it.
+        Task { await findOnAppleMusic() }
     }
 
     /// The summary with the loaded title filled in (deep links and SharePlay joins start without one).
@@ -651,13 +658,15 @@ struct WatchView: View {
                 #else
                 shortcutHints
                 #endif
-                #if !os(tvOS)
-                if let song = model.appleMusicSong, appleMusic {
-                    AppleMusicRow(song: song).transition(.opacity.combined(with: .move(edge: .top)))
-                }
-                #endif
                 if let playback = model.playback { ChaptersRow(session: playback) }
                 DescriptionBox(stats: model.stats, text: model.extras?.description ?? model.details?.description)
+                #if !os(tvOS)
+                // Under the description: it arrives a moment after the page, and what's being read
+                // above it mustn't move.
+                if let song = model.appleMusicSong, appleMusic {
+                    AppleMusicRow(song: song).transition(.opacity)
+                }
+                #endif
                 // Live streams have live chat instead of comments.
                 if model.details?.isLive == true {
                     EmptyView()

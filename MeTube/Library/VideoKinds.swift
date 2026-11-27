@@ -16,7 +16,6 @@ enum VideoKinds {
     /// "Me at the zoo", the first video on YouTube: if there's no answer for this one, YouTube isn't answering.
     private static let knownVideo = "jNQXAC9IVRw"
     private static var learned: [String: String] = [:]
-    private static var isCatchingUp = false
 
     /// The watch page's answer, kept for the sitting's log entry (written once it's a real watch).
     static func remember(_ kind: VideoKind, for videoId: String) {
@@ -25,32 +24,50 @@ enum VideoKinds {
 
     static func tag(for videoId: String) -> String? { learned[videoId] }
 
-    /// Asks about up to `limit` logged videos that have no answer yet. Returns whether any were
-    /// answered, so a caller can go again (and Recap can refresh). Quietly does nothing offline.
+    /// A catch-up under way: a second caller waits for it rather than being told there's nothing to do.
+    private static var running: Task<Bool, Never>?
+
+    /// Asks about up to `limit` logged videos that have no answer yet. Returns whether that got
+    /// anywhere (answers recorded, or videos given up on), so a caller can go again and Recap can
+    /// refresh. Quietly does nothing offline.
     @discardableResult
     static func catchUp(limit: Int = 60) async -> Bool {
-        guard WatchLog.isEnabled, !isCatchingUp else { return false }
-        isCatchingUp = true
-        defer { isCatchingUp = false }
+        guard WatchLog.isEnabled else { return false }
+        if let running { return await running.value }
+        let task = Task { await pass(limit: limit) }
+        running = task
+        let progressed = await task.value
+        running = nil
+        return progressed
+    }
 
+    private static func pass(limit: Int) async -> Bool {
         let maintenance = await LibraryMaintenance.background()
         var misses = UserDefaults.standard.dictionary(forKey: unansweredKey) as? [String: Int] ?? [:]
-        let givenUp = Set(misses.filter { $0.value >= triesBeforeGivingUp }.keys)
-        let ids = await maintenance.videosWithoutKind(limit: limit, skipping: givenUp)
+        let ids = await maintenance.videosWithoutKind(limit: limit, skipping: [])
         guard !ids.isEmpty else { return false }
 
-        let (tags, silent) = await ask(ids)
+        let (answered, silent) = await ask(ids)
         // Nothing answered at all usually means no connection (or YouTube isn't answering just now),
         // not that every video is gone: unless YouTube does answer for a video known to exist, leave
         // them all to be asked again.
-        if tags.isEmpty, await ask([knownVideo]).tags.isEmpty { return false }
-        if !silent.isEmpty {
-            for id in silent { misses[id, default: 0] += 1 }
-            UserDefaults.standard.set(misses, forKey: unansweredKey)
+        if answered.isEmpty, await ask([knownVideo]).tags.isEmpty { return false }
+        var tags = answered
+        for id in silent {
+            misses[id, default: 0] += 1
+            // No answer after a few tries: taken as gone (deleted, private). Recorded on the log as
+            // "asked, no category", which syncs, so no device asks about it again and it stops
+            // standing in the way of the videos behind it.
+            if misses[id, default: 0] >= triesBeforeGivingUp {
+                tags[id] = WatchKind.categoryPrefix
+                misses[id] = nil
+            }
         }
-        guard !tags.isEmpty else { return false }
+        for id in answered.keys { misses[id] = nil }
+        UserDefaults.standard.set(misses, forKey: unansweredKey)
+        guard !tags.isEmpty else { return !silent.isEmpty }
         await maintenance.setKinds(tags)
-        Log.library.info("video kinds: \(tags.count) answered, \(silent.count) not")
+        Log.library.info("video kinds: \(answered.count) answered, \(silent.count) not")
         return true
     }
 

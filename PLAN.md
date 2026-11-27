@@ -180,6 +180,8 @@ cd engine && npm i youtubei.js@latest && npm run build && npm test
      would need another route because tvOS has no web view
    - "Play All" / autoplay next for playlists
    - Ad Hoc builds for friends (needs their device UDIDs)
+**0.3.5** (2026-11-27, the user's call): what has been built since 0.3.4 includes new features (playlists that play, Continue Listening, Found on Apple Music, Siri, Replay), so it ships as 0.3.5 with its own What's New, not as a build of 0.3.4.
+
 **Versions** (decided 2026-11-27): small fixes keep the version and go out as a new build (the
 build number is the upload's date and time); the version changes only when there is something worth
 listing in What's New, which is shown per version. Items 9–12 and 14 below are fixes (13, Siri, 15, playlists, and 17, Apple Music, are features and get their own versions; 16 is small enough to ride along): they ship as new

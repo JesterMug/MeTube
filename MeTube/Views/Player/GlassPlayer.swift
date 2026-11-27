@@ -540,11 +540,13 @@ struct GlassPlayer: View {
         let isDouble = lastTap.map { now.timeIntervalSince($0.time) < 0.3 && hypot($0.point.x - point.x, $0.point.y - point.y) < 40 } ?? false
         lastTap = isDouble ? nil : (now, point)
         #if os(macOS)
+        // At its end a click on the picture does nothing by itself: replaying is the Replay button's
+        // (and Space's) job, and a stray click mustn't count as watching it again.
         if isDouble {
-            session.togglePlayPause()  // put play/pause back as it was
+            if !session.hasEnded { session.togglePlayPause() }  // put play/pause back as it was
             flash = nil
             toggleFullScreen()
-        } else {
+        } else if !session.hasEnded {
             togglePlayback()
         }
         #else

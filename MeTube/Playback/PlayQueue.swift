@@ -28,11 +28,13 @@ final class PlayQueue {
     private(set) var list: PlayingList?
     /// The last video of the list that played: where it picks up after something queued on top of it.
     private var listCursor: String?
+    /// Where that video was in the list, for when it's removed from the playlist while it plays.
+    private var listCursorIndex = 0
     /// The playlist whose page is on screen (or was a moment ago: on the Mac the page gives way to
     /// the video as it opens). A video of it that starts playing plays the playlist from there.
     private var browsing: (list: PlayingList, leftAt: ContinuousClock.Instant?)?
     /// Start the list again when its last video ends.
-    var repeatsList = false { didSet { revision += 1 } }
+    var repeatsList = false
 
     /// Play the first related video when a video ends and the queue is empty.
     var autoplay: Bool = UserDefaults.standard.object(forKey: "autoplay") as? Bool ?? true {
@@ -73,26 +75,53 @@ final class PlayQueue {
         revision += 1
     }
 
+    /// Everything forgotten: the queue, the playlist being played and the one being browsed. For a
+    /// change of profile (the other profile's playlist mustn't carry on playing in this one).
+    func reset() {
+        items = []
+        list = nil
+        listCursor = nil
+        listCursorIndex = 0
+        browsing = nil
+        repeatsList = false
+        revision += 1
+    }
+
     // MARK: Playing a playlist
+
+    /// One of each video, in order. Two devices adding the same video before they sync leave it in a
+    /// playlist twice for a moment; a list that held it twice could never get past the second one.
+    private static func distinct(_ videos: [VideoSummary]) -> [VideoSummary] {
+        var seen = Set<String>()
+        return videos.filter { seen.insert($0.id).inserted }
+    }
 
     /// Plays the playlist as the list (Play All, Shuffle, or opening one of its videos). Returns the
     /// video to start with: `first` if it's in the playlist, else the top of the order.
     @discardableResult
     func play(list playlistId: String, name: String, videos: [VideoSummary], shuffled: Bool = false, startingWith first: String? = nil) -> VideoSummary? {
-        guard !videos.isEmpty else { list = nil; return nil }
+        let videos = Self.distinct(videos)
+        guard !videos.isEmpty else { leaveList(); return nil }
         var order = shuffled ? videos.shuffled() : videos
         // Shuffled from a chosen video: that one first, the rest in the shuffle.
         if shuffled, let first, let index = order.firstIndex(where: { $0.id == first }) { order.insert(order.remove(at: index), at: 0) }
         list = PlayingList(playlistId: playlistId, name: name, videos: order, isShuffled: shuffled)
         listCursor = nil
+        listCursorIndex = 0
         revision += 1
         return order.first { $0.id == first } ?? order.first
     }
 
-    /// A playlist's page is showing (or its videos changed while it is).
+    /// A playlist's page has come on screen: a video of it opened now plays the playlist from there.
     func browse(playlistId: String, name: String, videos: [VideoSummary]) {
-        browsing = (PlayingList(playlistId: playlistId, name: name, videos: videos), nil)
-        follow(playlistId: playlistId, name: name, videos: videos)
+        browsing = (PlayingList(playlistId: playlistId, name: name, videos: Self.distinct(videos)), nil)
+    }
+
+    /// The page's playlist changed while it is (or was) being browsed. Whether the page is still the
+    /// one on screen doesn't change: a page underneath a video mustn't start claiming videos again.
+    func browsedPlaylistChanged(playlistId: String, name: String, videos: [VideoSummary]) {
+        guard let current = browsing, current.list.playlistId == playlistId else { return }
+        browsing = (PlayingList(playlistId: playlistId, name: name, videos: Self.distinct(videos)), current.leftAt)
     }
 
     func stopBrowsing(_ playlistId: String) {
@@ -110,27 +139,38 @@ final class PlayQueue {
     func leaveList() {
         guard list != nil else { return }
         list = nil
+        listCursor = nil
+        listCursorIndex = 0
         revision += 1
     }
 
-    /// Shuffles what's left to play (or puts the playlist back in its own order), keeping `current` where it is.
+    /// Shuffles what's left to play (or puts the playlist back in its own order), keeping what has
+    /// played, and the list's place, where they are. `current` may be something queued on top of the
+    /// list: then the place is the list's own last video.
     func setShuffled(_ shuffled: Bool, current: String, inOrder: [VideoSummary]) {
         guard var playing = list, playing.isShuffled != shuffled else { return }
         if shuffled {
-            let index = playing.videos.firstIndex { $0.id == current } ?? -1
+            let anchor = playing.videos.contains { $0.id == current } ? current : listCursor
+            let index = playing.videos.firstIndex { $0.id == anchor } ?? -1
             playing.videos = Array(playing.videos.prefix(index + 1)) + playing.videos.dropFirst(index + 1).shuffled()
-        } else if !inOrder.isEmpty {
+        } else {
+            let inOrder = Self.distinct(inOrder)
+            // No order to go back to (the playlist is gone): it stays as it is, shuffled.
+            guard !inOrder.isEmpty else { return }
             playing.videos = inOrder
         }
         playing.isShuffled = shuffled
         list = playing
+        if let cursor = listCursor, let index = playing.videos.firstIndex(where: { $0.id == cursor }) { listCursorIndex = index }
         revision += 1
     }
 
-    /// The playlist changed while it plays (a video added, removed or renamed): follow it. In its own
-    /// order the list simply becomes the playlist; shuffled, removed videos drop out and new ones join the end.
+    /// The playlist changed while it plays (a video added, removed or renamed, or the playlist
+    /// deleted): follow it. In its own order the list simply becomes the playlist; shuffled, removed
+    /// videos drop out and new ones join the end.
     func follow(playlistId: String, name: String, videos: [VideoSummary]) {
         guard var playing = list, playing.playlistId == playlistId else { return }
+        let videos = Self.distinct(videos)
         if playing.isShuffled {
             let now = Dictionary(videos.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             let kept = playing.videos.compactMap { now[$0.id] }
@@ -141,13 +181,21 @@ final class PlayQueue {
         }
         playing.name = name
         guard playing != list else { return }
-        list = playing.videos.isEmpty ? nil : playing
-        revision += 1
+        if playing.videos.isEmpty {
+            leaveList()
+        } else {
+            list = playing
+            // Still there: its place may have moved. Gone: the place stays, and what slid into it is next.
+            if let cursor = listCursor, let index = playing.videos.firstIndex(where: { $0.id == cursor }) { listCursorIndex = index }
+            revision += 1
+        }
     }
 
-    /// Where `id` is in the list being played: "3 of 12".
+    /// Where the list is: the place of `id` if it's in the list, else (something queued is playing
+    /// on top of it) of the list's own last video.
     func position(of id: String) -> (index: Int, count: Int)? {
-        guard let list, let index = list.videos.firstIndex(where: { $0.id == id }) else { return nil }
+        guard let list else { return nil }
+        guard let index = list.videos.firstIndex(where: { $0.id == id }) ?? list.videos.firstIndex(where: { $0.id == listCursor }) else { return nil }
         return (index, list.videos.count)
     }
 
@@ -157,11 +205,23 @@ final class PlayQueue {
         return list.videos[index - 1]
     }
 
+    /// What the list plays next. Its place is the last of its own videos that played (not `current`,
+    /// which may be something queued on top, even a later video of this same list). If that video
+    /// has since been removed from the playlist, the one that slid into its place is next.
     private func nextInList(after current: String) -> VideoSummary? {
-        guard let list, let index = list.videos.firstIndex(where: { $0.id == current })
-                ?? list.videos.firstIndex(where: { $0.id == listCursor }) else { return nil }
-        if index + 1 < list.videos.count { return list.videos[index + 1] }
-        return repeatsList && list.videos.count > 1 ? list.videos.first : nil
+        guard let list else { return nil }
+        let videos = list.videos
+        func wrapped(_ index: Int) -> VideoSummary? {
+            if index < videos.count { return videos[index] }
+            return repeatsList ? videos.first : nil
+        }
+        if let index = videos.firstIndex(where: { $0.id == (listCursor ?? current) }) ?? (listCursor == nil ? nil : videos.firstIndex { $0.id == current }) {
+            // Repeat with one video in the list plays it again.
+            return wrapped(index + 1)
+        }
+        // The list's place was removed from the playlist while it played.
+        guard listCursor != nil else { return nil }
+        return wrapped(min(listCursorIndex, videos.count))
     }
 
     // MARK: What's next
@@ -170,27 +230,34 @@ final class PlayQueue {
     /// being played, then (with Autoplay) Up Next.
     func next(after current: String, related: [VideoSummary]) -> VideoSummary? {
         if let queued = items.first(where: { $0.id != current }) { return queued }
-        if let listed = nextInList(after: current) { return listed }
+        if let listed = nextInList(after: current), listed.id != current || repeatsList { return listed }
         guard autoplay else { return nil }
         return related.first { $0.id != current }
     }
 
     /// A video is being opened (before its stream is fetched, while the page it was opened from is
-    /// still the one on screen). Part of the playlist being played: the list moves to it. Opened from
-    /// a playlist's page: that playlist plays on from here. Anything else, unless it was queued on
-    /// top of the list, means the list is no longer what's playing.
+    /// still the one on screen). Queued on top of the list (Play Next): the list keeps its place and
+    /// carries on from there afterwards. Part of the playlist being played: the list moves to it.
+    /// Opened from a playlist's page: that playlist plays on from here. Anything else means the list
+    /// is no longer what's playing.
     func opening(_ id: String) {
-        let wasQueued = contains(id)
-        if let list, list.videos.contains(where: { $0.id == id }) {
+        let before = (list, listCursor)
+        if contains(id), list != nil {
+            // Queued: nothing about the list changes.
+        } else if let list, let index = list.videos.firstIndex(where: { $0.id == id }) {
             listCursor = id
+            listCursorIndex = index
         } else if let opened = browsedList(holding: id) {
-            // Opened from a playlist's page: that playlist plays on from here.
             list = opened
             listCursor = id
-        } else if !wasQueued {
+            listCursorIndex = opened.videos.firstIndex { $0.id == id } ?? 0
+        } else if !contains(id) {
             list = nil
+            listCursor = nil
+            listCursorIndex = 0
         }
-        revision += 1
+        // Only a real change is announced (views animate, and the phone taps, on `revision`).
+        if before.0 != list || before.1 != listCursor { revision += 1 }
     }
 
     /// A video has started: it comes off the queue.

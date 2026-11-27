@@ -145,7 +145,8 @@ final class PlaybackSession {
 
 
         // Resume automatically, without asking (HIG: Playing video), unless it was nearly finished.
-        if !followsGroup, let length = details.lengthSeconds, record.position > 5, record.position < Double(length) - 15 {
+        if !followsGroup, let length = details.lengthSeconds, record.position > 5,
+           !Watched.isFinished(position: record.position, length: Double(length)) {
             player.seek(to: CMTime(seconds: record.position, preferredTimescale: 600))
             time = record.position
         }
@@ -251,14 +252,23 @@ final class PlaybackSession {
     }
 
     func resume() {
+        // At its end, "play" (the lock screen, headphones, a keyboard) means play it again.
+        if hasEnded { replay(); return }
         activate()
         player.play()
     }
 
     func restart() {
-        hasEnded = false
-        player.seek(to: .zero)
-        resume()
+        // The thumbnail stays over the picture until the player is back at the start: a player at
+        // its end has no frame to show, and uncovering it sooner would flash black.
+        player.seek(to: .zero) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.hasEnded = false
+                self.activate()
+                self.player.play()
+            }
+        }
     }
 
     /// From the Replay button, once the video has ended: the start again, as a viewing of its own
@@ -347,6 +357,8 @@ final class PlaybackSession {
         updateCaption(at: seconds)
         // Only touch what changed: every assignment redraws whatever reads it.
         let playing = player.rate != 0
+        // Playing again by some other route (SharePlay, the system's own controls): no longer at its end.
+        if hasEnded, playing, seconds < (duration ?? .infinity) - 1 { hasEnded = false }
         if isPlaying != playing { isPlaying = playing }
         let buffering = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
         if isBuffering != buffering { isBuffering = buffering }
@@ -514,7 +526,9 @@ final class PlaybackSession {
     func changeVolume(by delta: Float) { setVolume((isMuted ? 0 : volume) + delta) }
 
     private func reachedEnd() {
-        savePosition(duration ?? currentPosition, force: true)
+        // The end, by whichever measure is longest: the stream can be a second or two shorter than
+        // the length YouTube gives, and a clip played to its end is watched.
+        savePosition(max(duration ?? 0, Double(details.lengthSeconds ?? 0), currentPosition), force: true)
         // Sleep timer set to the end of this video: stop here (no loop, no next video).
         if SleepTimer.shared.stopsAtEndOfVideo() {
             hasEnded = true

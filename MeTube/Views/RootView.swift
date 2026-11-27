@@ -79,7 +79,16 @@ struct RootView: View {
         @Bindable var appState = appState
         navigationRoot
         .firstLaunchWelcome()
-        .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { _ in scheduleProgressRefresh() }
+        .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { _ in
+            scheduleProgressRefresh()
+            KoTubeShortcuts.namesMayHaveChanged()
+            // The playlist being played follows its own changes (a video added or removed, a rename,
+            // the playlist deleted), whether or not its page is open.
+            if let playing = PlayQueue.shared.list {
+                let playlist = context.playable(playing.playlistId)
+                PlayQueue.shared.follow(playlistId: playing.playlistId, name: playlist.name, videos: playlist.videos)
+            }
+        }
         .task { await refreshProgress() }
         #if !os(tvOS)
         .task { await WidgetShelfWriter.updateRecap() }

@@ -48,7 +48,7 @@ final class BrowseModel {
         let taste = await LibraryMaintenance.background().taste(profile: key.0)
         let interests = await Interests.current(for: taste)
         guard mine == generation, key.0 == Profiles.currentId else { return }
-        let picks = ForYou.rank(feed, taste: taste, interests: interests, limit: 40).filter { (progress[$0.id] ?? 0) < 0.9 }
+        let picks = ForYou.rank(feed, taste: taste, interests: interests, limit: 40).filter { !Watched.isFinished(progress: progress[$0.id], length: nil) }
 
         var tiles: [Tile] = []
         if picks.count >= 3 {
@@ -231,7 +231,7 @@ struct BrowsePage: View {
     /// Both sections appear together, so the page never flashes "Nothing New" while YouTube answers.
     private func load(force: Bool = false) async {
         guard fromChannels == nil || force else { return }
-        let watched = { (id: String) in (progress[id] ?? 0) >= 0.9 }
+        let watched = { (id: String) in Watched.isFinished(progress: progress[id], length: nil) }
         switch destination {
         case .forYou:
             fromChannels = await ForYou.picks(for: feed.videos, progress: progress, limit: 40)

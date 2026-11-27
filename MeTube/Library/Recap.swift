@@ -498,9 +498,13 @@ extension LibraryMaintenance {
             } else {
                 let length = Double(session.lengthSeconds ?? 0)
                 let before = watchedSoFar[session.videoId] ?? 0
-                if before > 0, length <= 0 || Watched.isFinished(position: before, length: length) { rewatches += 1 }
+                // Without a length (a live stream, or an import): only a repeated import counts,
+                // since coming back to a stream isn't watching it again.
+                if before > 0, length > 0 ? Watched.isFinished(position: before, length: length) : !inApp { rewatches += 1 }
+                // Sponsor time skipped was got through too. (Watched at double speed, a video looks
+                // half watched here: speed isn't logged, so a rewatch of one can be missed, never invented.)
                 // An imported viewing has no time: YouTube's history lists it as watched, so it counts as one.
-                watchedSoFar[session.videoId] = before + (seconds > 0 || inApp ? seconds : max(length, 1))
+                watchedSoFar[session.videoId] = before + (seconds > 0 || inApp ? seconds + max(0, session.skippedSeconds) : max(length, 1))
                 add(session, seconds: seconds, weight: weight, to: &videos)
                 if let channelId = session.channelId, hasChannel {
                     add(session, key: channelId, name: session.channelName ?? "", seconds: seconds, weight: weight, day: day, to: &channels)

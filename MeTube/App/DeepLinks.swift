@@ -99,7 +99,7 @@ enum WidgetShelfWriter {
     /// The newest uploads from followed channels that haven't been watched.
     static func setLatest(_ feed: [VideoSummary], progress: [String: Double]) {
         let videos = feed.lazy
-            .filter { $0.isShort != true && (progress[$0.id] ?? 0) < 0.9 }
+            .filter { $0.isShort != true && !Watched.isFinished(progress: progress[$0.id], length: nil) }
             .sorted { ($0.publishedDate ?? .distantPast) > ($1.publishedDate ?? .distantPast) }
             .prefix(4)
             .map { video($0, progress: progress[$0.id].flatMap { $0 > 0.03 ? $0 : nil }) }

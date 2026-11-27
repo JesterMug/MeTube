@@ -37,7 +37,7 @@ enum PickForMe {
         let oldest = candidates.map(\.addedAt).min() ?? now
         let span = max(now.timeIntervalSince(oldest), 1)
         return candidates.filter { candidate in
-            guard (progress[candidate.video.id] ?? 0) < 0.9 else { return false }
+            guard !Watched.isFinished(progress: progress[candidate.video.id], length: nil) else { return false }
             guard let budget else { return true }
             guard let length = candidate.length else { return false }
             return Double(length) <= budget

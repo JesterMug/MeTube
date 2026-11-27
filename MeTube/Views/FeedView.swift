@@ -26,14 +26,21 @@ struct FeedView: View {
 
     private var channels: [(id: String, name: String)] { subscriptions.map { ($0.channelId, $0.name) } }
     private var activeGroup: ChannelGroup? { groupList.first { $0.groupId == groupId } }
-    private var watchedIds: Set<String> { Set(progress.filter { $0.value >= 0.9 }.keys) }
+    private var watchedIds: Set<String> { Set(progress.filter { Watched.isFinished(progress: $0.value, length: nil) }.keys) }
 
-    /// Which of the recent history is music (see `musicVideos`), for Continue Listening.
-    @State private var musicIds: Set<String> = []
+    /// Which of the recent history is music (see `musicVideos`), for Continue Listening. Kept
+    /// between visits and launches of the page (`FeedView.knownMusic`), so the rows are right on the
+    /// first frame instead of songs showing under Continue Watching and then moving.
+    @State private var musicIds: Set<String> = FeedView.knownMusic
+    @MainActor private static var knownMusic: Set<String> = []
+    /// The first answer of this launch has arrived: until then neither row is shown, rather than
+    /// shown wrongly and then rearranged.
+    @State private var musicKnown = !FeedView.knownMusic.isEmpty
 
     /// Started but not finished, most recent first. Songs have their own row.
     private var inProgress: [WatchRecord] {
-        Array(records.lazy.filter { $0.isInProgress && !musicIds.contains($0.videoId) }.prefix(8))
+        guard musicKnown else { return [] }
+        return Array(records.lazy.filter { $0.isInProgress && !musicIds.contains($0.videoId) }.prefix(8))
     }
 
     /// The music played most recently, finished or not: a song is picked up again more often than
@@ -99,7 +106,15 @@ struct FeedView: View {
         .task(id: subscriptions.count) { await feed.refreshIfStale(channels: channels) }
         .task(id: records.map(\.videoId)) {
             let found = await LibraryMaintenance.background().musicVideos(among: records.map(\.videoId), profile: Profiles.currentId)
-            if found != musicIds { withAnimation(.smooth) { musicIds = found } }
+            guard !Task.isCancelled else { return }
+            FeedView.knownMusic = found
+            if !musicKnown {
+                // The first answer: the rows simply appear, as they are.
+                musicIds = found
+                musicKnown = true
+            } else if found != musicIds {
+                withAnimation(.smooth) { musicIds = found }
+            }
         }
         .task(id: feed.videos.count) {
             #if !os(tvOS)
@@ -297,7 +312,8 @@ struct ContinueListeningRow: View {
         let artist = WatchKind.artistName(fromChannel: record.author ?? "")
         return VStack(alignment: .leading, spacing: 6) {
             // The middle square of the video's picture: where a song's artwork sits.
-            RemoteImage(url: URL(string: "https://i.ytimg.com/vi/\(record.videoId)/hq720.jpg"), maxPixels: 400,
+            // 720 on the long side leaves a middle square of about 400 px: sharp at three pixels a point.
+            RemoteImage(url: URL(string: "https://i.ytimg.com/vi/\(record.videoId)/hq720.jpg"), maxPixels: 720,
                         fallback: URL(string: thumbnailURL(for: record.videoId))) {
                 Rectangle().fill(.quaternary)
             }

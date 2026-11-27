@@ -104,8 +104,10 @@ struct RecapHubView: View {
     /// Pull to refresh, and the Mac's Refresh: the figures now, with anything YouTube hasn't been
     /// asked about yet (which videos were songs, which were podcast episodes) asked first.
     private func refresh() async {
-        await VideoKinds.catchUp()
+        // The figures at once (so the pull ends); asking YouTube can take half a minute, and the
+        // figures are read again if that learned anything.
         await load()
+        Task { if await VideoKinds.catchUp() { await load() } }
     }
 
     /// While the page is up, asks YouTube what the videos in the log are, a batch at a time, so the
@@ -264,6 +266,8 @@ private struct RecapTile: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(theme.linear, in: .rect(cornerRadius: 22, style: .continuous))
         .accessibilityElement(children: .combine)
+        // With its year, which the tile itself no longer repeats under the year's heading.
+        .accessibilityLabel("\(entry.period.title), \(entry.seconds >= 60 ? RecapFormat.duration(entry.seconds) : RecapFormat.count(entry.viewings, "video"))")
     }
 
     /// Each month in its own colour.

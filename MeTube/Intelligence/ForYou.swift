@@ -34,6 +34,6 @@ enum ForYou {
         guard !videos.isEmpty else { return [] }
         let taste = await LibraryMaintenance.background().taste(profile: Profiles.currentId)
         let interests = await Interests.current(for: taste)
-        return rank(videos, taste: taste, interests: interests, limit: limit).filter { (progress[$0.id] ?? 0) < 0.9 }
+        return rank(videos, taste: taste, interests: interests, limit: limit).filter { !Watched.isFinished(progress: progress[$0.id], length: nil) }
     }
 }

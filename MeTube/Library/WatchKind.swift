@@ -28,7 +28,9 @@ enum WatchKind {
     static func category(ofTag tag: String?) -> String? {
         guard let tag else { return nil }
         if tag == music { return "Music" }
-        return tag.hasPrefix(categoryPrefix) ? String(tag.dropFirst(categoryPrefix.count)) : nil
+        // "yt:" alone: asked, and YouTube had nothing to say (the video is gone).
+        guard tag.hasPrefix(categoryPrefix), tag.count > categoryPrefix.count else { return nil }
+        return String(tag.dropFirst(categoryPrefix.count))
     }
 
     /// The parts of a viewing the rules look at.

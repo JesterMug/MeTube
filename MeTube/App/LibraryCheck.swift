@@ -309,6 +309,18 @@ extension EngineCheck {
                 await LibraryMaintenance(modelContainer: profileBox).mergeDuplicates()
                 let merged = try ModelContext(profileBox).fetch(FetchDescriptor<Profile>())
                 expect("profile: duplicates merge into the one that was set up", merged.map { "\($0.name) \($0.colorIndex) \($0.isSetUp)" }, ["Sam 3 true"])
+                // Two copies that say exactly the same thing: neither device can tell which to keep,
+                // so neither deletes (each deleting the other's would lose the profile everywhere).
+                let twinBox = try ModelContainer(for: LibraryStore.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+                for _ in 0..<2 {
+                    let twin = Profile(profileId: Profiles.mainId, name: "May", colorIndex: 2)
+                    twin.createdAt = .distantPast
+                    twinBox.mainContext.insert(twin)
+                }
+                try twinBox.mainContext.save()
+                await LibraryMaintenance(modelContainer: twinBox).mergeDuplicates()
+                let twins = try ModelContext(twinBox).fetch(FetchDescriptor<Profile>())
+                expect("profile: identical copies are both left (and one is shown)", ["\(twins.count)", "\(twins.distinct.count)"], ["2", "1"])
                 // A blank copy and a set-up copy of one profile, before they're merged: the set-up one shows.
                 let twoCopies = [Profile(profileId: Profiles.mainId, name: Profiles.mainDefaultName, colorIndex: 0),
                                  Profile(profileId: Profiles.mainId, name: "Sam", colorIndex: 3), Profile(profileId: "kid", name: "Kid", colorIndex: 1)]
@@ -345,8 +357,7 @@ extension EngineCheck {
                     expect("playlist: something queued plays first", [queue.next(after: "b", related: [])?.id ?? "-"], ["x"])
                     queue.opening("x"); queue.started("x")
                     expect("playlist: then the list carries on from where it was", [queue.list?.name ?? "-", queue.next(after: "x", related: [])?.id ?? "-"], ["Mix", "c"])
-                    queue.browse(playlistId: "p", name: "Mix", videos: ["a", "b", "e", "c"].map(v))
-                    queue.opening("b")
+                    queue.follow(playlistId: "p", name: "Mix", videos: ["a", "b", "e", "c"].map(v))
                     expect("playlist: changes to it are followed while it plays", [queue.next(after: "b", related: [])?.id ?? "-", "\(queue.list?.videos.count ?? 0)"], ["e", "4"])
                     queue.opening("c")
                     expect("playlist: the end stops, or starts again with Repeat", [queue.next(after: "c", related: [])?.id ?? "-"], ["-"])
@@ -356,6 +367,28 @@ extension EngineCheck {
                     queue.setShuffled(true, current: "b", inOrder: [])
                     expect("playlist: shuffling keeps what's played and the one playing in place",
                            [queue.list?.videos.prefix(2).map(\.id).joined() ?? "", "\(Set(queue.list?.videos.map(\.id) ?? []).count)"], ["ab", "4"])
+                    // Play Next on a later video of the list: it plays, then the list goes on from where it was.
+                    queue.play(list: "p", name: "Mix", videos: ["a", "b", "c", "d", "e"].map(v))
+                    queue.opening("a")
+                    queue.playNext(v("d"))
+                    queue.opening("d"); queue.started("d")
+                    expect("playlist: a later video queued with Play Next doesn't skip the ones between", [queue.next(after: "d", related: [])?.id ?? "-"], ["b"])
+                    // The video playing is removed from the playlist: what slid into its place is next.
+                    queue.opening("b")
+                    queue.follow(playlistId: "p", name: "Mix", videos: ["a", "c", "d", "e"].map(v))
+                    expect("playlist: removing the video that's playing doesn't end the list", [queue.next(after: "b", related: [])?.id ?? "-"], ["c"])
+                    // The same video twice (two devices added it before syncing): once in the list.
+                    queue.play(list: "p", name: "Mix", videos: ["a", "x", "b", "x", "c"].map(v))
+                    queue.opening("b")
+                    expect("playlist: a video in it twice plays once", ["\(queue.list?.videos.count ?? 0)", queue.next(after: "b", related: [])?.id ?? "-"], ["4", "c"])
+                    // A page underneath whose playlist changes doesn't start claiming videos again.
+                    queue.browse(playlistId: "q", name: "Other", videos: ["m", "n"].map(v))
+                    queue.stopBrowsing("q")
+                    queue.browsedPlaylistChanged(playlistId: "q", name: "Other", videos: ["m", "n", "o"].map(v))
+                    queue.reset()
+                    expect("playlist: a change of profile forgets the list", ["\(queue.list == nil)", "\(queue.isEmpty)"], ["true", "true"])
+                    queue.browse(playlistId: "p", name: "Mix", videos: videos)
+                    queue.opening("b")
                     queue.stopBrowsing("p")
                     queue.opening("zzz")
                     expect("playlist: a video from somewhere else leaves it", ["\(queue.list == nil)"], ["true"])
@@ -372,8 +405,8 @@ extension EngineCheck {
                         AppleMusic.agrees(track: "Halo", by: "Beyoncé", seconds: 261, song: "Halo", artist: "Beyonce", length: 263)],
                        [true, false, false, true, true])
                 expect("what's new: only what's newer than the last list seen",
-                       [WhatsNew.isDue(seen: nil), WhatsNew.isDue(seen: "0.3.3"), WhatsNew.isDue(seen: "0.3.4"), WhatsNew.isDue(seen: "0.4.0")],
-                       [true, true, false, false])
+                       [WhatsNew.isDue(seen: nil), WhatsNew.isDue(seen: "0.3.3"), WhatsNew.isDue(seen: "0.3.4"), WhatsNew.isDue(seen: "0.3.5"), WhatsNew.isDue(seen: "0.3.10")],
+                       [true, true, true, false, false])
 
                 // Backup and restore into an empty library, twice.
                 expect("backup covers every model", LibraryBackup.coverageProblems(), [String]())

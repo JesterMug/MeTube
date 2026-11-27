@@ -120,7 +120,8 @@ struct ShelfProvider: TimelineProvider {
         let videos = Array(list.videos(in: shelf).prefix(family.videoCount))
         // Only the pictures this size draws: the first for small, the first plus the rows for large.
         let pictured = family == .systemLarge || family == .systemExtraLarge ? videos : Array(videos.prefix(1))
-        let thumbnails = family.showsThumbnails ? await ThumbnailCache.images(for: pictured) : [:]
+        // The first is the widget's artwork (sharp); the rest are small rows.
+        let thumbnails = family.showsThumbnails ? await ThumbnailCache.images(for: pictured, artwork: videos.first?.id) : [:]
         return ShelfEntry(date: .now, content: ShelfContent(list: list, videos: videos, total: list.total(in: shelf), thumbnails: thumbnails))
     }
 }
@@ -150,10 +151,13 @@ struct RecapProvider: TimelineProvider {
 /// Saved at the size a widget draws them (sharp on a Retina screen, a fraction of the original's
 /// weight: a widget has little memory to draw with).
 enum ThumbnailCache {
-    /// Longest side kept, in pixels: a large widget's artwork at three pixels a point.
-    private static let side = 720
-    /// In the file names, so pictures saved smaller by earlier versions are fetched again.
-    private static let version = "v2"
+    /// Longest side kept, in pixels, for a widget's artwork. A widget's pictures have a budget (too
+    /// many pixels in all and the system draws the widget blank), so only the artwork is kept this
+    /// large; a row's picture is the small thumbnail as it comes (320×180, drawn at about 230).
+    private static let side = 640
+    /// In the file names, so pictures saved at other sizes by earlier versions are fetched again:
+    /// "<id>.a3.jpg" for artwork, "<id>.r3.jpg" for a row.
+    private static let suffixes = (artwork: ".a3.jpg", row: ".r3.jpg")
 
     private static func fetch(_ url: URL?) async -> Data? {
         guard let url else { return nil }
@@ -178,16 +182,17 @@ enum ThumbnailCache {
         return CGImageDestinationFinalize(destination) ? output as Data : nil
     }
 
-    static func images(for videos: [WidgetShelf.Video]) async -> [String: PlatformImage] {
+    static func images(for videos: [WidgetShelf.Video], artwork: String?) async -> [String: PlatformImage] {
         guard let directory = WidgetShelf.thumbnailDirectory else { return [:] }
         var images: [String: PlatformImage] = [:]
         await withTaskGroup(of: (String, PlatformImage?).self) { group in
             for video in videos {
                 group.addTask {
-                    let file = directory.appending(path: "\(video.id).\(version).jpg")
+                    let isArtwork = video.id == artwork
+                    let file = directory.appending(path: video.id + (isArtwork ? suffixes.artwork : suffixes.row))
                     if let data = try? Data(contentsOf: file), let image = PlatformImage(data: data) { return (video.id, image) }
-                    // The sharp one, else (a video without it) the small one every video has.
-                    var fetched = await fetch(video.sharpThumbnailURL)
+                    // Artwork: the sharp one, else (a video without it) the small one every video has.
+                    var fetched = isArtwork ? await fetch(video.sharpThumbnailURL) : nil
                     if fetched == nil { fetched = await fetch(video.thumbnailURL) }
                     guard let fetched, let data = sized(fetched), let image = PlatformImage(data: data) else { return (video.id, nil) }
                     try? data.write(to: file, options: .atomic)
@@ -204,9 +209,10 @@ enum ThumbnailCache {
 
     private static func prune(_ directory: URL, keeping ids: Set<String>) {
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
-        // "<id>.v2.jpg": anything else (another video's, or an earlier version's "<id>.jpg") goes.
-        for file in files where !(file.lastPathComponent.hasSuffix(".\(version).jpg")
-                                  && ids.contains(String(file.lastPathComponent.dropLast(version.count + 5)))) {
+        // Anything that isn't a current video's picture in a current form goes (earlier versions' files too).
+        for file in files where ![suffixes.artwork, suffixes.row].contains(where: { suffix in
+            file.lastPathComponent.hasSuffix(suffix) && ids.contains(String(file.lastPathComponent.dropLast(suffix.count)))
+        }) {
             try? FileManager.default.removeItem(at: file)
         }
     }

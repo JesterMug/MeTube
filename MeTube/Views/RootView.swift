@@ -83,6 +83,8 @@ struct RootView: View {
         navigationRoot
         #if !os(tvOS)
         .overlay(alignment: .bottom) { LibraryWorkPill() }
+        #else
+        .overlay(alignment: .bottom) { DoneNotice() }
         #endif
         .firstLaunchWelcome()
         .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { _ in
@@ -769,7 +771,9 @@ private struct LibraryWorkPill: View {
 
     var body: some View {
         ZStack {
-            if let work = appState.libraryWork {
+            if let notice = appState.notice {
+                done(notice)
+            } else if let work = appState.libraryWork {
                 pill(work, fraction: appState.libraryProgress)
             } else if let titles = appState.titlesWork {
                 pill("Fetching titles: \(titles.done.formatted()) of \(titles.total.formatted())",
@@ -777,6 +781,8 @@ private struct LibraryWorkPill: View {
             }
         }
         .animation(.smooth(duration: 0.3), value: appState.libraryWork == nil && appState.titlesWork == nil)
+        .animation(.smooth(duration: 0.3), value: appState.notice)
+        .sensoryFeedback(.success, trigger: appState.notice) { _, now in now != nil }
         .allowsHitTesting(false)
     }
 
@@ -793,6 +799,18 @@ private struct LibraryWorkPill: View {
         #else
         return 14 + playing + (NowPlaying.shared.model == nil ? 0 : 24)
         #endif
+    }
+
+    /// Something finished: a tick and what it was.
+    private func done(_ label: String) -> some View {
+        Label(label, systemImage: "checkmark.circle.fill")
+            .font(.footnote.weight(.semibold))
+            .lineLimit(1)
+            .padding(.horizontal, 14)
+            .frame(height: 36)
+            .glassCapsule(interactive: false)
+            .padding(.bottom, clearance)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
     private func pill(_ label: String, fraction: Double?) -> some View {
@@ -812,6 +830,29 @@ private struct LibraryWorkPill: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
         .accessibilityValue(fraction.map { "\(Int($0 * 100)) percent" } ?? "")
+    }
+}
+#endif
+
+#if os(tvOS)
+/// Something just finished ("Profile Reset"), said at the bottom of the screen for a few seconds.
+private struct DoneNotice: View {
+    @Environment(AppState.self) private var appState
+
+    var body: some View {
+        ZStack {
+            if let notice = appState.notice {
+                Label(notice, systemImage: "checkmark.circle.fill")
+                    .font(.headline)
+                    .padding(.horizontal, 32)
+                    .frame(height: 72)
+                    .glassEffect(.regular, in: .capsule)
+                    .padding(.bottom, 60)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.smooth(duration: 0.3), value: appState.notice)
+        .allowsHitTesting(false)
     }
 }
 #endif

@@ -192,6 +192,21 @@ final class AppState {
     var alert: AlertMessage?
     /// Mac: the Recap story playing over the whole window (elsewhere it's a full-screen cover).
     var presentedRecap: RecapPeriod?
+    /// Something just finished ("Profile Reset"): said at the bottom of the window for a few seconds,
+    /// wherever you are, so it's seen even when the page that did it has closed.
+    private(set) var notice: String?
+    @ObservationIgnored private var noticeEnds: Task<Void, Never>?
+
+    func announce(_ text: String) {
+        noticeEnds?.cancel()
+        notice = text
+        AccessibilityNotification.Announcement(text).post()
+        noticeEnds = Task {
+            try? await Task.sleep(for: .seconds(3.5))
+            if !Task.isCancelled { notice = nil }
+        }
+    }
+
     /// Incremented by the menu command; FeedView refreshes when it changes.
     private(set) var feedRefreshRequests = 0
 

@@ -199,7 +199,6 @@ struct ProfilesSection: View {
     @Query(sort: \Profile.createdAt) private var profiles: [Profile]
     private let state = ProfileState.shared
     @State private var editing: ProfileEditor.Target?
-    @State private var confirmingReset = false
 
     var body: some View {
         Section {
@@ -210,8 +209,7 @@ struct ProfilesSection: View {
                 .onAppear { context.mainProfile() }
                 .sheet(item: $editing) { target in ProfileEditor(target: target) }
             if let current = profiles.profile(state.currentId) {
-                Button("Reset This Profile…", systemImage: "trash", role: .destructive) { confirmingReset = true }
-                    .resetProfileDialog(current, isPresented: $confirmingReset) { context.resetProfileAndWhatFollows(current) }
+                ResetProfileButton(profile: current, title: "Reset This Profile…", systemImage: "trash")
             }
         } header: {
             // The Profiles page already has the word as its title.
@@ -292,7 +290,6 @@ struct ProfileEditor: View {
     @State private var photo: Data?
     @State private var colorIndex: Int
     @State private var confirmingDelete = false
-    @State private var confirmingReset = false
     @State private var saved = false
     #if !os(tvOS)
     @State private var photoItem: PhotosPickerItem?
@@ -608,11 +605,7 @@ struct ProfileEditor: View {
     }
 
     private func resetButton(_ existing: Profile) -> some View {
-        Button("Reset Profile…", role: .destructive) { confirmingReset = true }
-            .resetProfileDialog(existing, isPresented: $confirmingReset) {
-                context.resetProfileAndWhatFollows(existing)
-                dismiss()
-            }
+        ResetProfileButton(profile: existing, title: "Reset Profile…")
     }
 
     private func delete() {
@@ -656,13 +649,46 @@ struct WhoIsWatching: View {
 }
 #endif
 
-extension View {
-    /// "Reset “Me”?": asked the same way wherever a profile can be reset.
-    func resetProfileDialog(_ profile: Profile, isPresented: Binding<Bool>, reset: @escaping () -> Void) -> some View {
-        confirmationDialog("Reset “\(profile.name)”?", isPresented: isPresented, titleVisibility: .visible) {
-            Button("Erase Everything in This Profile", role: .destructive, action: reset)
+/// "Reset Profile…": asks first, erases, then says it's done (the row reads "Profile Reset" for a few
+/// seconds), the same wherever a profile can be reset.
+struct ResetProfileButton: View {
+    let profile: Profile
+    let title: LocalizedStringKey
+    var systemImage: String?
+    @Environment(\.modelContext) private var context
+    @Environment(AppState.self) private var appState
+    @State private var confirming = false
+    @State private var wasReset = false
+
+    var body: some View {
+        Button(role: wasReset ? nil : .destructive) { confirming = true } label: {
+            if wasReset {
+                Label("Profile Reset", systemImage: "checkmark.circle.fill")
+            } else if let systemImage {
+                Label(title, systemImage: systemImage)
+            } else {
+                Text(title)
+            }
+        }
+        .contentTransition(.symbolEffect(.replace))
+        .disabled(wasReset)
+        .confirmationDialog("Reset “\(profile.name)”?", isPresented: $confirming, titleVisibility: .visible) {
+            Button("Erase Everything in This Profile", role: .destructive) { reset() }
         } message: {
             Text("Its subscriptions, history, watch time, Watch Later, likes, playlists and Recap are deleted on all your devices. Its name and picture stay. This can't be undone.")
+        }
+        .accessibilityLabel(wasReset ? Text("Profile Reset") : Text(title))
+    }
+
+    private func reset() {
+        context.resetProfileAndWhatFollows(profile)
+        // Said twice on purpose: here on the button, and across the bottom of the window, because
+        // emptying the library can close the page this button is on.
+        appState.announce("Profile Reset")
+        withAnimation(.smooth(duration: 0.3)) { wasReset = true }
+        Task {
+            try? await Task.sleep(for: .seconds(4))
+            withAnimation(.smooth(duration: 0.3)) { wasReset = false }
         }
     }
 }

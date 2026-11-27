@@ -23,19 +23,21 @@ final class CloudSync {
         watching = Task { [weak self] in
             let events = NotificationCenter.default
                 .notifications(named: NSPersistentCloudKitContainer.eventChangedNotification)
-                .compactMap { note -> (id: UUID, ended: Bool, isImport: Bool)? in
+                .compactMap { note -> (id: UUID, ended: Bool, delivered: Bool)? in
                     // Setting up comes before the first import (the account, the zone) and can take a
                     // while on a new device: it counts as iCloud being busy too. Exports don't.
                     guard let event = note.userInfo?[NSPersistentCloudKitContainer.eventNotificationUserInfoKey] as? NSPersistentCloudKitContainer.Event,
                           event.type != .export else { return nil }
-                    return (event.identifier, event.endDate != nil, event.type == .import)
+                    return (event.identifier, event.endDate != nil, event.type == .import && event.succeeded)
                 }
             for await event in events {
                 guard let self else { return }
                 self.lastActivity = .now
                 if event.ended {
                     self.running.remove(event.id)
-                    if event.isImport { self.finishedAny = true }
+                    // Only an import that worked says anything: one that failed (no connection yet)
+                    // delivered nothing, and the library is no more complete than before it.
+                    if event.delivered { self.finishedAny = true }
                 } else {
                     self.running.insert(event.id)
                 }
@@ -43,19 +45,28 @@ final class CloudSync {
         }
     }
 
-    /// Returns once iCloud's imports have gone quiet: at least one has finished, none is running and
-    /// none has started for a couple of seconds. Gives up waiting when nothing at all has happened
-    /// for `idle` seconds (offline, or not signed in to iCloud), and in any case after `limit`.
-    func waitUntilQuiet(idle: Double = 6, limit: Double = 45) async {
+    /// Returns once iCloud's imports have gone quiet: at least one has finished and worked, none is
+    /// running, and none has started for `quiet` seconds.
+    ///
+    /// A new device's first import can run for minutes with a big library, and the profile may come in
+    /// a later import than the channels do. So an import under way is waited for however long it
+    /// takes (up to `limit`), and "quiet" is several seconds, not a pause between two imports. It
+    /// used to give up after 45 seconds whatever was happening, and take two seconds' silence as the
+    /// end: with a large library the question about the profile came up before the profile had.
+    ///
+    /// With nothing happening at all (offline, not signed in to iCloud, or a brand-new account with
+    /// nothing to bring in) it stops waiting after `idle` seconds.
+    func waitUntilQuiet(quiet: Double = 8, idle: Double = 15, limit: Double = 600) async {
         guard LibraryStore.isSyncing else { return }
         start()
         let began = ContinuousClock.now
         while !Task.isCancelled {
             let now = ContinuousClock.now
-            let quietFor = (now - lastActivity) / .seconds(1)
-            if finishedAny, running.isEmpty, quietFor >= 2 { return }
-            if !finishedAny, running.isEmpty, (now - began) / .seconds(1) >= idle, quietFor >= 2 { return }
-            if (now - began) / .seconds(1) >= limit { return }
+            let quietFor = (now - lastActivity) / .seconds(1), waited = (now - began) / .seconds(1)
+            if running.isEmpty, quietFor >= quiet {
+                if finishedAny || waited >= idle { return }
+            }
+            if waited >= limit { return }
             try? await Task.sleep(for: .milliseconds(250))
         }
     }

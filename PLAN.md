@@ -182,7 +182,7 @@ cd engine && npm i youtubei.js@latest && npm run build && npm test
    - Ad Hoc builds for friends (needs their device UDIDs)
 **Versions** (decided 2026-11-27): small fixes keep the version and go out as a new build (the
 build number is the upload's date and time); the version changes only when there is something worth
-listing in What's New, which is shown per version. Items 9–12 below are fixes (13, Siri, is a feature and gets its own version): they ship as new
+listing in What's New, which is shown per version. Items 9–12 and 14 below are fixes (13, Siri, and 15, playlists, are features and get their own versions): they ship as new
 builds of 0.3.4 unless one of them earns a line in What's New.
 
 9. **Next up: profiles across devices** (asked 2026-11-27, not started)
@@ -281,6 +281,59 @@ builds of 0.3.4 unless one of them earns a line in What's New.
    - **Care**: actions that delete or change a lot ask first; answers come from the library, never
      invented; it works per profile; Apple TV and Mac get whatever their Siri supports.
    - **Test** by speaking and typing to Siri on a real device on that release, plus Shortcuts.
+14. **Next up: playback, history and Recap fixes** (asked 2026-11-27, not started; ship as builds of 0.3.4)
+   - **Mini player covers the buttons when deleting in History** (screenshot: the minimised video
+     sits over the selection bar's Remove button). The selection bar and the mini player must not
+     overlap: lift the bar above the mini player, or tuck the mini player away while selecting.
+     Check every other bottom bar the same way (playlists, downloads, Watch Later), on iPhone and iPad.
+   - **Recap: rows of videos are tapped by accident**, which leaves the story for the video. Only the
+     thumbnail (with a clear play mark) opens the video; the rest of the row advances the story
+     like anywhere else on the card.
+   - **Recap: skipping near the end of a card skips two.** The tap advances, and the card's own
+     timer then advances again. A manual skip must cancel or restart the timer for the new card;
+     check holds, back-taps and the last card the same way.
+   - **DeArrow ("better titles and thumbnails") off by default.** Now on unless turned off
+     (`PlaybackPreferences`). People who chose it explicitly keep their choice; decide what happens
+     for those who never touched the switch (the default changes under them: say so in What's New
+     or leave them on).
+   - **Replay when a video ends** with nothing queued and no autoplay: a Replay button in place of
+     play/pause, on every platform including the mini player, Now Playing and the TV remote.
+   - **What counts as watched, one rule everywhere.** Today three places disagree: History says
+     "Watched" from 90%, Continue Watching drops a video at 92%, a finished download is removed at
+     95%. Replace with one function of length and position: finished when what's left is short
+     both as a share and in time (roughly: 95% for short videos, and for long ones "within the last
+     few minutes", so an hour-long video isn't unfinished because the credits were skipped, and a
+     30-second clip isn't finished at 28 s by accident). Sponsor segments skipped at the end count
+     as watched. Use it for History, Continue Watching, downloads, widgets, Recap and Top Picks.
+   - **Rewatches counted properly.** Today the Recap's "already seen" share is sittings minus
+     distinct videos, so coming back to finish a video counts as a repeat: wrong. A rewatch is a
+     sitting that starts after the video was already finished (by the rule above); resuming isn't
+     one. Each replay from the Replay button is a new sitting and a rewatch. Feed this to the
+     Rewatcher personality, "on repeat", play counts and anything else that counts plays.
+   - **History says when a video wasn't finished**, not just the time: e.g. "Watched 16:38" for
+     finished, and for the rest how far it got ("Stopped at 12:04 · 16:38" or "38% · 16:38"),
+     with the progress bar agreeing with the same rule.
+15. **Next up: playlists as playlists, shared and watched together** (asked 2026-11-27, not started;
+    a feature: its own version and What's New line)
+   - **Playing any video from a playlist plays the playlist**, as on YouTube: the videos after it
+     follow, with a panel showing the playlist, where you are in it (7 of 32), next and previous,
+     shuffle and repeat, and tapping any entry jumps there. Not only from Play and Shuffle. It is
+     the playlist, not a copy in the queue: edits to the playlist show up while it plays. Covers
+     the user's own playlists, Watch Later, Liked, and YouTube playlists opened in the app.
+     Decide how it sits with the existing queue ("Play Next" items go in front, then back to the
+     playlist) and with autoplay, the mini player, Now Playing, widgets, Siri and Apple TV.
+   - **Shared playlists people edit together**, like collaboration in Notes: invite by link,
+     view-only or can-edit, see who added what, changes arrive live, stop sharing or leave. This
+     is CloudKit sharing (a shared zone and `CKShare`), which the current private-database sync
+     doesn't do: it needs its own design, a production schema deployment, and a decision on what a
+     collaborator without KoTube sees. Conflicts (two people reordering at once) need a rule.
+   - **SharePlay for queues and playlists**, not only the one video: everyone sees the same list
+     and position, anyone can add, reorder or skip, and it moves on together when a video ends.
+     Builds on `SharePlay/SharePlay.swift`; late joiners get the whole list; people on an older
+     build still get the single video.
+   - **Quality bar** (the user's words): thought through end to end, no hitches or glitches,
+     seamless, fast, and not bloated. Design the playing-list model once so playlists, the queue,
+     SharePlay and Siri all use it, rather than one mechanism each.
 
 ## Apple account requirements
 | Goal | Free Apple ID | Apple Developer Program ($99/yr) |

@@ -143,6 +143,10 @@ struct HistoryView: View {
         .toolbar(.hidden, for: .navigationBar)
         #else
         .searchable(text: $query, prompt: "Search History")
+        #if os(iOS)
+        // Searching keeps the bar's buttons: Select works on what was found, and Done ends it.
+        .searchPresentationToolbarBehavior(.avoidHidingContent)
+        #endif
         .toolbar { toolbarContent }
         .safeAreaInset(edge: .bottom) {
             if isSelecting { selectionBar.transition(.move(edge: .bottom).combined(with: .opacity)) }

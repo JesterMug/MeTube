@@ -64,8 +64,28 @@ final class PlayerLayerHost: NSObject, AVPictureInPictureControllerDelegate {
     }
 
     nonisolated func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
-        MainActor.assumeIsolated { onPictureInPictureChange?(true) }
+        MainActor.assumeIsolated {
+            #if os(iOS)
+            // Started by leaving the app (not by its button, with the app in front): coming back ends it.
+            startedByLeaving = UIApplication.shared.applicationState != .active
+            #endif
+            onPictureInPictureChange?(true)
+        }
     }
+
+    #if os(iOS)
+    /// Picture in Picture began because the app was left, so it ends when the app is returned to.
+    @ObservationIgnored private var startedByLeaving = false
+
+    /// The app is in front again: a picture that floated out because you left goes back into its
+    /// player, as it does in the TV app. One you asked for with the button stays, so you can keep
+    /// browsing under it.
+    func returnedToApp() {
+        guard startedByLeaving, let pip, pip.isPictureInPictureActive else { return }
+        startedByLeaving = false
+        pip.stopPictureInPicture()
+    }
+    #endif
 
     nonisolated func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
         MainActor.assumeIsolated { onPictureInPictureChange?(false) }
@@ -99,7 +119,19 @@ enum PictureInPictureOwner {
     private final class Entry { weak var host: PlayerLayerHost?; init(_ host: PlayerLayerHost) { self.host = host } }
     private static var stack: [Entry] = []
 
+    #if os(iOS)
+    /// Watches, once, for the app coming back to the front.
+    private static let returning: NSObjectProtocol = NotificationCenter.default.addObserver(
+        forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+            // The one in Picture in Picture is kept by its session, whether or not its page is still up.
+            MainActor.assumeIsolated { (PlaybackSession.pictureInPicture?.1 as? PlayerLayerHost)?.returnedToApp() }
+        }
+    #endif
+
     static func appeared(_ host: PlayerLayerHost) {
+        #if os(iOS)
+        _ = returning
+        #endif
         stack.removeAll { $0.host == nil || $0.host === host }
         stack.append(Entry(host))
         update()

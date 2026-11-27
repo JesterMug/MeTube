@@ -45,7 +45,7 @@ final class PlaybackSession {
     /// Playing in a Picture in Picture window, which outlives the page.
     private(set) var isInPictureInPicture = false
     /// Holds the session (and its PiP layer) while PiP runs after its page has closed.
-    @ObservationIgnored private static var pictureInPicture: (PlaybackSession, AnyObject)?
+    @ObservationIgnored private(set) static var pictureInPicture: (PlaybackSession, AnyObject)?
     private(set) var audioOptions: [AVMediaSelectionOption] = []
     /// YouTube's caption tracks for this video.
     let captionTracks: [CaptionTrack]

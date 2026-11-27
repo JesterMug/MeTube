@@ -113,8 +113,12 @@ enum EngineCheck {
                 try context.save()
                 let maintenance = LibraryMaintenance(modelContainer: box)
                 let ids = await maintenance.videosWithoutKind(limit: 10, skipping: [])
-                let (tags, silent) = await VideoKinds.ask(ids)
+                let (tags, silent, lengths) = await VideoKinds.ask(ids)
                 await maintenance.setKinds(tags)
+                // Lengths come with the answers (Recap times imported viewings by them).
+                guard (lengths["jNQXAC9IVRw"] ?? 0) > 0 else {
+                    throw URLError(.cannotParseResponse, userInfo: [NSLocalizedDescriptionKey: "no length for jNQXAC9IVRw: \(lengths)"])
+                }
                 let after = try ModelContext(box).fetch(FetchDescriptor<WatchSession>(sortBy: [SortDescriptor(\.startedAt, order: .reverse)]))
                 let kinds = after.map { $0.kind ?? "-" }
                 guard ids.count == 4, tags["fJ9rUzIMcZQ"] == WatchKind.music, tags["jNQXAC9IVRw"]?.hasPrefix(WatchKind.categoryPrefix) == true,

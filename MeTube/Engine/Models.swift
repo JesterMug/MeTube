@@ -151,6 +151,8 @@ struct WatchExtras: Codable {
 struct VideoKind: Codable, Sendable, Hashable {
     var category: String?
     var isPodcast = false
+    /// The video's length, when asked about on its own (`videoKind`); 0 for a live stream.
+    var lengthSeconds: Int?
 }
 
 /// YouTube's preview frames for scrubbing: sheets of small thumbnails, `columns` × `rows` per sheet,

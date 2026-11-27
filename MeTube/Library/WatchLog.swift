@@ -41,6 +41,21 @@ final class WatchSession {
         source == Self.measured || (source == Self.fromHistory && seconds > 0)
     }
 
+    /// The video's length, when it's known (0 means YouTube was asked and gave none: a live stream).
+    var knownLength: Int? { lengthSeconds.flatMap { $0 > 0 ? $0 : nil } }
+
+    /// An imported viewing with no time of its own (Google's history says a video was watched, not
+    /// for how long), whose length is known: its time is estimated (see `countedSeconds`).
+    var isEstimated: Bool { seconds <= 0 && !watchedInKoTube && knownLength != nil }
+
+    /// The time this viewing counts for in Recap: what was measured, or for an imported viewing
+    /// without any, an estimate from the video's length (most of a short one, about half of a long
+    /// one, never more than three hours). Without a length it counts as a viewing and no time.
+    var countedSeconds: Double {
+        guard isEstimated, let length = knownLength else { return max(0, seconds) }
+        return min(Double(length) * (length <= 8 * 60 ? 0.85 : 0.55), 3 * 3600).rounded()
+    }
+
     init(sessionId: String = UUID().uuidString, videoId: String, title: String, channelId: String?, channelName: String?,
          startedAt: Date = .now, seconds: Double = 0, lengthSeconds: Int?, source: String = WatchSession.measured) {
         profileId = Profiles.currentId

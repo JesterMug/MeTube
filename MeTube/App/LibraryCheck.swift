@@ -418,6 +418,19 @@ extension EngineCheck {
                 expect("autoplay: with everything played, it still carries on",
                        Autoplay.pick(after: apPlaying, isMusic: true, length: 354, related: [apVideo("q2", "Bohemian Rhapsody - Queen (Lyrics)", "LyricsWorld")], played: [], library: Autoplay.Library())?.id ?? "-", "q2")
 
+                // Recap: an imported viewing (no time of its own) counts for part of its length.
+                let importedShort = WatchSession(videoId: "imp1aaaaaaa", title: "A song", channelId: nil, channelName: nil,
+                                                 seconds: 0, lengthSeconds: 200, source: "takeout")
+                let importedLong = WatchSession(videoId: "imp2aaaaaaa", title: "A talk", channelId: nil, channelName: nil,
+                                                seconds: 0, lengthSeconds: 3600, source: "takeout")
+                let importedUnknown = WatchSession(videoId: "imp3aaaaaaa", title: "Gone", channelId: nil, channelName: nil,
+                                                   seconds: 0, lengthSeconds: nil, source: "takeout")
+                let measuredHere = WatchSession(videoId: "imp4aaaaaaa", title: "Here", channelId: nil, channelName: nil,
+                                                seconds: 120, lengthSeconds: 600)
+                expect("recap: imported time estimated from length, measured time as measured",
+                       [importedShort.countedSeconds, importedLong.countedSeconds, importedUnknown.countedSeconds, measuredHere.countedSeconds],
+                       [170.0, 1980.0, 0.0, 120.0])
+
                 // Top Picks from outside: about your topics, never bait, never a clip.
                 expect("bait: shouting and stock phrases", [Clickbait.score("YOU WON'T BELIEVE WHAT HAPPENED NEXT!!!") >= Clickbait.limit,
                                                            Clickbait.score("I Tried The INSANE 24 Hour Challenge (GONE WRONG) 😱😱😱") >= Clickbait.limit,

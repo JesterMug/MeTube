@@ -159,7 +159,8 @@ struct RecapBinge: Sendable, Hashable {
 /// What a period looked like. Everything a story card shows, precomputed.
 struct Recap: Sendable {
     let period: RecapPeriod
-    /// Time actually watched (imported viewings without a duration count as viewings, not time).
+    /// Time watched: measured in KoTube and FreeTube, estimated from each video's length for viewings
+    /// a YouTube import brought in without a time (see `WatchSession.countedSeconds`).
     let totalSeconds: Double
     /// The period before, when there's anything logged in it.
     let previousSeconds: Double?
@@ -281,6 +282,10 @@ struct Recap: Sendable {
         guard let previousSeconds, previousSeconds >= 600, totalSeconds > 0 else { return nil }
         return totalSeconds / previousSeconds - 1
     }
+    /// How much of `totalSeconds` is estimated (imported viewings without a time).
+    var estimatedSeconds: Double = 0
+    /// Enough of the time is estimated that it should say so.
+    var isMostlyEstimated: Bool { totalSeconds > 0 && estimatedSeconds / totalSeconds >= 0.2 }
 }
 
 /// A period that has anything logged, for the list of recaps.
@@ -527,7 +532,7 @@ extension LibraryMaintenance {
         var musicSeconds = 0.0, musicWeight = 0.0, podcastSeconds = 0.0, podcastWeight = 0.0
         // Ordinary videos by YouTube's category, where it's known (it is asked for a batch at a time).
         var categoryWeight: [String: Double] = [:], plainWeight = 0.0
-        var appSeconds = 0.0, appViewings = 0, importedViewings = 0
+        var appSeconds = 0.0, appViewings = 0, importedViewings = 0, estimated = 0.0
         var importedVideos: Set<String> = []
         var longest: WatchSession?, longestEpisode: WatchSession?
 
@@ -560,12 +565,13 @@ extension LibraryMaintenance {
         var watchedSoFar: [String: Double] = [:]
         var rewatches = 0
         for (session, kind) in zip(sessions, kinds) {
-            let seconds = max(0, session.seconds)
+            let seconds = session.countedSeconds
+            if session.isEstimated { estimated += seconds }
             let inApp = session.watchedInKoTube
             let isMusic = kind == WatchKind.music, isPodcast = kind == WatchKind.podcast
             // A viewing without a time counts, for ranking only, as a typical sitting (or the video's
             // length, if shorter); a song without one as a song's length, not a ten-minute sitting.
-            let assumedLength = Double(session.lengthSeconds ?? (isMusic ? 210 : .max))
+            let assumedLength = Double(session.knownLength ?? (isMusic ? 210 : .max))
             let weight = seconds > 0 || inApp ? seconds : min(typicalSitting, assumedLength)
             let day = calendar.startOfDay(for: session.startedAt)
             let hasChannel = !(session.channelId ?? "").isEmpty
@@ -604,7 +610,7 @@ extension LibraryMaintenance {
                     add(session, key: key, name: artist, seconds: seconds, weight: weight, day: day, to: &artists)
                 }
             } else {
-                let length = Double(session.lengthSeconds ?? 0)
+                let length = Double(session.knownLength ?? 0)
                 let before = watchedSoFar[session.videoId] ?? 0
                 // Without a length (a live stream, or an import): only a repeated import counts,
                 // since coming back to a stream isn't watching it again.
@@ -612,7 +618,7 @@ extension LibraryMaintenance {
                 // Sponsor time skipped was got through too. (Watched at double speed, a video looks
                 // half watched here: speed isn't logged, so a rewatch of one can be missed, never invented.)
                 // An imported viewing has no time: YouTube's history lists it as watched, so it counts as one.
-                watchedSoFar[session.videoId] = before + (seconds > 0 || inApp ? seconds + max(0, session.skippedSeconds) : max(length, 1))
+                watchedSoFar[session.videoId] = before + (inApp || (seconds > 0 && !session.isEstimated) ? seconds + max(0, session.skippedSeconds) : max(length, 1))
                 add(session, seconds: seconds, weight: weight, to: &videos)
                 if let channelId = session.channelId, hasChannel {
                     add(session, key: channelId, name: session.channelName ?? "", seconds: seconds, weight: weight, day: day, to: &channels)
@@ -699,7 +705,7 @@ extension LibraryMaintenance {
         }
 
         let library = libraryActivity(profile: profile, in: interval, avatars: avatars)
-        let previousTotal = previous.reduce(0) { $0 + max(0, $1.seconds) }
+        let previousTotal = previous.reduce(0) { $0 + $1.countedSeconds }
         let viewings = sessions.count
 
         // Shares are of everything watched, music included.
@@ -747,7 +753,7 @@ extension LibraryMaintenance {
                                  categories: categories)
         let personalities = traits.ranked()
 
-        return Recap(period: period, totalSeconds: total.rounded(), previousSeconds: previous.isEmpty ? nil : previousTotal,
+        var recap = Recap(period: period, totalSeconds: total.rounded(), previousSeconds: previous.isEmpty ? nil : previousTotal,
                      sittings: viewings, videoCount: allVideos.count, channelCount: allChannels.count, daysWatched: days.count,
                      daysInPeriod: daysInPeriod, longestStreak: best, biggestDay: biggest,
                      topChannels: top(topChannels, 5),
@@ -766,6 +772,8 @@ extension LibraryMaintenance {
                      personality: personalities.first ?? .regular, runnerUp: personalities.dropFirst().first,
                      alsoTrait: personalities.dropFirst(2).first, repeatShare: repeatShare,
                      music: music, podcasts: podcasts, binge: binge, categories: categories, traits: traits)
+        recap.estimatedSeconds = estimated.rounded()
+        return recap
     }
 
     /// The songs saved in the Music Library (brought in from YouTube Music, or added since).
@@ -809,14 +817,14 @@ extension LibraryMaintenance {
     /// Every year and month with anything logged for the profile, newest first.
     func recapAvailability(profile: String) -> [RecapAvailability] {
         var descriptor = FetchDescriptor<WatchSession>(predicate: #Predicate { $0.profileId == profile })
-        descriptor.propertiesToFetch = [\.sessionId, \.startedAt, \.seconds]
+        descriptor.propertiesToFetch = [\.sessionId, \.startedAt, \.seconds, \.lengthSeconds, \.source]
         let sessions = Self.unique((try? modelContext.fetch(descriptor)) ?? [])
         let calendar = Calendar.current
         var totals: [RecapPeriod: (seconds: Double, viewings: Int)] = [:]
         for session in sessions {
             for period in [RecapPeriod.year(of: session.startedAt, calendar: calendar), .month(of: session.startedAt, calendar: calendar)] {
                 var entry = totals[period] ?? (0, 0)
-                entry.seconds += max(0, session.seconds)
+                entry.seconds += session.countedSeconds
                 entry.viewings += 1
                 totals[period] = entry
             }
@@ -832,7 +840,7 @@ extension LibraryMaintenance {
         var descriptor = FetchDescriptor<WatchSession>(predicate: #Predicate { $0.startedAt >= start && $0.startedAt < end })
         descriptor.propertiesToFetch = [\.sessionId, \.profileId, \.seconds]
         let sessions = Self.unique((try? modelContext.fetch(descriptor)) ?? [])
-        let totals = Dictionary(grouping: sessions, by: \.profileId).mapValues { $0.reduce(0) { $0 + max(0, $1.seconds) } }
+        let totals = Dictionary(grouping: sessions, by: \.profileId).mapValues { $0.reduce(0) { $0 + $1.countedSeconds } }
         return totals.map { RecapHouseholdEntry(profileId: $0.key, seconds: $0.value) }.sorted { $0.seconds > $1.seconds }
     }
 
@@ -912,7 +920,7 @@ extension LibraryMaintenance {
         var seconds = [Double](repeating: 0, count: count)
         for session in sessions {
             let index = calendar.component(unit, from: session.startedAt) - 1
-            if seconds.indices.contains(index) { seconds[index] += max(0, session.seconds) }
+            if seconds.indices.contains(index) { seconds[index] += session.countedSeconds }
         }
         let symbols = calendar.veryShortMonthSymbols
         return seconds.enumerated().map { index, value in

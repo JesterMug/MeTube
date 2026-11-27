@@ -1208,7 +1208,7 @@ private struct TimeCard: View {
     var body: some View {
         let headline = RecapFormat.headline(recap.totalSeconds)
         CardLayout(eyebrow: "Time watched", caption: caption) {
-            Text("You watched").font(RecapMetrics.font(30, .bold)).entrance(1)
+            Text(recap.isMostlyEstimated ? "You watched about" : "You watched").font(RecapMetrics.font(30, .bold)).entrance(1)
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 CountUp(target: headline.value) { RecapFormat.number($0, digits: headline.digits) }
                     .font(RecapMetrics.font(110, .black, rounded: true))
@@ -1243,7 +1243,9 @@ private struct TimeCard: View {
     /// "3 hr in KoTube · 412 videos from your YouTube history"
     private var sourceLine: String {
         let app = recap.appSeconds >= 60 ? "\(RecapFormat.duration(recap.appSeconds)) in KoTube" : "Nothing in KoTube yet"
-        return "\(app) · \(RecapFormat.count(recap.importedVideos, "video")) from your imported history"
+        let imported = "\(RecapFormat.count(recap.importedVideos, "video")) from your imported history"
+        // Google's history says what was watched, not for how long: that time is estimated from each video's length.
+        return recap.isMostlyEstimated ? "\(app) · \(imported), timed from their lengths" : "\(app) · \(imported)"
     }
 
     private func changeText(_ change: Double) -> String {

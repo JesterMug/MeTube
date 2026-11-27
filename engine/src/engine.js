@@ -444,8 +444,10 @@ function kindOf(info) {
 }
 
 // Just that, for a video watched before the app asked (see VideoKinds in the app).
+// Also its length, which an import doesn't carry (Recap estimates imported time from it).
 async function videoKind({ id }) {
-  return kindOf(await (await yt()).getInfo(id));
+  const info = await (await yt()).getInfo(id);
+  return { ...kindOf(info), lengthSeconds: info.basic_info?.duration ?? null };
 }
 
 // Chapters from the player bar (creator or auto-generated), else from "0:00 Intro" lines in the description.

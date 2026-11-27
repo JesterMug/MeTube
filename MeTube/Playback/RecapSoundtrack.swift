@@ -13,11 +13,19 @@ import CoreAudio
 /// most-watched video under the card for that channel, the top song under the music card, the longest
 /// episode under the podcasts card, and so on; cards with nothing of their own carry on with what was
 /// playing. Moving between them cross-fades, and what's playing is named on screen. A video's picture
-/// plays too, small, where its thumbnail is; for music and podcasts only the sound is fetched.
+/// plays too, small, in a corner clear of the card's words; for music and podcasts only the sound is
+/// fetched.
 ///
-/// It keeps out of the way: nothing plays over a video KoTube is already playing or over another
-/// app's audio, an iPhone's silent switch silences it, and it can be turned off from the story or in
-/// Settings. If a stream can't be had, the story simply goes on with what it has.
+/// A video belongs to its card: a card with nothing of its own carries on with a song, but not with
+/// someone talking, and goes quiet (or to the year's top song) instead. The end plays the year's music
+/// when there was any, and is quiet when there wasn't.
+///
+/// Each clip is fetched and its first seconds buffered, picture and sound together, before its card
+/// comes up (the next card's while this one plays), so it starts at once and in step.
+///
+/// It keeps out of the way: KoTube's own video is paused while the story is open (see the story), it
+/// never plays over another app's audio, an iPhone's silent switch silences it, and it can be turned
+/// off from the story or in Settings. If a stream can't be had, the story simply goes on with what it has.
 @MainActor
 @Observable
 final class RecapSoundtrack {
@@ -83,6 +91,9 @@ final class RecapSoundtrack {
         /// Kept alive while it plays: the stream's playlists are served through it.
         let source: HLSSource
         let endObserver: NSObjectProtocol
+        /// Ready to play, at its starting point: it can come in. (One fetched ahead goes on to buffer
+        /// its first seconds meanwhile, picture and sound together.)
+        var ready = false
     }
 
     private var tracks: [String: Track] = [:]
@@ -99,16 +110,22 @@ final class RecapSoundtrack {
 
     // MARK: What each card plays
 
-    /// What plays under a card, or nil to carry on with whatever is playing.
+    /// What plays under a card: its own pick, or nil when it has none (see `under(_:in:playing:)`).
     static func pick(for card: RecapCard, in recap: Recap) -> Pick? {
-        func song(_ video: RecapVideo?) -> Pick? { video.map { Pick(video: $0, isSong: true) } }
-        func video(_ video: RecapVideo?) -> Pick? { video.map { Pick(video: $0) } }
+        // A podcast episode is heard, not watched, whichever card it comes up on.
+        let shows = Set((recap.podcasts?.topShows ?? []).map(\.name))
+        func isEpisode(_ video: RecapVideo) -> Bool {
+            video.id == recap.podcasts?.longest?.id || video.channelName.map(shows.contains) == true
+                || WatchKind.looksLikePodcast(WatchKind.Viewing(videoId: video.id, title: video.title, channelId: nil,
+                                                                channelName: video.channelName, length: video.lengthSeconds, tagged: nil))
+        }
+        func video(_ video: RecapVideo?) -> Pick? { video.map { Pick(video: $0, picture: !isEpisode($0)) } }
         switch card {
         // The opening sets the tone: the top song when there's music, else the most-watched video.
-        case .intro, .time, .summary: return song(recap.music?.topSongs.first) ?? video(recap.topVideos.first)
+        case .intro, .time: return topSong(in: recap) ?? video(recap.topVideos.first)
         case .topChannel, .channels: return video(recap.topChannels.first?.topVideo)
         case .videos: return video(recap.topVideos.first)
-        case .music: return song(recap.music?.topSongs.first)
+        case .music: return topSong(in: recap)
         case .podcasts:
             return (recap.podcasts?.longest ?? recap.podcasts?.topShows.first?.topVideo).map { Pick(video: $0, picture: false) }
         case .binge: return video(recap.binge?.channel.topVideo)
@@ -117,12 +134,31 @@ final class RecapSoundtrack {
         }
     }
 
+    /// What plays under a card: its own pick; else a song that's already playing carries on (music sits
+    /// under anything), else the year's top song; else nothing. A video or an episode never runs on
+    /// into cards that aren't about it. The end is the year's music, or quiet.
+    static func under(_ card: RecapCard, in recap: Recap, playing: Pick?) -> Pick? {
+        if card == .summary { return topSong(in: recap) }
+        if let own = pick(for: card, in: recap) { return own }
+        if let playing, playing.isSong { return playing }
+        return topSong(in: recap)
+    }
+
+    /// The year's top song: from the music card, or failing that a song among the most-watched videos.
+    private static func topSong(in recap: Recap) -> Pick? {
+        let song = recap.music?.topSongs.first ?? recap.topVideos.first { video in
+            WatchKind.looksLikeSong(WatchKind.Viewing(videoId: video.id, title: video.title, channelId: nil,
+                                                      channelName: video.channelName, length: nil, tagged: nil))
+        }
+        return song.map { Pick(video: $0, isSong: true) }
+    }
+
     // MARK: Following the story
 
     /// Whether the soundtrack may play at all right now: it's on, and nothing else is making sound.
     private func mayStart() -> Bool {
         if active { return true }
-        guard Self.isEnabled, PlaybackSession.current?.isPlaying != true, !Self.otherAudioIsPlaying else { return false }
+        guard Self.isEnabled, !PlaybackSession.anythingPlaying, !Self.otherAudioIsPlaying else { return false }
         active = true
         return true
     }
@@ -131,18 +167,34 @@ final class RecapSoundtrack {
     /// (until then the last keeps playing), and the next card's is fetched ahead so that change is smooth.
     func show(_ card: RecapCard, next: RecapCard?, in recap: Recap) {
         guard mayStart() else { return }
-        if let pick = Self.pick(for: card, in: recap), pick != wanted {
+        let pick = Self.under(card, in: recap, playing: wanted)
+        if pick != wanted {
             wanted = pick
-            prepare(pick) { [weak self] in self?.bring(in: pick) }
+            if let pick {
+                prepare(pick) { [weak self] in self?.bring(in: pick) }
+            } else {
+                quiet()
+            }
         }
-        if let next, let ahead = Self.pick(for: next, in: recap), ahead != wanted { prepare(ahead, then: nil) }
+        if let next, let ahead = Self.under(next, in: recap, playing: pick), ahead != wanted { prepare(ahead, then: nil) }
+    }
+
+    /// A card with nothing to play: what was playing fades out (its stream is kept, should the story go back).
+    private func quiet() {
+        guard let last = playing, let track = tracks[last.videoId] else { playing = nil; return }
+        playing = nil
+        fade(last.videoId, track.player, to: 0, over: 0.9) { track.player.pause() }
     }
 
     /// Makes a pick's player ready (fetching its stream if it isn't here yet), then calls back.
     private func prepare(_ pick: Pick, then ready: (@MainActor () -> Void)?) {
         order.removeAll { $0 == pick.videoId }
         order.append(pick.videoId)
-        if tracks[pick.videoId] != nil { ready?(); return }
+        if let track = tracks[pick.videoId] {
+            // Still buffering: it's brought in when it's ready, if it's still wanted then.
+            if track.ready { ready?() }
+            return
+        }
         if loading[pick.videoId] != nil {
             // Already on its way (fetched ahead): when it lands it's brought in if it's still wanted.
             return
@@ -151,20 +203,35 @@ final class RecapSoundtrack {
             defer { self?.loading[pick.videoId] = nil }
             do {
                 let details = try await YouTubeEngine.shared.video(pick.videoId)
-                let source = try HLSSource(details: details, maxHeight: 360, startHeight: 144)
+                // A picture starts at the size it's shown at, not blurry and sharpening as it plays.
+                let source = try HLSSource(details: details, maxHeight: 360, startHeight: pick.showsPicture ? 360 : 144)
                 guard !Task.isCancelled, let self, self.active else { return }
-                self.add(pick, source: source, length: details.lengthSeconds)
-                if self.wanted == pick { self.bring(in: pick) }
+                let player = self.add(pick, source: source)
+                let start = details.lengthSeconds.flatMap { $0 > 60 ? CMTime(seconds: Double($0) * pick.startFraction, preferredTimescale: 600) : nil }
+                await Self.cue(player, at: start)
+                guard !Task.isCancelled, self.active, self.tracks[pick.videoId] != nil else { return }
+                self.tracks[pick.videoId]?.ready = true
+                if self.wanted == pick {
+                    // Its card is up already: it starts now, buffering as any stream does.
+                    self.bring(in: pick)
+                } else {
+                    // Fetched ahead: its first seconds are filled while this card plays, so it starts
+                    // at once and in step when its own comes up.
+                    _ = await player.preroll(atRate: 1)
+                }
             } catch {
                 Log.playback.info("recap soundtrack: a stream wasn't available: \(String(describing: error), privacy: .public)")
             }
         }
     }
 
-    private func add(_ pick: Pick, source: HLSSource, length: Int?) {
+    @discardableResult
+    private func add(_ pick: Pick, source: HLSSource) -> AVPlayer {
         // A video comes with its picture, at a size fit for a thumbnail (360p at most, under a megabit):
         // a preview, not a showing. Songs and episodes fetch no picture at all.
         let item = source.makePlayerItem(audioOnly: !pick.showsPicture)
+        // A card's worth ahead, not the whole video: what's fetched is what's heard.
+        item.preferredForwardBufferDuration = 12
         if pick.showsPicture {
             item.preferredMaximumResolution = CGSize(width: 640, height: 360)
             item.preferredPeakBitRate = 900_000
@@ -179,9 +246,6 @@ final class RecapSoundtrack {
         #if !os(macOS)
         player.allowsExternalPlayback = false
         #endif
-        if let length, length > 60 {
-            player.seek(to: CMTime(seconds: Double(length) * pick.startFraction, preferredTimescale: 600))
-        }
         // Around again when it ends: a long recap outlasts a short song.
         let observer = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification,
                                                               object: player.currentItem, queue: .main) { [weak player] _ in
@@ -196,13 +260,37 @@ final class RecapSoundtrack {
             order.removeAll { $0 == oldest }
             release(oldest)
         }
+        return player
+    }
+
+    /// Waits for the stream to be ready and puts it at its starting point. Gives up waiting after a
+    /// few seconds: then it starts as it is, and catches up as any stream does.
+    private static func cue(_ player: AVPlayer, at start: CMTime?) async {
+        guard let item = player.currentItem, await becomesReady(item, within: .seconds(8)), !Task.isCancelled else { return }
+        if let start { _ = await player.seek(to: start) }
+    }
+
+    /// Whether an item gets ready to play within the time given (false if it fails, or the wait is
+    /// cancelled). Looked at every tenth of a second: a few dozen reads of one property, at most.
+    private static func becomesReady(_ item: AVPlayerItem, within limit: Duration) async -> Bool {
+        let deadline = ContinuousClock.now + limit
+        while !Task.isCancelled {
+            switch item.status {
+            case .readyToPlay: return true
+            case .failed: return false
+            default: break
+            }
+            guard ContinuousClock.now < deadline else { return false }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return false
     }
 
     /// Cross-fades to a pick whose player is ready.
     private func bring(in pick: Pick) {
-        guard active, wanted == pick, let track = tracks[pick.videoId], playing != pick else { return }
+        guard active, wanted == pick, let track = tracks[pick.videoId], track.ready, playing != pick else { return }
         // A video may have started while the stream was being fetched.
-        guard PlaybackSession.current?.isPlaying != true else { return }
+        guard !PlaybackSession.anythingPlaying else { return }
         #if !os(macOS)
         if !tookAudioSession {
             // Ambient: silent when the iPhone's switch is, and never the reason another app's audio stops.
@@ -214,6 +302,8 @@ final class RecapSoundtrack {
         }
         playing = pick
         guard !paused else { return }
+        // Still buffering ahead: it plays with what it has.
+        track.player.cancelPendingPrerolls()
         track.player.play()
         fade(pick.videoId, track.player, to: pick.level, over: 1.2)
     }

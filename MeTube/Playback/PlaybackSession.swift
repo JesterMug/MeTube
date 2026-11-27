@@ -816,3 +816,31 @@ final class PlaybackSession {
     private func refreshTVControls() {}
     #endif
 }
+
+// MARK: - Every video KoTube has going
+
+extension PlaybackSession {
+    /// The page on screen, the mini player and Picture in Picture: each may hold a video, and they may
+    /// be the same one.
+    private static var everyOpen: [PlaybackSession] {
+        var found: [PlaybackSession] = []
+        func add(_ session: PlaybackSession?) {
+            if let session, !session.isStopped, !found.contains(where: { $0 === session }) { found.append(session) }
+        }
+        add(current)
+        add(NowPlaying.shared.model?.playback)
+        add(pictureInPicture?.0)
+        return found
+    }
+
+    /// A KoTube video is playing somewhere.
+    static var anythingPlaying: Bool { everyOpen.contains { $0.player.rate != 0 } }
+
+    /// Pauses every KoTube video that's playing, and says which, so they can carry on later (Recap's
+    /// story is opening: it has the stage, and its own sound).
+    static func pauseEverything() -> [PlaybackSession] {
+        let playing = everyOpen.filter { $0.player.rate != 0 }
+        playing.forEach { $0.pause() }
+        return playing
+    }
+}

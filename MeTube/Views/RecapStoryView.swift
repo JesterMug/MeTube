@@ -133,6 +133,12 @@ struct RecapStoryView: View {
     /// What each card is about, quietly, under the cards.
     @State private var soundtrack = RecapSoundtrack()
     @AppStorage(RecapSoundtrack.enabledKey) private var soundtrackOn = true
+    /// KoTube videos that were playing when the story opened: paused for it, and carried on when it
+    /// closes (unless a video was picked from it, which plays instead).
+    @State private var heldVideos: [PlaybackSession] = []
+    /// The room below the card's words (see `RecapPictureRoom`).
+    @State private var pictureRoom: CGFloat?
+    @State private var playingFromStory = false
 
     /// Not moving on: held, in the background, with VoiceOver (it reads at its own pace), or at the end.
     private var paused: Bool {
@@ -164,17 +170,19 @@ struct RecapStoryView: View {
             .overlay(alignment: .top) {
                 topBar.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
             }
-            // A video on the soundtrack is seen too: a small picture floating in the corner, as
-            // picture in picture does. Under the gestures, so a tap on it still turns the card.
+            // A video on the soundtrack is seen too: a small picture floating in the corner below the
+            // card's words, as large as the room there allows; with too little room, in the top bar
+            // where its name is. Under the gestures, so a tap on it still turns the card.
             .overlay(alignment: .bottomTrailing) {
-                if recap?.hasEnough == true, let playing = soundtrack.playing, playing.showsPicture {
-                    RecapMiniPicture(pick: playing)
+                if let height = floatingHeight, let playing = soundtrack.playing {
+                    RecapMiniPicture(pick: playing, height: height)
                         .id(playing.videoId)
                         .padding(.trailing, RecapMetrics.sidePadding - 6)
                         .padding(.bottom, RecapMetrics.miniPictureBottom)
                         .transition(.scale(scale: 0.85, anchor: .bottomTrailing).combined(with: .opacity))
                 }
             }
+            .onPreferenceChange(RecapPictureRoom.self) { pictureRoom = $0 }
             .animation(.smooth(duration: 0.45), value: soundtrack.playing?.videoId)
             .contentShape(Rectangle())
             #if !os(tvOS)
@@ -189,6 +197,9 @@ struct RecapStoryView: View {
         .statusBarHidden()
         #endif
         .task { await load() }
+        // The story has the stage: a KoTube video that was playing (on a page, in the mini player, in
+        // Picture in Picture) pauses while it's open.
+        .onAppear { heldVideos = PlaybackSession.pauseEverything() }
         .environment(soundtrack)
         #if os(tvOS)
         // The whole screen on Apple TV, like the story it comes from.
@@ -225,7 +236,17 @@ struct RecapStoryView: View {
             if on { followSoundtrack() } else { soundtrack.stop() }
         }
         .onChange(of: index) { followSoundtrack() }
-        .onDisappear { soundtrack.stop() }
+        .onDisappear {
+            let carryOn = playingFromStory ? [] : heldVideos.filter { !$0.isStopped }
+            heldVideos = []
+            if carryOn.isEmpty {
+                soundtrack.stop()
+            } else {
+                // Silent at once, not fading out under the video coming back.
+                soundtrack.stopNow()
+                carryOn.forEach { $0.resume() }
+            }
+        }
         #if os(macOS)
         .focusable()
         .focused($focused)
@@ -287,7 +308,7 @@ struct RecapStoryView: View {
                             .font(.subheadline.weight(.semibold))
                             .opacity(0.85)
                         if let playing = soundtrack.playing {
-                            RecapNowPlaying(pick: playing)
+                            RecapNowPlaying(pick: playing, live: floatingHeight == nil)
                                 .id(playing)
                                 .transition(.opacity)
                         }
@@ -305,7 +326,7 @@ struct RecapStoryView: View {
             #else
             // Apple TV has no bar buttons: what's playing sits alone under the progress bar.
             if let playing = soundtrack.playing {
-                RecapNowPlaying(pick: playing)
+                RecapNowPlaying(pick: playing, live: floatingHeight == nil)
                     .id(playing)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .transition(.opacity)
@@ -365,6 +386,15 @@ struct RecapStoryView: View {
               let written = await RecapWriter.shared.captions(for: built, profile: Profiles.currentId)
         else { return }
         withAnimation(.smooth(duration: 0.6)) { captions = written }
+    }
+
+    /// The soundtrack's video, seen: floating bottom-right below the card's words, as tall as the room
+    /// there allows (within limits). Nil when there's no video, or too little room: then it plays small
+    /// in the top bar beside its name instead (see `RecapNowPlaying`). Only ever one of the two.
+    private var floatingHeight: CGFloat? {
+        guard recap?.hasEnough == true, soundtrack.playing?.showsPicture == true else { return nil }
+        let height = min(RecapMiniPicture.maxHeight, pictureRoom ?? 0)
+        return height >= RecapMiniPicture.minHeight ? height : nil
     }
 
     /// The card showing decides what plays (and the one after is fetched ahead).
@@ -433,6 +463,7 @@ struct RecapStoryView: View {
     private func play(_ video: RecapVideo) {
         // Silent before the video starts, not fading out under it.
         soundtrack.stopNow()
+        playingFromStory = true
         onPlay(video)
         close()
     }
@@ -570,14 +601,19 @@ private struct StoryProgress: View {
 /// is never a mystery.
 private struct RecapNowPlaying: View {
     let pick: RecapSoundtrack.Pick
+    /// The video's picture plays here (it has no room to float below the card's words).
+    var live = false
+
+    private static let rowHeight: CGFloat = 36 * RecapMetrics.scale
 
     var body: some View {
         HStack(spacing: 8 * RecapMetrics.scale) {
             RemoteImage(url: URL(string: thumbnailURL(for: pick.videoId)), maxPixels: 240) {
                 Rectangle().fill(.white.opacity(0.15))
             }
-            .frame(width: 36 * RecapMetrics.scale, height: 20.25 * RecapMetrics.scale)
-            .clipShape(.rect(cornerRadius: 4 * RecapMetrics.scale, style: .continuous))
+            .frame(width: (live ? 64 : 36) * RecapMetrics.scale, height: live ? Self.rowHeight : 20.25 * RecapMetrics.scale)
+            .recapLivePicture(live ? pick.videoId : "")
+            .clipShape(.rect(cornerRadius: (live ? 7 : 4) * RecapMetrics.scale, style: .continuous))
             Image(systemName: "waveform")
                 .font(RecapMetrics.font(11, .bold))
                 .symbolEffect(.variableColor.iterative, options: .repeating)
@@ -586,7 +622,11 @@ private struct RecapNowPlaying: View {
                 .font(RecapMetrics.font(12, .medium))
                 .lineLimit(1)
         }
+        // One height whatever it shows, so the bar (and the cards below it) never shift as the
+        // picture moves between here and the corner.
+        .frame(height: Self.rowHeight)
         .opacity(0.8)
+        .animation(.smooth(duration: 0.35), value: live)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Playing \(pick.title)\(pick.byline.map { " by \($0)" } ?? "")")
     }
@@ -596,15 +636,20 @@ private struct RecapNowPlaying: View {
 /// to leave the card alone. Its thumbnail holds the place until the first frame.
 private struct RecapMiniPicture: View {
     let pick: RecapSoundtrack.Pick
+    /// As tall as the room below the card's words allows, between `minHeight` and `maxHeight`.
+    let height: CGFloat
 
-    private static let width: CGFloat = 156 * RecapMetrics.scale
+    static let maxHeight: CGFloat = 156 * 9 / 16 * RecapMetrics.scale
+    /// Smaller than this it would be a postage stamp: it goes to the top bar instead.
+    static let minHeight: CGFloat = 60 * RecapMetrics.scale
     private static let corner: CGFloat = 14 * RecapMetrics.scale
 
     var body: some View {
         RemoteImage(url: URL(string: thumbnailURL(for: pick.videoId)), maxPixels: 480) {
             Rectangle().fill(.black)
         }
-        .frame(width: Self.width, height: Self.width * 9 / 16)
+        .frame(width: height * 16 / 9, height: height)
+        .animation(.smooth(duration: 0.35), value: height)
         .recapLivePicture(pick.videoId)
         .clipShape(.rect(cornerRadius: Self.corner, style: .continuous))
         .overlay { RoundedRectangle(cornerRadius: Self.corner, style: .continuous).strokeBorder(.white.opacity(0.22), lineWidth: 1) }
@@ -882,6 +927,17 @@ extension View {
     }
 }
 
+/// The height free below the card's words, down to where the floating picture sits: where the
+/// soundtrack's video can be shown without covering anything.
+struct RecapPictureRoom: PreferenceKey {
+    static var defaultValue: CGFloat? { nil }
+
+    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) {
+        // Two cards on screen for a moment (one sliding in, one out): the tighter one decides.
+        if let next = nextValue() { value = min(value ?? next, next) }
+    }
+}
+
 /// Eyebrow, the card's own content, then its caption.
 private struct CardLayout<Content: View>: View {
     let eyebrow: String
@@ -895,7 +951,22 @@ private struct CardLayout<Content: View>: View {
     @State private var room: CGFloat = 0
     @State private var natural: CGFloat = 0
     @State private var hintHeight: CGFloat = 0
+    /// Where the words end, from the card's top.
+    @State private var wordsEnd: CGFloat = 0
     @Environment(RecapSoundtrack.self) private var soundtrack: RecapSoundtrack?
+    private static var space: String { "recapCard" }
+
+    /// The height free below the words for the story's floating picture: the rest of the card, the
+    /// story's own margin under it, less the picture's margin and a gap.
+    private var pictureRoom: CGFloat? {
+        guard room > 0, wordsEnd > 0 else { return nil }
+        return room - wordsEnd + RecapMetrics.bottomPadding - RecapMetrics.miniPictureBottom - 10 * RecapMetrics.scale
+    }
+
+    /// The picture floats in this card's corner (so the hint keeps to the other side).
+    private var pictureFloats: Bool {
+        soundtrack?.playing?.showsPicture == true && (pictureRoom ?? 0) >= RecapMiniPicture.minHeight
+    }
     private var spacing: CGFloat { 22 * RecapMetrics.scale }
 
     private var fit: CGFloat {
@@ -933,20 +1004,23 @@ private struct CardLayout<Content: View>: View {
                     .scaleEffect(fit, anchor: .topLeading)
                     .frame(height: natural > 0 ? natural * fit : nil, alignment: .topLeading)
             }
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.space)).maxY } action: { wordsEnd = $0 }
             Spacer(minLength: 0)
             if let hint {
                 Text(hint)
                     .font(RecapMetrics.font(13, .medium))
                     .opacity(0.6)
                     // Beside the picture floating in the trailing corner, not under it.
-                    .frame(maxWidth: .infinity, alignment: soundtrack?.playing?.showsPicture == true ? .leading : .center)
-                    .animation(.smooth(duration: 0.3), value: soundtrack?.playing?.showsPicture)
+                    .frame(maxWidth: .infinity, alignment: pictureFloats ? .leading : .center)
+                    .animation(.smooth(duration: 0.3), value: pictureFloats)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { hintHeight = $0 }
                     .entrance(8)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .coordinateSpace(.named(Self.space))
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room = $0 }
+        .preference(key: RecapPictureRoom.self, value: pictureRoom)
     }
 }
 

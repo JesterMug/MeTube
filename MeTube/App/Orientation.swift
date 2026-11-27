@@ -35,6 +35,14 @@ final class OrientationDelegate: NSObject, UIApplicationDelegate {
         MainActor.assumeIsolated { DownloadManager.shared.backgroundCompletion = completionHandler }
     }
 
+    /// SwiftUI makes the scenes; this only adds the delegate that hears about invitations to shared playlists.
+    func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession,
+                     options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        let configuration = UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
+        configuration.delegateClass = InvitationSceneDelegate.self
+        return configuration
+    }
+
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
         MainActor.assumeIsolated { Orientation.mask }
     }

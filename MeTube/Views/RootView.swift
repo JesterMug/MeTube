@@ -5,6 +5,7 @@ enum AppTab: Hashable {
     case feed, channels, history, search, settings, library, watchLater, liked
     case channel(String)
     case playlist(String)
+    case sharedPlaylist(String)
     case downloads
     case recap
     /// The Mac's Browse page (elsewhere the tiles are on the Search page).
@@ -15,6 +16,8 @@ enum Route: Hashable {
     case video(VideoSummary)
     case channel(id: String, name: String?)
     case playlist(String)
+    /// A playlist kept together with other people (see `SharedPlaylists`).
+    case sharedPlaylist(String)
     case history
     case settings
     case search(String)
@@ -84,7 +87,7 @@ struct RootView: View {
             KoTubeShortcuts.namesMayHaveChanged()
             // The playlist being played follows its own changes (a video added or removed, a rename,
             // the playlist deleted), whether or not its page is open.
-            if let playing = PlayQueue.shared.list {
+            if let playing = PlayQueue.shared.list, !playing.playlistId.hasPrefix(SharedPlaylist.idPrefix) {
                 let playlist = context.playable(playing.playlistId)
                 PlayQueue.shared.follow(playlistId: playing.playlistId, name: playlist.name, videos: playlist.videos)
             }
@@ -204,6 +207,17 @@ struct RootView: View {
         case .channel(let id, let name):
             revealPages()
             show(.channel(id: id, name: name))
+        case .sharedPlaylist(let id):
+            revealPages()
+            #if os(macOS)
+            // On the Mac a playlist is a sidebar selection, not a pushed page.
+            selection = .sharedPlaylist(id)
+            #elseif os(iOS)
+            // On whichever tab is showing (Library, after sharing a playlist from it).
+            push(.sharedPlaylist(id))
+            #else
+            show(.sharedPlaylist(id))
+            #endif
         case .recap:
             revealPages()
             show(.recap)

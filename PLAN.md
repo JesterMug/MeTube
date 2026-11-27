@@ -187,6 +187,20 @@ build number is the upload's date and time); the version changes only when there
 listing in What's New, which is shown per version. Items 9–12 and 14 below are fixes (13, Siri, 15, playlists, and 17, Apple Music, are features and get their own versions; 16 is small enough to ride along): they ship as new
 builds of 0.3.4 unless one of them earns a line in What's New.
 
+**Shared playlists (built 2026-11-27, not uploaded).** `Library/SharedPlaylists.swift` and
+`Views/SharedPlaylistViews.swift`: one CloudKit zone per shared playlist in the owner's private
+database (`shared-<uuid>`), a zone-wide `CKShare`, one record per video; participants read it from
+their shared database. Account-wide (every profile sees them). Proven against iCloud's development
+environment by `KoTube --shared-playlist-check` (development-signed Mac build): create, read back,
+add, remove, rename, share, re-share after Stop Sharing, delete. **Not proven, needs two Apple
+Accounts:** inviting, accepting an invitation (iPhone/iPad scene delegate, Mac app delegate),
+read-only versus can-edit, leaving, and the system sharing sheet on each platform. **Before
+uploading:** deploy the schema again (new record types `SharedPlaylist`, `SharedPlaylistItem`).
+Known gaps: changes arrive by re-reading every 15 s while a shared playlist's page is open (no push
+subscription yet); an install updated over an older one may need the app quit and reopened once
+before invitations open it; Apple TV shows and plays shared playlists but can't share or join;
+SharePlay for whole lists is not started.
+
 **Where the list stands (2026-11-27, end of day):** built and pushed, not uploaded: the profile
 setup fixes and sharper photos (9), sharper widget artwork (part of 10), the fixes in 14, playlists
 playing as playlists (first part of 15), everything in 16, Siri's extra actions and entities (part

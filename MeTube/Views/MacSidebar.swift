@@ -42,6 +42,13 @@ struct MacSplitView: View {
                         }
                     }
                 }
+                if !SharedPlaylists.shared.lists.isEmpty {
+                    Section("Shared Playlists") {
+                        ForEach(SharedPlaylists.shared.lists) { list in
+                            row(.sharedPlaylist(list.id), list.name, "person.2", count: list.items.count)
+                        }
+                    }
+                }
                 Section("Channels") {
                     ForEach(subscriptions) { sub in
                         channelRow(sub)
@@ -57,6 +64,7 @@ struct MacSplitView: View {
         }
         // Full screen and theatre give the player the whole window; the sidebar returns after.
         .task { refreshCounts(); refreshFresh() }
+        .task { await SharedPlaylists.shared.refresh() }
         .onChange(of: feed.videos.count) { refreshFresh() }
         .onChange(of: playlists.count) { refreshCounts() }
         // Saves (adding to a playlist, watching something, iCloud merges) can change both.
@@ -165,6 +173,8 @@ struct MacSplitView: View {
             BrowseHome().id(selection)
         case .playlist(let id):
             PlaylistView(playlistId: id).id(selection)
+        case .sharedPlaylist(let id):
+            SharedPlaylistView(id: id).id(selection)
         case .channel(let id):
             ChannelView(channelId: id, fallbackName: subscriptions.first { $0.channelId == id }?.name).id(selection)
         default:

@@ -35,6 +35,9 @@ struct WelcomeView: View {
             Feature(symbol: "list.and.film", color: .metubeRed, title: "Playlists that play like playlists",
                     detail: "Start from any video and the rest follow, with the list and your place in it on the watch page. Shuffle and repeat too.",
                     since: "0.3.5"),
+            Feature(symbol: "person.2.fill", color: .green, title: "Shared playlists",
+                    detail: "Share a playlist and keep it together: invite people with a link, and everyone sees videos as they're added.",
+                    since: "0.3.5"),
             Feature(symbol: "music.note.list", color: Color(red: 0.98, green: 0.3, blue: 0.4), title: "Continue Listening, and Found on Apple Music",
                     detail: "The music you played lately has its own row on Home, and a song's page links to the same song in Apple Music.",
                     since: "0.3.5"),
@@ -82,6 +85,10 @@ struct WelcomeView: View {
         #else
         // Widgets, photo editing, Continue Listening and the Apple Music link aren't on Apple TV.
         list.removeAll { $0.title == "New widgets" || $0.title.hasPrefix("Continue Listening") || $0.title.hasPrefix("Replay") }
+        if let index = list.firstIndex(where: { $0.title == "Shared playlists" }) {
+            list[index] = Feature(symbol: "person.2.fill", color: .green, title: "Shared playlists",
+                                  detail: "Playlists you share from iPhone, iPad or Mac, and ones shared with you, play here too.", since: "0.3.5")
+        }
         if let index = list.firstIndex(where: { $0.title.hasPrefix("Playlists that play") }) {
             list[index] = Feature(symbol: "list.and.film", color: .metubeRed, title: list[index].title,
                                   detail: "Start from any video in a playlist and the rest follow, in order.", since: "0.3.5")

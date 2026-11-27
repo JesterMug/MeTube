@@ -34,6 +34,7 @@ struct SaveMenuItems: View {
             if playlists.contains(where: { !$0.isBuiltIn }) { Divider() }
             Button("New Playlist…", systemImage: "plus") { appState.requestNewPlaylist(adding: video) }
         }
+        SharedPlaylistMenuItems(video: video)
         if let playlistContext, playlistContext != Playlist.likedId, playlistContext != Playlist.watchLaterId || !saved {
             Button("Remove from Playlist", systemImage: "minus.circle", role: .destructive) {
                 context.remove(video.id, from: playlistContext)
@@ -61,6 +62,31 @@ struct PlaylistView: View {
     /// Chosen in Pick for Me; played once the sheet has closed.
     @State private var pickedVideo: VideoSummary?
     @State private var query = ""
+    @State private var isSharing = false
+    @State private var sharingFailed = false
+    @Environment(\.dismiss) private var dismiss
+
+    /// Makes this playlist a shared one and goes to its page, which opens the sheet to invite people.
+    private func share(_ playlist: Playlist) {
+        isSharing = true
+        Task {
+            defer { isSharing = false }
+            do {
+                let sharedId = try await SharedPlaylists.shared.share(playlist.name, items: items)
+                // Only now that the shared one is safely made.
+                context.deletePlaylist(playlist)
+                #if !os(macOS)
+                // (On the Mac this page is the sidebar's selection, which the link below changes;
+                // dismissing there would close the window.)
+                dismiss()
+                #endif
+                DeepLinkRouter.shared.open(.sharedPlaylist(id: sharedId))
+            } catch {
+                Log.library.error("sharing a playlist failed: \(error.localizedDescription, privacy: .public)")
+                sharingFailed = true
+            }
+        }
+    }
 
     /// What the search leaves (everything, with nothing typed). Play and Shuffle still mean the whole list.
     private var shownItems: [PlaylistItem] {
@@ -197,6 +223,11 @@ struct PlaylistView: View {
             PickForMeView { pickedVideo = $0 }
         }
         .navigationTitle(pageTitle)
+        .alert("Couldn't Share the Playlist", isPresented: $sharingFailed) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("iCloud couldn't make the shared playlist. Your playlist is unchanged. Try again in a moment.")
+        }
         .listSearch($query, prompt: "Search \(pageTitle)")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -222,6 +253,10 @@ struct PlaylistView: View {
                             .disabled(items.isEmpty)
                     }
                     if !isWatchLater, !isLiked, let playlist {
+                        #if !os(tvOS)
+                        Button("Share Playlist…", systemImage: "person.crop.circle.badge.plus") { share(playlist) }
+                            .disabled(isSharing || !SharedPlaylists.shared.isAvailable)
+                        #endif
                         Button("Rename…", systemImage: "pencil") { newName = playlist.name; renaming = true }
                         Button("Delete Playlist", systemImage: "trash", role: .destructive) { confirmDelete = true }
                     }
@@ -331,6 +366,7 @@ struct LibraryView: View {
                             #endif
                     }
                 }
+                SharedPlaylistRows()
             }
             .padding(Layout.pagePadding)
         }
@@ -342,6 +378,7 @@ struct LibraryView: View {
         .tabPageTitle()
         #endif
         .task { await refreshStats() }
+        .task { await SharedPlaylists.shared.refresh() }
         .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { _ in scheduleStatsRefresh() }
         #if os(iOS)
         .toolbar {

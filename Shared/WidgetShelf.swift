@@ -136,6 +136,8 @@ enum DeepLink: Equatable, Sendable {
     /// From Siri and Shortcuts only (no link form): one of your playlists from the top, and a channel's page.
     case playlist(id: String, shuffled: Bool)
     case channel(id: String, name: String?)
+    /// After accepting an invitation: the shared playlist's page.
+    case sharedPlaylist(id: String)
 
     static let scheme = "kotube"
 
@@ -184,7 +186,7 @@ enum DeepLink: Equatable, Sendable {
             components.host = "search"
             if !query.isEmpty { components.queryItems = [URLQueryItem(name: "q", value: query)] }
         // No link form (these come from Siri and Shortcuts, inside the app): Home, if one is ever asked for.
-        case .playlist, .channel:
+        case .playlist, .channel, .sharedPlaylist:
             components.host = "home"
         case .recap:
             components.host = "recap"

@@ -133,7 +133,13 @@ extension ModelContext {
     }
 
     /// A playlist as it plays: its name and its videos in its own order (newest added first).
+    @MainActor
     func playable(_ playlistId: String) -> (name: String, videos: [VideoSummary]) {
+        // A shared playlist isn't in the library: it's kept by `SharedPlaylists`.
+        if playlistId.hasPrefix(SharedPlaylist.idPrefix) {
+            let shared = SharedPlaylists.shared.list(playlistId)
+            return (shared?.name ?? "Shared Playlist", shared?.videos ?? [])
+        }
         let name = playlist(playlistId)?.name ?? (playlistId == Playlist.watchLaterId ? "Watch Later" : playlistId == Playlist.likedId ? "Liked Videos" : "Playlist")
         return (name, items(in: playlistId).map(\.summary))
     }

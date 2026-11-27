@@ -1,0 +1,451 @@
+import CloudKit
+import Foundation
+import Observation
+
+/// A playlist several people keep together, like a shared note: the person who made it invites the
+/// others with a link, each can be allowed to add and remove videos or only to watch, and everyone
+/// sees the same list.
+///
+/// The rest of the library syncs through SwiftData's private iCloud database, which can't be shared
+/// with anyone. A shared playlist therefore lives beside it, straight in CloudKit: a record zone of
+/// its own in its owner's private database (`shared-<id>`), shared whole with a `CKShare`. It holds
+/// one record for the playlist (its name) and one record per video, named for the video's ID. Because
+/// each video is its own record, two people adding or removing at the same moment never conflict:
+/// the list is simply every video record in the zone, newest first. (There is no hand-set order to
+/// fight over.) Renames are last-writer-wins.
+///
+/// The people it's shared with find the zone in their own *shared* database, on every device signed
+/// in to their iCloud account, Apple TV included (which can show and play a shared playlist but not
+/// accept an invitation: that takes tapping a link).
+struct SharedPlaylist: Identifiable, Codable, Hashable, Sendable {
+    struct Item: Identifiable, Codable, Hashable, Sendable {
+        var videoId: String
+        var title: String
+        var author: String?
+        var channelId: String?
+        var lengthSeconds: Int?
+        var addedAt: Date
+
+        var id: String { videoId }
+
+        var summary: VideoSummary {
+            VideoSummary(id: videoId, title: title, author: author, channelId: channelId,
+                         duration: lengthSeconds.map(formatDuration), thumbnail: thumbnailURL(for: videoId), views: nil, published: nil)
+        }
+    }
+
+    // New fields need a default and `decodeIfPresent` below: the saved copy must stay readable.
+    var zoneName: String
+    /// The iCloud user the zone belongs to (`CKCurrentUserDefaultName` for one of mine).
+    var ownerName: String
+    var name: String
+    var items: [Item] = []
+    var isOwner: Bool
+    /// Allowed to add, remove and rename (the owner, and anyone invited with "can make changes").
+    var canEdit: Bool
+    /// Everyone on it besides this person, by name where iCloud gives one.
+    var people: [String] = []
+
+    /// Also what the playing list (`PlayQueue`) knows it by.
+    var id: String { SharedPlaylist.idPrefix + ownerName + "/" + zoneName }
+    static let idPrefix = "shared:"
+
+    var zoneID: CKRecordZone.ID { CKRecordZone.ID(zoneName: zoneName, ownerName: ownerName) }
+    var videos: [VideoSummary] { items.map(\.summary) }
+
+    /// "Shared by you with Sam and Alex", "Shared with you by Sam".
+    var sharingLine: String {
+        if isOwner { return people.isEmpty ? "Not shared with anyone yet" : "Shared with " + ListFormatter.localizedString(byJoining: people) }
+        return people.isEmpty ? "Shared with you" : "With " + ListFormatter.localizedString(byJoining: people)
+    }
+}
+
+@MainActor
+@Observable
+final class SharedPlaylists {
+    static let shared = SharedPlaylists()
+
+    private(set) var lists: [SharedPlaylist] = []
+    /// The last thing that went wrong, in words for the person (cleared by the next success).
+    private(set) var problem: String?
+    /// A playlist just made by sharing one: its page opens the sharing sheet when it appears.
+    @ObservationIgnored var inviteOnOpen: String?
+
+    /// Made on first use, and only where the app is signed for iCloud: CloudKit traps in a build
+    /// that isn't (the unsigned test copies, simulators with signing off).
+    @ObservationIgnored private lazy var container = CKContainer(identifier: LibraryStore.cloudContainer)
+    @ObservationIgnored private var refreshing: Task<Void, Never>?
+    /// Bumped by every local change: a read from iCloud that began before one doesn't overwrite it.
+    @ObservationIgnored private var edits = 0
+
+    private enum RecordType {
+        static let playlist = "SharedPlaylist"
+        static let item = "SharedPlaylistItem"
+    }
+    private static let zonePrefix = "shared-"
+    private static let playlistRecordName = "playlist"
+    /// Before a video's ID in its record's name (a record name may not begin with "_", and video IDs can).
+    private static let itemPrefix = "v."
+
+    var isAvailable: Bool { LibraryStore.hasCloudEntitlement }
+
+    private init() {
+        if let data = try? Data(contentsOf: Self.file), let saved = try? JSONDecoder().decode([SharedPlaylist].self, from: data) { lists = saved }
+    }
+
+    func list(_ id: String) -> SharedPlaylist? { lists.first { $0.id == id } }
+
+    // MARK: Reading
+
+    /// Brings every shared playlist up to date: mine (private database) and the ones shared with me.
+    /// Callers don't pile up: one refresh runs at a time. `fresh` waits for the one under way and
+    /// then reads again (for something that has only just happened, like joining a playlist).
+    func refresh(fresh: Bool = false) async {
+        guard isAvailable else { return }
+        if let refreshing {
+            await refreshing.value
+            if !fresh { return }
+        }
+        let task = Task { await load() }
+        refreshing = task
+        await task.value
+        if refreshing == task { refreshing = nil }
+    }
+
+    private func load() async {
+        let startedAt = edits
+        var found: [SharedPlaylist] = []
+        do {
+            for (database, mine) in [(container.privateCloudDatabase, true), (container.sharedCloudDatabase, false)] {
+                let zones = try await database.allRecordZones().filter { $0.zoneID.zoneName.hasPrefix(Self.zonePrefix) }
+                for zone in zones {
+                    do {
+                        if let list = try await read(zone.zoneID, in: database, mine: mine) { found.append(list) }
+                    } catch let error as CKError where [.zoneNotFound, .unknownItem, .userDeletedZone].contains(error.code) {
+                        // Gone between being listed and being read (the owner deleted it, or removed me).
+                    } catch {
+                        // One playlist that can't be read just now doesn't stop the others: it stays as it was.
+                        if let kept = lists.first(where: { $0.zoneName == zone.zoneID.zoneName && $0.ownerName == zone.zoneID.ownerName }) { found.append(kept) }
+                    }
+                }
+            }
+        } catch {
+            // Offline: what was last seen stays on screen. Signed out of iCloud: nothing of the last
+            // account's stays (its playlists, and the people on them, aren't this person's to see).
+            Log.library.info("shared playlists: refresh failed: \(error.localizedDescription, privacy: .public)")
+            problem = Self.words(for: error)
+            if (error as? CKError)?.code == .notAuthenticated { set([]) }
+            return
+        }
+        // Something was changed here while this was being read: what was read is already out of date.
+        guard startedAt == edits else { return }
+        found.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        set(found)
+        problem = nil
+    }
+
+    /// One zone as a playlist (nil: the zone has no playlist record, so it isn't one).
+    private func read(_ zoneID: CKRecordZone.ID, in database: CKDatabase, mine: Bool) async throws -> SharedPlaylist? {
+        var records: [CKRecord] = []
+        var token: CKServerChangeToken?
+        var more = true
+        while more {
+            let page = try await database.recordZoneChanges(inZoneWith: zoneID, since: token)
+            records += page.modificationResultsByID.values.compactMap { try? $0.get().record }
+            token = page.changeToken
+            more = page.moreComing
+        }
+        guard let root = records.first(where: { $0.recordType == RecordType.playlist }) else { return nil }
+        var share = records.compactMap { $0 as? CKShare }.first
+        if share == nil, !mine {
+            // Who may change it comes from the share: asked for by name if it didn't come with the rest.
+            share = try? await database.record(for: CKRecord.ID(recordName: CKRecordNameZoneWideShare, zoneID: zoneID)) as? CKShare
+        }
+        var list = SharedPlaylist(zoneName: zoneID.zoneName, ownerName: zoneID.ownerName, name: root["name"] as? String ?? "Playlist",
+                                  isOwner: mine, canEdit: mine || share?.currentUserParticipant?.permission == .readWrite)
+        list.items = records.filter { $0.recordType == RecordType.item }.compactMap(Self.item(from:)).sorted { $0.addedAt > $1.addedAt }
+        if let share {
+            let me = share.currentUserParticipant?.userIdentity.userRecordID
+            list.people = share.participants
+                .filter { $0.userIdentity.userRecordID != me && $0.acceptanceStatus != .removed && ($0.role != .owner || !mine) }
+                .map(Self.name(of:))
+        }
+        return list
+    }
+
+    private static func item(from record: CKRecord) -> SharedPlaylist.Item? {
+        let name = record.recordID.recordName
+        guard name.hasPrefix(itemPrefix) else { return nil }
+        return SharedPlaylist.Item(videoId: String(name.dropFirst(itemPrefix.count)), title: record["title"] as? String ?? "",
+                                   author: record["author"] as? String, channelId: record["channelId"] as? String,
+                                   lengthSeconds: (record["lengthSeconds"] as? Int64).map(Int.init),
+                                   addedAt: record["addedAt"] as? Date ?? record.creationDate ?? .now)
+    }
+
+    private static func name(of participant: CKShare.Participant) -> String {
+        if let components = participant.userIdentity.nameComponents {
+            let name = PersonNameComponentsFormatter.localizedString(from: components, style: .short)
+            if !name.isEmpty { return name }
+        }
+        return "Someone"
+    }
+
+    // MARK: Changing
+
+    private func database(for list: SharedPlaylist) -> CKDatabase {
+        list.isOwner ? container.privateCloudDatabase : container.sharedCloudDatabase
+    }
+
+    private static func itemID(_ videoId: String, in zoneID: CKRecordZone.ID) -> CKRecord.ID {
+        CKRecord.ID(recordName: itemPrefix + videoId, zoneID: zoneID)
+    }
+
+    private static func record(for item: SharedPlaylist.Item, in zoneID: CKRecordZone.ID) -> CKRecord {
+        let record = CKRecord(recordType: RecordType.item, recordID: itemID(item.videoId, in: zoneID))
+        record["title"] = item.title
+        record["author"] = item.author
+        record["channelId"] = item.channelId
+        if let length = item.lengthSeconds { record["lengthSeconds"] = Int64(length) }
+        record["addedAt"] = item.addedAt
+        return record
+    }
+
+    private static func newShare(for zoneID: CKRecordZone.ID, title: String) -> CKShare {
+        let share = CKShare(recordZoneID: zoneID)
+        share[CKShare.SystemFieldKey.title] = title
+        // Invited people only, until the owner chooses otherwise in the sharing sheet.
+        share.publicPermission = .none
+        return share
+    }
+
+    /// Makes a shared playlist holding `videos` (newest first, as given) and its share, ready for
+    /// the sharing sheet. Nobody else can see it until they're invited.
+    @discardableResult
+    func create(named name: String, videos: [VideoSummary], lengths: [String: Int] = [:]) async throws -> SharedPlaylist {
+        guard isAvailable else { throw CKError(.notAuthenticated) }
+        let zoneID = CKRecordZone.ID(zoneName: Self.zonePrefix + UUID().uuidString, ownerName: CKCurrentUserDefaultName)
+        let database = container.privateCloudDatabase
+        // One of each video (a playlist can briefly hold one twice after two devices sync), a moment
+        // apart so the list reads newest-first in the order given.
+        var seen = Set<String>()
+        let now = Date.now
+        let items = videos.filter { seen.insert($0.id).inserted }.enumerated().map { offset, video in
+            SharedPlaylist.Item(videoId: video.id, title: video.title, author: video.author, channelId: video.channelId,
+                                lengthSeconds: lengths[video.id], addedAt: now.addingTimeInterval(-Double(offset)))
+        }
+        let root = CKRecord(recordType: RecordType.playlist, recordID: CKRecord.ID(recordName: Self.playlistRecordName, zoneID: zoneID))
+        root["name"] = name
+        let records = [root, Self.newShare(for: zoneID, title: name)] + items.map { Self.record(for: $0, in: zoneID) }
+        _ = try await database.modifyRecordZones(saving: [CKRecordZone(zoneID: zoneID)], deleting: [])
+        do {
+            // CloudKit takes at most 400 records in one go.
+            for start in stride(from: 0, to: records.count, by: 300) {
+                let result = try await database.modifyRecords(saving: Array(records[start..<min(start + 300, records.count)]), deleting: [],
+                                                              savePolicy: .allKeys, atomically: true)
+                for case .failure(let error) in result.saveResults.values { throw error }
+            }
+        } catch {
+            // Half-made is worse than not made: take the zone away again.
+            _ = try? await database.modifyRecordZones(saving: [], deleting: [zoneID])
+            throw error
+        }
+        // Known from what was just saved (not from reading it back, which can lag or fail).
+        let made = SharedPlaylist(zoneName: zoneID.zoneName, ownerName: zoneID.ownerName, name: name, items: items, isOwner: true, canEdit: true)
+        edits += 1
+        set((lists + [made]).sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending })
+        return made
+    }
+
+    /// "Share Playlist…" on one of your own playlists: it becomes a shared playlist with the same
+    /// videos in the same order. Returns the shared playlist's ID once it's safely made (the caller
+    /// then removes the private one: one playlist, now shared, not two to keep in step).
+    func share(_ name: String, items: [PlaylistItem]) async throws -> String {
+        let lengths = Dictionary(items.compactMap { item in item.lengthSeconds.map { (item.videoId, $0) } }, uniquingKeysWith: { first, _ in first })
+        let made = try await create(named: name, videos: items.map(\.summary), lengths: lengths)
+        inviteOnOpen = made.id
+        return made.id
+    }
+
+    /// Adds a video (shown at once; taken back if iCloud refuses).
+    func add(_ video: VideoSummary, length: Int?, to id: String) {
+        guard var list = list(id), list.canEdit, !list.items.contains(where: { $0.videoId == video.id }) else { return }
+        let item = SharedPlaylist.Item(videoId: video.id, title: video.title, author: video.author, channelId: video.channelId,
+                                       lengthSeconds: length, addedAt: .now)
+        list.items.insert(item, at: 0)
+        replace(list)
+        let record = Self.record(for: item, in: list.zoneID)
+        change(list) { database in
+            let result = try await database.modifyRecords(saving: [record], deleting: [], savePolicy: .allKeys, atomically: false)
+            for case .failure(let error) in result.saveResults.values { throw error }
+        } undo: { $0.items.removeAll { $0.videoId == item.videoId } }
+    }
+
+    func remove(_ videoId: String, from id: String) {
+        guard var list = list(id), list.canEdit, let removed = list.items.first(where: { $0.videoId == videoId }) else { return }
+        list.items.removeAll { $0.videoId == videoId }
+        replace(list)
+        let recordID = Self.itemID(videoId, in: list.zoneID)
+        change(list) { database in
+            let result = try await database.modifyRecords(saving: [], deleting: [recordID], savePolicy: .allKeys, atomically: false)
+            for case .failure(let error) in result.deleteResults.values {
+                // Already removed by someone else: that's what was wanted.
+                if (error as? CKError)?.code != .unknownItem { throw error }
+            }
+        } undo: { list in
+            if !list.items.contains(where: { $0.videoId == videoId }) {
+                list.items.append(removed)
+                list.items.sort { $0.addedAt > $1.addedAt }
+            }
+        }
+    }
+
+    func rename(_ id: String, to name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard var list = list(id), list.canEdit, !name.isEmpty, name != list.name else { return }
+        let old = list.name
+        list.name = name
+        replace(list)
+        let zoneID = list.zoneID
+        change(list) { database in
+            let root = try await database.record(for: CKRecord.ID(recordName: Self.playlistRecordName, zoneID: zoneID))
+            root["name"] = name
+            let result = try await database.modifyRecords(saving: [root], deleting: [], savePolicy: .changedKeys, atomically: false)
+            for case .failure(let error) in result.saveResults.values { throw error }
+        } undo: { if $0.name == name { $0.name = old } }
+    }
+
+    /// Mine: deleted for everyone. Someone else's: I leave it, and it stays for the others.
+    func deleteOrLeave(_ id: String) {
+        guard isAvailable, let list = list(id) else { return }
+        edits += 1
+        set(lists.filter { $0.id != id })
+        let database = database(for: list)
+        Task {
+            do {
+                if list.isOwner {
+                    _ = try await database.modifyRecordZones(saving: [], deleting: [list.zoneID])
+                } else {
+                    // Leaving is deleting my copy of the share (the zone and its videos are the owner's).
+                    _ = try await database.deleteRecord(withID: CKRecord.ID(recordName: CKRecordNameZoneWideShare, zoneID: list.zoneID))
+                }
+                problem = nil
+            } catch {
+                Log.library.error("shared playlists: deleting failed: \(error.localizedDescription, privacy: .public)")
+                problem = Self.words(for: error)
+                // Still there after all: back in the list, and the truth read again.
+                if self.list(id) == nil {
+                    edits += 1
+                    set(lists + [list])
+                }
+                await refresh(fresh: true)
+            }
+        }
+    }
+
+    /// Runs a change against iCloud. If it fails, that one change is taken back from the playlist as
+    /// it is now (not the whole playlist put back as it was: other changes may have followed), the
+    /// reason is kept for the page to show, and the truth is read again.
+    private func change(_ list: SharedPlaylist, _ work: @escaping @Sendable (CKDatabase) async throws -> Void,
+                        undo: @escaping @MainActor (inout SharedPlaylist) -> Void) {
+        guard isAvailable else { return }
+        edits += 1
+        let database = database(for: list)
+        let id = list.id
+        Task {
+            do {
+                try await work(database)
+                problem = nil
+            } catch {
+                Log.library.error("shared playlists: change failed: \(error.localizedDescription, privacy: .public)")
+                problem = Self.words(for: error)
+                if var now = self.list(id) {
+                    undo(&now)
+                    edits += 1
+                    replace(now)
+                }
+                await refresh(fresh: true)
+            }
+        }
+    }
+
+    // MARK: Sharing and joining
+
+    /// The playlist's share, for the system's sharing sheet (invite, change who can do what, stop
+    /// sharing). An owner who stopped sharing gets a new one, so the playlist can be shared again.
+    func share(for id: String) async throws -> CKShare {
+        guard isAvailable, let list = list(id) else { throw CKError(.unknownItem) }
+        let database = database(for: list)
+        do {
+            guard let share = try await database.record(for: CKRecord.ID(recordName: CKRecordNameZoneWideShare, zoneID: list.zoneID)) as? CKShare
+            else { throw CKError(.unknownItem) }
+            return share
+        } catch let error as CKError where error.code == .unknownItem && list.isOwner {
+            let share = Self.newShare(for: list.zoneID, title: list.name)
+            let result = try await database.modifyRecords(saving: [share], deleting: [], savePolicy: .allKeys, atomically: false)
+            for case .failure(let error) in result.saveResults.values { throw error }
+            return share
+        }
+    }
+
+    var cloudContainer: CKContainer { container }
+
+    /// Someone tapped an invitation: join, then show what's there. Returns the playlist's ID.
+    @discardableResult
+    func accept(_ metadata: CKShare.Metadata) async -> String? {
+        guard isAvailable else { return nil }
+        do {
+            _ = try await CKContainer(identifier: metadata.containerIdentifier).accept(metadata)
+            await refresh(fresh: true)
+            // The share's own ID names the zone it shares.
+            let zoneID = metadata.share.recordID.zoneID
+            return lists.first { $0.zoneName == zoneID.zoneName && $0.ownerName == zoneID.ownerName }?.id
+        } catch {
+            Log.library.error("shared playlists: accepting failed: \(error.localizedDescription, privacy: .public)")
+            problem = Self.words(for: error)
+            return nil
+        }
+    }
+
+    // MARK: Keeping
+
+    /// Where the last-seen playlists are kept, to show at once and offline. (Apple TV keeps only
+    /// caches; the developer check keeps its own, elsewhere.)
+    nonisolated(unsafe) static var fileOverride: URL?
+    private static var file: URL {
+        if let fileOverride { return fileOverride }
+        #if os(tvOS)
+        return URL.cachesDirectory.appending(path: "MeTube/shared-playlists.json")
+        #else
+        return URL.applicationSupportDirectory.appending(path: "MeTube/shared-playlists.json")
+        #endif
+    }
+
+    private func replace(_ list: SharedPlaylist) {
+        set(lists.map { $0.id == list.id ? list : $0 })
+    }
+
+    private func set(_ new: [SharedPlaylist]) {
+        guard new != lists else { return }
+        lists = new
+        try? FileManager.default.createDirectory(at: Self.file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? JSONEncoder().encode(new).write(to: Self.file, options: .atomic)
+        // The playlist being played follows its changes (someone added a video while it plays).
+        if let playing = PlayQueue.shared.list, playing.playlistId.hasPrefix(SharedPlaylist.idPrefix) {
+            let now = list(playing.playlistId)
+            PlayQueue.shared.follow(playlistId: playing.playlistId, name: now?.name ?? playing.name, videos: now?.videos ?? [])
+        }
+    }
+
+    private static func words(for error: Error) -> String {
+        guard let error = error as? CKError else { return "iCloud couldn't be reached. Try again in a moment." }
+        switch error.code {
+        case .notAuthenticated: return "Sign in to iCloud in Settings to use shared playlists."
+        case .networkUnavailable, .networkFailure, .serviceUnavailable, .requestRateLimited: return "iCloud couldn't be reached. Try again in a moment."
+        case .permissionFailure: return "You can watch this playlist but not change it."
+        case .quotaExceeded: return "The playlist owner's iCloud storage is full."
+        case .unknownItem, .zoneNotFound, .userDeletedZone: return "This playlist isn't shared with you any more."
+        case .participantMayNeedVerification: return "Open the invitation link again to confirm it's you."
+        default: return "iCloud couldn't save that. Try again in a moment."
+        }
+    }
+}

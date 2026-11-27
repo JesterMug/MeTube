@@ -8,6 +8,9 @@ import SwiftUI
 struct MeTubeApp: App {
     #if os(iOS)
     @UIApplicationDelegateAdaptor(OrientationDelegate.self) private var orientationDelegate
+    #elseif os(macOS)
+    /// Hears about invitations to shared playlists.
+    @NSApplicationDelegateAdaptor(InvitationAppDelegate.self) private var invitationDelegate
     #endif
     private let container = LibraryStore.shared
     @State private var feed = FeedModel()

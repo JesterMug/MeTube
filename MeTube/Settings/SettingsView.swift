@@ -25,6 +25,8 @@ struct SettingsView: View {
     #endif
     @State private var confirmClearSearches = false
     @State private var confirmResetRecap = false
+    /// Just reset: the row says so for a few seconds.
+    @State private var recapWasReset = false
     @AppStorage(WatchLog.enabledKey) private var recordsWatchTime = true
     @AppStorage(RecapSoundtrack.enabledKey) private var recapSoundtrack = true
 
@@ -129,9 +131,21 @@ struct SettingsView: View {
                 Toggle("Record Watch Time", isOn: $recordsWatchTime)
                 Toggle("Recap Soundtrack", isOn: $recapSoundtrack)
                 #if !os(tvOS)
-                Button("Reset Recap…", systemImage: "arrow.counterclockwise") { confirmResetRecap = true }
+                Button(recapWasReset ? "Recap Reset" : "Reset Recap…", systemImage: recapWasReset ? "checkmark.circle.fill" : "arrow.counterclockwise") {
+                    confirmResetRecap = true
+                }
+                    .contentTransition(.symbolEffect(.replace))
+                    .disabled(recapWasReset)
+                    .sensoryFeedback(.success, trigger: recapWasReset) { _, now in now }
                     .confirmationDialog("Reset your Recap?", isPresented: $confirmResetRecap, titleVisibility: .visible) {
-                        Button("Reset Recap") { Task { await RecapWriter.shared.reset(profile: Profiles.currentId) } }
+                        Button("Reset Recap") {
+                            Task {
+                                await RecapWriter.shared.reset(profile: Profiles.currentId)
+                                withAnimation(.smooth(duration: 0.3)) { recapWasReset = true }
+                                try? await Task.sleep(for: .seconds(4))
+                                withAnimation(.smooth(duration: 0.3)) { recapWasReset = false }
+                            }
+                        }
                     } message: {
                         Text("Its titles and personal touches are written again from your watch history. Nothing you watched is removed.")
                     }

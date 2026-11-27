@@ -164,6 +164,18 @@ struct RecapStoryView: View {
             .overlay(alignment: .top) {
                 topBar.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
             }
+            // A video on the soundtrack is seen too: a small picture floating in the corner, as
+            // picture in picture does. Under the gestures, so a tap on it still turns the card.
+            .overlay(alignment: .bottomTrailing) {
+                if recap?.hasEnough == true, let playing = soundtrack.playing, playing.showsPicture {
+                    RecapMiniPicture(pick: playing)
+                        .id(playing.videoId)
+                        .padding(.trailing, RecapMetrics.sidePadding - 6)
+                        .padding(.bottom, RecapMetrics.miniPictureBottom)
+                        .transition(.scale(scale: 0.85, anchor: .bottomTrailing).combined(with: .opacity))
+                }
+            }
+            .animation(.smooth(duration: 0.45), value: soundtrack.playing?.videoId)
             .contentShape(Rectangle())
             #if !os(tvOS)
             .storyGestures(width: geometry.size.width, pressing: $pressing,
@@ -564,10 +576,8 @@ private struct RecapNowPlaying: View {
             RemoteImage(url: URL(string: thumbnailURL(for: pick.videoId)), maxPixels: 240) {
                 Rectangle().fill(.white.opacity(0.15))
             }
-            // A video is seen as well as heard, so its picture is given a little more room.
-            .frame(width: (pick.showsPicture ? 64 : 36) * RecapMetrics.scale, height: (pick.showsPicture ? 36 : 20.25) * RecapMetrics.scale)
-            .recapLivePicture(pick.videoId)
-            .clipShape(.rect(cornerRadius: (pick.showsPicture ? 7 : 4) * RecapMetrics.scale, style: .continuous))
+            .frame(width: 36 * RecapMetrics.scale, height: 20.25 * RecapMetrics.scale)
+            .clipShape(.rect(cornerRadius: 4 * RecapMetrics.scale, style: .continuous))
             Image(systemName: "waveform")
                 .font(RecapMetrics.font(11, .bold))
                 .symbolEffect(.variableColor.iterative, options: .repeating)
@@ -579,6 +589,28 @@ private struct RecapNowPlaying: View {
         .opacity(0.8)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Playing \(pick.title)\(pick.byline.map { " by \($0)" } ?? "")")
+    }
+}
+
+/// The video on the soundtrack, playing in a corner of the story: big enough to watch, small enough
+/// to leave the card alone. Its thumbnail holds the place until the first frame.
+private struct RecapMiniPicture: View {
+    let pick: RecapSoundtrack.Pick
+
+    private static let width: CGFloat = 156 * RecapMetrics.scale
+    private static let corner: CGFloat = 14 * RecapMetrics.scale
+
+    var body: some View {
+        RemoteImage(url: URL(string: thumbnailURL(for: pick.videoId)), maxPixels: 480) {
+            Rectangle().fill(.black)
+        }
+        .frame(width: Self.width, height: Self.width * 9 / 16)
+        .recapLivePicture(pick.videoId)
+        .clipShape(.rect(cornerRadius: Self.corner, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: Self.corner, style: .continuous).strokeBorder(.white.opacity(0.22), lineWidth: 1) }
+        .shadow(color: .black.opacity(0.4), radius: 18, y: 8)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
@@ -610,6 +642,12 @@ private struct RecapBarButton: View {
 #endif
 
 enum RecapMetrics {
+    /// How far the floating picture sits from the bottom: lower than the cards' own text ends.
+    #if os(iOS)
+    static let miniPictureBottom: CGFloat = 6
+    #else
+    static let miniPictureBottom: CGFloat = 24
+    #endif
     #if os(tvOS)
     /// Read from across the room: as large as the fullest card (five videos and a caption) allows.
     static let scale: CGFloat = 1.65
@@ -857,6 +895,7 @@ private struct CardLayout<Content: View>: View {
     @State private var room: CGFloat = 0
     @State private var natural: CGFloat = 0
     @State private var hintHeight: CGFloat = 0
+    @Environment(RecapSoundtrack.self) private var soundtrack: RecapSoundtrack?
     private var spacing: CGFloat { 22 * RecapMetrics.scale }
 
     private var fit: CGFloat {
@@ -895,7 +934,8 @@ private struct CardLayout<Content: View>: View {
                     .frame(height: natural > 0 ? natural * fit : nil, alignment: .topLeading)
             }
             Spacer(minLength: 0)
-            if let hint {
+            // (Not under the picture floating in that corner.)
+            if let hint, soundtrack?.playing?.showsPicture != true {
                 Text(hint)
                     .font(RecapMetrics.font(13, .medium))
                     .opacity(0.6)

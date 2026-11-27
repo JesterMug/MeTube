@@ -199,6 +199,7 @@ struct ProfilesSection: View {
     @Query(sort: \Profile.createdAt) private var profiles: [Profile]
     private let state = ProfileState.shared
     @State private var editing: ProfileEditor.Target?
+    @State private var confirmingReset = false
 
     var body: some View {
         Section {
@@ -208,6 +209,10 @@ struct ProfilesSection: View {
             Button("Add Profile…", systemImage: "person.badge.plus") { editing = .new(color: context.unusedProfileColor()) }
                 .onAppear { context.mainProfile() }
                 .sheet(item: $editing) { target in ProfileEditor(target: target) }
+            if let current = profiles.profile(state.currentId) {
+                Button("Reset This Profile…", systemImage: "trash", role: .destructive) { confirmingReset = true }
+                    .resetProfileDialog(current, isPresented: $confirmingReset) { context.resetProfileAndWhatFollows(current) }
+            }
         } header: {
             // The Profiles page already has the word as its title.
             if !showsEditButtons { Text("Profiles") }
@@ -604,28 +609,10 @@ struct ProfileEditor: View {
 
     private func resetButton(_ existing: Profile) -> some View {
         Button("Reset Profile…", role: .destructive) { confirmingReset = true }
-            .confirmationDialog("Reset “\(existing.name)”?", isPresented: $confirmingReset, titleVisibility: .visible) {
-                Button("Erase Everything in This Profile", role: .destructive) { reset() }
-            } message: {
-                Text("Its subscriptions, history, watch time, Watch Later, likes, playlists and Recap are deleted on all your devices. This can't be undone.")
+            .resetProfileDialog(existing, isPresented: $confirmingReset) {
+                context.resetProfileAndWhatFollows(existing)
+                dismiss()
             }
-    }
-
-    private func reset() {
-        guard let existing else { return }
-        if existing.profileId == Profiles.currentId {
-            // Nothing of the old library carries on: what's playing, what's queued, what was searched.
-            NowPlaying.shared.stop()
-            PlayQueue.shared.reset()
-        }
-        context.resetProfile(existing)
-        if existing.profileId == Profiles.currentId {
-            RecentSearches.shared.profileChanged()
-            #if !os(tvOS)
-            LibraryIndex.rebuild()
-            #endif
-        }
-        dismiss()
     }
 
     private func delete() {
@@ -668,3 +655,34 @@ struct WhoIsWatching: View {
     }
 }
 #endif
+
+extension View {
+    /// "Reset “Me”?": asked the same way wherever a profile can be reset.
+    func resetProfileDialog(_ profile: Profile, isPresented: Binding<Bool>, reset: @escaping () -> Void) -> some View {
+        confirmationDialog("Reset “\(profile.name)”?", isPresented: isPresented, titleVisibility: .visible) {
+            Button("Erase Everything in This Profile", role: .destructive, action: reset)
+        } message: {
+            Text("Its subscriptions, history, watch time, Watch Later, likes, playlists and Recap are deleted on all your devices. Its name and picture stay. This can't be undone.")
+        }
+    }
+}
+
+extension ModelContext {
+    /// Empties a profile, and with it what the app was doing with its library.
+    @MainActor
+    func resetProfileAndWhatFollows(_ profile: Profile) {
+        let isCurrent = profile.profileId == Profiles.currentId
+        if isCurrent {
+            // Nothing of the old library carries on: what's playing, what's queued, what was searched.
+            NowPlaying.shared.stop()
+            PlayQueue.shared.reset()
+        }
+        resetProfile(profile)
+        if isCurrent {
+            RecentSearches.shared.profileChanged()
+            #if !os(tvOS)
+            LibraryIndex.rebuild()
+            #endif
+        }
+    }
+}

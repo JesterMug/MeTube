@@ -24,8 +24,10 @@ done
 
 # Archives from scripts/testflight.sh: keep the newest one's symbols, remove the rest.
 newest=$(ls -d build/testflight/*(N/) 2>/dev/null | sort | tail -1)
-if [[ -n "$newest" ]] && ls "$newest"/MeTube-*.xcarchive/dSYMs >/dev/null 2>&1; then
-  archives=("$newest"/MeTube-*.xcarchive(N))
+archives=()
+[[ -n "$newest" ]] && archives=("$newest"/MeTube-*.xcarchive(N))
+# (Nothing to keep when there's no upload folder: a second run, or a run with nothing uploaded.)
+if (( ${#archives} )) && [[ -d "${archives[1]}/dSYMs" ]]; then
   version=$(/usr/libexec/PlistBuddy -c "Print :ApplicationProperties:CFBundleShortVersionString" "${archives[1]}/Info.plist" 2>/dev/null || echo unknown)
   mkdir -p build/symbols
   rm -f build/symbols/*.zip(N)

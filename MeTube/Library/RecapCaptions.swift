@@ -266,6 +266,12 @@ struct RecapLines: Sendable, Hashable {
         return RecapLine(fact, aside)
     }
 
+    /// "38% of what you watched was gaming."
+    private static func subject(_ recap: Recap, _ was: String, _ aside: String) -> RecapLine {
+        let share = recap.personality.category.flatMap { recap.categories[$0] } ?? 0
+        return RecapLine(share > 0 ? "\(RecapFormat.percent(share)) of what you watched \(was)." : "A good part of what you watched \(was).", aside)
+    }
+
     private static func personality(_ recap: Recap) -> RecapLine {
         switch recap.personality {
         case .nightOwl:
@@ -307,6 +313,24 @@ struct RecapLines: Sendable, Hashable {
             RecapLine("\(RecapFormat.percent(recap.music?.share ?? 0)) of what you played was music.", "The videos are what's on between songs.")
         case .podcastListener:
             RecapLine("\(RecapFormat.percent(recap.podcasts?.share ?? 0)) of your time went on podcasts.", "You could host one by now.")
+        case .lunchBreaker:
+            RecapLine("\(RecapFormat.percent(recap.share(hours: [11, 12, 13]))) of your videos started around midday.", "Lunch is a two-screen affair.")
+        case .snacker:
+            RecapLine("Your videos ran \(RecapFormat.duration(recap.averageLength)) on average.", "In, out, next.")
+        case .gamer: subject(recap, "was gaming", "You'd have played it yourself, but this is quicker.")
+        case .scholar: subject(recap, "was there to teach you something", "School never had a skip button.")
+        case .technologist: subject(recap, "was science and technology", "You read the spec sheet for fun.")
+        case .maker: subject(recap, "showed you how to do something", "The garage is filling up.")
+        case .comedyFan: subject(recap, "was comedy", "Cheaper than therapy.")
+        case .sportsFan: subject(recap, "was sport", "You'd have made that pass.")
+        case .newsHound: subject(recap, "was news and politics", "Someone has to keep up.")
+        case .cinephile: subject(recap, "was film and animation", "The feature is optional; the essays aren't.")
+        case .petrolhead: subject(recap, "was cars and things with engines", "It's research, for a car you'll buy one day.")
+        case .traveller: subject(recap, "was travel", "The suitcase is practically packed.")
+        case .animalLover: subject(recap, "was animals", "Entirely reasonable.")
+        case .peopleWatcher: subject(recap, "was people talking about their lives", "You know them better than their neighbours do.")
+        case .omnivore:
+            RecapLine("\(recap.categories.values.filter { $0 >= 0.1 }.count) different subjects, and no favourite among them.", "Curiosity, well fed.")
         case .regular:
             RecapLine("A little, often.", "Suspiciously well-adjusted.")
         }

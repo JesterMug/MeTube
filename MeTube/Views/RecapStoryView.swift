@@ -120,6 +120,10 @@ struct RecapStoryView: View {
     @State private var barHeight: CGFloat = 0
     /// A touch that has stayed down long enough to be a hold (a pause), not a tap.
     @State private var held = false
+    /// The card that was showing when the finger now (or last) on the screen went down, and whether
+    /// that touch became a hold. See `touched(forward:)`.
+    @State private var touchIndex: Int?
+    @State private var touchWasHold = false
     /// What each card is about, quietly, under the cards.
     @State private var soundtrack = RecapSoundtrack()
     @AppStorage(RecapSoundtrack.enabledKey) private var soundtrackOn = true
@@ -156,7 +160,8 @@ struct RecapStoryView: View {
             }
             .contentShape(Rectangle())
             #if !os(tvOS)
-            .storyGestures(width: geometry.size.width, pressing: $pressing, next: next, previous: previous, close: close)
+            .storyGestures(width: geometry.size.width, pressing: $pressing,
+                           tap: { touched(forward: $0, isTap: true) }, swipe: { touched(forward: $0, isTap: false) }, close: close)
             #endif
         }
         .foregroundStyle(.white)
@@ -176,6 +181,10 @@ struct RecapStoryView: View {
         }
         .storyHaptics(index: index, held: held)
         .task(id: pressing) { await noteHold() }
+        .onChange(of: pressing) { _, down in
+            if down { touchIndex = index; touchWasHold = false }
+        }
+        .onChange(of: held) { _, isHeld in if isHeld { touchWasHold = true } }
         // The soundtrack rests while the story is held or out of sight, and ends with it.
         .onChange(of: held || pausedByUser || scenePhase != .active) { _, resting in soundtrack.setPaused(resting) }
         .onChange(of: soundtrackOn) { _, on in
@@ -320,7 +329,9 @@ struct RecapStoryView: View {
     private func autoAdvance() async {
         guard !paused, let card, recap?.hasEnough == true else { return }
         let showing = index
-        try? await Task.sleep(for: .seconds(max(0.05, card.duration - elapsed)))
+        // Resuming after a touch, the card stays at least a moment longer: a tap made in a card's
+        // last instant is still on its way here, and it must arrive before the timer runs out.
+        try? await Task.sleep(for: .seconds(max(elapsed > 0 ? 0.45 : 0.05, card.duration - elapsed)))
         // Still on the card this was timing: a tap in the card's last moment has already moved the
         // story on, and moving on again here would skip a card.
         guard !Task.isCancelled, index == showing else { return }
@@ -332,6 +343,21 @@ struct RecapStoryView: View {
         guard pressing else { held = false; return }
         try? await Task.sleep(for: .seconds(0.3))
         if !Task.isCancelled { held = true }
+    }
+
+    /// A tap or swipe to move on or back.
+    ///
+    /// Touching the card pauses it, so a tap near a card's end used to skip two: the timer, resumed
+    /// as the finger lifted with almost nothing left, moved the story on, and then the tap arrived and
+    /// moved it on again. A touch only counts for the card it began on; if the story has moved by
+    /// itself since the finger went down, that already was the move. Letting go of a hold (a pause)
+    /// isn't a tap either.
+    private func touched(forward: Bool, isTap: Bool) {
+        defer { touchIndex = nil; touchWasHold = false }
+        if let began = touchIndex, began != index { return }
+        // (A swipe that began as a pause is still a swipe.)
+        if isTap, touchWasHold { return }
+        forward ? next() : previous()
     }
 
     private func next() {
@@ -388,10 +414,10 @@ private extension View {
     /// Tap the right two-thirds to go on, the left third to go back; hold to pause; swipe sideways to
     /// move, down to close. Buttons on the cards (videos, Share) take their own taps first, and the
     /// hold resets itself however the touch ends.
-    func storyGestures(width: CGFloat, pressing: GestureState<Bool>, next: @escaping () -> Void,
-                       previous: @escaping () -> Void, close: @escaping () -> Void) -> some View {
+    func storyGestures(width: CGFloat, pressing: GestureState<Bool>, tap: @escaping (_ forward: Bool) -> Void,
+                       swipe: @escaping (_ forward: Bool) -> Void, close: @escaping () -> Void) -> some View {
         onTapGesture(coordinateSpace: .local) { location in
-            location.x < width / 3 ? previous() : next()
+            tap(location.x >= width / 3)
         }
         .simultaneousGesture(
             LongPressGesture(minimumDuration: .infinity, maximumDistance: 24)
@@ -402,7 +428,7 @@ private extension View {
             DragGesture(minimumDistance: 30).onEnded { value in
                 let dx = value.translation.width, dy = value.translation.height
                 if abs(dx) > 60, abs(dx) > abs(dy) {
-                    dx < 0 ? next() : previous()
+                    swipe(dx < 0)
                 } else if dy > 120, dy > abs(dx) {
                     close()
                 }

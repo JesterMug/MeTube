@@ -248,6 +248,19 @@ extension EngineCheck {
                 let quiet = RecapTraits(clock: [Int](repeating: 0, count: 168), videoCount: 12, channelCount: 4, averageLength: 600, topChannelShare: 0.2,
                                         finishRate: 0.5, longestStreak: 2).ranked()
                 expect("personality: nothing past its threshold is The Regular", quiet.map(\.rawValue), ["regular"])
+                // What you watch leads, how you watch describes it.
+                var late = [Int](repeating: 0, count: 168)
+                for day in 0..<7 { late[day * 24 + 23] = 10 }
+                let lateGamer = RecapTraits(clock: late, videoCount: 40, channelCount: 6, averageLength: 600, topChannelShare: 0.2, finishRate: 0.5,
+                                            longestStreak: 30, categories: ["Gaming": 0.5, "Education": 0.3, "Comedy": 0.2]).ranked()
+                expect("personality: a subject leads and a habit describes it", lateGamer.prefix(2).map(\.rawValue), ["gamer", "nightOwl"])
+                let curious = RecapTraits(clock: [Int](repeating: 0, count: 168), videoCount: 40, channelCount: 6, averageLength: 600, topChannelShare: 0.2,
+                                          finishRate: 0.5, longestStreak: 2,
+                                          categories: ["Gaming": 0.2, "Education": 0.2, "Comedy": 0.2, "Sports": 0.2, "Howto & Style": 0.2]).ranked()
+                expect("personality: five subjects and no favourite", curious.map(\.rawValue), ["omnivore"])
+                expect("personality: every one has a name, a describing word and a symbol",
+                       RecapPersonality.allCases.filter { $0.noun.isEmpty || $0.adjective.isEmpty || $0.symbol.isEmpty || $0.trait.isEmpty }.count, 0)
+                expect("personality: no two share a name", Set(RecapPersonality.allCases.map(\.noun)).count, RecapPersonality.allCases.count)
                 expect("reading: a channel's topic comes from that channel",
                        [RecapWriter.topic("pc building", maxWords: 3, in: "- Number one channel: The Deep Dive Podcast, with videos such as 'Why Everything Takes Longer'") ?? "-",
                         RecapWriter.topic("chess", maxWords: 3, in: "- Number one channel: ChessCorner") ?? "-"], ["-", "chess"])

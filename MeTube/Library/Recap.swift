@@ -216,9 +216,13 @@ struct Recap: Sendable {
     var music: RecapMusic? = nil
     var podcasts: RecapPodcasts? = nil
     var binge: RecapBinge? = nil
+    /// What the videos were, by YouTube's own categories (music and podcasts aside): each one's share
+    /// of the watching whose category is known. Empty until enough of it is.
+    var categories: [String: Double] = [:]
 
     /// The personality as shown: the strongest trait, described by the second ("The Late-Night
-    /// Marathoner"). Fifteen traits make a couple of hundred of these, so two people's rarely match.
+    /// Gamer"). Thirty traits, one about what you watch paired with one about how, make several
+    /// hundred of these, so two people's rarely match.
     var personalityTitle: String {
         guard let runnerUp else { return personality.title }
         return "The \(runnerUp.adjective) \(personality.noun)"
@@ -298,14 +302,63 @@ struct RecapHouseholdEntry: Sendable, Hashable, Identifiable {
 /// Each trait has a measure and a threshold; the one furthest past its threshold is the personality,
 /// the next describes it (see `Recap.personalityTitle`).
 enum RecapPersonality: String, Sendable, CaseIterable {
-    case nightOwl, earlyBird, deepDiver, loyalist, explorer, completionist, sampler, marathoner, weekender
-    case binger, rewatcher, collector, musicLover, podcastListener, regular
+    // How you watch.
+    case nightOwl, earlyBird, lunchBreaker, deepDiver, snacker, loyalist, explorer, completionist, sampler, marathoner, weekender
+    case binger, rewatcher, collector
+    // What you watch (YouTube's own category for each video, and the music and podcasts told apart).
+    case musicLover, podcastListener, gamer, scholar, technologist, maker, comedyFan, sportsFan, newsHound, cinephile
+    case petrolhead, traveller, animalLover, peopleWatcher, omnivore
+    case regular
+
+    /// About what is watched, not how. A recap's title pairs one of each when it can ("The
+    /// Late-Night Gamer"), which says more about someone than two habits or two subjects would.
+    var isAboutContent: Bool {
+        switch self {
+        case .musicLover, .podcastListener, .gamer, .scholar, .technologist, .maker, .comedyFan, .sportsFan, .newsHound, .cinephile,
+             .petrolhead, .traveller, .animalLover, .peopleWatcher, .omnivore: true
+        default: false
+        }
+    }
+
+    /// YouTube's category behind a personality about one subject.
+    var category: String? {
+        switch self {
+        case .gamer: "Gaming"
+        case .scholar: "Education"
+        case .technologist: "Science & Technology"
+        case .maker: "Howto & Style"
+        case .comedyFan: "Comedy"
+        case .sportsFan: "Sports"
+        case .newsHound: "News & Politics"
+        case .cinephile: "Film & Animation"
+        case .petrolhead: "Autos & Vehicles"
+        case .traveller: "Travel & Events"
+        case .animalLover: "Pets & Animals"
+        case .peopleWatcher: "People & Blogs"
+        default: nil
+        }
+    }
 
     /// "Night Owl"
     var noun: String {
         switch self {
         case .nightOwl: "Night Owl"
         case .earlyBird: "Early Bird"
+        case .lunchBreaker: "Lunch Breaker"
+        case .snacker: "Snacker"
+        case .gamer: "Gamer"
+        case .scholar: "Scholar"
+        case .technologist: "Technologist"
+        case .maker: "Maker"
+        case .comedyFan: "Comedy Fan"
+        case .sportsFan: "Sports Fan"
+        case .newsHound: "News Hound"
+        case .cinephile: "Cinephile"
+        case .petrolhead: "Petrolhead"
+        case .traveller: "Traveller"
+        case .animalLover: "Animal Lover"
+        case .peopleWatcher: "People Watcher"
+        case .omnivore: "Omnivore"
         case .deepDiver: "Deep Diver"
         case .loyalist: "Loyalist"
         case .explorer: "Explorer"
@@ -330,6 +383,21 @@ enum RecapPersonality: String, Sendable, CaseIterable {
         switch self {
         case .nightOwl: "Late\u{2011}Night"
         case .earlyBird: "Early\u{2011}Rising"
+        case .lunchBreaker: "Midday"
+        case .snacker: "Bite\u{2011}Sized"
+        case .gamer: "Gaming"
+        case .scholar: "Studious"
+        case .technologist: "Technical"
+        case .maker: "Hands\u{2011}On"
+        case .comedyFan: "Laughing"
+        case .sportsFan: "Sporting"
+        case .newsHound: "Well\u{2011}Informed"
+        case .cinephile: "Film\u{2011}Loving"
+        case .petrolhead: "Motoring"
+        case .traveller: "Travelling"
+        case .animalLover: "Animal\u{2011}Loving"
+        case .peopleWatcher: "People\u{2011}Watching"
+        case .omnivore: "Curious"
         case .deepDiver: "Long\u{2011}Form"
         case .loyalist: "Devoted"
         case .explorer: "Wandering"
@@ -350,6 +418,21 @@ enum RecapPersonality: String, Sendable, CaseIterable {
         switch self {
         case .nightOwl: "moon.stars.fill"
         case .earlyBird: "sunrise.fill"
+        case .lunchBreaker: "fork.knife"
+        case .snacker: "bolt.fill"
+        case .gamer: "gamecontroller.fill"
+        case .scholar: "graduationcap.fill"
+        case .technologist: "cpu.fill"
+        case .maker: "hammer.fill"
+        case .comedyFan: "theatermasks.fill"
+        case .sportsFan: "sportscourt.fill"
+        case .newsHound: "newspaper.fill"
+        case .cinephile: "film.fill"
+        case .petrolhead: "car.fill"
+        case .traveller: "airplane"
+        case .animalLover: "pawprint.fill"
+        case .peopleWatcher: "person.2.fill"
+        case .omnivore: "sparkles"
         case .deepDiver: "water.waves"
         case .loyalist: "heart.fill"
         case .explorer: "safari.fill"
@@ -371,6 +454,21 @@ enum RecapPersonality: String, Sendable, CaseIterable {
         switch self {
         case .nightOwl: "a late-night streak"
         case .earlyBird: "an early-morning habit"
+        case .lunchBreaker: "a lunch-break habit"
+        case .snacker: "a taste for short videos"
+        case .gamer: "a lot of gaming"
+        case .scholar: "a head for learning"
+        case .technologist: "a thing for science and tech"
+        case .maker: "a how-to habit"
+        case .comedyFan: "a need for a laugh"
+        case .sportsFan: "sport on most days"
+        case .newsHound: "an eye on the news"
+        case .cinephile: "a love of film"
+        case .petrolhead: "an ear for engines"
+        case .traveller: "itchy feet"
+        case .animalLover: "a soft spot for animals"
+        case .peopleWatcher: "a liking for other people's lives"
+        case .omnivore: "a bit of everything"
         case .deepDiver: "a taste for long videos"
         case .loyalist: "a clear favourite"
         case .explorer: "a wandering eye"
@@ -425,6 +523,8 @@ extension LibraryMaintenance {
         var clock = [Int](repeating: 0, count: 7 * 24)
         var total = 0.0, skipped = 0.0, ads = 0, allWeight = 0.0
         var musicSeconds = 0.0, musicWeight = 0.0, podcastSeconds = 0.0, podcastWeight = 0.0
+        // Ordinary videos by YouTube's category, where it's known (it is asked for a batch at a time).
+        var categoryWeight: [String: Double] = [:], plainWeight = 0.0
         var appSeconds = 0.0, appViewings = 0, importedViewings = 0
         var importedVideos: Set<String> = []
         var longest: WatchSession?, longestEpisode: WatchSession?
@@ -471,6 +571,12 @@ extension LibraryMaintenance {
             if let channelId = session.channelId, hasChannel {
                 allChannels.insert(channelId)
                 allWeight += weight
+            }
+            if !isMusic, !isPodcast {
+                plainWeight += max(weight, 1)
+                if let category = WatchKind.category(ofTag: session.kind), category != "Music" {
+                    categoryWeight[category, default: 0] += max(weight, 1)
+                }
             }
             total += seconds
             skipped += max(0, session.skippedSeconds)
@@ -625,12 +731,17 @@ extension LibraryMaintenance {
         // Watching again something already finished this period (songs aside: those are meant to repeat).
         let videoSittings = videos.values.reduce(0) { $0 + $1.sittings }
         let repeatShare = videoSittings > 0 ? Double(rewatches) / Double(videoSittings) : 0
+        // Shares of what's categorised, once that is a fair part of the watching: a handful of
+        // answers out of hundreds of videos says nothing about the rest.
+        let categorised = categoryWeight.values.reduce(0, +)
+        let categories = plainWeight > 0 && categorised / plainWeight >= 0.4 ? categoryWeight.mapValues { $0 / categorised } : [:]
         let traits = RecapTraits(clock: clock, videoCount: allVideos.count, channelCount: allChannels.count,
                                  averageLength: Self.averageLength(of: Array(videos.values)),
                                  topChannelShare: totalWeight > 0 ? (topChannels.first?.weight ?? 0) / totalWeight : 0,
                                  finishRate: finishRate, longestStreak: best,
                                  biggestDaySeconds: biggest?.seconds ?? 0, bingeVideos: binge?.videos ?? 0, repeatShare: repeatShare,
-                                 backlog: library.backlog, musicShare: music?.share ?? 0, podcastShare: podcasts?.share ?? 0)
+                                 backlog: library.backlog, musicShare: music?.share ?? 0, podcastShare: podcasts?.share ?? 0,
+                                 categories: categories)
         let personalities = traits.ranked()
 
         return Recap(period: period, totalSeconds: total.rounded(), previousSeconds: previous.isEmpty ? nil : previousTotal,
@@ -651,7 +762,7 @@ extension LibraryMaintenance {
                      shortsHidden: !PlaybackPreferences.showShorts, averageLength: traits.averageLength,
                      personality: personalities.first ?? .regular, runnerUp: personalities.dropFirst().first,
                      alsoTrait: personalities.dropFirst(2).first, repeatShare: repeatShare,
-                     music: music, podcasts: podcasts, binge: binge)
+                     music: music, podcasts: podcasts, binge: binge, categories: categories)
     }
 
     /// The songs saved in the Music Library (brought in from YouTube Music, or added since).
@@ -830,6 +941,8 @@ struct RecapTraits {
     var backlog: Int = 0
     var musicShare: Double = 0
     var podcastShare: Double = 0
+    /// Each YouTube category's share of the ordinary videos (see `Recap.categories`).
+    var categories: [String: Double] = [:]
 
     private func share(hours: [Int], weekdays: [Int] = Array(1...7)) -> Double {
         Recap.share(of: clock, hours: hours, weekdays: weekdays)
@@ -839,6 +952,9 @@ struct RecapTraits {
         switch personality {
         case .nightOwl: share(hours: Recap.nightHours) / 0.3
         case .earlyBird: share(hours: Recap.morningHours) / 0.25
+        case .lunchBreaker: share(hours: [11, 12, 13]) / 0.3
+        // Mostly videos under about five minutes (and enough of them to say so).
+        case .snacker: videoCount >= 15 && averageLength > 0 ? (5 * 60) / averageLength / 1.2 : 0
         case .deepDiver: averageLength / (25 * 60)
         case .loyalist: topChannelShare / 0.35
         case .explorer: videoCount >= 15 ? (Double(channelCount) / Double(videoCount)) / 0.6 : 0
@@ -853,18 +969,30 @@ struct RecapTraits {
         case .collector: backlog >= 30 ? Double(backlog) / Double(max(videoCount, 1)) / 1.5 : 0
         case .musicLover: musicShare / 0.4
         case .podcastListener: podcastShare / 0.3
+        // A third of what you watch in one subject. "People & Blogs" is where YouTube files
+        // anything, so it takes half.
+        case .gamer, .scholar, .technologist, .maker, .comedyFan, .sportsFan, .newsHound, .cinephile, .petrolhead, .traveller, .animalLover:
+            (personality.category.flatMap { categories[$0] } ?? 0) / 0.33
+        case .peopleWatcher: (categories["People & Blogs"] ?? 0) / 0.5
+        // Five subjects or more with a real share each, and none of them most of it.
+        case .omnivore: (categories.values.max() ?? 1) < 0.4 ? Double(categories.values.filter { $0 >= 0.1 }.count) / 5 : 0
         case .regular: 1
         }
     }
 
-    /// Strongest first; only those past their threshold, and The Regular when none is.
+    /// Only those past their threshold, and The Regular when none is. The strongest about what you
+    /// watch leads when there is one, described by the strongest about how ("The Late-Night Gamer");
+    /// the rest follow by strength. With only habits, or only subjects, it's simply strongest first.
     func ranked() -> [RecapPersonality] {
         let scored = RecapPersonality.allCases.filter { $0 != .regular }
             .map { ($0, score($0)) }
             .filter { $0.1 >= 1 }
-            .sorted { $0.1 > $1.1 }
+            // Ties broken by name, so the same watching always gives the same title.
+            .sorted { ($0.1, $1.0.rawValue) > ($1.1, $0.0.rawValue) }
             .map(\.0)
-        return scored.isEmpty ? [.regular] : scored
+        guard !scored.isEmpty else { return [.regular] }
+        guard let subject = scored.first(where: \.isAboutContent), let habit = scored.first(where: { !$0.isAboutContent }) else { return scored }
+        return [subject, habit] + scored.filter { $0 != subject && $0 != habit }
     }
 }
 

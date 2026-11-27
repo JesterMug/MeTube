@@ -231,11 +231,12 @@ final class PlayQueue {
 
     /// The video to play when `current` ends: anything queued first, then the rest of the playlist
     /// being played, then (with Autoplay) Up Next.
-    func next(after current: String, related: [VideoSummary]) -> VideoSummary? {
+    /// `choose` picks from Up Next (asked only when it comes to that); without it, the first.
+    func next(after current: String, related: [VideoSummary], choose: (([VideoSummary]) -> VideoSummary?)? = nil) -> VideoSummary? {
         if let queued = items.first(where: { $0.id != current }) { return queued }
         if let listed = nextInList(after: current), listed.id != current || repeatsList { return listed }
         guard autoplay else { return nil }
-        return related.first { $0.id != current }
+        return choose?(related) ?? related.first { $0.id != current }
     }
 
     /// A video is being opened (before its stream is fetched, while the page it was opened from is

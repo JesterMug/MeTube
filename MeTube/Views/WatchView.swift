@@ -68,7 +68,16 @@ final class WatchModel {
                                                           channelName: details.author, length: details.lengthSeconds, tagged: nil))
     }
 
-    var upNext: VideoSummary? { PlayQueue.shared.next(after: summary.id, related: extras?.related ?? []) }
+    var upNext: VideoSummary? {
+        // Autoplay's choice from what YouTube relates to this video (see `Autoplay`), asked for only
+        // when nothing is queued and no playlist is playing.
+        let playing = VideoSummary(id: summary.id, title: details?.title ?? summary.title, author: details?.author ?? summary.author,
+                                   channelId: details?.channelId ?? summary.channelId, duration: nil, thumbnail: nil, views: nil, published: nil)
+        let music = isMusic, length = details?.lengthSeconds
+        return PlayQueue.shared.next(after: summary.id, related: extras?.related ?? []) { related in
+            AutoplayMemory.shared.next(after: playing, isMusic: music, length: length, related: related)
+        }
+    }
 
     var title: String { DeArrow.shared.title(id: summary.id, original: details?.title ?? summary.title) }
     var author: String { details?.author ?? summary.author ?? "" }
@@ -117,6 +126,9 @@ final class WatchModel {
         if !announcedOpening {
             announcedOpening = true
             PlayQueue.shared.opening(summary.id)
+            // Autoplay chooses by what has played and what the library says (read now, off the main thread).
+            AutoplayMemory.shared.note(summary)
+            AutoplayMemory.shared.refreshLibrary()
         }
         #if !os(tvOS)
         let download = DownloadManager.shared.item(summary.id)
@@ -153,6 +165,9 @@ final class WatchModel {
             playback?.setStoryboard(details.storyboard)
             #endif
             PlayQueue.shared.started(summary.id)
+            // With its real title and channel (a video opened from a link arrives with neither).
+            AutoplayMemory.shared.note(VideoSummary(id: summary.id, title: details.title, author: details.author, channelId: details.channelId,
+                                                    duration: nil, thumbnail: nil, views: nil, published: nil), music: isMusic)
             #if !os(tvOS)
             if isVisible { NowPlaying.shared.adopt(self) }
             #endif

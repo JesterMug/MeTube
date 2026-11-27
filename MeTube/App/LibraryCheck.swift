@@ -340,6 +340,53 @@ extension EngineCheck {
                 let savedForLater = mixed.map { PickForMe.Candidate(video: $0, length: 600, addedAt: .now) }
                 expect("mood: the videos that say so, most words first",
                        PickForMe.picks(from: savedForLater, matching: ["gta", "bank", "heist"]).map(\.video.id), ["c", "b"])
+                // Autoplay: never the same song again from another upload, and what's yours first.
+                func apVideo(_ id: String, _ title: String, _ channel: String, _ length: String = "3:45") -> VideoSummary {
+                    VideoSummary(id: id, title: title, author: channel, channelId: "UC" + channel, duration: length, thumbnail: nil, views: nil, published: nil)
+                }
+                expect("autoplay: uploads of one song are one song",
+                       [Autoplay.isSame(Autoplay.words(of: "Queen – Bohemian Rhapsody (Official Video Remastered)", channel: "Queen Official"),
+                                        Autoplay.words(of: "Bohemian Rhapsody - Queen [Lyrics]", channel: "LyricsWorld"), music: true),
+                        Autoplay.isSame(Autoplay.words(of: "Hello", channel: "Adele - Topic"), Autoplay.words(of: "Adele - Hello (Official Music Video)", channel: "AdeleVEVO"), music: true),
+                        Autoplay.isSame(Autoplay.words(of: "Queen - Don't Stop Me Now", channel: "Queen Official"), Autoplay.words(of: "Queen - Bohemian Rhapsody", channel: "Queen Official"), music: true),
+                        Autoplay.isSame(Autoplay.words(of: "Chess opening traps", channel: "ChessCorner"), Autoplay.words(of: "Chess opening traps part 2", channel: "ChessCorner"), music: false)],
+                       [true, true, false, false])
+                let apPlaying = apVideo("q1", "Queen – Bohemian Rhapsody (Official Video Remastered)", "Queen Official")
+                let apUpNext = [apVideo("q2", "Bohemian Rhapsody - Queen (Lyrics)", "LyricsWorld"), apVideo("q3", "Queen Bohemian Rhapsody 4K Remaster", "Reuploads"),
+                              apVideo("q4", "Queen Greatest Hits Mix", "Mixes", "1:02:00"), apVideo("q5", "David Bowie - Heroes (Official Video)", "David Bowie"),
+                              apVideo("q6", "Elton John - Rocket Man (Official Music Video)", "Elton John")]
+                expect("autoplay: after a song, a different song (not its lyrics video, a re-upload or an hour's mix)",
+                       Autoplay.pick(after: apPlaying, isMusic: true, length: 354, related: apUpNext, played: [], library: Autoplay.Library())?.id ?? "-", "q5")
+                expect("autoplay: a channel you watch and a video you saved come first",
+                       [Autoplay.pick(after: apPlaying, isMusic: true, length: 354, related: apUpNext, played: [],
+                                      library: Autoplay.Library(taste: Taste(channels: ["UCElton John": 1]), saved: []))?.id ?? "-",
+                        Autoplay.pick(after: apPlaying, isMusic: true, length: 354, related: apUpNext, played: [],
+                                      library: Autoplay.Library(taste: Taste(), saved: ["q6"]))?.id ?? "-"], ["q6", "q6"])
+                let apHeard = [Autoplay.Played(id: "q5", words: Autoplay.words(of: "David Bowie - Heroes (Official Video)", channel: "David Bowie"), channel: "UCDavid Bowie")]
+                expect("autoplay: nothing that has played this evening, nor another upload of it",
+                       Autoplay.pick(after: apPlaying, isMusic: true, length: 354, related: apUpNext + [apVideo("q7", "Heroes - David Bowie [Lyrics]", "LyricsWorld")],
+                                     played: apHeard, library: Autoplay.Library())?.id ?? "-", "q6")
+                let apTalk = apVideo("t1", "How chess engines think", "Alpha", "24:10")
+                let apAfterTalk = [apVideo("t2", "CHESS PRO DESTROYED?! YOU WON'T BELIEVE IT!!!", "Bait", "8:00"), apVideo("t3", "chess in 30 seconds", "Clips", "0:30"),
+                                 apVideo("t4", "How chess engines evaluate positions", "Beta", "19:00"), apVideo("t5", "Seen already", "Gamma", "20:00")]
+                expect("autoplay: after a talk, a proper video you haven't seen (not bait, not a clip)",
+                       Autoplay.pick(after: apTalk, isMusic: false, length: 1450, related: apAfterTalk, played: [],
+                                     library: Autoplay.Library(taste: Taste(watched: ["t5"]), saved: []))?.id ?? "-", "t4")
+                expect("autoplay: one song under another channel's upload is still that song",
+                       Autoplay.isSame(Autoplay.words(of: "Robbie Williams Feel (live at Knebworth) ||HD||", channel: "Vincent Callerisa"),
+                                       Autoplay.words(of: "Robbie Williams - Feel (The Prince's Trust Fashion Rocks 2003)", channel: "King's Trust Music"), music: false), true)
+                expect("autoplay: a TV performance of the song just played is that song",
+                       Autoplay.isSame(Autoplay.words(of: "Robert Palmer - Addicted To Love (Official Music Video)", channel: "Robert Palmer"),
+                                       Autoplay.words(of: "Robert Palmer ADDICTED TO LOVE on The Tonight Show Johnny Carson 1985", channel: "peahix"), music: true), true)
+                let run = [Autoplay.Played(id: "r1", words: Autoplay.words(of: "Robbie Williams - Angels", channel: "A"), channel: "UCA"),
+                           Autoplay.Played(id: "r2", words: Autoplay.words(of: "Robbie Williams - Rock DJ", channel: "B"), channel: "UCB")]
+                expect("autoplay: after a run of one artist, someone else",
+                       Autoplay.pick(after: apVideo("r3", "Robbie Williams - Feel", "C"), isMusic: true, length: 240,
+                                     related: [apVideo("r4", "Robbie Williams - Millennium", "D"), apVideo("r5", "Take That - Back for Good", "E")],
+                                     played: run, library: Autoplay.Library())?.id ?? "-", "r5")
+                expect("autoplay: with everything played, it still carries on",
+                       Autoplay.pick(after: apPlaying, isMusic: true, length: 354, related: [apVideo("q2", "Bohemian Rhapsody - Queen (Lyrics)", "LyricsWorld")], played: [], library: Autoplay.Library())?.id ?? "-", "q2")
+
                 // Top Picks from outside: about your topics, never bait, never a clip.
                 expect("bait: shouting and stock phrases", [Clickbait.score("YOU WON'T BELIEVE WHAT HAPPENED NEXT!!!") >= Clickbait.limit,
                                                            Clickbait.score("I Tried The INSANE 24 Hour Challenge (GONE WRONG) 😱😱😱") >= Clickbait.limit,
@@ -488,8 +535,8 @@ extension EngineCheck {
                        [true, false, false, true, true])
                 expect("what's new: only what's newer than the last list seen",
                        [WhatsNew.isDue(seen: nil), WhatsNew.isDue(seen: "0.3.3"), WhatsNew.isDue(seen: "0.3.4"), WhatsNew.isDue(seen: "0.3.5"),
-                        WhatsNew.isDue(seen: "0.30.6"), WhatsNew.isDue(seen: "0.30.10"), WhatsNew.isDue(seen: "0.31.0")],
-                       [true, true, true, true, false, false, false])
+                        WhatsNew.isDue(seen: "0.30.6"), WhatsNew.isDue(seen: "0.30.7"), WhatsNew.isDue(seen: "0.30.10"), WhatsNew.isDue(seen: "0.31.0")],
+                       [true, true, true, true, true, false, false, false])
 
                 // Backup and restore into an empty library, twice.
                 expect("backup covers every model", LibraryBackup.coverageProblems(), [String]())
@@ -508,6 +555,7 @@ extension EngineCheck {
                 // FreeTube: a made-up folder (history alone, as for someone who never subscribed there),
                 // into its own in-memory library; importing again adds nothing.
                 let tube = root.appending(path: "freetube")
+                try? FileManager.default.removeItem(at: tube)  // (a run before this one leaves its files)
                 try write(tube, "history.db", """
                     {"videoId":"ft1aaaaaaaa","title":"One","author":"Alpha","authorId":"UCalpha","lengthSeconds":600,"watchProgress":300,"timeWatched":1700000000000,"_id":"a"}
                     {"videoId":"ft2aaaaaaaa","title":"Two","author":"Beta","authorId":"UCbeta","lengthSeconds":120,"watchProgress":120,"timeWatched":1700086400000,"_id":"b"}

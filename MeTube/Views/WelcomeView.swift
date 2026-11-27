@@ -32,6 +32,9 @@ struct WelcomeView: View {
     /// shows only what's newer than the last list this person saw.
     private static var everythingNew: [Feature] {
         var list = [
+            Feature(symbol: "forward.end.fill", color: .metubeRed, title: "Autoplay that moves on",
+                    detail: "What plays next is chosen by what you watch, like and have saved, and never the same song again from another channel.",
+                    since: "0.30.7"),
             Feature(symbol: "sparkles.rectangle.stack.fill", color: .orange, title: "Top Picks tuned to you",
                     detail: "Your likes count now, and clickbait from outside your channels stays out.",
                     since: "0.30.6"),
@@ -375,7 +378,7 @@ extension View {
 enum WhatsNew {
     static let seenKey = "whatsNew.seenVersion"
     /// The last version with something to tell (the newest `since` in the list).
-    static let introducedIn = "0.30.6"
+    static let introducedIn = "0.30.7"
     static var current: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? introducedIn }
 
     /// Not seen yet: an earlier version's (or no) record of it.

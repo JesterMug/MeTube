@@ -62,4 +62,35 @@ extension EngineCheck {
         dispatchMain()
     }
 }
+extension EngineCheck {
+    /// `MeTube --autoplay-check <video id> [steps]`: what Autoplay would play after a video, and after
+    /// that, and so on, from YouTube's real related lists (nothing is played, nothing is saved, and
+    /// the library isn't read: this is the choice with no history to lean on). Prints each step's
+    /// candidates and the one chosen.
+    static func autoplayCheckAndExit() -> Never {
+        setvbuf(stdout, nil, _IONBF, 0)
+        let args = CommandLine.arguments
+        guard let at = args.firstIndex(of: "--autoplay-check"), at + 1 < args.count else { print("usage: --autoplay-check <video id> [steps]"); exit(2) }
+        let steps = at + 2 < args.count ? Int(args[at + 2]) ?? 8 : 8
+        // (Optional: the starting video's title and channel, as the app would know them.)
+        let startTitle = at + 3 < args.count ? args[at + 3] : "", startChannel = at + 4 < args.count ? args[at + 4] : nil
+        Task { @MainActor in
+            var current = VideoSummary(id: args[at + 1], title: startTitle, author: startChannel, channelId: nil, duration: nil, thumbnail: nil, views: nil, published: nil)
+            var played: [Autoplay.Played] = []
+            for step in 1...steps {
+                guard let extras = try? await YouTubeEngine.shared.watchExtras(current.id) else { print("no related list for \(current.id)"); break }
+                let music = extras.category == "Music"
+                if step == 1 { print("START \(current.id)  [\(extras.category ?? "?")]") }
+                let old = extras.related.first { $0.id != current.id }
+                guard let next = Autoplay.pick(after: current, isMusic: music, length: current.duration.flatMap(parseDuration), related: extras.related, played: played, library: Autoplay.Library()) else { print("nothing to play"); break }
+                print("\(step). \(next.title.prefix(70))  —  \(next.author ?? "?")  [\(next.duration ?? "?")]"
+                      + (old?.id == next.id ? "" : "\n      (before: \((old?.title ?? "-").prefix(60)) — \(old?.author ?? "?"))"))
+                played.append(Autoplay.Played(id: current.id, words: Autoplay.words(of: current.title, channel: current.author), channel: current.channelId, music: music))
+                current = next
+            }
+            exit(0)
+        }
+        dispatchMain()
+    }
+}
 #endif

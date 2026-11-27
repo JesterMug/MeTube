@@ -88,6 +88,7 @@ final class ProfileState {
         guard id != currentId else { return }
         NowPlaying.shared.stop()
         PlayQueue.shared.reset()
+        AutoplayMemory.shared.forget()
         KoTubeShortcuts.updateAppShortcutParameters()
         UserDefaults.standard.set(id, forKey: Profiles.currentKey)
         UserDefaults.standard.set("", forKey: FeedFilter.groupKey)

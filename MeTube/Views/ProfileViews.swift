@@ -704,6 +704,7 @@ extension ModelContext {
             // Everything built from the library that's gone, on this device, goes with it; and every
             // page is rebuilt (they hold rows that no longer exist).
             RecapWriter.shared.forgetInFlight()
+            AutoplayMemory.shared.forget()
             TopPicksModel.shared.forget()
             BrowseModel.shared.forget()
             #if !os(tvOS)

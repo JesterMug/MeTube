@@ -81,8 +81,9 @@ enum PlaybackPreferences {
     static var showDislikes: Bool { defaults.object(forKey: showDislikesKey) as? Bool ?? true }
     static let showDislikesKey = "content.showDislikes"
 
-    /// Community titles and thumbnails from DeArrow instead of clickbait ones. On by default.
-    static var deArrow: Bool { defaults.object(forKey: deArrowKey) as? Bool ?? true }
+    /// Community titles and thumbnails from DeArrow instead of the uploader's. Off unless turned on:
+    /// a video should look the way its maker published it until someone asks otherwise.
+    static var deArrow: Bool { defaults.object(forKey: deArrowKey) as? Bool ?? false }
     static let deArrowKey = "content.deArrow"
 
     /// Player volume, 0...1, kept between videos.

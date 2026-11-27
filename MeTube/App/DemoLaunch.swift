@@ -143,6 +143,28 @@ enum DemoLaunch {
                 context.insert(record)
             }
         }
+        // Music played lately (Continue Listening on Home), one of them left half-way, and a video
+        // left unfinished (History says so).
+        let songs: [(id: String, title: String, artist: String, length: Int, position: Double)] = [
+            ("fJ9rUzIMcZQ", "Queen – Bohemian Rhapsody (Official Video Remastered)", "Queen Official", 359, 359),
+            ("dQw4w9WgXcQ", "Rick Astley - Never Gonna Give You Up (Official Video)", "Rick Astley", 213, 96),
+            ("kJQP7kiw5Fk", "Luis Fonsi - Despacito ft. Daddy Yankee", "Luis Fonsi", 282, 282),
+            ("JGwWNGJdvx8", "Ed Sheeran - Shape of You (Official Music Video)", "Ed Sheeran", 263, 263),
+        ]
+        for (offset, song) in songs.enumerated() {
+            let date = Date.now.addingTimeInterval(-Double(offset + 1) * 3_000)
+            let session = WatchSession(videoId: song.id, title: song.title, channelId: "UCdemoSong\(offset)", channelName: song.artist,
+                                       startedAt: date, seconds: song.position, lengthSeconds: song.length)
+            session.kind = WatchKind.music
+            context.insert(session)
+            let record = WatchRecord(videoId: song.id, title: song.title, author: song.artist, channelId: "UCdemoSong\(offset)", lengthSeconds: song.length, lastWatched: date)
+            record.position = song.position
+            context.insert(record)
+        }
+        let unfinished = WatchRecord(videoId: "jNQXAC9IVRw", title: "A long documentary about elephants", author: "Vsauce", channelId: "UC6nSFpj9HTCZ5t-N3Rm3-HA",
+                                     lengthSeconds: 2400, lastWatched: Date.now.addingTimeInterval(-1_200))
+        unfinished.position = 912
+        context.insert(unfinished)
         if let bingeDay = calendar.date(from: DateComponents(year: year, month: 3, day: 14, hour: 10)), bingeDay < .now {
             for part in 0..<6 {
                 context.insert(WatchSession(videoId: "bingeDemo0\(part)", title: "Building a Desk, Part \(part + 1)", channelId: "UCdemoWorkshop00000000000",

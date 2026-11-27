@@ -296,7 +296,7 @@ struct GlassPlayer: View {
                 // As in YouTube's full screen: big back, play/pause and forward in the middle, within thumb reach.
                 HStack(spacing: 56) {
                     circleButton("gobackward.10", "Back 10 seconds", size: 60) { session.skip(by: -10) }
-                    circleButton(session.isPlaying ? "pause.fill" : "play.fill", session.isPlaying ? "Pause" : "Play", size: 80) {
+                    circleButton(session.playSymbol, session.playLabel, size: 80) {
                         session.togglePlayPause()
                     }
                     circleButton("goforward.10", "Forward 10 seconds", size: 60) { session.skip(by: 10) }
@@ -328,7 +328,7 @@ struct GlassPlayer: View {
                 HStack(spacing: 2) {
                     // iPhone full screen has them big in the middle instead.
                     if !(isFullScreen && Self.isPhone) {
-                        iconButton(session.isPlaying ? "pause.fill" : "play.fill", session.isPlaying ? "Pause" : "Play", size: 20) {
+                        iconButton(session.playSymbol, session.playLabel, size: 20) {
                             session.togglePlayPause()
                         }
                         iconButton("gobackward.10", "Back 10 seconds") { session.skip(by: -10) }
@@ -376,7 +376,7 @@ struct GlassPlayer: View {
             if !session.isBuffering {
             HStack(spacing: 34) {
                 circleButton("gobackward.10", "Back 10 seconds", size: 48) { session.skip(by: -10) }
-                circleButton(session.isPlaying ? "pause.fill" : "play.fill", session.isPlaying ? "Pause" : "Play", size: 64) {
+                circleButton(session.playSymbol, session.playLabel, size: 64) {
                     session.togglePlayPause()
                 }
                 circleButton("goforward.10", "Forward 10 seconds", size: 48) { session.skip(by: 10) }

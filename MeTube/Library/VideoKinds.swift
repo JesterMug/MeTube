@@ -97,6 +97,16 @@ extension LibraryMaintenance {
         return ids
     }
 
+    /// Which of these videos are music, by the same rules as Recap (YouTube's own label where it's
+    /// known, else the title and channel).
+    func musicVideos(among ids: [String], profile: String) -> Set<String> {
+        guard !ids.isEmpty else { return [] }
+        let sessions = (try? modelContext.fetch(FetchDescriptor<WatchSession>(predicate: #Predicate { $0.profileId == profile && ids.contains($0.videoId) }))) ?? []
+        let viewings = sessions.map(\.viewing)
+        let classifier = WatchKind.Classifier(viewings: viewings)
+        return Set(viewings.filter { classifier.kind(of: $0) == WatchKind.music }.map(\.videoId))
+    }
+
     /// Records what was learned on every viewing of those videos that has no kind yet (in every
     /// profile: it's a fact about the video).
     func setKinds(_ tags: [String: String]) {

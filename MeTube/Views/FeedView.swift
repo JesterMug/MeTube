@@ -28,9 +28,18 @@ struct FeedView: View {
     private var activeGroup: ChannelGroup? { groupList.first { $0.groupId == groupId } }
     private var watchedIds: Set<String> { Set(progress.filter { $0.value >= 0.9 }.keys) }
 
-    /// Started but not finished, most recent first.
+    /// Which of the recent history is music (see `musicVideos`), for Continue Listening.
+    @State private var musicIds: Set<String> = []
+
+    /// Started but not finished, most recent first. Songs have their own row.
     private var inProgress: [WatchRecord] {
-        Array(records.lazy.filter { ($0.progress ?? 0) > 0.03 && ($0.progress ?? 0) < 0.92 }.prefix(8))
+        Array(records.lazy.filter { $0.isInProgress && !musicIds.contains($0.videoId) }.prefix(8))
+    }
+
+    /// The music played most recently, finished or not: a song is picked up again more often than
+    /// it's resumed.
+    private var listening: [WatchRecord] {
+        Array(records.lazy.filter { musicIds.contains($0.videoId) }.prefix(12))
     }
 
     /// The feed after the group and Hide Watched filters.
@@ -88,6 +97,10 @@ struct FeedView: View {
         }
         #endif
         .task(id: subscriptions.count) { await feed.refreshIfStale(channels: channels) }
+        .task(id: records.map(\.videoId)) {
+            let found = await LibraryMaintenance.background().musicVideos(among: records.map(\.videoId), profile: Profiles.currentId)
+            if found != musicIds { withAnimation(.smooth) { musicIds = found } }
+        }
         .task(id: feed.videos.count) {
             #if !os(tvOS)
             WidgetShelfWriter.setLatest(feed.videos, progress: progress)
@@ -104,10 +117,8 @@ struct FeedView: View {
             if let record = inProgress.first { TVHomeHero(record: record) }
             #endif
             LazyVStack(alignment: .leading, spacing: Layout.sectionSpacing) {
-                #if !os(tvOS)
-                if showsTopPicks { TopPicksRow(picks: TopPicksModel.shared.picks) }
-                #endif
                 #if os(macOS)
+                if showsTopPicks { TopPicksRow(picks: TopPicksModel.shared.picks) }
                 // Group chips (when there are groups); the other controls are in the toolbar.
                 FeedFilterBar(groupId: $groupId, hideWatched: $hideWatched, compact: true) { editingGroups = true }
                 #elseif os(tvOS)
@@ -123,12 +134,17 @@ struct FeedView: View {
                 if showsTopPicks { TopPicksRow(picks: TopPicksModel.shared.picks).focusSection() }
                 FeedFilterBar(groupId: $groupId, hideWatched: $hideWatched) { editingGroups = true }
                 #else
+                // Your channels first, then what's picked for you.
                 ChannelStrip(subscriptions: subscriptions, videos: feed.videos, watched: watchedIds)
+                if showsTopPicks { TopPicksRow(picks: TopPicksModel.shared.picks) }
                 FeedFilterBar(groupId: $groupId, hideWatched: $hideWatched) { editingGroups = true }
                 #endif
                 #if !os(tvOS)
                 if !inProgress.isEmpty && activeGroup == nil {
                     ContinueWatchingRow(records: inProgress)
+                }
+                if !listening.isEmpty && activeGroup == nil {
+                    ContinueListeningRow(records: listening)
                 }
                 #endif
                 if visibleVideos.isEmpty {
@@ -247,6 +263,60 @@ struct FeedView: View {
 // MARK: - Continue Watching
 
 #if !os(tvOS)
+/// The music played lately, as small square covers in a row (the way a music app shows albums):
+/// tap one to play it again or pick it up where it stopped.
+struct ContinueListeningRow: View {
+    let records: [WatchRecord]
+
+    #if os(macOS)
+    private static let side: CGFloat = 132
+    #else
+    private static let side: CGFloat = 124
+    #endif
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Continue Listening").font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
+            ScrollView(.horizontal) {
+                LazyHStack(alignment: .top, spacing: 14) {
+                    ForEach(records) { record in
+                        NavigationLink(value: Route.video(record.summary)) { cover(record) }
+                            .buttonStyle(.plain)
+                            .contextMenu { VideoContextMenu(video: record.summary) }
+                    }
+                }
+                .scrollTargetLayout()
+            }
+            .scrollTargetBehavior(.viewAligned)
+            .scrollIndicators(.hidden)
+            .scrollClipDisabled()
+        }
+    }
+
+    private func cover(_ record: WatchRecord) -> some View {
+        let artist = WatchKind.artistName(fromChannel: record.author ?? "")
+        return VStack(alignment: .leading, spacing: 6) {
+            // The middle square of the video's picture: where a song's artwork sits.
+            RemoteImage(url: URL(string: thumbnailURL(for: record.videoId)), maxPixels: 400) {
+                Rectangle().fill(.quaternary)
+            }
+            .frame(width: Self.side, height: Self.side)
+            .clipShape(.rect(cornerRadius: 10, style: .continuous))
+            .overlay(alignment: .bottom) {
+                if record.isInProgress, let progress = record.progress {
+                    ProgressView(value: progress).tint(Color.metubeRed).padding(6)
+                }
+            }
+            Text(WatchKind.songTitle(record.title, artist: artist)).font(.subheadline.weight(.semibold)).lineLimit(1)
+            Text(artist.isEmpty ? (record.author ?? "") : artist).font(.footnote).foregroundStyle(.muted).lineLimit(1)
+        }
+        .frame(width: Self.side, alignment: .leading)
+        .contentShape(.rect)
+        .hoverLift()
+        .accessibilityElement(children: .combine)
+    }
+}
+
 /// Videos you started, with how much is left; a horizontal row above the feed.
 struct ContinueWatchingRow: View {
     let records: [WatchRecord]

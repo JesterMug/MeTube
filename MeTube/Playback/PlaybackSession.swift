@@ -35,6 +35,9 @@ final class PlaybackSession {
     private(set) var volume: Float = PlaybackPreferences.volume
     /// Bumped when the video reaches its end (and isn't looping), so the page can move on.
     private(set) var finishedCount = 0
+    /// The video played to its end and nothing followed it: play/pause is a Replay button until it's
+    /// played again or moved back.
+    private(set) var hasEnded = false
     /// Play this video again from the start when it ends.
     var loops = false
     /// `stop()` detached the player for good (SharePlay hand-off): a page coming back needs a new session.
@@ -253,13 +256,26 @@ final class PlaybackSession {
     }
 
     func restart() {
+        hasEnded = false
         player.seek(to: .zero)
         resume()
     }
 
-    func togglePlayPause() {
-        if player.rate == 0 { resume() } else { pause() }
+    /// From the Replay button, once the video has ended: the start again, as a viewing of its own
+    /// (another play, and a rewatch, wherever those are counted).
+    func replay() {
+        watchTime.write(into: context)
+        watchTime.startNewSitting()
+        restart()
     }
+
+    func togglePlayPause() {
+        if hasEnded { replay() } else if player.rate == 0 { resume() } else { pause() }
+    }
+
+    /// What the play/pause button shows and says.
+    var playSymbol: String { hasEnded ? "arrow.counterclockwise" : isPlaying ? "pause.fill" : "play.fill" }
+    var playLabel: String { hasEnded ? "Replay" : isPlaying ? "Pause" : "Play" }
 
     func pause() {
         savePosition(currentPosition, force: true)
@@ -270,6 +286,7 @@ final class PlaybackSession {
     private var followsGroup: Bool { SharePlayModel.shared.isWatching(videoId) }
 
     func seek(to seconds: Double) {
+        hasEnded = false
         let clamped = max(0, min(seconds, (duration ?? seconds) - 1))
         time = clamped
         updateCurrentChapter()
@@ -500,6 +517,7 @@ final class PlaybackSession {
         savePosition(duration ?? currentPosition, force: true)
         // Sleep timer set to the end of this video: stop here (no loop, no next video).
         if SleepTimer.shared.stopsAtEndOfVideo() {
+            hasEnded = true
             player.pause()
             refreshTVControls()
             return
@@ -513,6 +531,7 @@ final class PlaybackSession {
             #endif
             // Together, nobody moves on alone (each device would pick a different next video).
             guard !followsGroup else { return }
+            hasEnded = true
             finishedCount += 1
             onFinished?()
         }

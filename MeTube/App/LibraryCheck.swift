@@ -204,6 +204,10 @@ extension EngineCheck {
                 log("jsong2aaaaa", "088 // Hanami - 1 Hour Sakura Ambient Soundfield", "OBSIDIAN SOUNDFIELDS", at: -365 * day + 300, seconds: 1800, length: 3600, kind: WatchKind.music)
                 log("jsong3aaaaa", "サラマンダー - DECO*27（Cover） / いゔどっと", "いゔどっと", at: -365 * day + 4000, seconds: 156, length: 156, kind: "yt:Entertainment")
                 log("gta1aaaaaaa", "Breaking Heisenberg out of GTA Online", "Pathfinder Plays", at: -365 * day + 5000, seconds: 700, length: 716, kind: "yt:Gaming")
+                // Two years before: one video finished over three sittings then watched again (one rewatch
+                // in four viewings), and another only ever resumed (none).
+                for (part, seconds) in [400.0, 500, 290, 1100].enumerated() { log("rew1aaaaaaa", "A Long Build", "Slow Workshop", at: -730 * day + Double(part) * 4000, seconds: seconds, length: 1200) }
+                for part in 0..<3 { log("res1aaaaaaa", "Never Finished", "Slow Workshop", at: -729 * day + Double(part) * 4000, seconds: 200, length: 3600) }
                 try musicBox.mainContext.save()
                 let fewSongs = await musicLibrary.recap(for: .year(2022), profile: profile)
                 expect("recap music: three songs played once are still the year's music",
@@ -211,6 +215,9 @@ extension EngineCheck {
                 expect("recap music: a few songs get the music card, not the none card",
                        [RecapCard.cards(for: fewSongs).contains(.music), RecapCard.cards(for: fewSongs).contains(.noListening)], [true, false])
                 expect("recap music: the ordinary video is the top video", fewSongs.topVideos.map(\.id), ["gta1aaaaaaa"])
+                let rewatchYear = await musicLibrary.recap(for: .year(2021), profile: profile)
+                expect("recap: coming back to finish isn't a rewatch; watching again after finishing is",
+                       [rewatchYear.sittings, Int((rewatchYear.repeatShare * 7).rounded())], [7, 1])
                 let musicYear = await musicLibrary.recap(for: .year(2023), profile: profile)
                 expect("recap music: plays and songs", [musicYear.music?.plays ?? 0, musicYear.music?.songs ?? 0], [6, 3])
                 expect("recap music: top artist", musicYear.music?.topArtists.first?.name ?? "", "Queen")
@@ -302,6 +309,23 @@ extension EngineCheck {
                 await LibraryMaintenance(modelContainer: profileBox).mergeDuplicates()
                 let merged = try ModelContext(profileBox).fetch(FetchDescriptor<Profile>())
                 expect("profile: duplicates merge into the one that was set up", merged.map { "\($0.name) \($0.colorIndex) \($0.isSetUp)" }, ["Sam 3 true"])
+                // A blank copy and a set-up copy of one profile, before they're merged: the set-up one shows.
+                let twoCopies = [Profile(profileId: Profiles.mainId, name: Profiles.mainDefaultName, colorIndex: 0),
+                                 Profile(profileId: Profiles.mainId, name: "Sam", colorIndex: 3), Profile(profileId: "kid", name: "Kid", colorIndex: 1)]
+                expect("profile: of two copies, the one that was set up is the one shown",
+                       [twoCopies.profile(Profiles.mainId)?.name ?? "-", twoCopies.distinct.map(\.name).joined(separator: ",")], ["Sam", "Sam,Kid"])
+
+                // One rule for "watched", from length and position together.
+                expect("watched: by length and position",
+                       [Watched.isFinished(position: 570, length: 600), Watched.isFinished(position: 560, length: 600),   // 10 min: the last 30 s
+                        Watched.isFinished(position: 3430, length: 3600), Watched.isFinished(position: 3300, length: 3600), // an hour: the last 3 min
+                        Watched.isFinished(position: 10_500, length: 10_800), Watched.isFinished(position: 10_400, length: 10_800), // 3 h: never more than 5 min
+                        Watched.isFinished(position: 28, length: 30), Watched.isFinished(position: 29.2, length: 30)],
+                       [true, false, true, false, true, false, false, true])
+                expect("watched: in progress is started and not finished",
+                       [Watched.isInProgress(progress: 0.02, length: 600), Watched.isInProgress(progress: 0.5, length: 600),
+                        Watched.isInProgress(progress: 0.97, length: 600), Watched.isInProgress(progress: nil, length: 600)],
+                       [false, true, false, false])
                 expect("what's new: only what's newer than the last list seen",
                        [WhatsNew.isDue(seen: nil), WhatsNew.isDue(seen: "0.3.3"), WhatsNew.isDue(seen: "0.3.4"), WhatsNew.isDue(seen: "0.4.0")],
                        [true, true, false, false])

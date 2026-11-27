@@ -249,7 +249,7 @@ struct RootView: View {
     @ViewBuilder private var macRecap: some View {
         if let period = appState.presentedRecap {
             let id = Profiles.currentId
-            RecapStoryView(period: period, owner: RecapOwner(profiles.first { $0.profileId == id }),
+            RecapStoryView(period: period, owner: RecapOwner(profiles.profile(id)),
                            onPlay: { recapVideo = $0 }, onClose: closeRecap)
                 // A different recap asked for while one is up (a shortcut, a link) starts afresh.
                 .id(period)

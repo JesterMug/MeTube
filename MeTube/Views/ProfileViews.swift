@@ -54,7 +54,7 @@ struct ProfileAvatar: View {
 
 #if !os(tvOS)
 /// A profile photo on its way in: read upright at a workable size, then the chosen square of it
-/// shrunk to 256 px for the avatar.
+/// shrunk for the avatar.
 enum ProfilePhoto {
     /// The photo upright (cameras store rotation separately), no larger than 2048 px a side.
     nonisolated static func load(_ data: Data) -> CGImage? {
@@ -66,21 +66,27 @@ enum ProfilePhoto {
         ] as CFDictionary)
     }
 
-    /// The given square of a photo (kept inside it), as a 256 px JPEG.
+    /// The side the photo is saved at: sharp where it's drawn largest (300 pt on Apple TV, at two
+    /// pixels a point), and still a small file (about 80 KB).
+    static let side = 640
+
+    /// The given square of a photo (kept inside it), as a JPEG `side` pixels across (smaller if the
+    /// chosen square is: nothing is gained by enlarging it).
     nonisolated static func crop(_ image: CGImage, to rect: CGRect) -> Data? {
         let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         let side = min(rect.width, CGFloat(min(image.width, image.height)))
         let origin = CGPoint(x: min(max(rect.minX, 0), bounds.width - side), y: min(max(rect.minY, 0), bounds.height - side))
-        guard side >= 1, let square = image.cropping(to: CGRect(origin: origin, size: CGSize(width: side, height: side)).integral),
-              let context = CGContext(data: nil, width: 256, height: 256, bitsPerComponent: 8, bytesPerRow: 0,
+        let pixels = min(Self.side, Int(side))
+        guard pixels >= 1, let square = image.cropping(to: CGRect(origin: origin, size: CGSize(width: side, height: side)).integral),
+              let context = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0,
                                       space: CGColorSpaceCreateDeviceRGB(),
                                       bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
         context.interpolationQuality = .high
-        context.draw(square, in: CGRect(x: 0, y: 0, width: 256, height: 256))
+        context.draw(square, in: CGRect(x: 0, y: 0, width: pixels, height: pixels))
         guard let small = context.makeImage() else { return nil }
         let output = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(output, "public.jpeg" as CFString, 1, nil) else { return nil }
-        CGImageDestinationAddImage(destination, small, [kCGImageDestinationLossyCompressionQuality: 0.82] as CFDictionary)
+        CGImageDestinationAddImage(destination, small, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
         return CGImageDestinationFinalize(destination) ? output as Data : nil
     }
 }
@@ -97,8 +103,8 @@ struct ProfileMenu: View {
     var size: CGFloat = 30
     @State private var showingAll = false
 
-    private var current: Profile? { profiles.first { $0.profileId == state.currentId } }
-    private var others: [Profile] { profiles.filter { $0.profileId != state.currentId } }
+    private var current: Profile? { profiles.profile(state.currentId) }
+    private var others: [Profile] { profiles.distinct.filter { $0.profileId != state.currentId } }
 
     var body: some View {
         Menu {
@@ -176,7 +182,7 @@ struct ProfilesSection: View {
 
     var body: some View {
         Section {
-            ForEach(profiles) { profile in
+            ForEach(profiles.distinct) { profile in
                 row(profile)
             }
             Button("Add Profile…", systemImage: "person.badge.plus") { editing = .new(color: context.unusedProfileColor()) }
@@ -568,7 +574,7 @@ struct WhoIsWatching: View {
         VStack(spacing: 70) {
             Text("Who's watching?").font(.system(size: 64, weight: .bold))
             HStack(spacing: 60) {
-                ForEach(profiles) { profile in
+                ForEach(profiles.distinct) { profile in
                     Button {
                         ProfileState.shared.switchTo(profile.profileId)
                         dismiss()

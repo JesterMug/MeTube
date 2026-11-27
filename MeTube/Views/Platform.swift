@@ -322,6 +322,27 @@ struct ThumbnailRowLayout {
 }
 
 
+/// The search every list of videos shares (History, Liked Videos, Watch Later, playlists, Downloads):
+/// one field, matching the title or the channel the way Spotlight would (case, accents and width
+/// don't matter).
+enum ListSearch {
+    static func matches(_ query: String, title: String, author: String?) -> Bool {
+        let text = query.trimmingCharacters(in: .whitespaces)
+        return text.isEmpty || title.localizedStandardContains(text) || (author ?? "").localizedStandardContains(text)
+    }
+}
+
+extension View {
+    /// The list's search field (Apple TV has none: its lists are browsed, and searched from Search).
+    @ViewBuilder func listSearch(_ query: Binding<String>, prompt: String) -> some View {
+        #if os(tvOS)
+        self
+        #else
+        searchable(text: query, prompt: prompt)
+        #endif
+    }
+}
+
 /// "1 video", "12 videos"
 func videoCount(_ count: Int) -> String { count == 1 ? "1 video" : "\(count.formatted()) videos" }
 

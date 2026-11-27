@@ -34,7 +34,7 @@ extension ModelContext {
                                                       sortBy: [SortDescriptor(\.lastWatched, order: .reverse)])
         descriptor.fetchLimit = 60
         let records = (try? fetch(descriptor)) ?? []
-        return Array(records.lazy.filter { ($0.progress ?? 0) > 0.03 && ($0.progress ?? 0) < 0.92 }.prefix(limit))
+        return Array(records.lazy.filter(\.isInProgress).prefix(limit))
     }
 
     /// What's known about a video from history or a playlist, for opening it from just an ID.

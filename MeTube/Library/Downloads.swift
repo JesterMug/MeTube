@@ -238,7 +238,7 @@ final class DownloadManager: NSObject {
     /// Auto-tidy for videos finished while the app wasn't running (or on another device).
     func tidyWatched(progress: [String: Double] = [:]) {
         guard autoTidy else { return }
-        for item in items where item.state == .finished && (progress[item.id] ?? 0) >= 0.95 { remove(item.id) }
+        for item in items where item.state == .finished && Watched.isFinished(progress: progress[item.id], length: nil) { remove(item.id) }
     }
 
     // MARK: Size estimates

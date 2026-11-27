@@ -60,6 +60,12 @@ struct PlaylistView: View {
     @State private var pickingForMe = false
     /// Chosen in Pick for Me; played once the sheet has closed.
     @State private var pickedVideo: VideoSummary?
+    @State private var query = ""
+
+    /// What the search leaves (everything, with nothing typed). Play and Shuffle still mean the whole list.
+    private var shownItems: [PlaylistItem] {
+        items.filter { ListSearch.matches(query, title: $0.title, author: $0.author) }
+    }
 
     init(playlistId: String) {
         self.playlistId = playlistId
@@ -121,7 +127,7 @@ struct PlaylistView: View {
         DeepLinkRouter.shared.open(.video(id: video.id, title: video.title))
     }
     private var isLiked: Bool { playlistId == Playlist.likedId }
-    private var watchedIds: Set<String> { Set(progress.filter { $0.value >= 0.9 }.keys) }
+    private var watchedIds: Set<String> { Set(progress.filter { Watched.isFinished(progress: $0.value, length: nil) }.keys) }
 
     var body: some View {
         Group {
@@ -155,18 +161,22 @@ struct PlaylistView: View {
                         #endif
                         #endif
                         if isWatchLater { pickForMeButton }
-                        #if os(iOS)
-                        if sizeClass == .compact {
-                            // iPhone: compact rows, like a music playlist, so long lists stay quick to scan.
-                            LazyVStack(alignment: .leading, spacing: 14) {
-                                ForEach(items) { item in RelatedRow(video: item.summary) }
-                            }
+                        if shownItems.isEmpty {
+                            ContentUnavailableView.search(text: query).frame(maxWidth: .infinity, minHeight: 240)
                         } else {
-                            VideoGrid(videos: items.map(\.summary))
+                            #if os(iOS)
+                            if sizeClass == .compact {
+                                // iPhone: compact rows, like a music playlist, so long lists stay quick to scan.
+                                LazyVStack(alignment: .leading, spacing: 14) {
+                                    ForEach(shownItems) { item in RelatedRow(video: item.summary) }
+                                }
+                            } else {
+                                VideoGrid(videos: shownItems.map(\.summary))
+                            }
+                            #else
+                            VideoGrid(videos: shownItems.map(\.summary))
+                            #endif
                         }
-                        #else
-                        VideoGrid(videos: items.map(\.summary))
-                        #endif
                     }
                     .padding(Layout.pagePadding)
                 }
@@ -180,6 +190,7 @@ struct PlaylistView: View {
             PickForMeView { pickedVideo = $0 }
         }
         .navigationTitle(pageTitle)
+        .listSearch($query, prompt: "Search \(pageTitle)")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {

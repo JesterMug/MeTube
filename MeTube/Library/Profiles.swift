@@ -16,7 +16,7 @@ final class Profile {
     var name: String = ""
     var colorIndex: Int = 0
     var createdAt: Date = Date.now
-    /// A small square JPEG (256 px), synced as an iCloud asset. Nil: the colour and initial.
+    /// A square JPEG (`ProfilePhoto.side` pixels), synced as an iCloud asset. Nil: the colour and initial.
     @Attribute(.externalStorage) var photo: Data?
 
     init(profileId: String = UUID().uuidString, name: String, colorIndex: Int) {
@@ -31,7 +31,7 @@ final class Profile {
     /// library starts with. Both sync, so a profile set up on one device is set up on all of them
     /// (and nothing new is added to what iCloud stores).
     var isSetUp: Bool {
-        photo != nil || (!name.isEmpty && name != Profiles.mainDefaultName)
+        setUpRank > 0
     }
 }
 
@@ -95,17 +95,42 @@ final class ProfileState {
     }
 }
 
+extension Array where Element == Profile {
+    /// The profile with this ID. For a moment after iCloud delivers there can be two copies of one
+    /// profile (each device makes the main one for itself; `mergeDuplicates` folds them together a
+    /// few seconds later): the copy someone set up is the one to show, never the blank one.
+    func profile(_ id: String) -> Profile? {
+        var best: Profile?
+        for candidate in self where candidate.profileId == id {
+            if let current = best, current.setUpRank >= candidate.setUpRank { continue }
+            best = candidate
+        }
+        return best
+    }
+
+    /// One of each profile (see `profile(_:)`), in the order given.
+    var distinct: [Profile] {
+        var seen = Set<String>()
+        return compactMap { seen.insert($0.profileId).inserted ? profile($0.profileId) : nil }
+    }
+}
+
+extension Profile {
+    /// How much of the profile someone has filled in: what decides which of two copies is kept.
+    var setUpRank: Int { (photo != nil ? 2 : 0) + (!name.isEmpty && name != Profiles.mainDefaultName ? 1 : 0) }
+}
+
 extension ModelContext {
     /// Every profile, the main one first. The main profile is created (as "Me") the first time it's needed.
     func profiles() -> [Profile] {
         let all = (try? fetch(FetchDescriptor<Profile>(sortBy: [SortDescriptor(\.createdAt)]))) ?? []
-        return all.sorted { ($0.profileId == Profiles.mainId ? 0 : 1, $0.createdAt) < ($1.profileId == Profiles.mainId ? 0 : 1, $1.createdAt) }
+        return all.sorted { ($0.profileId == Profiles.mainId ? 0 : 1, $0.createdAt) < ($1.profileId == Profiles.mainId ? 0 : 1, $1.createdAt) }.distinct
     }
 
     @discardableResult
     func mainProfile() -> Profile {
         let main = Profiles.mainId
-        if let existing = try? fetch(FetchDescriptor<Profile>(predicate: #Predicate { $0.profileId == main })).first { return existing }
+        if let existing = ((try? fetch(FetchDescriptor<Profile>(predicate: #Predicate { $0.profileId == main }))) ?? []).profile(main) { return existing }
         let profile = Profile(profileId: main, name: Profiles.mainDefaultName, colorIndex: 0)
         profile.createdAt = .distantPast
         insert(profile)

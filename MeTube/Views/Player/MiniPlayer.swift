@@ -95,14 +95,14 @@ struct MiniPlayer: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Button { session.togglePlayPause() } label: {
-                Image(systemName: session.isPlaying ? "pause.fill" : "play.fill")
+                Image(systemName: session.playSymbol)
                     .font(.system(size: 17, weight: .semibold))
                     .contentTransition(.symbolEffect(.replace))
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.bouncy)
-            .accessibilityLabel(session.isPlaying ? "Pause" : "Play")
+            .accessibilityLabel(session.playLabel)
             // Next fits where there's room (iPad); on iPhone it's in the context menu and on the lock screen.
             if sizeClass == .regular, model.upNext != nil {
                 Button { nowPlaying.playNext() } label: {
@@ -169,7 +169,7 @@ struct MacMiniPlayerBar: View {
                     Text(model.author).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
                 }
                 .frame(maxWidth: 360, alignment: .leading)
-                barButton(session.isPlaying ? "pause.fill" : "play.fill", session.isPlaying ? "Pause" : "Play") {
+                barButton(session.playSymbol, session.playLabel) {
                     session.togglePlayPause()
                 }
                 if model.upNext != nil {
@@ -291,7 +291,7 @@ struct MiniPlayerAccessory: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Button { session.togglePlayPause() } label: {
-                    Image(systemName: session.isPlaying ? "pause.fill" : "play.fill")
+                    Image(systemName: session.playSymbol)
                         .font(.system(size: 17, weight: .semibold))
                         .contentTransition(.symbolEffect(.replace))
                         .frame(width: 40, height: 40)

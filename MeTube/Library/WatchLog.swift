@@ -94,7 +94,7 @@ final class WatchTimeTracker {
     private var watched: Double = 0
     private var skipped: Double = 0
     private var lastTick: ContinuousClock.Instant?
-    private let startedAt = Date.now
+    private var startedAt = Date.now
 
     init(details: VideoDetails) {
         self.details = details
@@ -108,6 +108,16 @@ final class WatchTimeTracker {
         guard playing, let lastTick else { return }
         let delta = (now - lastTick) / .seconds(1)
         if delta > 0, delta < 2 { watched += delta }
+    }
+
+    /// The video is being played again from the start (Replay): what follows is another viewing,
+    /// logged apart from the one just finished.
+    func startNewSitting() {
+        entry = nil
+        watched = 0
+        skipped = 0
+        lastTick = nil
+        startedAt = .now
     }
 
     /// Sponsor time skipped (negative when a skip is undone).

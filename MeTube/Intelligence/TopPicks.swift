@@ -220,13 +220,14 @@ struct TopPicksRow: View {
     static let spacing: CGFloat = 48
     static let captionHeight: CGFloat = 130
     #elseif os(iOS)
-    static let cardWidth: CGFloat = UIDevice.current.userInterfaceIdiom == .pad ? 340 : 300
-    static let spacing: CGFloat = 16
+    /// Two and a bit to a screen on iPhone: a row to glance along, not the page's main event.
+    static let cardWidth: CGFloat = UIDevice.current.userInterfaceIdiom == .pad ? 260 : 220
+    static let spacing: CGFloat = 14
     /// Room for two lines of title and the channel, so the row keeps one height as cards scroll in.
     static let captionHeight: CGFloat = 70
     #else
-    static let cardWidth: CGFloat = 300
-    static let spacing: CGFloat = 22
+    static let cardWidth: CGFloat = 240
+    static let spacing: CGFloat = 18
     static let captionHeight: CGFloat = 62
     #endif
 }

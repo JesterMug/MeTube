@@ -12,7 +12,7 @@ struct SettingsView: View {
     @AppStorage(PlaybackPreferences.showShortsKey) private var showShorts = false
     @AppStorage(PlaybackPreferences.appearanceKey) private var appearance = AppAppearance.system.rawValue
     @AppStorage(PlaybackPreferences.showDislikesKey) private var showDislikes = true
-    @AppStorage(PlaybackPreferences.deArrowKey) private var deArrow = true
+    @AppStorage(PlaybackPreferences.deArrowKey) private var deArrow = false
     @Query(filter: ChannelSettings.inProfile) private var channelSettings: [ChannelSettings]
     @Environment(\.modelContext) private var context
     @Environment(AppState.self) private var appState

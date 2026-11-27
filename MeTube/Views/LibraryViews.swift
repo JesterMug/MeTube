@@ -107,6 +107,11 @@ struct HistoryView: View {
             if isSelecting { selectionBar.transition(.move(edge: .bottom).combined(with: .opacity)) }
         }
         .animation(.smooth, value: isSelecting)
+        // The selection bar has the bottom of the screen to itself: the mini player would sit on its buttons.
+        .onChange(of: isSelecting) { _, selecting in
+            withAnimation(.smooth(duration: 0.3)) { NowPlaying.shared.isTuckedAway = selecting }
+        }
+        .onDisappear { NowPlaying.shared.isTuckedAway = false }
         .onChange(of: records.isEmpty) { _, empty in if empty { endSelecting() } }
         #if os(iOS)
         // While selecting, the tab bar steps aside so the selection bar takes its place (like Photos).
@@ -146,9 +151,7 @@ struct HistoryView: View {
         #if os(tvOS)
         return records
         #else
-        let text = query.trimmingCharacters(in: .whitespaces)
-        guard !text.isEmpty else { return records }
-        return records.filter { $0.title.localizedStandardContains(text) || ($0.author ?? "").localizedStandardContains(text) }
+        return records.filter { ListSearch.matches(query, title: $0.title, author: $0.author) }
         #endif
     }
 
@@ -381,10 +384,21 @@ private struct HistoryCard: View {
         }
     }
 
-    /// Channel and when it was watched; "Watched" once it's (nearly) finished.
+    /// Channel, how far it got and when: "Watched 16:38" once it's finished (see `Watched`),
+    /// "Unfinished, 38% · 16:38" when it was left part-way, "Started · 16:38" for a glance. An
+    /// imported entry says only when: YouTube's history doesn't record how far.
     private var metadata: String {
         let time = record.lastWatched.formatted(date: .omitted, time: .shortened)
-        let watched = (record.progress ?? 0) >= 0.9 ? "Watched \(time)" : time
+        let watched: String
+        if record.isFinished {
+            watched = "Watched \(time)"
+        } else if record.isInProgress, let progress = record.progress {
+            watched = "Unfinished, \(Int((progress * 100).rounded()))% · \(time)"
+        } else if record.position > 0 {
+            watched = "Started · \(time)"
+        } else {
+            watched = time
+        }
         return [record.author, watched].compactMap { $0 }.joined(separator: " · ")
     }
 }

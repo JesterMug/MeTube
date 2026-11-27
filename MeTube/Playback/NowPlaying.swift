@@ -29,10 +29,14 @@ final class NowPlaying {
     /// the current tab and the search button, as the tab bar's accessory. Tracked from the lists' scrolling.
     var tabBarCollapsed = false
 
-    /// Lists leave room for the mini player when it's on screen with no watch page over it.
-    var reservesMiniSpace: Bool { model?.playback != nil && (visiblePages == 0 || playerCoverShown) }
+    /// A page has put a bar of its own along the bottom (History's Select All / Remove): the mini
+    /// player steps aside for it, and comes back when the bar goes. Playback carries on.
+    var isTuckedAway = false
 
-    var showsMiniPlayer: Bool { model?.playback != nil && (visiblePages == 0 || playerCoverShown) }
+    /// Lists leave room for the mini player when it's on screen with no watch page over it.
+    var reservesMiniSpace: Bool { showsMiniPlayer }
+
+    var showsMiniPlayer: Bool { model?.playback != nil && (visiblePages == 0 || playerCoverShown) && !isTuckedAway }
 
     // MARK: Pages
 

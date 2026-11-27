@@ -363,9 +363,7 @@ enum LibraryStore {
         // carry the same creation date, so keeping "the first" could keep the blank one and delete a
         // name and photo on every device.
         if let profiles = try? context.fetch(FetchDescriptor<Profile>(sortBy: [SortDescriptor(\.createdAt)])) {
-            func rank(_ profile: Profile) -> Int {
-                (profile.photo != nil ? 2 : 0) + (!profile.name.isEmpty && profile.name != Profiles.mainDefaultName ? 1 : 0)
-            }
+            func rank(_ profile: Profile) -> Int { profile.setUpRank }
             for copies in Dictionary(grouping: profiles, by: \.profileId).values where copies.count > 1 {
                 // The same choice on every device: by what the copy holds, then by its own values.
                 let ordered = copies.sorted {

@@ -372,7 +372,7 @@ private struct FirstLaunchWelcome: ViewModifier {
 
     private var currentIsSetUp: Bool {
         let id = Profiles.currentId
-        return profiles.first { $0.profileId == id }?.isSetUp ?? false
+        return profiles.profile(id)?.isSetUp ?? false
     }
 
     /// The welcome has gone: remember it, then set up the profile (one sheet after the other, never
@@ -394,14 +394,16 @@ private struct FirstLaunchWelcome: ViewModifier {
         Task {
             // It may have been set up on another device moments ago: give iCloud the chance to say so
             // before asking (it usually has by the time the welcome is read).
-            await CloudSync.shared.waitForImport(upTo: 8)
-            guard Profiles.needsSetUp(currentProfile()), showing == nil else { return }
+            await CloudSync.shared.waitUntilQuiet()
+            // Two devices each make the main profile: fold the copies together before deciding.
+            await LibraryMaintenance.background().mergeDuplicates()
+            guard Profiles.needsSetUp(currentProfile()), showing == nil, settingUp == nil else { return }
             settingUp = .setup(currentProfile())
         }
     }
 
     private func currentProfile() -> Profile {
         let id = Profiles.currentId
-        return context.profiles().first { $0.profileId == id } ?? context.mainProfile()
+        return context.profiles().profile(id) ?? context.mainProfile()
     }
 }

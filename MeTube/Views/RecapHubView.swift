@@ -81,7 +81,7 @@ struct RecapHubView: View {
 
     private var currentProfile: Profile? {
         let id = Profiles.currentId
-        return profiles.first { $0.profileId == id }
+        return profiles.profile(id)
     }
 
     private func load() async {
@@ -125,38 +125,35 @@ struct RecapHubView: View {
 
     // MARK: Sections
 
+    /// "Years" first: each year's full recap, this year's as the big card. Then a heading per year
+    /// ("2027", "2026", newest first) with that year's months under it.
     @ViewBuilder private func sections(_ availability: [RecapAvailability]) -> some View {
         let years = availability.filter(\.period.isYear)
-        let months = availability.filter { !$0.period.isYear }
         let featured = years.first { $0.period == thisYear } ?? years.first
+        let earlier = years.filter { $0.period != featured?.period }
+        let monthsByYear = Dictionary(grouping: availability.filter { !$0.period.isYear }, by: \.period.year)
 
         if let featured {
-            Button { present(featured.period) } label: { RecapHero(entry: featured, isCurrent: featured.period == thisYear) }
-                .recapTileStyle()
-        }
-        if !months.isEmpty {
-            section("Months") {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: Self.tileMinimum), spacing: Self.tileSpacing)], spacing: Self.tileSpacing) {
-                    ForEach(months) { entry in
-                        Button { present(entry.period) } label: { RecapTile(entry: entry) }
-                            .recapTileStyle()
-                    }
-                }
+            section("Years") {
+                Button { present(featured.period) } label: { RecapHero(entry: featured, isCurrent: featured.period == thisYear) }
+                    .recapTileStyle()
+                if !earlier.isEmpty { tiles(earlier) }
             }
         }
-        let earlier = years.filter { $0.period != featured?.period }
-        if !earlier.isEmpty {
-            section("Earlier Years") {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: Self.tileMinimum), spacing: Self.tileSpacing)], spacing: Self.tileSpacing) {
-                    ForEach(earlier) { entry in
-                        Button { present(entry.period) } label: { RecapTile(entry: entry) }
-                            .recapTileStyle()
-                    }
-                }
-            }
+        ForEach(monthsByYear.keys.sorted(by: >), id: \.self) { year in
+            section(String(year)) { tiles(monthsByYear[year] ?? []) }
         }
         if household.count > 1 {
             section("Everyone in \(thisYear.title)") { HouseholdChart(entries: household, profiles: profiles) }
+        }
+    }
+
+    private func tiles(_ entries: [RecapAvailability]) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: Self.tileMinimum), spacing: Self.tileSpacing)], spacing: Self.tileSpacing) {
+            ForEach(entries) { entry in
+                Button { present(entry.period) } label: { RecapTile(entry: entry) }
+                    .recapTileStyle()
+            }
         }
     }
 
@@ -289,7 +286,7 @@ private struct HouseholdChart: View {
         let most = max(entries.first?.seconds ?? 1, 1)
         VStack(spacing: 14) {
             ForEach(entries) { entry in
-                let profile = profiles.first { $0.profileId == entry.profileId }
+                let profile = profiles.profile(entry.profileId)
                 HStack(spacing: 12) {
                     ProfileAvatar(profile: profile, size: 36 * RecapMetrics.scale)
                     VStack(alignment: .leading, spacing: 6) {

@@ -452,6 +452,11 @@ extension LibraryMaintenance {
             tally[key] = channel
         }
 
+        // Rewatches: a viewing begun after the video had already been finished (by what was watched of
+        // it earlier in the period). Coming back to finish something isn't one. Plays are every
+        // viewing; the two are different numbers.
+        var watchedSoFar: [String: Double] = [:]
+        var rewatches = 0
         for (session, kind) in zip(sessions, kinds) {
             let seconds = max(0, session.seconds)
             let inApp = session.watchedInKoTube
@@ -491,6 +496,11 @@ extension LibraryMaintenance {
                     add(session, key: key, name: artist, seconds: seconds, weight: weight, day: day, to: &artists)
                 }
             } else {
+                let length = Double(session.lengthSeconds ?? 0)
+                let before = watchedSoFar[session.videoId] ?? 0
+                if before > 0, length <= 0 || Watched.isFinished(position: before, length: length) { rewatches += 1 }
+                // An imported viewing has no time: YouTube's history lists it as watched, so it counts as one.
+                watchedSoFar[session.videoId] = before + (seconds > 0 || inApp ? seconds : max(length, 1))
                 add(session, seconds: seconds, weight: weight, to: &videos)
                 if let channelId = session.channelId, hasChannel {
                     add(session, key: channelId, name: session.channelName ?? "", seconds: seconds, weight: weight, day: day, to: &channels)
@@ -608,9 +618,9 @@ extension LibraryMaintenance {
                                   date: best.date, videos: best.videos, seconds: best.seconds.rounded())
             }
 
-        // Coming back to something already watched this period (songs aside: those are meant to repeat).
+        // Watching again something already finished this period (songs aside: those are meant to repeat).
         let videoSittings = videos.values.reduce(0) { $0 + $1.sittings }
-        let repeatShare = videoSittings > 0 ? 1 - Double(videos.count) / Double(videoSittings) : 0
+        let repeatShare = videoSittings > 0 ? Double(rewatches) / Double(videoSittings) : 0
         let traits = RecapTraits(clock: clock, videoCount: allVideos.count, channelCount: allChannels.count,
                                  averageLength: Self.averageLength(of: Array(videos.values)),
                                  topChannelShare: totalWeight > 0 ? (topChannels.first?.weight ?? 0) / totalWeight : 0,

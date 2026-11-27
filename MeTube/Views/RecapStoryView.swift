@@ -316,8 +316,11 @@ struct RecapStoryView: View {
 
     private func autoAdvance() async {
         guard !paused, let card, recap?.hasEnough == true else { return }
+        let showing = index
         try? await Task.sleep(for: .seconds(max(0.05, card.duration - elapsed)))
-        guard !Task.isCancelled else { return }
+        // Still on the card this was timing: a tap in the card's last moment has already moved the
+        // story on, and moving on again here would skip a card.
+        guard !Task.isCancelled, index == showing else { return }
         next()
     }
 
@@ -844,17 +847,9 @@ private struct RecapVideoRow: View {
     var rank: Int? = nil
     let onPlay: (RecapVideo) -> Void
 
+    /// Only the picture plays the video. The words beside it are part of the card, so a tap there
+    /// moves the story on like a tap anywhere else (a whole row that played was too easy to hit).
     var body: some View {
-        #if os(tvOS)
-        label
-        #else
-        Button { onPlay(video) } label: { label }
-            .buttonStyle(.plain)
-            .accessibilityHint("Plays the video")
-        #endif
-    }
-
-    private var label: some View {
         HStack(spacing: 14 * RecapMetrics.scale) {
             if let rank {
                 Text("\(rank)")
@@ -862,17 +857,13 @@ private struct RecapVideoRow: View {
                     .frame(width: 20 * RecapMetrics.scale)
                     .opacity(0.7)
             }
-            RemoteImage(url: URL(string: thumbnailURL(for: video.id)), maxPixels: 360) {
-                Rectangle().fill(.white.opacity(0.12))
-            }
-            .frame(width: 112 * RecapMetrics.scale, height: 63 * RecapMetrics.scale)
-            .clipShape(.rect(cornerRadius: 10 * RecapMetrics.scale, style: .continuous))
-            .overlay(alignment: .center) {
-                Image(systemName: "play.fill")
-                    .font(RecapMetrics.font(14, .bold))
-                    .padding(8 * RecapMetrics.scale)
-                    .background(.black.opacity(0.35), in: .circle)
-            }
+            #if os(tvOS)
+            thumbnail
+            #else
+            Button { onPlay(video) } label: { thumbnail }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Play \(video.title)")
+            #endif
             VStack(alignment: .leading, spacing: 3) {
                 Text(video.title)
                     .font(RecapMetrics.font(15, .semibold))
@@ -885,6 +876,20 @@ private struct RecapVideoRow: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
+        }
+    }
+
+    private var thumbnail: some View {
+        RemoteImage(url: URL(string: thumbnailURL(for: video.id)), maxPixels: 360) {
+            Rectangle().fill(.white.opacity(0.12))
+        }
+        .frame(width: 112 * RecapMetrics.scale, height: 63 * RecapMetrics.scale)
+        .clipShape(.rect(cornerRadius: 10 * RecapMetrics.scale, style: .continuous))
+        .overlay(alignment: .center) {
+            Image(systemName: "play.fill")
+                .font(RecapMetrics.font(14, .bold))
+                .padding(8 * RecapMetrics.scale)
+                .background(.black.opacity(0.35), in: .circle)
         }
         .contentShape(.rect)
     }

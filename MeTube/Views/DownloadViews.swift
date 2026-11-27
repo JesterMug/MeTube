@@ -153,16 +153,26 @@ struct DownloadedBadge: View {
 struct DownloadsView: View {
     private let downloads = DownloadManager.shared
     @State private var confirmDeleteAll = false
+    @State private var query = ""
+
+    private var shownItems: [DownloadManager.Item] {
+        downloads.items.filter {
+            ListSearch.matches(query, title: $0.summary.title.isEmpty ? ($0.details?.title ?? "") : $0.summary.title,
+                               author: $0.summary.author ?? $0.details?.author)
+        }
+    }
 
     var body: some View {
         Group {
             if downloads.items.isEmpty {
                 ContentUnavailableView("No Downloads", systemImage: "arrow.down.circle",
                                        description: Text("Download a video from its page or menu to watch it offline."))
+            } else if shownItems.isEmpty {
+                ContentUnavailableView.search(text: query)
             } else {
                 List {
                     Section {
-                        ForEach(downloads.items) { item in
+                        ForEach(shownItems) { item in
                             row(item)
                                 .swipeActions {
                                     Button(item.state == .finished ? "Delete" : "Cancel", role: .destructive) {
@@ -191,6 +201,7 @@ struct DownloadsView: View {
             }
         }
         .navigationTitle("Downloads")
+        .listSearch($query, prompt: "Search Downloads")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {

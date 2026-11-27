@@ -237,10 +237,10 @@ struct MiniVideo: View {
 
     var body: some View {
         VideoSurface(host: host, player: session.player)
-            .opacity(session.isAudioOnly ? 0 : 1)
+            .opacity(session.isAudioOnly || session.hasEnded ? 0 : 1)
             .background {
-                // Audio only: the artwork in the mini player too.
-                if session.isAudioOnly {
+                // Audio only, or ended (a player at its end has no picture to show): the artwork.
+                if session.isAudioOnly || session.hasEnded {
                     RemoteImage(url: URL(string: thumbnailURL(for: session.videoId)), maxPixels: 320) { Color.black }
                         .scaledToFill()
                 } else {

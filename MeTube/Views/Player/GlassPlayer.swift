@@ -68,9 +68,9 @@ struct GlassPlayer: View {
     var body: some View {
         ZStack {
             Color.black
-            // Until the first frame, and while audio only: the video's thumbnail (what a page zooms out
-            // of), not a black box.
-            if !host.hasPicture || session.isAudioOnly {
+            // Until the first frame, while audio only, and once the video has ended (with Replay over
+            // it): the video's thumbnail (what a page zooms out of), not a black box.
+            if !host.hasPicture || session.isAudioOnly || session.hasEnded {
                 // The card's own thumbnail address when known, so it's already cached from the list.
                 RemoteImage(url: video?.thumbnail.flatMap(URL.init(string:)) ?? URL(string: "https://i.ytimg.com/vi/\(session.videoId)/hqdefault.jpg"),
                             maxPixels: 720) { Color.black }
@@ -79,6 +79,7 @@ struct GlassPlayer: View {
                     .transition(.opacity)
             }
             VideoSurface(host: host, player: session.player)
+                .opacity(session.hasEnded ? 0 : 1)
                 // Full screen: the whole picture clear of the notch or Dynamic Island, unless pinched out to
                 // fill the screen. Only that edge: the home indicator sits over the picture, as in Apple's
                 // player, rather than leaving a black band below it.

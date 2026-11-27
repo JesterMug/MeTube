@@ -1144,7 +1144,7 @@ private struct VideosCard: View {
         #elseif os(macOS)
         "Click a video to play it"
         #else
-        "Tap a video to play it"
+        "Tap a picture to play it"
         #endif
     }
 }

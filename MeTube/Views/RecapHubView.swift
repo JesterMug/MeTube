@@ -250,9 +250,8 @@ private struct RecapTile: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Spacer(minLength: 34 * RecapMetrics.scale)
-            if case .month(let year, _) = entry.period {
+            if case .month = entry.period {
                 Text(entry.period.shortTitle).font(RecapMetrics.font(19, .heavy)).lineLimit(1).minimumScaleFactor(0.7)
-                Text(String(year)).font(RecapMetrics.font(13, .semibold)).opacity(0.75)
             } else {
                 Text(entry.period.title).font(RecapMetrics.font(30, .black, rounded: true))
             }

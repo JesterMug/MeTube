@@ -235,7 +235,13 @@ struct ChannelEntity: AppEntity {
 
     static let typeDisplayRepresentation: TypeDisplayRepresentation = "Channel"
     static let defaultQuery = ChannelEntityQuery()
-    var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(name)") }
+    /// Channel names are often run together ("PixelHarbor"): the way it's said ("Pixel Harbor") is
+    /// offered too, so Siri can match what it hears.
+    var displayRepresentation: DisplayRepresentation {
+        let spoken = name.replacing(/([a-z0-9])([A-Z])/) { "\($0.1) \($0.2)" }
+        return spoken == name ? DisplayRepresentation(title: "\(name)")
+            : DisplayRepresentation(title: "\(name)", synonyms: ["\(spoken)"])
+    }
 }
 
 struct ChannelEntityQuery: EntityStringQuery {
@@ -247,7 +253,11 @@ struct ChannelEntityQuery: EntityStringQuery {
     }
 
     @MainActor func entities(for identifiers: [String]) async throws -> [ChannelEntity] { all().filter { identifiers.contains($0.id) } }
-    @MainActor func entities(matching string: String) async throws -> [ChannelEntity] { all().filter { $0.name.localizedStandardContains(string) } }
+    @MainActor func entities(matching string: String) async throws -> [ChannelEntity] {
+        // Heard with spaces, written without (or the other way round): compared with neither.
+        let heard = string.filter { !$0.isWhitespace }
+        return all().filter { $0.name.localizedStandardContains(string) || $0.name.filter { !$0.isWhitespace }.localizedStandardContains(heard) }
+    }
     @MainActor func suggestedEntities() async throws -> [ChannelEntity] { Array(all().prefix(30)) }
 }
 
@@ -480,34 +490,36 @@ struct SwitchProfileIntent: AppIntent {
 struct KoTubeShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: ContinueWatchingIntent(),
-                    phrases: ["Continue watching in \(.applicationName)", "Resume \(.applicationName)"],
+                    phrases: ["Continue watching in \(.applicationName)", "Resume \(.applicationName)", "Continue watching on \(.applicationName)"],
                     shortTitle: "Continue Watching", systemImageName: "play.circle")
         AppShortcut(intent: PlayWatchLaterIntent(),
-                    phrases: ["Play Watch Later in \(.applicationName)", "Play my Watch Later in \(.applicationName)"],
+                    phrases: ["Play Watch Later in \(.applicationName)", "Play my Watch Later in \(.applicationName)", "Play Watch Later on \(.applicationName)", "Play my Watch Later on \(.applicationName)"],
                     shortTitle: "Play Watch Later", systemImageName: "clock")
         AppShortcut(intent: PlayLikedIntent(),
-                    phrases: ["Play my liked videos in \(.applicationName)", "Play liked videos in \(.applicationName)"],
+                    phrases: ["Play my liked videos in \(.applicationName)", "Play liked videos in \(.applicationName)", "Play my liked videos on \(.applicationName)", "Play liked videos on \(.applicationName)"],
                     shortTitle: "Play Liked Videos", systemImageName: "hand.thumbsup")
         AppShortcut(intent: SearchVideosIntent(),
-                    phrases: ["Search \(.applicationName)", "Search for videos in \(.applicationName)"],
+                    phrases: ["Search \(.applicationName)", "Search for videos in \(.applicationName)", "Search for videos on \(.applicationName)"],
                     shortTitle: "Search", systemImageName: "magnifyingglass")
         AppShortcut(intent: PlayPlaylistIntent(),
-                    phrases: ["Play \(\.$playlist) in \(.applicationName)", "Play my \(\.$playlist) playlist in \(.applicationName)"],
+                    phrases: ["Play \(\.$playlist) in \(.applicationName)", "Play my \(\.$playlist) playlist in \(.applicationName)", "Play \(\.$playlist) on \(.applicationName)", "Play my \(\.$playlist) playlist on \(.applicationName)"],
                     shortTitle: "Play Playlist", systemImageName: "list.and.film")
         AppShortcut(intent: OpenChannelIntent(),
-                    phrases: ["Open \(\.$channel) in \(.applicationName)", "Show \(\.$channel) in \(.applicationName)"],
+                    phrases: ["Show \(\.$channel) in \(.applicationName)", "Go to \(\.$channel) in \(.applicationName)",
+                              "\(\.$channel) channel in \(.applicationName)", "Open \(\.$channel) in \(.applicationName)", "Show \(\.$channel) on \(.applicationName)", "Go to \(\.$channel) on \(.applicationName)",
+                              "\(\.$channel) channel on \(.applicationName)", "Open \(\.$channel) on \(.applicationName)"],
                     shortTitle: "Open Channel", systemImageName: "person.crop.rectangle")
         AppShortcut(intent: WatchTimeIntent(),
-                    phrases: ["How much have I watched in \(.applicationName)", "How much did I watch \(\.$period) in \(.applicationName)"],
+                    phrases: ["How much have I watched in \(.applicationName)", "How much did I watch \(\.$period) in \(.applicationName)", "How much have I watched on \(.applicationName)", "How much did I watch \(\.$period) on \(.applicationName)"],
                     shortTitle: "Watch Time", systemImageName: "clock.arrow.circlepath")
         AppShortcut(intent: WhatIsPlayingIntent(),
-                    phrases: ["What's playing in \(.applicationName)", "What am I watching in \(.applicationName)"],
+                    phrases: ["What's playing in \(.applicationName)", "What am I watching in \(.applicationName)", "What's playing on \(.applicationName)", "What am I watching on \(.applicationName)"],
                     shortTitle: "What's Playing", systemImageName: "play.tv")
         AppShortcut(intent: SaveCurrentVideoIntent(),
-                    phrases: ["Add this to Watch Later in \(.applicationName)", "Save this video in \(.applicationName)"],
+                    phrases: ["Add this to Watch Later in \(.applicationName)", "Save this video in \(.applicationName)", "Add this to Watch Later on \(.applicationName)", "Save this video on \(.applicationName)"],
                     shortTitle: "Save to Watch Later", systemImageName: "clock.badge.checkmark")
         AppShortcut(intent: SetSleepTimerIntent(),
-                    phrases: ["Set a sleep timer in \(.applicationName)", "Start a \(.applicationName) sleep timer"],
+                    phrases: ["Set a sleep timer in \(.applicationName)", "Start a \(.applicationName) sleep timer", "Set a sleep timer on \(.applicationName)"],
                     shortTitle: "Sleep Timer", systemImageName: "moon.zzz")
     }
 

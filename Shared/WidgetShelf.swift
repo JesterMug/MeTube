@@ -125,6 +125,7 @@ struct WidgetShelf: Codable, Equatable {
 ///     kotube://search?q=QUERY      search (empty: the search field)
 ///     kotube://recap               the Recap page
 ///     kotube://home                Home
+///     kotube://channel?id=ID       a channel's page
 enum DeepLink: Equatable, Sendable {
     case video(id: String, title: String?)
     case continueWatching
@@ -157,6 +158,10 @@ enum DeepLink: Equatable, Sendable {
             case "search": self = .search(query("q") ?? "")
             case "recap": self = .recap
             case "home": self = .home
+            case "channel":
+                // Any app can open these links: only something shaped like a channel ID.
+                guard let id = query("id"), id.range(of: #"^UC[A-Za-z0-9_-]{22}$"#, options: .regularExpression) != nil else { return nil }
+                self = .channel(id: id, name: query("name").map { String($0.prefix(100)) })
             default: return nil
             }
         } else if let id = Self.youTubeVideoId(in: url.absoluteString) {
@@ -185,8 +190,11 @@ enum DeepLink: Equatable, Sendable {
         case .search(let query):
             components.host = "search"
             if !query.isEmpty { components.queryItems = [URLQueryItem(name: "q", value: query)] }
+        case .channel(let id, let name):
+            components.host = "channel"
+            components.queryItems = [URLQueryItem(name: "id", value: id)] + (name.map { [URLQueryItem(name: "name", value: $0)] } ?? [])
         // No link form (these come from Siri and Shortcuts, inside the app): Home, if one is ever asked for.
-        case .playlist, .channel, .sharedPlaylist:
+        case .playlist, .sharedPlaylist:
             components.host = "home"
         case .recap:
             components.host = "recap"

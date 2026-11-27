@@ -76,8 +76,8 @@ struct ChipLabel: View {
 
     var body: some View {
         #if os(tvOS)
-        // Apple TV: just the label; the system's bordered capsule button draws the chip, its focus and
-        // its press (see `chipButton()`).
+        // Apple TV: just the label; the button style draws the chip, its focus and its press (see
+        // `chipButton()`).
         HStack(spacing: 12) {
             // A chosen chip without a symbol of its own (All, a group) shows a tick.
             if let symbol = symbol ?? (selected ? "checkmark" : nil) {
@@ -123,10 +123,11 @@ struct ChipButtonStyle: ButtonStyle {
 
 extension View {
     /// The button style for a `ChipLabel`: the glass chip draws itself on iPhone, iPad and Mac; on Apple
-    /// TV it's the system's bordered capsule, so focus, press and spacing are exactly the system's.
+    /// TV a capsule that turns white with dark words when focused (the system's bordered one took the
+    /// app's white tint for its words, and its focused plate is white too).
     @ViewBuilder func chipButton() -> some View {
         #if os(tvOS)
-        buttonStyle(.bordered).buttonBorderShape(.capsule)
+        buttonStyle(TVActionButtonStyle(compact: true))
         #else
         buttonStyle(ChipButtonStyle())
         #endif

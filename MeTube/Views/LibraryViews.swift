@@ -42,32 +42,61 @@ struct VideoSections<Card: View, Item: Identifiable>: View {
     @ViewBuilder var card: (Item) -> Card
 
     private static var rowSpacing: CGFloat { Layout.gridSpacing * 1.4 }
+    #if os(tvOS)
+    private static var tvCardWidth: CGFloat { 500 }
+    #endif
 
     var body: some View {
+        #if os(tvOS)
+        // Apple TV: a shelf per section (Today, Yesterday…), each scrolling sideways, as in Apple's TV
+        // app. Every shelf is laid out, so the remote always has a next one to move down to: in one
+        // tall grid the next section didn't exist yet, and focus couldn't leave the first.
+        VStack(alignment: .leading, spacing: Layout.sectionSpacing) {
+            ForEach(Array(sections.enumerated()), id: \.element.title) { index, section in
+                VStack(alignment: .leading, spacing: 18) {
+                    header(section.title, index: index)
+                    ScrollView(.horizontal) {
+                        LazyHStack(alignment: .top, spacing: Layout.gridSpacing) {
+                            ForEach(section.items) { card($0).frame(width: Self.tvCardWidth) }
+                        }
+                        .padding(.vertical, 30)  // room for the focused card to lift
+                    }
+                    .scrollClipDisabled()
+                    .scrollIndicators(.hidden)
+                }
+                .focusSection()
+            }
+        }
+        #else
         LazyVGrid(columns: [GridItem(.adaptive(minimum: Layout.gridMinimum), spacing: Layout.gridSpacing, alignment: .top)],
                   alignment: .leading, spacing: Self.rowSpacing) {
             ForEach(Array(sections.enumerated()), id: \.element.title) { index, section in
                 Section {
                     ForEach(section.items) { card($0) }
                 } header: {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(section.title)
-                            .font(.title2.weight(.bold))
-                            .accessibilityAddTraits(.isHeader)
-                        Spacer(minLength: 12)
-                        if index == 0, let note {
-                            Text(note)
-                                .font(.footnote)
-                                .foregroundStyle(.muted)
-                                .lineLimit(1)
-                                .contentTransition(.opacity)
-                                .animation(.smooth(duration: 0.3), value: note)
-                        }
-                    }
-                    // The gaps the separate sections had: a section's worth above, 18 points below.
-                    .padding(.top, index == 0 ? 0 : max(Layout.sectionSpacing - Self.rowSpacing, 0))
-                    .padding(.bottom, 18 - Self.rowSpacing)
+                    header(section.title, index: index)
+                        // The gaps the separate sections had: a section's worth above, 18 points below.
+                        .padding(.top, index == 0 ? 0 : max(Layout.sectionSpacing - Self.rowSpacing, 0))
+                        .padding(.bottom, 18 - Self.rowSpacing)
                 }
+            }
+        }
+        #endif
+    }
+
+    private func header(_ title: String, index: Int) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title)
+                .font(.title2.weight(.bold))
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 12)
+            if index == 0, let note {
+                Text(note)
+                    .font(.footnote)
+                    .foregroundStyle(.muted)
+                    .lineLimit(1)
+                    .contentTransition(.opacity)
+                    .animation(.smooth(duration: 0.3), value: note)
             }
         }
     }

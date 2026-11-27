@@ -429,6 +429,7 @@ struct ProfileEditor: View {
                             }
                         }
                     }
+                    .actionButtonStyle()
                     .focusSection()
                     .padding(.top, 8)
                 }

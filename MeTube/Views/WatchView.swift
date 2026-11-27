@@ -272,14 +272,14 @@ struct WatchView: View {
                 }
                 HStack(spacing: 28) {
                     Button { play(fromStart: false) } label: { Label(resumeTitle, systemImage: "play.fill") }
-                        .buttonStyle(.glassProminent)
+                        .actionButtonStyle(prominent: .metubeRed)
                     Group {
                         Button { play(fromStart: true) } label: { Label("Play from Beginning", systemImage: "backward.end.fill") }
                         WatchLaterButton(video: model.shareSummary)
                         LikeButton(video: model.shareSummary, style: .tv)
                         SharePlayButton(video: model.shareSummary)
                     }
-                    .buttonStyle(.glass)
+                    .actionButtonStyle()
                     .tint(.white)
                     if let channelId = model.channelId {
                         SubscribeButton(channelId: channelId, name: model.author, avatarURL: model.channelAvatar)

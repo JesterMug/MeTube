@@ -519,13 +519,11 @@ struct TVHomeHero: View {
                 Text(record.summary.displayTitle).font(.system(size: 76, weight: .heavy)).lineLimit(2).frame(maxWidth: 1100, alignment: .leading)
                 HStack(spacing: 24) {
                     NavigationLink(value: Route.video(record.summary)) {
-                        Label("Resume", systemImage: "play.fill").foregroundStyle(.black)
+                        Label("Resume", systemImage: "play.fill")
                     }
-                    .buttonStyle(.glassProminent)
-                    .tint(.white)
+                    .actionButtonStyle(prominent: .white)
                     WatchLaterButton(video: record.summary)
-                        .buttonStyle(.glass)
-                        .tint(.white)
+                        .actionButtonStyle()
                 }
             }
             .padding(.horizontal, Layout.pagePadding)

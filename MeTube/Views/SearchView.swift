@@ -181,7 +181,7 @@ struct SearchView: View {
             } description: {
                 Text(errorMessage)
             } actions: {
-                Button("Try Again") { submit(submitted) }.buttonStyle(.glass)
+                Button("Try Again") { submit(submitted) }.actionButtonStyle()
             }
         } else if results.isEmpty {
             ScrollView {

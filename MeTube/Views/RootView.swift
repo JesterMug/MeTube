@@ -62,8 +62,6 @@ struct RootView: View {
     @State private var askingWhoIsWatching = false
     #endif
     #if os(macOS)
-    /// A video picked on the Recap story, played once the story has closed.
-    @State private var recapVideo: RecapVideo?
     #endif
     #if os(iOS)
     @State private var minimizeAction: MinimizeVideoAction?
@@ -292,7 +290,7 @@ struct RootView: View {
         if let period = appState.presentedRecap {
             let id = Profiles.currentId
             RecapStoryView(period: period, owner: RecapOwner(profiles.profile(id)),
-                           onPlay: { recapVideo = $0 }, onClose: closeRecap)
+                           onClose: closeRecap)
                 // A different recap asked for while one is up (a shortcut, a link) starts afresh.
                 .id(period)
                 .ignoresSafeArea()
@@ -301,12 +299,8 @@ struct RootView: View {
         }
     }
 
-    /// Closes the story; a video picked on it plays once it's gone.
     private func closeRecap() {
         withAnimation(.smooth(duration: 0.3)) { appState.presentedRecap = nil }
-        guard let video = recapVideo else { return }
-        recapVideo = nil
-        DeepLinkRouter.shared.open(.video(id: video.id, title: video.title))
     }
     #endif
 

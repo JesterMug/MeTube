@@ -13,8 +13,6 @@ struct RecapHubView: View {
     /// On screen (not under a video or another page), and whether the figures changed while it wasn't.
     @State private var isShowing = true
     @State private var isStale = false
-    /// A video picked on a card, played once the story has closed.
-    @State private var pendingVideo: RecapVideo?
     @AppStorage(WatchLog.enabledKey) private var recording = true
     /// YouTube is still being asked which of the videos were songs and podcast episodes.
     @State private var learningKinds = false
@@ -75,8 +73,8 @@ struct RecapHubView: View {
         }
         .onDisappear { isShowing = false }
         #if !os(macOS)
-        .fullScreenCover(item: $presented, onDismiss: playPending) { period in
-            RecapStoryView(period: period, owner: RecapOwner(currentProfile)) { pendingVideo = $0 }
+        .fullScreenCover(item: $presented) { period in
+            RecapStoryView(period: period, owner: RecapOwner(currentProfile))
         }
         #endif
     }
@@ -134,12 +132,6 @@ struct RecapHubView: View {
         if learningKinds { withAnimation(.smooth(duration: 0.3)) { learningKinds = false } }
         // Captions once, at the end: written after each batch, Apple Intelligence ran six times over.
         if learned { RecapWriter.shared.prepare(thisYear, profile: Profiles.currentId) }
-    }
-
-    private func playPending() {
-        guard let video = pendingVideo else { return }
-        pendingVideo = nil
-        DeepLinkRouter.shared.open(.video(id: video.id, title: video.title))
     }
 
     // MARK: Sections

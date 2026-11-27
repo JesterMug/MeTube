@@ -111,14 +111,13 @@ struct PlaylistView: View {
                 .lineLimit(1).fixedSize()
                 .frame(maxWidth: fill ? .infinity : nil)
         }
-        .buttonStyle(.glassProminent)
-        .tint(.metubeRed)
+        .actionButtonStyle(prominent: .metubeRed)
         NavigationLink(value: Route.playAll(playlistId: playlistId, shuffled: true)) {
             Label("Shuffle", systemImage: "shuffle")
                 .lineLimit(1).fixedSize()
                 .frame(maxWidth: fill ? .infinity : nil)
         }
-        .buttonStyle(.glass)
+        .actionButtonStyle()
     }
     private var isWatchLater: Bool { playlistId == Playlist.watchLaterId }
 

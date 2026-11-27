@@ -11,6 +11,9 @@ struct WelcomeView: View {
     @Environment(\.modelContext) private var context
     @Environment(AppState.self) private var appState
     @State private var appeared = false
+    #if os(tvOS)
+    @FocusState private var continueFocused: Bool
+    #endif
     #if os(iOS)
     @State private var importing = false
     #endif
@@ -194,6 +197,31 @@ struct WelcomeView: View {
     #if os(tvOS)
     /// Apple TV: a full-screen, two-column layout read from across the room — icon and title on the
     /// left, the features and Continue on the right — on its own solid background.
+    private struct TVFeatureRow: View {
+        let feature: Feature
+        @Environment(\.isFocused) private var focused
+
+        var body: some View {
+            HStack(alignment: .top, spacing: 28) {
+                Image(systemName: feature.symbol)
+                    .font(.system(size: 52, weight: .medium))
+                    .foregroundStyle(feature.color)
+                    .frame(width: 84)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(feature.title).font(.system(size: 40, weight: .semibold))
+                    Text(feature.detail).font(.system(size: 31)).foregroundStyle(.white.opacity(0.82))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, 16)
+            .padding(.horizontal, 24)
+            .background(.white.opacity(focused ? 0.12 : 0), in: .rect(cornerRadius: 28, style: .continuous))
+            .scaleEffect(focused ? 1.02 : 1)
+            .animation(.smooth(duration: 0.2), value: focused)
+        }
+    }
+
     private var tvBody: some View {
         HStack(alignment: .center, spacing: 120) {
             VStack(spacing: 40) {
@@ -201,30 +229,32 @@ struct WelcomeView: View {
                 Text(title).font(.system(size: 68, weight: .bold)).multilineTextAlignment(.center)
             }
             .frame(maxWidth: 640)
-            VStack(alignment: .leading, spacing: 44) {
-                ForEach(Array(features.enumerated()), id: \.element.id) { index, feature in
-                    HStack(alignment: .top, spacing: 28) {
-                        Image(systemName: feature.symbol)
-                            .font(.system(size: 52, weight: .medium))
-                            .foregroundStyle(feature.color)
-                            .frame(width: 84)
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(feature.title).font(.system(size: 40, weight: .semibold))
-                            Text(feature.detail).font(.system(size: 31)).foregroundStyle(.white.opacity(0.82))
-                                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 36) {
+                // However many there are: they scroll (each one is a stop for the remote, so moving up
+                // from Continue reads down the list), and Continue stays on screen below them.
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        ForEach(Array(features.enumerated()), id: \.element.id) { index, feature in
+                            TVFeatureRow(feature: feature)
+                                .focusable()
+                                .opacity(appeared ? 1 : 0)
+                                .offset(y: appeared ? 0 : 16)
+                                .animation(.smooth(duration: 0.5).delay(0.15 + Double(min(index, 6)) * 0.08), value: appeared)
                         }
                     }
-                    .opacity(appeared ? 1 : 0)
-                    .offset(y: appeared ? 0 : 16)
-                    .animation(.smooth(duration: 0.5).delay(0.15 + Double(index) * 0.08), value: appeared)
+                    .padding(.vertical, 24)
                 }
+                .scrollIndicators(.hidden)
+                // Rows fade at the edges rather than being cut.
+                .scrollEdgeEffectStyle(.soft, for: .vertical)
                 Button { finish() } label: {
                     Text("Continue").font(.system(size: 36, weight: .semibold)).frame(minWidth: 360).padding(.vertical, 6)
                 }
-                .buttonStyle(.glassProminent)
-                .tint(.metubeRed)
-                .padding(.top, 12)
+                .actionButtonStyle(prominent: .metubeRed)
+                .focused($continueFocused)
+                .padding(.leading, 112)
             }
+            .defaultFocus($continueFocused, true)
         }
         .padding(.horizontal, 100)
         .padding(.vertical, 60)

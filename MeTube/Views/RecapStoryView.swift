@@ -85,13 +85,11 @@ enum RecapCard: Int, CaseIterable, Identifiable {
 }
 
 /// A recap, told as full-screen cards: they move on by themselves, tap (or click, or press →) to go
-/// on, tap the left edge to go back, hold to pause, swipe down to close. Videos on the cards play when
-/// tapped.
+/// on, tap the left edge to go back, hold to pause, swipe down to close. A video or channel on a card
+/// opens over the story when tapped (the story waits), and closing it carries the story on.
 struct RecapStoryView: View {
     let period: RecapPeriod
     let owner: RecapOwner
-    /// A video on a card was picked: the story closes and the caller plays it.
-    var onPlay: (RecapVideo) -> Void
     /// How to close when it isn't a sheet or cover (the Mac shows it over the whole window).
     var onClose: (() -> Void)? = nil
 
@@ -138,11 +136,13 @@ struct RecapStoryView: View {
     @State private var heldVideos: [PlaybackSession] = []
     /// The room below the card's words (see `RecapPictureRoom`).
     @State private var pictureRoom: CGFloat?
-    @State private var playingFromStory = false
+    /// A video or channel picked on a card, open over the story.
+    @State private var opened: RecapOpened?
+    @State private var channelOpener = RecapChannelOpener()
 
     /// Not moving on: held, in the background, with VoiceOver (it reads at its own pace), or at the end.
     private var paused: Bool {
-        pressing || pausedByUser || showingPersonality || scenePhase != .active || voiceOver || card == nil || card == .summary
+        pressing || pausedByUser || showingPersonality || opened != nil || scenePhase != .active || voiceOver || card == nil || card == .summary
     }
 
     var body: some View {
@@ -199,8 +199,17 @@ struct RecapStoryView: View {
         .task { await load() }
         // The story has the stage: a KoTube video that was playing (on a page, in the mini player, in
         // Picture in Picture) pauses while it's open.
-        .onAppear { heldVideos = PlaybackSession.pauseEverything() }
+        .onAppear {
+            heldVideos = PlaybackSession.pauseEverything()
+            channelOpener.open = { channel in opened = .channel(channel) }
+        }
         .environment(soundtrack)
+        .environment(\.recapChannelOpener, channelOpener)
+        #if os(tvOS)
+        .fullScreenCover(item: $opened, onDismiss: backToStory) { RecapOpenedPage(opened: $0) }
+        #else
+        .sheet(item: $opened, onDismiss: backToStory) { RecapOpenedPage(opened: $0) }
+        #endif
         #if os(tvOS)
         // The whole screen on Apple TV, like the story it comes from.
         .fullScreenCover(isPresented: $showingPersonality) {
@@ -228,16 +237,16 @@ struct RecapStoryView: View {
         .onChange(of: held) { _, isHeld in if isHeld { touchWasHold = true } }
         #if os(macOS) || os(tvOS)
         // Back from the details: the keys (and the remote) are the story's again.
-        .onChange(of: showingPersonality) { _, showing in if !showing { focused = true } }
+        .onChange(of: showingPersonality || opened != nil) { _, showing in if !showing { focused = true } }
         #endif
         // The soundtrack rests while the story is held or out of sight, and ends with it.
-        .onChange(of: held || pausedByUser || scenePhase != .active) { _, resting in soundtrack.setPaused(resting) }
+        .onChange(of: held || pausedByUser || opened != nil || scenePhase != .active) { _, resting in soundtrack.setPaused(resting) }
         .onChange(of: soundtrackOn) { _, on in
             if on { followSoundtrack() } else { soundtrack.stop() }
         }
         .onChange(of: index) { followSoundtrack() }
         .onDisappear {
-            let carryOn = playingFromStory ? [] : heldVideos.filter { !$0.isStopped }
+            let carryOn = heldVideos.filter { !$0.isStopped }
             heldVideos = []
             if carryOn.isEmpty {
                 soundtrack.stop()
@@ -460,12 +469,15 @@ struct RecapStoryView: View {
         withAnimation(.smooth(duration: 0.6)) { index = 0 }
     }
 
+    /// A video on a card: its page opens over the story, which waits (its sound too).
     private func play(_ video: RecapVideo) {
-        // Silent before the video starts, not fading out under it.
-        soundtrack.stopNow()
-        playingFromStory = true
-        onPlay(video)
-        close()
+        opened = .video(video)
+    }
+
+    /// Back from a video or channel opened over the story: whatever it left playing stops (the story
+    /// has the stage again), and the story's own sound carries on.
+    private func backToStory() {
+        _ = PlaybackSession.pauseEverything()
     }
 
     private func close() {
@@ -1258,6 +1270,7 @@ private struct TopChannelCard: View {
         if let top = recap.topChannels.first {
             CardLayout(eyebrow: "Your number one", caption: caption) {
                 AvatarView(url: top.avatarURL, name: top.name, size: 150 * RecapMetrics.scale)
+                    .recapChannelLink(top)
                     .shadow(color: .black.opacity(0.35), radius: 24, y: 10)
                     .entrance(1)
                 Text(top.name)
@@ -1289,6 +1302,7 @@ private struct ChannelsCard: View {
                             .frame(width: 20 * RecapMetrics.scale)
                             .opacity(0.7)
                         AvatarView(url: channel.avatarURL, name: channel.name, size: 44 * RecapMetrics.scale)
+                            .recapChannelLink(channel)
                         VStack(alignment: .leading, spacing: 6) {
                             HStack {
                                 Text(channel.name).font(RecapMetrics.font(16, .semibold)).lineLimit(1)
@@ -1455,6 +1469,7 @@ private struct PodcastsCard: View {
                     ForEach(Array(podcasts.topShows.enumerated()), id: \.element.id) { offset, show in
                         HStack(spacing: 12 * RecapMetrics.scale) {
                             AvatarView(url: show.avatarURL, name: show.name, size: 40 * RecapMetrics.scale)
+                                .recapChannelLink(show)
                             VStack(alignment: .leading, spacing: 6) {
                                 HStack {
                                     Text(show.name).font(RecapMetrics.font(16, .semibold)).lineLimit(1)
@@ -1508,6 +1523,7 @@ private struct BingeCard: View {
         if let binge = recap.binge {
             CardLayout(eyebrow: "Biggest binge", caption: caption) {
                 AvatarView(url: binge.channel.avatarURL, name: binge.channel.name, size: 96 * RecapMetrics.scale)
+                    .recapChannelLink(binge.channel)
                     .shadow(color: .black.opacity(0.3), radius: 18, y: 10)
                     .entrance(1)
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
@@ -1800,6 +1816,7 @@ private struct DiscoveriesCard: View {
             ForEach(Array(recap.newChannels.prefix(limit))) { channel in
                 AvatarView(url: channel.avatarURL, name: channel.name, size: size)
                     .overlay(Circle().stroke(.white.opacity(0.9), lineWidth: 2.5))
+                    .recapChannelLink(channel)
             }
             if rest > 0 {
                 Text("+\(rest)")
@@ -2161,3 +2178,88 @@ private struct PlayerPicture: UIViewRepresentable {
     }
 }
 #endif
+
+// MARK: - Opening a video or channel over the story
+
+/// What a card opened: a video's page, or a channel's.
+enum RecapOpened: Identifiable {
+    case video(RecapVideo)
+    case channel(RecapChannel)
+
+    var id: String {
+        switch self {
+        case .video(let video): "video:\(video.id)"
+        case .channel(let channel): "channel:\(channel.id)"
+        }
+    }
+}
+
+/// The story's way to open a channel, handed to the cards. A class, so the environment value stays
+/// the same object (a closure there would redraw every card whenever the story redraws).
+final class RecapChannelOpener {
+    var open: (RecapChannel) -> Void = { _ in }
+}
+
+extension EnvironmentValues {
+    @Entry var recapChannelOpener: RecapChannelOpener? = nil
+}
+
+private extension View {
+    /// A channel's picture on a card: tapping it opens the channel over the story. (Apple TV moves
+    /// through the story with the remote; its cards' pictures aren't stops on the way.)
+    @ViewBuilder func recapChannelLink(_ channel: RecapChannel) -> some View {
+        #if os(tvOS)
+        self
+        #else
+        modifier(RecapChannelLink(channel: channel))
+        #endif
+    }
+}
+
+#if !os(tvOS)
+private struct RecapChannelLink: ViewModifier {
+    let channel: RecapChannel
+    @Environment(\.recapChannelOpener) private var opener
+
+    func body(content: Content) -> some View {
+        Button { opener?.open(channel) } label: { content.contentShape(Circle()) }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(channel.name)'s channel")
+            .help("Go to \(channel.name)")
+    }
+}
+#endif
+
+/// A video's or channel's page over the story, in a stack of its own (a channel's videos open there
+/// too). Done closes it and the story carries on.
+private struct RecapOpenedPage: View {
+    let opened: RecapOpened
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                switch opened {
+                case .video(let video): WatchView(summary: video.summary)
+                case .channel(let channel): ChannelView(channelId: channel.id, fallbackName: channel.name)
+                }
+            }
+            .withRoutes()
+            #if !os(tvOS)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { dismiss() }
+                        .keyboardShortcut(.cancelAction)
+                }
+            }
+            #endif
+        }
+        // Its own page, not the app's: the player's close button closes this, and nothing zooms
+        // out of the app's thumbnails.
+        .environment(\.minimizeVideo, nil)
+        .environment(\.videoTransition, nil)
+        #if os(macOS)
+        .frame(minWidth: 960, idealWidth: 1100, minHeight: 680, idealHeight: 780)
+        #endif
+    }
+}

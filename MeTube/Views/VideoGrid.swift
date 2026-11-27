@@ -369,8 +369,7 @@ struct SubscribeButton: View {
             Button(action: toggleSubscription) {
                 Label(isSubscribed ? "Subscribed" : "Subscribe", systemImage: isSubscribed ? "checkmark" : "plus")
             }
-            .buttonStyle(.glassProminent)
-            .tint(isSubscribed ? .white : .metubeRed)
+            .actionButtonStyle(prominent: isSubscribed ? nil : .metubeRed)
             #else
             if isSubscribed { subscribedMenu } else { subscribeButton }
             #endif

@@ -122,6 +122,43 @@ struct TVRowButtonStyle: ButtonStyle {
     }
 }
 
+/// Apple TV's action buttons (Resume, Subscribe, Watch Later, Continue…): a plate that turns white
+/// with dark words when focused. The system's glass buttons take the app's white tint for their words
+/// and their focused plate alike, which left white words on a white button.
+struct TVActionButtonStyle: ButtonStyle {
+    /// The plate's colour while not focused (red for the main action); nil for a quiet frosted one.
+    var fill: Color?
+    /// A chip (the feed's filters): smaller, in the label's own font.
+    var compact = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        Plate(label: configuration.label, pressed: configuration.isPressed, fill: fill, compact: compact)
+    }
+
+    private struct Plate<Label: View>: View {
+        let label: Label
+        let pressed: Bool
+        let fill: Color?
+        let compact: Bool
+        @Environment(\.isFocused) private var focused
+        @Environment(\.isEnabled) private var enabled
+
+        var body: some View {
+            label
+                .font(compact ? .callout.weight(.semibold) : .headline)
+                .foregroundStyle(focused || fill == .white ? Color.black : .white)
+                .padding(.horizontal, compact ? 28 : 36)
+                .padding(.vertical, compact ? 12 : 18)
+                .background(focused ? AnyShapeStyle(.white) : fill.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.white.opacity(0.16)), in: .capsule)
+                .scaleEffect(pressed ? 0.97 : focused ? 1.08 : 1)
+                .shadow(color: .black.opacity(focused ? 0.35 : 0), radius: 20, y: 10)
+                .opacity(enabled ? 1 : 0.45)
+                .animation(.smooth(duration: 0.2), value: focused)
+                .animation(.smooth(duration: 0.12), value: pressed)
+        }
+    }
+}
+
 extension ButtonStyle where Self == TVRowButtonStyle {
     static var tvRow: TVRowButtonStyle { TVRowButtonStyle() }
 }
@@ -373,3 +410,19 @@ extension View {
     }
 }
 #endif
+
+extension View {
+    /// The app's action buttons: Liquid Glass on iPhone, iPad and Mac (prominent, in `tint`, when one
+    /// is given); on Apple TV a plate that reads clearly focused or not (see `TVActionButtonStyle`).
+    @ViewBuilder func actionButtonStyle(prominent tint: Color? = nil) -> some View {
+        #if os(tvOS)
+        buttonStyle(TVActionButtonStyle(fill: tint))
+        #else
+        if let tint {
+            buttonStyle(.glassProminent).tint(tint)
+        } else {
+            buttonStyle(.glass)
+        }
+        #endif
+    }
+}

@@ -1,0 +1,196 @@
+import AppIntents
+import SwiftData
+import SwiftUI
+import UniformTypeIdentifiers
+#if !os(tvOS)
+import CoreSpotlight
+import CoreTransferable
+#endif
+
+// What Siri and Apple Intelligence can know about KoTube beyond the spoken shortcuts:
+//
+// - What's on screen. The video, channel or playlist showing is named to the system as an app entity,
+//   so "save this", "send this to …" or a question about it has something to refer to.
+// - What's in the library. Your playlists, channels and recently watched and saved videos are put in
+//   Spotlight's index on the device, so Siri and Spotlight can find them and open them here.
+//
+// Not here yet: Apple's Video domain (play content, creators) and custom actions for Siri AI. Both
+// need the iOS 27.3 SDK, and Siri AI's custom actions can't go to external testers or the App Store
+// while that is a developer preview. See PLAN.md.
+
+extension View {
+    /// Tells the system which of the app's things this page is showing.
+    @ViewBuilder func onScreen<Entity: AppEntity>(_ type: Entity.Type, id: Entity.ID?, title: String) -> some View where Entity.ID == String {
+        if let id, !id.isEmpty {
+            let identifier = EntityIdentifier(for: type, identifier: id)
+            appEntityIdentifier(identifier)
+                // The current activity as well: with one main thing on screen, that is what Siri reads.
+                .userActivity(SiriContext.viewingActivity, element: id) { _, activity in
+                    activity.title = title
+                    activity.appEntityIdentifier = identifier
+                    // KoTube's own index covers search, and nothing here is handed to another device.
+                    activity.isEligibleForSearch = false
+                    activity.isEligibleForHandoff = false
+                }
+        } else {
+            self
+        }
+    }
+}
+
+enum SiriContext {
+    static let viewingActivity = "dev.metube.app.viewing"
+}
+
+/// Opens a playlist's page (Spotlight, Siri, Shortcuts). Playing one is `PlayPlaylistIntent`.
+struct OpenPlaylistIntent: OpenIntent {
+    static let title: LocalizedStringResource = "Open Playlist"
+    static let description = IntentDescription("Opens one of your playlists.")
+
+    @Parameter(title: "Playlist") var target: PlaylistEntity
+
+    @MainActor func perform() async throws -> some IntentResult {
+        DeepLinkRouter.shared.open(.playlistPage(id: target.id))
+        return .result()
+    }
+}
+
+#if !os(tvOS)
+
+// MARK: - Searching the app
+
+/// The system's own "search in this app" action: asked to find something in KoTube, Siri and
+/// Spotlight hand the words here and the Search page shows the results.
+@AppIntent(schema: .system.searchInApp)
+struct SearchInKoTubeIntent {
+    static let searchScopes: [StringSearchScope] = [.general]
+
+    var criteria: StringSearchCriteria
+
+    @MainActor func perform() async throws -> some IntentResult {
+        DeepLinkRouter.shared.open(.search(criteria.term))
+        return .result()
+    }
+}
+
+// MARK: - In Spotlight
+
+extension VideoEntity: IndexedEntity {
+    var attributeSet: CSSearchableItemAttributeSet {
+        let attributes = defaultAttributeSet
+        attributes.contentType = UTType.movie.identifier
+        attributes.title = title
+        attributes.displayName = title
+        attributes.artist = author
+        attributes.thumbnailURL = URL(string: thumbnailURL(for: id))
+        attributes.keywords = ["KoTube", "video"] + (author.map { [$0] } ?? [])
+        return attributes
+    }
+}
+
+extension PlaylistEntity: IndexedEntity {
+    var attributeSet: CSSearchableItemAttributeSet {
+        let attributes = defaultAttributeSet
+        attributes.title = name
+        attributes.displayName = name
+        attributes.contentDescription = "Playlist · \(videoCount(count))"
+        attributes.keywords = ["KoTube", "playlist"]
+        return attributes
+    }
+}
+
+extension ChannelEntity: IndexedEntity {
+    var attributeSet: CSSearchableItemAttributeSet {
+        let attributes = defaultAttributeSet
+        attributes.title = name
+        attributes.displayName = name
+        attributes.contentDescription = "Channel"
+        attributes.keywords = ["KoTube", "channel"]
+        return attributes
+    }
+}
+
+// What the system can be handed when it's asked about one of these ("send this to …"): the link.
+extension VideoEntity: Transferable {
+    static var transferRepresentation: some TransferRepresentation {
+        ProxyRepresentation(exporting: { URL(string: "https://www.youtube.com/watch?v=\($0.id)") ?? URL(filePath: "/") })
+        ProxyRepresentation(exporting: \.title)
+    }
+}
+
+extension ChannelEntity: Transferable {
+    static var transferRepresentation: some TransferRepresentation {
+        ProxyRepresentation(exporting: { URL(string: "https://www.youtube.com/channel/\($0.id)") ?? URL(filePath: "/") })
+        ProxyRepresentation(exporting: \.name)
+    }
+}
+
+extension PlaylistEntity: Transferable {
+    static var transferRepresentation: some TransferRepresentation {
+        ProxyRepresentation(exporting: \.name)
+    }
+}
+
+/// Keeps Spotlight's copy of the library current: the showing profile's playlists, channels, and the
+/// videos most recently watched and saved. On the device only; another profile's library is never in
+/// it (switching profiles empties it and fills it again).
+@MainActor
+enum LibraryIndex {
+    private static let index = CSSearchableIndex(name: "KoTube")
+    private static let stampKey = "spotlight.indexed"
+    private static var pending: Task<Void, Never>?
+    /// How many of the newest watched and saved videos are findable (the rest are a search away in the app).
+    private static let videoLimit = 400
+
+    /// After launch and now and then: fills the index if it's stale or was built for another profile.
+    static func refreshIfStale() {
+        let stamp = UserDefaults.standard.string(forKey: stampKey)?.split(separator: "|", maxSplits: 1).map(String.init) ?? []
+        let fresh = stamp.count == 2 && stamp[0] == Profiles.currentId
+            && Date.now.timeIntervalSince1970 - (Double(stamp[1]) ?? 0) < 6 * 3600
+        if !fresh { rebuild(after: .seconds(20)) }
+    }
+
+    /// Something that must not stay findable changed (history cleared, a profile switched): emptied
+    /// and filled again shortly. Calls close together make one rebuild.
+    static func rebuild(after delay: Duration = .seconds(3)) {
+        pending?.cancel()
+        pending = Task {
+            try? await Task.sleep(for: delay)
+            // Never competing with a video for the chip.
+            while !Task.isCancelled, PlaybackSession.current?.isPlaying == true { try? await Task.sleep(for: .seconds(30)) }
+            guard !Task.isCancelled else { return }
+            await fill()
+        }
+    }
+
+    private static func fill() async {
+        let context = LibraryStore.shared.mainContext
+        let profile = Profiles.currentId
+        let playlists = (try? await PlaylistEntityQuery().suggestedEntities()) ?? []
+        let channels = ((try? context.fetch(FetchDescriptor<Subscription>(predicate: #Predicate { $0.profileId == profile }))) ?? [])
+            .map { ChannelEntity(id: $0.channelId, name: $0.name) }
+        var watched = FetchDescriptor<WatchRecord>(predicate: #Predicate { $0.profileId == profile && $0.title != "" },
+                                                   sortBy: [SortDescriptor(\.lastWatched, order: .reverse)])
+        watched.fetchLimit = videoLimit / 2
+        var saved = FetchDescriptor<PlaylistItem>(predicate: #Predicate { $0.profileId == profile && $0.title != "" },
+                                                  sortBy: [SortDescriptor(\.addedAt, order: .reverse)])
+        saved.fetchLimit = videoLimit / 2
+        let recent: [VideoSummary] = ((try? context.fetch(watched)) ?? []).map(\.summary)
+        let kept: [VideoSummary] = ((try? context.fetch(saved)) ?? []).map(\.summary)
+        var seen = Set<String>()
+        let videos: [VideoEntity] = (recent + kept).filter { seen.insert($0.id).inserted }.map { VideoEntity($0) }
+        do {
+            try await index.deleteAppEntities(ofType: VideoEntity.self)
+            try await index.deleteAppEntities(ofType: PlaylistEntity.self)
+            try await index.deleteAppEntities(ofType: ChannelEntity.self)
+            guard profile == Profiles.currentId else { return }
+            try await index.indexAppEntities(playlists)
+            try await index.indexAppEntities(channels)
+            try await index.indexAppEntities(videos)
+            UserDefaults.standard.set("\(profile)|\(Date.now.timeIntervalSince1970)", forKey: stampKey)
+        } catch {
+            Log.intelligence.error("spotlight: \(String(describing: error), privacy: .public)")
+        }
+    }
+}
+#endif

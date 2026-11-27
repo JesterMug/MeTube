@@ -424,3 +424,25 @@ Checks: `npm test` and `--engine-check` both fetch a segment at 90% of a video. 
 | HLS built from DASH has quirks on some videos | Fallback: AVMutableComposition of the video and audio assets |
 | tvOS has no WKWebView | Done: engine runs on JavaScriptCore everywhere |
 | SharePlay requires everyone to have the app | Ad Hoc builds for friends' registered devices; avoids App Review entirely |
+
+## Siri and App Intents: where it stands (27 Nov 2026)
+
+Built and shippable with the 27.2 SDK: spoken shortcuts ("in"/"on KoTube"), entities for videos,
+playlists, channels and profiles, the system open intents (video, channel, playlist), the system
+"search in app" intent, what's on screen named to the system (watch page, channel, playlist), and
+the library in Spotlight's index (playlists, channels, the newest 400 watched and saved videos of
+the showing profile).
+
+Waiting on Xcode with the iOS 27.3 SDK (not installed; checked in the 27.2 SDK's interface):
+
+- Apple's Video domain: `@AppIntent(schema: .video.playContent)` with a `@UnionValue` content type,
+  `@AppEntity(schema: .video.freeformVideo)`, `.video.contentCreator`, `@AppEnum(schema:
+  .video.videoContentType)`, plus an `IntentValueQuery`. Xcode warns unless playContent and the
+  query are both adopted. This is what lets Siri play something in KoTube without a set phrase.
+- Siri AI custom actions (the developer preview): `@AppIntent` with `AppIntentTraits`, `ToolIntent`,
+  app skills, `CardSnippet`, the SiriEvaluations framework. Apple's page says it isn't available
+  to external TestFlight testers or App Store builds yet.
+
+Sources: developer.apple.com/documentation/appintents (app-schema-domains, app-schema-domain-video,
+siri-ai-developer-preview, making-app-entities-available-in-spotlight,
+providing-contextual-cues-to-apple-intelligence-and-siri).

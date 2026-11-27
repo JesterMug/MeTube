@@ -219,6 +219,9 @@ struct HistoryView: View {
             items.forEach(context.delete)
             try? context.save()
         }
+        #if !os(tvOS)
+        LibraryIndex.rebuild()
+        #endif
         removals += 1
     }
 
@@ -229,6 +232,9 @@ struct HistoryView: View {
             Task { await AppleMusic.shared.forgetAll() }
             try? context.save()
         }
+        #if !os(tvOS)
+        LibraryIndex.rebuild()  // nothing cleared stays findable in Spotlight
+        #endif
         removals += 1
     }
 
@@ -507,6 +513,7 @@ struct ChannelView: View {
             }
         }
         .navigationTitle(page?.name ?? fallbackName ?? "Channel")
+        .onScreen(ChannelEntity.self, id: channelId, title: page?.name ?? fallbackName ?? "Channel")
         #if os(tvOS)
         // The header below the banner names the channel; tvOS would also float the title over the artwork.
         .toolbar(.hidden, for: .navigationBar)

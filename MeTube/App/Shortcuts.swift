@@ -331,17 +331,18 @@ struct PlayPlaylistIntent: AppIntent {
     }
 }
 
-struct OpenChannelIntent: AppIntent {
+/// Opens a channel's page: by name from Siri and Shortcuts, and when a channel found in Spotlight is tapped
+/// (which is what makes it the system's "open" intent, with its parameter named `target`).
+struct OpenChannelIntent: OpenIntent {
     static let title: LocalizedStringResource = "Open Channel"
     static let description = IntentDescription("Opens one of the channels you follow.")
-    static let supportedModes: IntentModes = .foreground
 
-    @Parameter(title: "Channel") var channel: ChannelEntity
+    @Parameter(title: "Channel") var target: ChannelEntity
 
-    static var parameterSummary: some ParameterSummary { Summary("Open \(\.$channel)") }
+    static var parameterSummary: some ParameterSummary { Summary("Open \(\.$target)") }
 
     @MainActor func perform() async throws -> some IntentResult {
-        DeepLinkRouter.shared.open(.channel(id: channel.id, name: channel.name))
+        DeepLinkRouter.shared.open(.channel(id: target.id, name: target.name))
         return .result()
     }
 }
@@ -505,9 +506,9 @@ struct KoTubeShortcuts: AppShortcutsProvider {
                     phrases: ["Play \(\.$playlist) in \(.applicationName)", "Play my \(\.$playlist) playlist in \(.applicationName)", "Play \(\.$playlist) on \(.applicationName)", "Play my \(\.$playlist) playlist on \(.applicationName)"],
                     shortTitle: "Play Playlist", systemImageName: "list.and.film")
         AppShortcut(intent: OpenChannelIntent(),
-                    phrases: ["Show \(\.$channel) in \(.applicationName)", "Go to \(\.$channel) in \(.applicationName)",
-                              "\(\.$channel) channel in \(.applicationName)", "Open \(\.$channel) in \(.applicationName)", "Show \(\.$channel) on \(.applicationName)", "Go to \(\.$channel) on \(.applicationName)",
-                              "\(\.$channel) channel on \(.applicationName)", "Open \(\.$channel) on \(.applicationName)"],
+                    phrases: ["Show \(\.$target) in \(.applicationName)", "Go to \(\.$target) in \(.applicationName)",
+                              "\(\.$target) channel in \(.applicationName)", "Open \(\.$target) in \(.applicationName)", "Show \(\.$target) on \(.applicationName)", "Go to \(\.$target) on \(.applicationName)",
+                              "\(\.$target) channel on \(.applicationName)", "Open \(\.$target) on \(.applicationName)"],
                     shortTitle: "Open Channel", systemImageName: "person.crop.rectangle")
         AppShortcut(intent: WatchTimeIntent(),
                     phrases: ["How much have I watched in \(.applicationName)", "How much did I watch \(\.$period) in \(.applicationName)", "How much have I watched on \(.applicationName)", "How much did I watch \(\.$period) on \(.applicationName)"],

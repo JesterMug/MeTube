@@ -88,6 +88,10 @@ final class ProfileState {
         UserDefaults.standard.set(id, forKey: Profiles.currentKey)
         UserDefaults.standard.set("", forKey: FeedFilter.groupKey)
         RecentSearches.shared.profileChanged()
+        #if !os(tvOS)
+        // Spotlight holds one profile's library at a time: emptied and filled with the new one's.
+        Task { @MainActor in LibraryIndex.rebuild() }
+        #endif
         // The whole window cross-fades to the other library rather than snapping.
         withAnimation(.smooth(duration: 0.35)) { currentId = id }
     }

@@ -412,6 +412,8 @@ struct WatchView: View {
             page
             #endif
         }
+        // The video showing is what "this" means to Siri while the page is up.
+        .onScreen(VideoEntity.self, id: summary.id, title: model.title)
         #if os(iOS)
         // iPhone width: the video and its title are the page, with no bars; the player has its own close
         // button. iPad width: the system's bar stays, so its back button is the way out (the player there

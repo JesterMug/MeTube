@@ -97,6 +97,9 @@ struct RootView: View {
         }
         .task { await refreshProgress() }
         #if !os(tvOS)
+        .task { LibraryIndex.refreshIfStale() }
+        #endif
+        #if !os(tvOS)
         .task { await WidgetShelfWriter.updateRecap() }
         #endif
         .onAppear {
@@ -210,6 +213,9 @@ struct RootView: View {
         case .channel(let id, let name):
             revealPages()
             show(.channel(id: id, name: name))
+        case .playlistPage(let id):
+            revealPages()
+            show(.playlist(id))
         case .sharedPlaylist(let id):
             revealPages()
             #if os(macOS)

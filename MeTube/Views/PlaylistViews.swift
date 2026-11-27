@@ -223,6 +223,7 @@ struct PlaylistView: View {
             PickForMeView { pickedVideo = $0 }
         }
         .navigationTitle(pageTitle)
+        .onScreen(PlaylistEntity.self, id: playlistId, title: pageTitle)
         .alert("Couldn't Share the Playlist", isPresented: $sharingFailed) {
             Button("OK", role: .cancel) {}
         } message: {

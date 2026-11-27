@@ -165,7 +165,7 @@ final class PlaybackSession {
             PlaybackSession.current = self
             if !followsGroup { player.play() }
         }
-        // Positions save once a minute while playing; also save the moment the app is backgrounded or quit,
+        // Positions save every 30 s while playing; also save the moment the app is backgrounded or quit,
         // so a swipe-away or ⌘Q never loses where you were.
         backgroundObserver = NotificationCenter.default.addObserver(forName: Self.backgroundNotification, object: nil,
                                                                     queue: .main) { [weak self] _ in
@@ -396,10 +396,10 @@ final class PlaybackSession {
     }
 
     private func savePosition(_ seconds: Double, force: Bool) {
-        // Once a minute while playing, and always on pause, leaving, or the app going to the background.
+        // Every 30 s while playing, and always on pause, leaving, or the app going to the background.
         // Each save is a write to disk, an upload to iCloud and a refresh of every view showing history;
         // every 15 s, as it was, kept the phone busy the whole time a video played.
-        guard seconds.isFinite, seconds > 0, force || abs(seconds - lastSaved) >= 60 else { return }
+        guard seconds.isFinite, seconds > 0, force || abs(seconds - lastSaved) >= 30 else { return }
         lastSaved = seconds
         // History can be cleared (or CloudKit can merge this record away) while the video plays.
         if record.isDeleted || record.modelContext == nil {

@@ -174,13 +174,15 @@ struct VideoThumbnail: View {
 
     /// YouTube's 1280×720 thumbnail; the one the list gave (often 320×180) if a video has none.
     private var sharp: URL? { video.isShort == true ? nil : URL(string: "https://i.ytimg.com/vi/\(video.id)/hq720.jpg") }
-    private var given: URL? { video.thumbnail.flatMap(URL.init(string:)) ?? URL(string: "https://i.ytimg.com/vi/\(video.id)/hqdefault.jpg") }
+    private var given: URL? { video.thumbnail.flatMap(URL.init(string:)) ?? sure }
+    /// The size every video has: the last resort when the list's own address has stopped working.
+    private var sure: URL? { URL(string: "https://i.ytimg.com/vi/\(video.id)/hqdefault.jpg") }
 
     var body: some View {
         Color.clear
             .aspectRatio(16 / 9, contentMode: .fit)
             .overlay {
-                let original = RemoteImage(url: sharp ?? given, maxPixels: maxPixels, fallback: sharp == nil ? nil : given) {
+                let original = RemoteImage(url: sharp ?? given, maxPixels: maxPixels, fallback: sharp == nil ? nil : given, lastResort: given == sure ? nil : sure) {
                     Rectangle().fill(.quaternary)
                 }
                 // DeArrow's frame when there is one (YouTube's shows until it has loaded).

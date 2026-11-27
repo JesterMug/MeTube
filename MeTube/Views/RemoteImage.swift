@@ -54,8 +54,14 @@ final class ImageCache: @unchecked Sendable {
             let task = Task.detached(priority: .userInitiated) { [weak self] () -> CGImage? in
                 switch await Self.fetch(url, session: session, cache: urlCache) {
                 case .image(let data):
-                    guard !Self.isPlaceholder(data, for: url), let image = Self.decode(data, maxPixels: maxPixels) else {
+                    guard !Self.isPlaceholder(data, for: url) else {
                         self?.markMissing(url, cache: urlCache)
+                        return nil
+                    }
+                    guard let image = Self.decode(data, maxPixels: maxPixels) else {
+                        // A picture that arrived damaged (cut short on the way): forgotten, not written
+                        // off, so the next look fetches it afresh.
+                        urlCache.removeCachedResponse(for: URLRequest(url: url))
                         return nil
                     }
                     return image
@@ -145,6 +151,8 @@ struct RemoteImage<Placeholder: View>: View {
     var maxPixels: Int = 720
     /// Tried when `url` doesn't load (a sharper size a video may not have, then the size it surely has).
     var fallback: URL? = nil
+    /// Tried when neither of those loads.
+    var lastResort: URL? = nil
     @ViewBuilder var placeholder: () -> Placeholder
 
     @State private var loaded: CGImage?
@@ -167,11 +175,25 @@ struct RemoteImage<Placeholder: View>: View {
         // (offline, a busy server) loads the next time it's seen.
         .task(id: url) {
             guard let url, current == nil else { return }
-            var image = await ImageCache.shared.image(for: url, maxPixels: maxPixels)
-            if image == nil, let fallback { image = await ImageCache.shared.image(for: fallback, maxPixels: maxPixels) }
-            guard !Task.isCancelled, let image else { return }
-            loaded = image
-            loadedURL = url
+            // A picture that doesn't come (a dropped connection, a busy server) is asked for again
+            // while it's still on screen, a little later each time, rather than left blank until
+            // the card is scrolled away and back.
+            for wait in [0, 3, 8, 20] {
+                if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+                guard !Task.isCancelled else { return }
+                var image: CGImage?
+                for candidate in [url, fallback, lastResort].compactMap({ $0 }) where image == nil {
+                    image = await ImageCache.shared.image(for: candidate, maxPixels: maxPixels)
+                }
+                guard !Task.isCancelled else { return }
+                if let image {
+                    loaded = image
+                    loadedURL = url
+                    return
+                }
+                // Every address is known not to exist: asking again won't change that.
+                if [url, fallback, lastResort].compactMap({ $0 }).allSatisfy(ImageCache.shared.isMissing) { return }
+            }
         }
     }
 
@@ -182,5 +204,6 @@ struct RemoteImage<Placeholder: View>: View {
         if loadedURL == url, let loaded { return loaded }
         let cache = ImageCache.shared
         return cache.cached(url, maxPixels: maxPixels) ?? fallback.flatMap { cache.cached($0, maxPixels: maxPixels) }
+            ?? lastResort.flatMap { cache.cached($0, maxPixels: maxPixels) }
     }
 }

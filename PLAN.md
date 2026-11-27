@@ -182,7 +182,7 @@ cd engine && npm i youtubei.js@latest && npm run build && npm test
    - Ad Hoc builds for friends (needs their device UDIDs)
 **Versions** (decided 2026-11-27): small fixes keep the version and go out as a new build (the
 build number is the upload's date and time); the version changes only when there is something worth
-listing in What's New, which is shown per version. Items 9–12 below are fixes: they ship as new
+listing in What's New, which is shown per version. Items 9–12 below are fixes (13, Siri, is a feature and gets its own version): they ship as new
 builds of 0.3.4 unless one of them earns a line in What's New.
 
 9. **Next up: profiles across devices** (asked 2026-11-27, not started)
@@ -262,6 +262,25 @@ builds of 0.3.4 unless one of them earns a line in What's New.
      deleted; nothing fetched on mobile data if the user has limited that.
    - **Also count**: the requests the Recap makes today (stream lookups, video kinds, thumbnails)
      so there's a before and after, and the kinds catch-up stays inside the same budget.
+13. **Next up: Siri that understands the whole app** (asked 2026-11-27, not started)
+   The user wants to tell Siri to do things in KoTube, with Siri understanding everything the app
+   holds and can do. They believe iOS 27.2 or 27.3 brings the Siri that can do this.
+   - **First, read Apple's current documentation** for what that release actually offers apps (App
+     Intents, app entities and their Spotlight indexing, on-screen awareness, any assistant schemas
+     or newer API). Don't design from memory: this area changed after what Claude knows, and which
+     release has it isn't confirmed.
+   - **Today** (`App/Shortcuts.swift`): seven actions (continue watching, play Watch Later, play
+     liked, search, play a video, open a YouTube link, sleep timer) and one entity (videos).
+   - **To cover**: everything the app holds as entities Siri can name and search (channels,
+     playlists, groups, history, downloads, profiles, Recap periods), and everything it can do as
+     actions (subscribe/unsubscribe, add to Watch Later or a playlist, like, download, play a
+     channel's latest, playback controls and speed, switch profile, open any tab, play Recap, Pick
+     for Me, questions such as "what did I watch yesterday" or "how long did I watch this week").
+   - **What's on screen**: tell the system which video, channel or playlist is showing, so "add
+     this to Watch Later" and "who made this" work.
+   - **Care**: actions that delete or change a lot ask first; answers come from the library, never
+     invented; it works per profile; Apple TV and Mac get whatever their Siri supports.
+   - **Test** by speaking and typing to Siri on a real device on that release, plus Shortcuts.
 
 ## Apple account requirements
 | Goal | Free Apple ID | Apple Developer Program ($99/yr) |

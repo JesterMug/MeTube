@@ -182,7 +182,7 @@ cd engine && npm i youtubei.js@latest && npm run build && npm test
    - Ad Hoc builds for friends (needs their device UDIDs)
 **Versions** (decided 2026-11-27): small fixes keep the version and go out as a new build (the
 build number is the upload's date and time); the version changes only when there is something worth
-listing in What's New, which is shown per version. Items 9–12 and 14 below are fixes (13, Siri, and 15, playlists, are features and get their own versions): they ship as new
+listing in What's New, which is shown per version. Items 9–12 and 14 below are fixes (13, Siri, 15, playlists, and 17, Apple Music, are features and get their own versions; 16 is small enough to ride along): they ship as new
 builds of 0.3.4 unless one of them earns a line in What's New.
 
 9. **Next up: profiles across devices** (asked 2026-11-27, not started)
@@ -334,6 +334,33 @@ builds of 0.3.4 unless one of them earns a line in What's New.
    - **Quality bar** (the user's words): thought through end to end, no hitches or glitches,
      seamless, fast, and not bloated. Design the playing-list model once so playlists, the queue,
      SharePlay and Siri all use it, rather than one mechanism each.
+16. **Next up: search in every list, and Recaps grouped by year** (asked 2026-11-27, not started)
+   - **Search in Liked Videos, Watch Later, Downloads and every playlist**, the same as History has
+     (same field, same matching on title and channel, same empty state), on every platform. One
+     shared piece, not five copies.
+   - **Recap page grouped**: a "Years" section first, holding each year's full recap; then one
+     heading per year ("2027", "2026", newest first) with that year's monthly recaps under it.
+   - **Plays and rewatches are different numbers** (the user, 2026-11-27): a play is every sitting;
+     a rewatch is a sitting begun after the video was finished (item 14). Use plays for music and
+     "on repeat", rewatches for the Rewatcher personality, and say which is which wherever shown.
+   - **When any of this list is built, show the user pictures of the finished screens** (their
+     standing request): screenshots of each feature on the devices it's on, sent to them.
+17. **Next up: "Found on Apple Music" under music videos** (asked 2026-11-27, not started; a feature)
+   Under the player, for a video known to be music (item on `WatchKind`), a quiet row: artwork,
+   song and artist, "Found on Apple Music", opening the song in Apple Music. Nothing shown unless
+   the match is sure.
+   - **Finding it, in order**: (1) by name: the song title and artist the app already works out
+     (`WatchKind.songTitle`, `artistName`), searched in the Apple Music catalogue, accepted only if
+     the artist agrees and the length is within a few seconds; one small request, no audio needed.
+     (2) by sound, for covers, fan uploads and titles that don't say: ShazamKit matches a few
+     seconds of the audio against Shazam's catalogue and returns the Apple Music link. It needs
+     the audio itself, which a streamed video doesn't hand over easily, so it would run on the
+     saved excerpt from item 12. A cover matches the cover only if that recording is in the catalogue.
+   - **Check before designing** (Apple's current docs, not memory): which catalogue search needs
+     no sign-in or permission prompt, what ShazamKit and MusicKit need switched on for the app ID
+     (the user does that in the developer account), and what's allowed on Apple TV.
+   - **Rules**: looked up once per video and remembered; never blocks playback; no row for a wrong
+     or doubtful match; works without an Apple Music subscription (the link just opens the song).
 
 ## Apple account requirements
 | Goal | Free Apple ID | Apple Developer Program ($99/yr) |

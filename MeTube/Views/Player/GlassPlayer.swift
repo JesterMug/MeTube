@@ -74,11 +74,22 @@ struct GlassPlayer: View {
             // Until the first frame, while audio only, and once the video has ended (with Replay over
             // it): the video's thumbnail (what a page zooms out of), not a black box.
             if !host.hasPicture || session.isAudioOnly || session.hasEnded {
-                // The card's own thumbnail address when known, so it's already cached from the list.
-                RemoteImage(url: video?.thumbnail.flatMap(URL.init(string:)) ?? URL(string: "https://i.ytimg.com/vi/\(session.videoId)/hqdefault.jpg"),
-                            maxPixels: 720) { Color.black }
-                    .scaledToFill()
+                // Laid out exactly where the picture is (the video's own shape, clear of the notch in
+                // full screen), and as an overlay so it can never be bigger than the player: left to
+                // size itself, a thumbnail filling a wide screen grew taller than the screen, took
+                // the whole player with it and left the controls off-centre.
+                let fitted = isFullScreen && !fillsScreen
+                Color.clear
+                    .aspectRatio(fitted ? CGFloat(session.aspectRatio) : nil, contentMode: .fit)
+                    .overlay {
+                        // YouTube's 16:9 picture first: the smaller sizes are 4:3 with black bars.
+                        RemoteImage(url: URL(string: "https://i.ytimg.com/vi/\(session.videoId)/hq720.jpg"), maxPixels: isFullScreen ? 1280 : 720,
+                                    fallback: video?.thumbnail.flatMap(URL.init(string:)),
+                                    lastResort: URL(string: "https://i.ytimg.com/vi/\(session.videoId)/hqdefault.jpg")) { Color.black }
+                    }
                     .clipped()
+                    .padding(fitted ? pictureInsets : EdgeInsets())
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .transition(.opacity)
             }
             VideoSurface(host: host, player: session.player)

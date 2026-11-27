@@ -78,10 +78,16 @@ final class DownloadManager: NSObject {
         /// The licence it was downloaded under (shown as credit).
         var license: String?
         var id: String { summary.id }
+        /// Only the sound was downloaded.
+        var isAudio: Bool { height == DownloadManager.audio }
+        /// "1080p", or "Audio".
+        var qualityLabel: String { isAudio ? "Audio" : "\(height)p" }
     }
 
     /// The choices offered when downloading, best first.
     static let heights = [1080, 720, 480, 360]
+    /// The "height" that means sound alone, at the best quality there is (for music, talks, podcasts).
+    nonisolated static let audio = 0
     /// Downloads already retried once automatically after failing at the start.
     @ObservationIgnored private var retried: Set<String> = []
 
@@ -163,17 +169,28 @@ final class DownloadManager: NSObject {
             let extras = await extrasTask
             guard item(video.id) != nil else { return }  // cancelled while preparing
 
-            let asset = AVURLAsset(url: master)
-            let configuration = AVAssetDownloadConfiguration(asset: asset, title: details.title)
-            configuration.primaryContentConfiguration.variantQualifiers = [AVAssetVariantQualifier(
-                predicate: AVAssetVariantQualifier.predicate(forPresentationHeight: CGFloat(height), operatorType: .lessThanOrEqualTo))]
-            // The original soundtrack, not an auto-dubbed one picked by system language.
-            if let group = try? await asset.loadMediaSelectionGroup(for: .audible),
-               let original = group.options.first(where: { $0.displayName.localizedCaseInsensitiveContains("original") }) {
-                let selection = (try? await asset.load(.preferredMediaSelection))?.mutableCopy() as? AVMutableMediaSelection
-                if let selection {
-                    selection.select(original, in: group)
-                    configuration.primaryContentConfiguration.mediaSelections = [selection]
+            let configuration: AVAssetDownloadConfiguration
+            if height == Self.audio {
+                // Sound alone: the best audio stream's own playlist (the original language's), with no
+                // picture fetched at all.
+                let (data, _) = try await URLSession.shared.data(from: master)
+                let original = HLSSource.preferOriginalAudio(String(decoding: data, as: UTF8.self))
+                guard let best = HLSSource.bestAudio(in: original, relativeTo: master) else { throw DownloadError.noStream }
+                guard item(video.id) != nil else { return }
+                configuration = AVAssetDownloadConfiguration(asset: AVURLAsset(url: best.url), title: details.title)
+            } else {
+                let asset = AVURLAsset(url: master)
+                configuration = AVAssetDownloadConfiguration(asset: asset, title: details.title)
+                configuration.primaryContentConfiguration.variantQualifiers = [AVAssetVariantQualifier(
+                    predicate: AVAssetVariantQualifier.predicate(forPresentationHeight: CGFloat(height), operatorType: .lessThanOrEqualTo))]
+                // The original soundtrack, not an auto-dubbed one picked by system language.
+                if let group = try? await asset.loadMediaSelectionGroup(for: .audible),
+                   let original = group.options.first(where: { $0.displayName.localizedCaseInsensitiveContains("original") }) {
+                    let selection = (try? await asset.load(.preferredMediaSelection))?.mutableCopy() as? AVMutableMediaSelection
+                    if let selection {
+                        selection.select(original, in: group)
+                        configuration.primaryContentConfiguration.mediaSelections = [selection]
+                    }
                 }
             }
             let task = session.makeAssetDownloadTask(downloadConfiguration: configuration)
@@ -262,7 +279,10 @@ final class DownloadManager: NSObject {
             result[height] = Int64(bits) * Int64(seconds) / 8
         }
         let kept = result.keys.sorted(by: >).prefix(5)
-        return result.filter { kept.contains($0.key) }
+        result = result.filter { kept.contains($0.key) }
+        // Sound alone: YouTube's full-quality audio runs at about 130 kbps.
+        result[audio] = Int64(130_000) * Int64(seconds) / 8
+        return result
     }
 
     // MARK: Storage

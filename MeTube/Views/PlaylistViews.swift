@@ -258,6 +258,10 @@ struct PlaylistView: View {
                                 Text(verbatim: "\(height)p")
                             }
                         }
+                        // A playlist of music, as music.
+                        Button("Audio Only", systemImage: "music.note") {
+                            DownloadManager.shared.download(all: items.map(\.summary), height: DownloadManager.audio)
+                        }
                     }
                     .disabled(items.isEmpty)
                     #endif

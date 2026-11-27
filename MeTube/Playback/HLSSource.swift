@@ -141,6 +141,16 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
     /// pictures) first, and the full one (AAC, about 128 kbps) second. Taking the first, as this did,
     /// meant Audio Only played the worse of the two: the one mode where the sound is all there is.
     static func audioOnlyMaster(from master: String, relativeTo base: URL) -> String? {
+        guard let best = bestAudio(in: master, relativeTo: base) else { return nil }
+        return (["#EXTM3U", "#EXT-X-VERSION:7", "#EXT-X-INDEPENDENT-SEGMENTS"] + best.renditions + [
+            "#EXT-X-STREAM-INF:BANDWIDTH=160000,CODECS=\"\(best.codec)\",AUDIO=\"\(best.group)\"",
+            best.url.absoluteString,
+        ]).joined(separator: "\n") + "\n"
+    }
+
+    /// The best sound a master playlist offers: its group, that group's renditions (the original
+    /// language and any dubs), the one to play, and its codec. Also what an audio download fetches.
+    static func bestAudio(in master: String, relativeTo base: URL) -> (group: String, renditions: [String], url: URL, codec: String)? {
         let lines = master.components(separatedBy: "\n")
         let audio = lines.filter { $0.hasPrefix("#EXT-X-MEDIA:") && $0.contains("TYPE=AUDIO") && $0.contains("URI=") }
         let videoCodecs = ["avc1", "av01", "vp09", "hvc1", "hev1", "dvh1"]
@@ -152,13 +162,10 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
                 .flatMap { $0.split(separator: ",").map(String.init) }
                 .first { codec in !videoCodecs.contains { codec.hasPrefix($0) } } ?? "mp4a.40.2"
         }
-        /// Higher is better sound. Plain AAC (and the newer, richer codecs) over HE-AAC, which is
-        /// what a low-bitrate stream uses.
+        /// Higher is better sound. Plain AAC over HE-AAC, which is what a low-bitrate stream uses.
         func quality(_ codec: String) -> Int {
             if codec.hasPrefix("mp4a.40.5") || codec.hasPrefix("mp4a.40.29") { return 1 }
-            if codec.hasPrefix("mp4a.40.2") { return 3 }
-            if codec.hasPrefix("ec-3") || codec.hasPrefix("ac-3") || codec.hasPrefix("opus") { return 2 }
-            return 2
+            return codec.hasPrefix("mp4a.40.2") ? 3 : 2
         }
         var groups: [String] = []
         for line in audio {
@@ -170,11 +177,8 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
         let renditions = audio.filter { attribute("GROUP-ID", in: Substring($0)) == group }
         guard let chosen = renditions.first(where: { $0.contains("DEFAULT=YES") }) ?? renditions.first,
               let uri = attribute("URI", in: Substring(chosen)),
-              let url = URL(string: uri, relativeTo: base)?.absoluteString else { return nil }
-        return (["#EXTM3U", "#EXT-X-VERSION:7", "#EXT-X-INDEPENDENT-SEGMENTS"] + renditions + [
-            "#EXT-X-STREAM-INF:BANDWIDTH=160000,CODECS=\"\(codec(of: group))\",AUDIO=\"\(group)\"",
-            url,
-        ]).joined(separator: "\n") + "\n"
+              let url = URL(string: uri, relativeTo: base)?.absoluteURL else { return nil }
+        return (group, renditions, url, codec(of: group))
     }
 
     // MARK: Qualities

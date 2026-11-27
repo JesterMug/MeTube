@@ -22,7 +22,7 @@ struct DownloadButton: View {
         Menu {
             switch item?.state {
             case .finished?:
-                if let item { Text(verbatim: "\(item.height)p · \(formatBytes(item.bytes))") }
+                if let item { Text(verbatim: "\(item.qualityLabel) · \(formatBytes(item.bytes))") }
                 if let credit = item?.license { Text(credit) }
                 Button("Delete Download", systemImage: "trash", role: .destructive) { downloads.remove(video.id) }
             case .downloading?, .preparing?:
@@ -38,7 +38,7 @@ struct DownloadButton: View {
             case nil:
                 Section("Download Quality") {
                     // The video's own qualities with sizes once known; the usual choices until then.
-                    ForEach(sizes.isEmpty ? DownloadManager.heights : sizes.keys.sorted(by: >), id: \.self) { height in
+                    ForEach(sizes.isEmpty ? DownloadManager.heights : sizes.keys.filter { $0 != DownloadManager.audio }.sorted(by: >), id: \.self) { height in
                         Button { downloads.download(video, height: height) } label: {
                             if let size = sizes[height] {
                                 Text(verbatim: "\(height)p  ·  ~\(formatBytes(size))")
@@ -47,6 +47,14 @@ struct DownloadButton: View {
                             }
                         }
                     }
+                }
+                // For music, talks and podcasts: the sound alone, at the best quality there is.
+                Section {
+                    Button { downloads.download(video, height: DownloadManager.audio) } label: {
+                        Label(sizes[DownloadManager.audio].map { "Audio Only  ·  ~\(formatBytes($0))" } ?? "Audio Only", systemImage: "music.note")
+                    }
+                } footer: {
+                    Text("Best audio quality, without the picture.")
                 }
             }
         } label: {
@@ -126,6 +134,7 @@ struct DownloadMenuItems: View {
                 ForEach(DownloadManager.heights, id: \.self) { height in
                     Button { downloads.download(video, height: height) } label: { Text(verbatim: "\(height)p") }
                 }
+                Button("Audio Only", systemImage: "music.note") { downloads.download(video, height: DownloadManager.audio) }
             }
         }
     }
@@ -255,8 +264,8 @@ struct DownloadsView: View {
     private func detail(_ item: DownloadManager.Item) -> String {
         let channel = item.summary.author ?? item.details?.author ?? ""
         let state: String = switch item.state {
-        case .finished: "\(item.height)p · \(formatBytes(item.bytes))" + (item.license != nil ? " · CC BY" : "")
-        case .downloading: "Downloading \(Int(item.progress * 100))% · \(item.height)p"
+        case .finished: "\(item.qualityLabel) · \(formatBytes(item.bytes))" + (item.license != nil ? " · CC BY" : "")
+        case .downloading: "Downloading \(Int(item.progress * 100))% · \(item.qualityLabel)"
         case .preparing: "Preparing…"
         case .paused: "Paused · \(Int(item.progress * 100))%"
         case .failed: item.error ?? "Failed"

@@ -25,10 +25,19 @@ final class DownloadTest: NSObject, AVAssetDownloadDelegate {
             guard let master = details.hlsManifestUrl.flatMap(URL.init(string:)) else { print("no HLS"); done = true; return }
             let config = URLSessionConfiguration.background(withIdentifier: "dev.metube.downloadtest.\(UUID().uuidString)")
             session = AVAssetDownloadURLSession(configuration: config, assetDownloadDelegate: self, delegateQueue: .main)
-            let asset = AVURLAsset(url: master)
-            let qualifier = AVAssetVariantQualifier(predicate: AVAssetVariantQualifier.predicate(forPresentationHeight: CGFloat(height), operatorType: .lessThanOrEqualTo))
-            let configuration = AVAssetDownloadConfiguration(asset: asset, title: details.title)
-            configuration.primaryContentConfiguration.variantQualifiers = [qualifier]
+            let configuration: AVAssetDownloadConfiguration
+            if height == 0 {
+                // `0`: the sound alone, as the app's Audio Only download fetches it.
+                let text = String(decoding: try await URLSession.shared.data(from: master).0, as: UTF8.self)
+                guard let best = HLSSource.bestAudio(in: HLSSource.preferOriginalAudio(text), relativeTo: master) else { print("no audio"); done = true; return }
+                print("audio group \(best.group), codec \(best.codec)")
+                configuration = AVAssetDownloadConfiguration(asset: AVURLAsset(url: best.url), title: details.title)
+            } else {
+                let asset = AVURLAsset(url: master)
+                let qualifier = AVAssetVariantQualifier(predicate: AVAssetVariantQualifier.predicate(forPresentationHeight: CGFloat(height), operatorType: .lessThanOrEqualTo))
+                configuration = AVAssetDownloadConfiguration(asset: asset, title: details.title)
+                configuration.primaryContentConfiguration.variantQualifiers = [qualifier]
+            }
             let task = session.makeAssetDownloadTask(downloadConfiguration: configuration)
             print("starting \(details.title) up to \(height)p")
             task.resume()

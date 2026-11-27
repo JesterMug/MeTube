@@ -63,10 +63,12 @@ struct VideoEntityQuery: EntityStringQuery {
 
 enum ShortcutError: Error, CustomLocalizedStringResourceConvertible {
     case notAVideoLink
+    case nothingPlaying
 
     var localizedStringResource: LocalizedStringResource {
         switch self {
         case .notAVideoLink: "That isn't a link to a YouTube video."
+        case .nothingPlaying: "Nothing is playing in KoTube."
         }
     }
 }
@@ -192,6 +194,273 @@ struct SetSleepTimerIntent: AppIntent {
     }
 }
 
+// MARK: - Things Siri can name
+
+/// One of your playlists (Watch Later and Liked Videos included).
+struct PlaylistEntity: AppEntity {
+    let id: String
+    let name: String
+    let count: Int
+
+    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Playlist"
+    static let defaultQuery = PlaylistEntityQuery()
+    var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(name)", subtitle: "\(videoCount(count))") }
+}
+
+struct PlaylistEntityQuery: EntityStringQuery {
+    @MainActor private func all() -> [PlaylistEntity] {
+        let context = LibraryStore.shared.mainContext
+        let profile = Profiles.currentId
+        let lists = (try? context.fetch(FetchDescriptor<Playlist>(predicate: #Predicate { $0.profileId == profile }, sortBy: [SortDescriptor(\.name)]))) ?? []
+        let builtIn = [Playlist.watchLaterId, Playlist.likedId].filter { id in !lists.contains { $0.playlistId == id } }
+        return (lists.map(\.playlistId) + builtIn).map { id in
+            let playable = context.playable(id)
+            return PlaylistEntity(id: id, name: playable.name, count: playable.videos.count)
+        }
+    }
+
+    @MainActor func entities(for identifiers: [String]) async throws -> [PlaylistEntity] { all().filter { identifiers.contains($0.id) } }
+    @MainActor func entities(matching string: String) async throws -> [PlaylistEntity] { all().filter { $0.name.localizedStandardContains(string) } }
+    @MainActor func suggestedEntities() async throws -> [PlaylistEntity] { all() }
+}
+
+/// A channel you're subscribed to.
+struct ChannelEntity: AppEntity {
+    let id: String
+    let name: String
+
+    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Channel"
+    static let defaultQuery = ChannelEntityQuery()
+    var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(name)") }
+}
+
+struct ChannelEntityQuery: EntityStringQuery {
+    @MainActor private func all() -> [ChannelEntity] {
+        let profile = Profiles.currentId
+        let subscriptions = (try? LibraryStore.shared.mainContext.fetch(
+            FetchDescriptor<Subscription>(predicate: #Predicate { $0.profileId == profile }, sortBy: [SortDescriptor(\.name)]))) ?? []
+        return subscriptions.map { ChannelEntity(id: $0.channelId, name: $0.name) }
+    }
+
+    @MainActor func entities(for identifiers: [String]) async throws -> [ChannelEntity] { all().filter { identifiers.contains($0.id) } }
+    @MainActor func entities(matching string: String) async throws -> [ChannelEntity] { all().filter { $0.name.localizedStandardContains(string) } }
+    @MainActor func suggestedEntities() async throws -> [ChannelEntity] { Array(all().prefix(30)) }
+}
+
+/// One of the app's profiles.
+struct ProfileEntity: AppEntity {
+    let id: String
+    let name: String
+
+    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Profile"
+    static let defaultQuery = ProfileEntityQuery()
+    var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(name)") }
+}
+
+struct ProfileEntityQuery: EntityStringQuery {
+    /// The main profile's ID is empty, which an entity's can't be.
+    static let mainKey = "main"
+    @MainActor private func all() -> [ProfileEntity] {
+        LibraryStore.shared.mainContext.profiles().map { ProfileEntity(id: $0.profileId.isEmpty ? Self.mainKey : $0.profileId, name: $0.name) }
+    }
+
+    @MainActor func entities(for identifiers: [String]) async throws -> [ProfileEntity] { all().filter { identifiers.contains($0.id) } }
+    @MainActor func entities(matching string: String) async throws -> [ProfileEntity] { all().filter { $0.name.localizedStandardContains(string) } }
+    @MainActor func suggestedEntities() async throws -> [ProfileEntity] { all() }
+}
+
+/// A stretch of time to ask about.
+enum WatchPeriod: String, AppEnum {
+    case today, thisWeek, thisMonth, thisYear
+
+    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Period"
+    static let caseDisplayRepresentations: [WatchPeriod: DisplayRepresentation] = [
+        .today: "Today", .thisWeek: "This Week", .thisMonth: "This Month", .thisYear: "This Year",
+    ]
+
+    var start: Date {
+        let calendar = Calendar.current
+        let component: Calendar.Component = switch self {
+        case .today: .day
+        case .thisWeek: .weekOfYear
+        case .thisMonth: .month
+        case .thisYear: .year
+        }
+        return calendar.dateInterval(of: component, for: .now)?.start ?? calendar.startOfDay(for: .now)
+    }
+
+    var phrase: String {
+        switch self {
+        case .today: "today"
+        case .thisWeek: "this week"
+        case .thisMonth: "this month"
+        case .thisYear: "this year"
+        }
+    }
+}
+
+// MARK: - More actions
+
+struct PlayPlaylistIntent: AppIntent {
+    static let title: LocalizedStringResource = "Play Playlist"
+    static let description = IntentDescription("Plays one of your playlists from the top.")
+    static let supportedModes: IntentModes = .foreground
+
+    @Parameter(title: "Playlist") var playlist: PlaylistEntity
+    @Parameter(title: "Shuffle", default: false) var shuffle: Bool
+
+    static var parameterSummary: some ParameterSummary { Summary("Play \(\.$playlist)") { \.$shuffle } }
+
+    @MainActor func perform() async throws -> some IntentResult {
+        DeepLinkRouter.shared.open(.playlist(id: playlist.id, shuffled: shuffle))
+        return .result()
+    }
+}
+
+struct OpenChannelIntent: AppIntent {
+    static let title: LocalizedStringResource = "Open Channel"
+    static let description = IntentDescription("Opens one of the channels you follow.")
+    static let supportedModes: IntentModes = .foreground
+
+    @Parameter(title: "Channel") var channel: ChannelEntity
+
+    static var parameterSummary: some ParameterSummary { Summary("Open \(\.$channel)") }
+
+    @MainActor func perform() async throws -> some IntentResult {
+        DeepLinkRouter.shared.open(.channel(id: channel.id, name: channel.name))
+        return .result()
+    }
+}
+
+struct OpenRecapIntent: AppIntent {
+    static let title: LocalizedStringResource = "Open Recap"
+    static let description = IntentDescription("Opens your Recap: what you watched, looked back on.")
+    static let supportedModes: IntentModes = .foreground
+
+    @MainActor func perform() async throws -> some IntentResult {
+        DeepLinkRouter.shared.open(.recap)
+        return .result()
+    }
+}
+
+/// The video that's playing, for the actions about "this video".
+@MainActor private func playingVideo() throws -> (session: PlaybackSession, summary: VideoSummary) {
+    guard let session = PlaybackSession.current else { throw ShortcutError.nothingPlaying }
+    let summary = LibraryStore.shared.mainContext.knownSummary(for: session.videoId)
+        ?? VideoSummary(id: session.videoId, title: session.details.title, author: session.details.author, channelId: session.details.channelId, duration: nil,
+                        thumbnail: thumbnailURL(for: session.videoId), views: nil, published: nil)
+    return (session, summary)
+}
+
+struct WhatIsPlayingIntent: AppIntent {
+    static let title: LocalizedStringResource = "What's Playing"
+    static let description = IntentDescription("Says which video is playing in KoTube.")
+
+    @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
+        let playing = try playingVideo()
+        let by = playing.summary.author.map { " by \($0)" } ?? ""
+        return .result(dialog: "\(playing.summary.title)\(by).")
+    }
+}
+
+struct SaveCurrentVideoIntent: AppIntent {
+    static let title: LocalizedStringResource = "Add Playing Video to Watch Later"
+    static let description = IntentDescription("Saves the video that's playing to Watch Later.")
+
+    @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
+        let playing = try playingVideo()
+        let context = LibraryStore.shared.mainContext
+        if !context.contains(playing.summary.id, in: Playlist.watchLaterId) { context.toggleWatchLater(playing.summary) }
+        return .result(dialog: "Added to Watch Later.")
+    }
+}
+
+struct LikeCurrentVideoIntent: AppIntent {
+    static let title: LocalizedStringResource = "Like Playing Video"
+    static let description = IntentDescription("Adds the video that's playing to your Liked Videos.")
+
+    @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
+        let playing = try playingVideo()
+        let context = LibraryStore.shared.mainContext
+        if !context.isLiked(playing.summary.id) { context.toggleLike(playing.summary) }
+        return .result(dialog: "Liked.")
+    }
+}
+
+struct PlayPauseIntent: AppIntent {
+    static let title: LocalizedStringResource = "Play or Pause"
+    static let description = IntentDescription("Pauses the video in KoTube, or carries on playing it.")
+
+    @MainActor func perform() async throws -> some IntentResult {
+        try playingVideo().session.togglePlayPause()
+        return .result()
+    }
+}
+
+struct SkipIntent: AppIntent {
+    static let title: LocalizedStringResource = "Skip Forward or Back"
+    static let description = IntentDescription("Moves the playing video forward (or, with a negative number, back) by some seconds.")
+
+    @Parameter(title: "Seconds", default: 30, inclusiveRange: (-3600, 3600)) var seconds: Int
+
+    static var parameterSummary: some ParameterSummary { Summary("Skip \(\.$seconds) seconds") }
+
+    @MainActor func perform() async throws -> some IntentResult {
+        try playingVideo().session.skip(by: Double(seconds))
+        return .result()
+    }
+}
+
+struct SetSpeedIntent: AppIntent {
+    static let title: LocalizedStringResource = "Set Playback Speed"
+    static let description = IntentDescription("Changes how fast the playing video plays.")
+
+    @Parameter(title: "Speed", default: 1, inclusiveRange: (0.25, 3)) var speed: Double
+
+    static var parameterSummary: some ParameterSummary { Summary("Play at \(\.$speed)×") }
+
+    @MainActor func perform() async throws -> some IntentResult {
+        try playingVideo().session.setSpeed(speed)
+        return .result()
+    }
+}
+
+struct WatchTimeIntent: AppIntent {
+    static let title: LocalizedStringResource = "How Much Have I Watched"
+    static let description = IntentDescription("Says how long you've watched in KoTube today, this week, this month or this year.")
+
+    @Parameter(title: "Period", default: .today) var period: WatchPeriod
+
+    static var parameterSummary: some ParameterSummary { Summary("How much I watched \(\.$period)") }
+
+    @MainActor func perform() async throws -> some IntentResult & ProvidesDialog & ReturnsValue<Double> {
+        let profile = Profiles.currentId, start = period.start
+        let sessions = (try? LibraryStore.shared.mainContext.fetch(
+            FetchDescriptor<WatchSession>(predicate: #Predicate { $0.profileId == profile && $0.startedAt >= start }))) ?? []
+        let unique = LibraryMaintenance.unique(sessions)
+        let seconds = unique.reduce(0) { $0 + max(0, $1.seconds) }
+        let videos = Set(unique.map(\.videoId)).count
+        let time = seconds >= 60 ? RecapFormat.duration(seconds) : "under a minute"
+        let dialog: IntentDialog = videos == 0 ? "Nothing yet \(period.phrase)." : "\(time) \(period.phrase), across \(videoCount(videos))."
+        return .result(value: seconds / 60, dialog: dialog)
+    }
+}
+
+struct SwitchProfileIntent: AppIntent {
+    static let title: LocalizedStringResource = "Switch Profile"
+    static let description = IntentDescription("Changes whose library KoTube is showing.")
+    static let supportedModes: IntentModes = .foreground
+
+    @Parameter(title: "Profile") var profile: ProfileEntity
+
+    static var parameterSummary: some ParameterSummary { Summary("Switch to \(\.$profile)") }
+
+    @MainActor func perform() async throws -> some IntentResult {
+        ProfileState.shared.switchTo(profile.id == ProfileEntityQuery.mainKey ? Profiles.mainId : profile.id)
+        return .result()
+    }
+}
+
 /// The phrases Siri knows without any setup, and the actions shown for KoTube in Shortcuts and Spotlight.
 struct KoTubeShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
@@ -207,6 +476,21 @@ struct KoTubeShortcuts: AppShortcutsProvider {
         AppShortcut(intent: SearchVideosIntent(),
                     phrases: ["Search \(.applicationName)", "Search for videos in \(.applicationName)"],
                     shortTitle: "Search", systemImageName: "magnifyingglass")
+        AppShortcut(intent: PlayPlaylistIntent(),
+                    phrases: ["Play \(\.$playlist) in \(.applicationName)", "Play my \(\.$playlist) playlist in \(.applicationName)"],
+                    shortTitle: "Play Playlist", systemImageName: "list.and.film")
+        AppShortcut(intent: OpenChannelIntent(),
+                    phrases: ["Open \(\.$channel) in \(.applicationName)", "Show \(\.$channel) in \(.applicationName)"],
+                    shortTitle: "Open Channel", systemImageName: "person.crop.rectangle")
+        AppShortcut(intent: WatchTimeIntent(),
+                    phrases: ["How much have I watched in \(.applicationName)", "How much did I watch \(\.$period) in \(.applicationName)"],
+                    shortTitle: "Watch Time", systemImageName: "clock.arrow.circlepath")
+        AppShortcut(intent: WhatIsPlayingIntent(),
+                    phrases: ["What's playing in \(.applicationName)", "What am I watching in \(.applicationName)"],
+                    shortTitle: "What's Playing", systemImageName: "play.tv")
+        AppShortcut(intent: SaveCurrentVideoIntent(),
+                    phrases: ["Add this to Watch Later in \(.applicationName)", "Save this video in \(.applicationName)"],
+                    shortTitle: "Save to Watch Later", systemImageName: "clock.badge.checkmark")
         AppShortcut(intent: SetSleepTimerIntent(),
                     phrases: ["Set a sleep timer in \(.applicationName)", "Start a \(.applicationName) sleep timer"],
                     shortTitle: "Sleep Timer", systemImageName: "moon.zzz")

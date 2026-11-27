@@ -13,6 +13,7 @@ struct SettingsView: View {
     @AppStorage(PlaybackPreferences.appearanceKey) private var appearance = AppAppearance.system.rawValue
     @AppStorage(PlaybackPreferences.showDislikesKey) private var showDislikes = true
     @AppStorage(PlaybackPreferences.deArrowKey) private var deArrow = false
+    @AppStorage(AppleMusic.enabledKey) private var appleMusic = true
     @Query(filter: ChannelSettings.inProfile) private var channelSettings: [ChannelSettings]
     @Environment(\.modelContext) private var context
     @Environment(AppState.self) private var appState
@@ -90,6 +91,9 @@ struct SettingsView: View {
                         SearchCache.clear()
                         appState.requestFeedRefresh()
                     }
+                #if !os(tvOS)
+                Toggle("Found on Apple Music", isOn: $appleMusic).tint(.metubeRed)
+                #endif
                 Toggle("Better Titles and Thumbnails", isOn: $deArrow)
                     #if !os(tvOS)
                     .tint(.metubeRed)

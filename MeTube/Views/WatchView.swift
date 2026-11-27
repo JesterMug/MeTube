@@ -49,6 +49,23 @@ final class WatchModel {
     }
 
     /// The video to follow this one: the queue, then (with Autoplay) the first of Up Next.
+    /// The same song in Apple Music's catalogue, when this is a song and it's surely there.
+    private(set) var appleMusicSong: AppleMusicSong?
+
+    private func findOnAppleMusic() async {
+        guard isMusic, let details else { return }
+        let found = await AppleMusic.shared.song(videoId: details.id, title: details.title, channel: details.author, length: details.lengthSeconds)
+        withAnimation(.smooth) { appleMusicSong = found }
+    }
+
+    /// A song: YouTube files it under Music, or (before it has said) its title and channel say so.
+    var isMusic: Bool {
+        if let category = extras?.category { return category == "Music" }
+        guard let details else { return false }
+        return WatchKind.looksLikeSong(WatchKind.Viewing(videoId: details.id, title: details.title, channelId: details.channelId,
+                                                          channelName: details.author, length: details.lengthSeconds, tagged: nil))
+    }
+
     var upNext: VideoSummary? { PlayQueue.shared.next(after: summary.id, related: extras?.related ?? []) }
 
     var title: String { DeArrow.shared.title(id: summary.id, original: details?.title ?? summary.title) }
@@ -139,6 +156,7 @@ final class WatchModel {
         extras = await extrasTask
         // What YouTube says this is (a song, a podcast episode, its category), for the watch log.
         if let extras { VideoKinds.remember(extras.kind, for: summary.id) }
+        await findOnAppleMusic()
         #if !os(tvOS)
         // Offline: what was saved with the download (no related videos or comments).
         if extras == nil { extras = download?.extras }
@@ -349,6 +367,7 @@ struct WatchView: View {
     @State private var fullScreenTurned = false
     #endif
     private let queue = PlayQueue.shared
+    @AppStorage(AppleMusic.enabledKey) private var appleMusic = true
     #if os(macOS)
     @State private var isOnScreen = false
     #endif
@@ -631,6 +650,11 @@ struct WatchView: View {
                 actionPills
                 #else
                 shortcutHints
+                #endif
+                #if !os(tvOS)
+                if let song = model.appleMusicSong, appleMusic {
+                    AppleMusicRow(song: song).transition(.opacity.combined(with: .move(edge: .top)))
+                }
                 #endif
                 if let playback = model.playback { ChaptersRow(session: playback) }
                 DescriptionBox(stats: model.stats, text: model.extras?.description ?? model.details?.description)

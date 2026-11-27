@@ -64,7 +64,7 @@ final class PlaybackSession {
     /// Real viewing time for the watch log (the yearly recap).
     @ObservationIgnored private let watchTime: WatchTimeTracker
     @ObservationIgnored private let context: ModelContext
-    @ObservationIgnored private let details: VideoDetails
+    @ObservationIgnored let details: VideoDetails
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var rateObservation: NSKeyValueObservation?
     @ObservationIgnored private var endObserver: NSObjectProtocol?

@@ -185,6 +185,15 @@ build number is the upload's date and time); the version changes only when there
 listing in What's New, which is shown per version. Items 9–12 and 14 below are fixes (13, Siri, 15, playlists, and 17, Apple Music, are features and get their own versions; 16 is small enough to ride along): they ship as new
 builds of 0.3.4 unless one of them earns a line in What's New.
 
+**Where the list stands (2026-11-27, end of day):** built and pushed, not uploaded: the profile
+setup fixes and sharper photos (9), sharper widget artwork (part of 10), the fixes in 14, playlists
+playing as playlists (first part of 15), everything in 16, Siri's extra actions and entities (part
+of 13: no on-screen awareness or assistant schemas yet, Apple's docs for 27.2/27.3 still unread),
+and Found on Apple Music by name (17: no Shazam route yet). Not started: the rest of the image audit
+(10), syncing for updaters (11), saving the Recap's pictures and sound (12), shared playlists and
+SharePlay for lists (15). Still unseen on screen: Replay, the mini player stepping aside, the Recap
+tap and skip fixes, list search, and all of it on Mac, iPad and Apple TV.
+
 9. **Next up: profiles across devices** (asked 2026-11-27, not started)
    - **The setup sheet shows for a moment on a device whose profile was already set up elsewhere.**
      It waits up to 8 s for iCloud's first import, then asks, and closes itself when the profile

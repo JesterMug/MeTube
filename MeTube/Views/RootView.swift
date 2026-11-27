@@ -190,6 +190,11 @@ struct RootView: View {
             playFromTop(Playlist.watchLaterId, shuffled: shuffled)
         case .liked(let shuffled):
             playFromTop(Playlist.likedId, shuffled: shuffled)
+        case .playlist(let id, let shuffled):
+            playFromTop(id, shuffled: shuffled)
+        case .channel(let id, let name):
+            revealPages()
+            show(.channel(id: id, name: name))
         case .recap:
             revealPages()
             show(.recap)

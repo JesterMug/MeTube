@@ -363,6 +363,14 @@ extension EngineCheck {
                     return results
                 }
                 for result in playlistResults { expect(result.0, result.1, result.2) }
+                // Found on Apple Music: only a sure match.
+                expect("apple music: which catalogue tracks are the video's song",
+                       [AppleMusic.agrees(track: "Never Gonna Give You Up", by: "Rick Astley", seconds: 213, song: "Never Gonna Give You Up", artist: "Rick Astley", length: 213),
+                        AppleMusic.agrees(track: "Never Gonna Give You Up (Cake Mix)", by: "Rick Astley", seconds: 347, song: "Never Gonna Give You Up", artist: "Rick Astley", length: 213),
+                        AppleMusic.agrees(track: "Never Gonna Give You Up", by: "Some Cover Band", seconds: 213, song: "Never Gonna Give You Up", artist: "Rick Astley", length: 213),
+                        AppleMusic.agrees(track: "Despacito (feat. Daddy Yankee)", by: "Luis Fonsi & Daddy Yankee", seconds: 228, song: "Despacito ft. Daddy Yankee", artist: "Luis Fonsi", length: 232),
+                        AppleMusic.agrees(track: "Halo", by: "Beyoncé", seconds: 261, song: "Halo", artist: "Beyonce", length: 263)],
+                       [true, false, false, true, true])
                 expect("what's new: only what's newer than the last list seen",
                        [WhatsNew.isDue(seen: nil), WhatsNew.isDue(seen: "0.3.3"), WhatsNew.isDue(seen: "0.3.4"), WhatsNew.isDue(seen: "0.4.0")],
                        [true, true, false, false])

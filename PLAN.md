@@ -345,6 +345,15 @@ builds of 0.3.4 unless one of them earns a line in What's New.
      "on repeat", rewatches for the Rewatcher personality, and say which is which wherever shown.
    - **When any of this list is built, show the user pictures of the finished screens** (their
      standing request): screenshots of each feature on the devices it's on, sent to them.
+   - **Home layout** (asked 2026-11-27, phrased as "maybe": show the user a picture before settling):
+     - **Continue Listening** under Continue Watching, only when there is music to continue:
+       small square thumbnails with rounded corners, as Apple Music shows albums, with the song
+       and artist beneath. Music by the same rule as Recap (`WatchKind`); a song counts as
+       unfinished by the one rule in item 14, and songs then stay out of Continue Watching.
+     - **Top Picks smaller**, to give the page room: try a shorter card (or the same square size
+       as Continue Listening's row) and compare.
+     - **Subscriptions (the channel row) above Top Picks.**
+     Check the order and sizes on iPhone, iPad, Mac and Apple TV, and with each section empty.
 17. **Next up: "Found on Apple Music" under music videos** (asked 2026-11-27, not started; a feature)
    Under the player, for a video known to be music (item on `WatchKind`), a quiet row: artwork,
    song and artist, "Found on Apple Music", opening the song in Apple Music. Nothing shown unless

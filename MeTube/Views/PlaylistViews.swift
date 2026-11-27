@@ -224,6 +224,18 @@ struct PlaylistView: View {
         }
         .navigationTitle(pageTitle)
         .onScreen(PlaylistEntity.self, id: playlistId, title: pageTitle)
+        // The playlist is gone (deleted here, or on another device while this page was open): the page
+        // goes with it, rather than staying up as an empty "Playlist". Watch Later and Liked Videos
+        // are always there, and sharing leaves the page its own way.
+        .onChange(of: playlist == nil) { wasGone, gone in
+            guard !wasGone, gone, !isWatchLater, !isLiked, !isSharing else { return }
+            #if os(macOS)
+            // The sidebar's selection is this playlist: on to Home (dismissing would close the window).
+            DeepLinkRouter.shared.open(.home)
+            #else
+            dismiss()
+            #endif
+        }
         .alert("Couldn't Share the Playlist", isPresented: $sharingFailed) {
             Button("OK", role: .cancel) {}
         } message: {

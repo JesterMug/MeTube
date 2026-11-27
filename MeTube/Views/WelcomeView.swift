@@ -35,6 +35,9 @@ struct WelcomeView: View {
             Feature(symbol: "forward.end.fill", color: .metubeRed, title: "Autoplay that moves on",
                     detail: "What plays next is chosen by what you watch, like and have saved, and never the same song again from another channel.",
                     since: "0.30.7"),
+            Feature(symbol: "paintpalette.fill", color: .blue, title: "Your colour, your app",
+                    detail: "The colour you pick for your profile is the app's colour too.",
+                    since: "0.30.7"),
             Feature(symbol: "sparkles.rectangle.stack.fill", color: .orange, title: "Top Picks tuned to you",
                     detail: "Your likes count now, and clickbait from outside your channels stays out.",
                     since: "0.30.6"),
@@ -108,6 +111,11 @@ struct WelcomeView: View {
                     detail: "Listen without the picture, and let a video fade out when it's time to stop.",
                     since: "0.3.0"),
         ]
+        #if !os(tvOS)
+        list.insert(Feature(symbol: "forward.end.circle.fill", color: .orange, title: "Next, in the player",
+                            detail: "Skip to what's coming up, whether it's queued, in a playlist or Autoplay's pick.",
+                            since: "0.30.7"), at: 1)
+        #endif
         #if os(iOS)
         list.insert(Feature(symbol: "hand.tap.fill", color: .teal, title: "Hold a video to see it in full",
                             detail: "The whole title, the channel, and why it was picked for you.",

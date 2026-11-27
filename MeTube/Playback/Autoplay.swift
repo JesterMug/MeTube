@@ -159,9 +159,13 @@ enum Autoplay {
                 // A two-hour compilation after a ten-minute video is a different kind of evening.
                 if let seconds, seconds > max((length ?? 600) * 4, 40 * 60) { score -= 0.5 }
                 score -= Clickbait.score(video.title) * 0.25
-                // More from the channel you're on is natural once; after that it gives way.
+                // The creator you're on has no head start (YouTube's list already leans their way),
+                // and one that has just had two in a row gives way to someone else. What you watch
+                // of other creators (above) is what decides between the rest.
                 if let channel = video.channelId, channel == current.channelId {
-                    score += 0.1 - 0.2 * Double(lately.filter { $0 == channel }.count)
+                    score -= 0.1 + 0.35 * Double(lately.filter { $0 == channel }.count)
+                } else if let channel = video.channelId {
+                    score -= 0.15 * Double(lately.filter { $0 == channel }.count)
                 }
             }
             scored.append((video, score, index, song))
@@ -173,8 +177,21 @@ enum Autoplay {
             let earlier = lineup(after: current, isMusic: isMusic, length: length, related: reserve, played: played, library: library)
             if earlier.contains(where: isSong) { return earlier.filter(isSong) }
         }
-        let kept = wanted.isEmpty ? scored : wanted
-        return kept.sorted { ($0.score, $1.index) > ($1.score, $0.index) }.map(\.video)
+        var left = (wanted.isEmpty ? scored : wanted).sorted { ($0.score, $1.index) > ($1.score, $0.index) }
+        // Spread across creators: each further video from a channel already in the lineup counts for
+        // less, so Up Next isn't one creator from top to bottom.
+        var lineup: [VideoSummary] = []
+        var placed: [String: Int] = current.channelId.map { [$0: 1] } ?? [:]
+        while !left.isEmpty {
+            func worth(_ entry: (video: VideoSummary, score: Double, index: Int, song: Bool)) -> Double {
+                entry.score - 0.25 * Double(placed[entry.video.channelId ?? entry.video.author ?? entry.video.id] ?? 0)
+            }
+            let best = left.indices.max { (worth(left[$0]), left[$1].index) < (worth(left[$1]), left[$0].index) } ?? 0
+            let entry = left.remove(at: best)
+            placed[entry.video.channelId ?? entry.video.author ?? entry.video.id, default: 0] += 1
+            lineup.append(entry.video)
+        }
+        return lineup
     }
 }
 

@@ -178,6 +178,8 @@ struct RootView: View {
         .onChange(of: DeepLinkRouter.shared.serial, initial: true) { handleDeepLink() }
         // A profile deleted on another device while showing here: back to the main profile.
         .onChange(of: profiles.map(\.profileId)) { ProfileState.shared.checkStillExists(in: profiles) }
+        // The app wears the colour of the profile showing (chosen when it was made, or since).
+        .onChange(of: profiles.map { "\($0.profileId)#\($0.colorIndex)" }, initial: true) { ProfileState.shared.noteAccent(in: profiles) }
         #if os(tvOS)
         .fullScreenCover(isPresented: $askingWhoIsWatching) { WhoIsWatching() }
         .task {

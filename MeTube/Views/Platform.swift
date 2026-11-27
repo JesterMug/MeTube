@@ -200,8 +200,11 @@ private struct BounceWhenSelected: ViewModifier {
 }
 
 extension Color {
-    /// MeTube's accent (selected tabs, progress, prominent actions).
-    static let metubeRed = Color(red: 1.0, green: 0.27, blue: 0.23)
+    /// KoTube's own red: the accent of a profile whose colour is red (every library starts so).
+    static let brandRed = Color(red: 1.0, green: 0.27, blue: 0.23)
+    /// The app's accent (selected tabs, progress, prominent actions): the colour of the profile
+    /// showing. Read in a view's body, so a view follows the profile's colour as it changes.
+    @MainActor static var metubeRed: Color { ProfileState.shared.accent }
     /// SponsorBlock segments on the scrubber.
     static let sponsorGreen = Color(red: 0.19, green: 0.82, blue: 0.35)
 }

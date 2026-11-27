@@ -435,7 +435,9 @@ struct ChannelStrip: View {
                                 .padding(4)
                                 .overlay {
                                     Circle().strokeBorder(fresh.contains(sub.channelId)
-                                                          ? AnyShapeStyle(LinearGradient(colors: [.red, .orange], startPoint: .topTrailing, endPoint: .bottomLeading))
+                                                          // (The app's accent: red into orange as it always was, or the profile's own colour.)
+                                                          ? AnyShapeStyle(LinearGradient(colors: ProfileState.shared.accentIndex == 0 ? [.red, .orange] : [.metubeRed, .metubeRed.opacity(0.55)],
+                                                                                         startPoint: .topTrailing, endPoint: .bottomLeading))
                                                           : AnyShapeStyle(.primary.opacity(0.12)), lineWidth: 3)
                                 }
                             Text(sub.name)

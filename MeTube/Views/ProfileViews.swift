@@ -415,6 +415,7 @@ struct ProfileEditor: View {
                     HStack(spacing: 28) {
                         Button(isSetup ? "Continue" : existing == nil ? "Add Profile" : "Done") { save() }
                             .disabled(trimmedName.isEmpty)
+                        if isSetup { Button("Not Now", role: .cancel) { notNow() } }
                         if !isSetup {
                             Button("Cancel", role: .cancel) { dismiss() }
                             if let existing { resetButton(existing) }
@@ -469,7 +470,11 @@ struct ProfileEditor: View {
                         .textInputAutocapitalization(.words)
                         #endif
                         .submitLabel(.done)
-                        .onSubmit { if !trimmedName.isEmpty { save() } }
+                        // Return finishes an edit; in setup it only puts the keyboard away, so a
+                        // colour can still be picked before Continue.
+                        .onSubmit {
+                            if isSetup { nameFocused = false } else if !trimmedName.isEmpty { save() }
+                        }
                 }
                 Section("Color") {
                     colorPicker
@@ -493,13 +498,17 @@ struct ProfileEditor: View {
             #if os(macOS)
             .formStyle(.grouped)
             #endif
-            .navigationTitle(isSetup ? "Set Up Your Profile" : existing == nil ? "New Profile" : "Edit Profile")
+            .navigationTitle(isSetup ? "Your Profile" : existing == nil ? "New Profile" : "Edit Profile")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
-                if !isSetup {
-                    ToolbarItem(placement: .cancellationAction) {
+                ToolbarItem(placement: .cancellationAction) {
+                    // Setting up is never forced: a profile made on another device may simply not
+                    // have arrived yet, and typing a name here would only make a second one.
+                    if isSetup {
+                        Button("Not Now", role: .cancel) { notNow() }
+                    } else {
                         Button("Cancel", role: .cancel) { dismiss() }
                     }
                 }
@@ -596,6 +605,13 @@ struct ProfileEditor: View {
         if profile.photo != photo { profile.photo = photo }
         if context.hasChanges { try? context.save() }
         if isSetup { Profiles.markSetUp() }
+        Profiles.editingSetup = false
+        dismiss()
+    }
+
+    /// Setup put off: this device doesn't ask again (the profile can be edited from its menu any time).
+    private func notNow() {
+        Profiles.markSetUp()
         Profiles.editingSetup = false
         dismiss()
     }

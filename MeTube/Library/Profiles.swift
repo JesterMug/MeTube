@@ -75,6 +75,22 @@ final class ProfileState {
     static let shared = ProfileState()
 
     private(set) var currentId: String = Profiles.currentId
+    /// The colour of the profile showing, by its place in the palette. Remembered between launches,
+    /// so the app opens in the right colour before the library has been read.
+    private(set) var accentIndex: Int = UserDefaults.standard.integer(forKey: ProfileState.accentKey)
+    private static let accentKey = "profile.accentIndex"
+
+    /// The app's accent: the profile's colour. Red is KoTube's own red, as it always was.
+    var accent: Color { accentIndex == 0 ? .brandRed : Profiles.color(accentIndex) }
+
+    /// The profiles as they are now (at launch, after a switch, an edit, or a sync): the accent
+    /// follows the one showing.
+    func noteAccent(in profiles: [Profile]) {
+        guard let index = profiles.profile(currentId)?.colorIndex, index != accentIndex else { return }
+        UserDefaults.standard.set(index, forKey: Self.accentKey)
+        withAnimation(.smooth(duration: 0.3)) { accentIndex = index }
+    }
+
     /// Bumped when the profile showing is emptied (Reset Profile): every page is rebuilt, as it is for
     /// another profile, so none goes on holding rows that no longer exist.
     private(set) var resets = 0
@@ -125,6 +141,20 @@ extension Array where Element == Profile {
     var distinct: [Profile] {
         var seen = Set<String>()
         return compactMap { seen.insert($0.profileId).inserted ? profile($0.profileId) : nil }
+    }
+}
+
+extension LibraryMaintenance {
+    /// Nothing subscribed to, watched or saved: what a new install looks like before iCloud delivers.
+    func isEmpty(profile: String) -> Bool {
+        var subscriptions = FetchDescriptor<Subscription>(predicate: #Predicate { $0.profileId == profile })
+        subscriptions.fetchLimit = 1
+        var watched = FetchDescriptor<WatchRecord>(predicate: #Predicate { $0.profileId == profile })
+        watched.fetchLimit = 1
+        var saved = FetchDescriptor<PlaylistItem>(predicate: #Predicate { $0.profileId == profile })
+        saved.fetchLimit = 1
+        return ((try? modelContext.fetchCount(subscriptions)) ?? 0) == 0 && ((try? modelContext.fetchCount(watched)) ?? 0) == 0
+            && ((try? modelContext.fetchCount(saved)) ?? 0) == 0
     }
 }
 

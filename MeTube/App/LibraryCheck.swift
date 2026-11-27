@@ -400,6 +400,14 @@ extension EngineCheck {
                 let afterVideo = afterSong + [apVideo("m7", "How stockfish evaluates a position", "Beta", "16:00")]
                 expect("autoplay: after a talk, Up Next has no songs in it",
                        Autoplay.lineup(after: apTalk, isMusic: false, length: 1450, related: afterVideo, played: [], library: Autoplay.Library()).map(\.id).sorted(), ["m1", "m2", "m7"])
+                let sameCreator = [apVideo("c1", "How chess engines search", "Alpha", "20:00"), apVideo("c2", "How chess engines prune", "Alpha", "22:00"),
+                                   apVideo("c3", "Why Stockfish beats humans", "Beta", "18:00"), apVideo("c4", "Engine openings explained", "Alpha", "19:00"),
+                                   apVideo("c5", "A history of computer chess", "Gamma", "25:00")]
+                expect("autoplay: Up Next is spread across creators, not one from top to bottom",
+                       Autoplay.lineup(after: apTalk, isMusic: false, length: 1450, related: sameCreator, played: [], library: Autoplay.Library()).prefix(3).map(\.id), ["c3", "c5", "c1"])
+                expect("autoplay: a creator you watch (not the one playing) is chosen over a stranger",
+                       Autoplay.pick(after: apTalk, isMusic: false, length: 1450, related: sameCreator, played: [],
+                                     library: Autoplay.Library(taste: Taste(channels: ["UCGamma": 0.9]), saved: []))?.id ?? "-", "c5")
                 expect("autoplay: with everything played, it still carries on",
                        Autoplay.pick(after: apPlaying, isMusic: true, length: 354, related: [apVideo("q2", "Bohemian Rhapsody - Queen (Lyrics)", "LyricsWorld")], played: [], library: Autoplay.Library())?.id ?? "-", "q2")
 

@@ -414,15 +414,19 @@ private struct FirstLaunchWelcome: ViewModifier {
             }
             // The profile turned out to be set up while the question was on screen (iCloud delivered
             // it from another device): the question goes away.
-            .onChange(of: currentIsSetUp) { _, isSetUp in
-                // Not from under someone who has started filling it in: what they typed would be lost.
-                guard isSetUp, settingUp != nil, !Profiles.editingSetup else { return }
+            .onChange(of: currentIsSetUp, initial: true) { _, isSetUp in
+                guard isSetUp else { return }
+                // Seen set up on this device, whenever that is: it never asks from now on, whatever
+                // the library looks like for a moment later (two copies of the profile after a sync,
+                // a picture still on its way).
                 Profiles.markSetUp()
+                // Not from under someone who has started filling it in: what they typed would be lost.
+                guard settingUp != nil, !Profiles.editingSetup else { return }
                 settingUp = nil
             }
             #if os(tvOS)
             .fullScreenCover(item: $showing, onDismiss: welcomed) { WelcomeView(kind: $0) }
-            .fullScreenCover(item: $settingUp) { ProfileEditor(target: $0) }
+            .fullScreenCover(item: $settingUp, onDismiss: Profiles.markSetUp) { ProfileEditor(target: $0) }
             #else
             .sheet(item: $showing, onDismiss: welcomed) { kind in
                 WelcomeView(kind: kind)
@@ -431,7 +435,9 @@ private struct FirstLaunchWelcome: ViewModifier {
                     .presentationDetents([.large])
                     #endif
             }
-            .sheet(item: $settingUp) { target in
+            // Asked once on a device, however it's answered: closing it without filling it in is an
+            // answer too (the profile can be edited any time), not a reason to ask at every launch.
+            .sheet(item: $settingUp, onDismiss: Profiles.markSetUp) { target in
                 ProfileEditor(target: target)
                     #if os(iOS)
                     .presentationDetents([.large])
@@ -464,7 +470,10 @@ private struct FirstLaunchWelcome: ViewModifier {
         Task {
             // It may have been set up on another device moments ago: give iCloud the chance to say so
             // before asking (it usually has by the time the welcome is read).
-            await CloudSync.shared.waitUntilQuiet()
+            // A library with nothing in it yet is a new install whose library is still coming: iCloud
+            // can take a minute to start on a new device, so it gets a minute and a half, not seconds.
+            let empty = await LibraryMaintenance.background().isEmpty(profile: Profiles.currentId)
+            await CloudSync.shared.waitUntilQuiet(idle: empty ? 90 : 15)
             // Two devices each make the main profile: fold the copies together before deciding.
             await LibraryMaintenance.background().mergeDuplicates()
             guard Profiles.needsSetUp(currentProfile()), showing == nil, settingUp == nil else { return }

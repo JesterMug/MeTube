@@ -77,25 +77,23 @@ final class UploadNotifier: NSObject {
     #if os(iOS)
     /// The next background check, about half an hour from now (iOS decides exactly when).
     func scheduleBackgroundCheck() {
-        guard !watchedChannels().isEmpty else { return }
-        let request = BGAppRefreshTaskRequest(identifier: Self.refreshTaskId)
-        request.earliestBeginDate = .now.addingTimeInterval(30 * 60)
-        BGTaskScheduler.shared.submitTaskRequest(request) { _ in }
+        Task {
+            guard !(await watchedChannels()).isEmpty else { return }
+            let request = BGAppRefreshTaskRequest(identifier: Self.refreshTaskId)
+            request.earliestBeginDate = .now.addingTimeInterval(30 * 60)
+            BGTaskScheduler.shared.submitTaskRequest(request) { _ in }
+        }
     }
     #endif
 
     // MARK: Which channels
 
-    /// Channel IDs and names to watch for the profile showing.
-    func watchedChannels() -> [(id: String, name: String)] {
-        let context = LibraryStore.shared.mainContext
-        let subscriptions = (try? context.fetch(FetchDescriptor<Subscription>(predicate: Subscription.inProfile))) ?? []
-        if UserDefaults.standard.bool(forKey: Self.allChannelsKeyForProfile) {
-            return subscriptions.map { ($0.channelId, $0.name) }
-        }
-        let belled = Set(((try? context.fetch(FetchDescriptor<ChannelSettings>(predicate: ChannelSettings.inProfile))) ?? [])
-            .filter(\.notifies).map(\.channelId))
-        return subscriptions.filter { belled.contains($0.channelId) }.map { ($0.channelId, $0.name) }
+    /// Channel IDs and names to watch for the profile showing. Read on the background worker: this
+    /// runs when the system wakes the app to check for uploads, and reading the library on the main
+    /// thread there slows the launch (Xcode says as much).
+    func watchedChannels() async -> [(id: String, name: String)] {
+        await LibraryMaintenance.background().watchedChannels(profile: Profiles.currentId,
+                                                              all: UserDefaults.standard.bool(forKey: Self.allChannelsKeyForProfile))
     }
 
     // MARK: Checking
@@ -105,7 +103,7 @@ final class UploadNotifier: NSObject {
         guard !isChecking else { return }
         isChecking = true
         defer { isChecking = false }
-        let channels = watchedChannels()
+        let channels = await watchedChannels()
         guard !channels.isEmpty else { return }
         let settings = await UNUserNotificationCenter.current().notificationSettings()
         let mayNotify = settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional
@@ -168,11 +166,13 @@ final class UploadNotifier: NSObject {
     /// past week's uploads arrive as notifications.
     func demoCheck() {
         guard CommandLine.arguments.contains("--demo-notify") else { return }
-        var seen = seen
-        let weekAgo = Date.now.addingTimeInterval(-7 * 86_400).timeIntervalSince1970
-        for channel in watchedChannels() { seen[channel.id] = weekAgo }
-        self.seen = seen
-        Task { await check() }  // before the feed's own refresh marks them seen
+        Task {
+            var seen = seen
+            let weekAgo = Date.now.addingTimeInterval(-7 * 86_400).timeIntervalSince1970
+            for channel in await watchedChannels() { seen[channel.id] = weekAgo }
+            self.seen = seen
+            await check()  // before the feed's own refresh marks them seen
+        }
     }
     #endif
 
@@ -212,6 +212,16 @@ extension UploadNotifier: UNUserNotificationCenterDelegate {
         guard let id = info["videoId"] as? String else { return }
         let title = info["title"] as? String
         await MainActor.run { DeepLinkRouter.shared.open(.video(id: id, title: title)) }
+    }
+}
+extension LibraryMaintenance {
+    /// The channels to check for new uploads: every subscription, or only the ones with the bell on.
+    func watchedChannels(profile: String, all: Bool) -> [(id: String, name: String)] {
+        let subscriptions = (try? modelContext.fetch(FetchDescriptor<Subscription>(predicate: #Predicate { $0.profileId == profile }))) ?? []
+        if all { return subscriptions.map { ($0.channelId, $0.name) } }
+        let settings = (try? modelContext.fetch(FetchDescriptor<ChannelSettings>(predicate: #Predicate { $0.profileId == profile }))) ?? []
+        let belled = Set(settings.filter(\.notifies).map(\.channelId))
+        return subscriptions.filter { belled.contains($0.channelId) }.map { ($0.channelId, $0.name) }
     }
 }
 #endif

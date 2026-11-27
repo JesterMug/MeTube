@@ -164,21 +164,12 @@ enum LibraryIndex {
     }
 
     private static func fill() async {
-        let context = LibraryStore.shared.mainContext
+        // Read on the background worker, not the main thread: it's a few hundred rows.
         let profile = Profiles.currentId
-        let playlists = (try? await PlaylistEntityQuery().suggestedEntities()) ?? []
-        let channels = ((try? context.fetch(FetchDescriptor<Subscription>(predicate: #Predicate { $0.profileId == profile }))) ?? [])
-            .map { ChannelEntity(id: $0.channelId, name: $0.name) }
-        var watched = FetchDescriptor<WatchRecord>(predicate: #Predicate { $0.profileId == profile && $0.title != "" },
-                                                   sortBy: [SortDescriptor(\.lastWatched, order: .reverse)])
-        watched.fetchLimit = videoLimit / 2
-        var saved = FetchDescriptor<PlaylistItem>(predicate: #Predicate { $0.profileId == profile && $0.title != "" },
-                                                  sortBy: [SortDescriptor(\.addedAt, order: .reverse)])
-        saved.fetchLimit = videoLimit / 2
-        let recent: [VideoSummary] = ((try? context.fetch(watched)) ?? []).map(\.summary)
-        let kept: [VideoSummary] = ((try? context.fetch(saved)) ?? []).map(\.summary)
-        var seen = Set<String>()
-        let videos: [VideoEntity] = (recent + kept).filter { seen.insert($0.id).inserted }.map { VideoEntity($0) }
+        let library = await LibraryMaintenance.background().findable(profile: profile, videos: videoLimit)
+        let playlists = library.playlists.map { PlaylistEntity(id: $0.id, name: $0.name, count: $0.count) }
+        let channels = library.channels.map { ChannelEntity(id: $0.id, name: $0.name) }
+        let videos = library.videos.map { VideoEntity($0) }
         do {
             try await index.deleteAppEntities(ofType: VideoEntity.self)
             try await index.deleteAppEntities(ofType: PlaylistEntity.self)
@@ -191,6 +182,33 @@ enum LibraryIndex {
         } catch {
             Log.intelligence.error("spotlight: \(String(describing: error), privacy: .public)")
         }
+    }
+}
+
+extension LibraryMaintenance {
+    /// What goes in Spotlight for a profile: its playlists (with how many videos), its channels, and
+    /// its newest watched and saved videos.
+    func findable(profile: String, videos limit: Int)
+        -> (playlists: [(id: String, name: String, count: Int)], channels: [(id: String, name: String)], videos: [VideoSummary]) {
+        let lists = (try? modelContext.fetch(FetchDescriptor<Playlist>(predicate: #Predicate { $0.profileId == profile }))) ?? []
+        func count(_ id: String) -> Int {
+            (try? modelContext.fetchCount(FetchDescriptor<PlaylistItem>(predicate: #Predicate { $0.playlistId == id && $0.profileId == profile }))) ?? 0
+        }
+        func name(_ list: Playlist) -> String {
+            list.playlistId == Playlist.watchLaterId ? "Watch Later" : list.playlistId == Playlist.likedId ? "Liked Videos" : list.name
+        }
+        let playlists = lists.map { (id: $0.playlistId, name: name($0), count: count($0.playlistId)) }
+        let subscriptions = (try? modelContext.fetch(FetchDescriptor<Subscription>(predicate: #Predicate { $0.profileId == profile }))) ?? []
+        var watched = FetchDescriptor<WatchRecord>(predicate: #Predicate { $0.profileId == profile && $0.title != "" },
+                                                   sortBy: [SortDescriptor(\.lastWatched, order: .reverse)])
+        watched.fetchLimit = limit / 2
+        var saved = FetchDescriptor<PlaylistItem>(predicate: #Predicate { $0.profileId == profile && $0.title != "" },
+                                                  sortBy: [SortDescriptor(\.addedAt, order: .reverse)])
+        saved.fetchLimit = limit / 2
+        let recent: [VideoSummary] = ((try? modelContext.fetch(watched)) ?? []).map(\.summary)
+        let kept: [VideoSummary] = ((try? modelContext.fetch(saved)) ?? []).map(\.summary)
+        var seen = Set<String>()
+        return (playlists, subscriptions.map { (id: $0.channelId, name: $0.name) }, (recent + kept).filter { seen.insert($0.id).inserted })
     }
 }
 #endif

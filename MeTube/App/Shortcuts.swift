@@ -1,5 +1,6 @@
 import AppIntents
 import SwiftData
+import SwiftUI
 
 // Siri, Spotlight and the Shortcuts app: KoTube's actions. Each one opens the app and hands the request to
 // the root view through `DeepLinkRouter`, the same path the widgets' links take.
@@ -373,10 +374,15 @@ struct WhatIsPlayingIntent: AppIntent {
     static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
     static let description = IntentDescription("Says which video is playing in KoTube.")
 
-    @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
+    @MainActor func perform() async throws -> some IntentResult & ProvidesDialog & ShowsSnippetView {
         let playing = try playingVideo()
         let by = playing.summary.author.map { " by \($0)" } ?? ""
-        return .result(dialog: "\(playing.summary.title)\(by).")
+        let session = PlaybackSession.current
+        let place = session.flatMap { session in
+            session.duration.map { "\(formatDuration(Int(session.currentPosition))) of \(formatDuration(Int($0)))" }
+        }
+        return .result(dialog: "\(playing.summary.title)\(by).",
+                       view: SiriCard(symbol: "play.tv.fill", headline: playing.summary.title, detail: playing.summary.author, footnote: place))
     }
 }
 
@@ -456,16 +462,14 @@ struct WatchTimeIntent: AppIntent {
 
     static var parameterSummary: some ParameterSummary { Summary("How much I watched \(\.$period)") }
 
-    @MainActor func perform() async throws -> some IntentResult & ProvidesDialog & ReturnsValue<Double> {
-        let profile = Profiles.currentId, start = period.start
-        let sessions = (try? LibraryStore.shared.mainContext.fetch(
-            FetchDescriptor<WatchSession>(predicate: #Predicate { $0.profileId == profile && $0.startedAt >= start }))) ?? []
-        let unique = LibraryMaintenance.unique(sessions)
-        let seconds = unique.reduce(0) { $0 + max(0, $1.seconds) }
-        let videos = Set(unique.map(\.videoId)).count
+    @MainActor func perform() async throws -> some IntentResult & ProvidesDialog & ReturnsValue<Double> & ShowsSnippetView {
+        // Read on the background worker: a year's viewings is thousands of rows.
+        let (seconds, videos) = await LibraryMaintenance.background().watchTime(profile: Profiles.currentId, since: period.start)
         let time = seconds >= 60 ? RecapFormat.duration(seconds) : "under a minute"
         let dialog: IntentDialog = videos == 0 ? "Nothing yet \(period.phrase)." : "\(time) \(period.phrase), across \(videoCount(videos))."
-        return .result(value: seconds / 60, dialog: dialog)
+        return .result(value: seconds / 60, dialog: dialog,
+                       view: SiriCard(symbol: "clock.arrow.circlepath", headline: videos == 0 ? "Nothing yet" : time,
+                                      detail: "Watched \(period.phrase)", footnote: videos == 0 ? nil : videoCount(videos)))
     }
 }
 
@@ -533,5 +537,42 @@ struct KoTubeShortcuts: AppShortcutsProvider {
         if let last = namesUpdated, ContinuousClock.now - last < .seconds(30) { return }
         namesUpdated = .now
         updateAppShortcutParameters()
+    }
+}
+
+extension LibraryMaintenance {
+    /// Time watched since a date, and how many different videos that was.
+    func watchTime(profile: String, since start: Date) -> (seconds: Double, videos: Int) {
+        var descriptor = FetchDescriptor<WatchSession>(predicate: #Predicate { $0.profileId == profile && $0.startedAt >= start })
+        descriptor.propertiesToFetch = [\.sessionId, \.videoId, \.seconds]
+        let unique = LibraryMaintenance.unique((try? modelContext.fetch(descriptor)) ?? [])
+        return (unique.reduce(0) { $0 + max(0, $1.seconds) }, Set(unique.map(\.videoId)).count)
+    }
+}
+
+/// The card Siri and Shortcuts show with an answer: a symbol, the answer large, and a line or two
+/// beneath. Plain system styling, so it sits right in whatever is showing it.
+struct SiriCard: View {
+    let symbol: String
+    let headline: String
+    var detail: String? = nil
+    var footnote: String? = nil
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 14) {
+            Image(systemName: symbol)
+                .font(.title2.weight(.semibold))
+                .foregroundStyle(.white)
+                .frame(width: 48, height: 48)
+                .background(Color(red: 1.0, green: 0.27, blue: 0.23), in: .rect(cornerRadius: 12, style: .continuous))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(headline).font(.headline).lineLimit(2)
+                if let detail { Text(detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(1) }
+                if let footnote { Text(footnote).font(.footnote.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1) }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(16)
     }
 }

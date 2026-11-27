@@ -539,7 +539,12 @@ struct ChannelView: View {
             }
         }
         #endif
-        .task(id: channelId) { await load() }
+        .task(id: channelId) {
+            await load()
+            #if !os(tvOS)
+            SiriLearning.openedChannel(id: channelId, name: page?.name ?? fallbackName ?? "")
+            #endif
+        }
         // Library › Refresh (⌘R) refreshes the page showing.
         .onChange(of: appState.feedRefreshRequests) { Task { await refresh() } }
     }

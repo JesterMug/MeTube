@@ -109,6 +109,9 @@ final class PlayQueue {
         listCursor = nil
         listCursorIndex = 0
         revision += 1
+        #if !os(tvOS)
+        SiriLearning.playedPlaylist(id: playlistId, name: name, count: videos.count)
+        #endif
         return order.first { $0.id == first } ?? order.first
     }
 

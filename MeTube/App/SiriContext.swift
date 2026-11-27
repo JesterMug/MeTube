@@ -57,6 +57,42 @@ struct OpenPlaylistIntent: OpenIntent {
 
 #if !os(tvOS)
 
+// MARK: - Learning from use
+
+/// Tells the system what was just done in the app, as the action it could have been asked for, so
+/// Siri Suggestions and Spotlight can offer it again at the right moment ("Play Cooking" in the
+/// evening). Once per thing per run of the app: the point is the habit, not every tap.
+@MainActor
+enum SiriLearning {
+    private static var told = Set<String>()
+
+    static func playedPlaylist(id: String, name: String, count: Int) {
+        guard !id.hasPrefix(SharedPlaylist.idPrefix), told.insert("playlist:\(id)").inserted else { return }
+        let intent = PlayPlaylistIntent()
+        intent.playlist = PlaylistEntity(id: id, name: name, count: count)
+        Task { _ = try? await IntentDonationManager.shared.donate(intent: intent) }
+    }
+
+    /// Channels you follow only: those are the ones Siri can name.
+    static func openedChannel(id: String, name: String) {
+        guard !name.isEmpty, told.insert("channel:\(id)").inserted else { return }
+        Task {
+            guard await LibraryMaintenance.background().isSubscribed(to: id, profile: Profiles.currentId) else { return }
+            let intent = OpenChannelIntent()
+            intent.target = ChannelEntity(id: id, name: name)
+            _ = try? await IntentDonationManager.shared.donate(intent: intent)
+        }
+    }
+}
+
+extension LibraryMaintenance {
+    func isSubscribed(to channelId: String, profile: String) -> Bool {
+        var descriptor = FetchDescriptor<Subscription>(predicate: #Predicate { $0.channelId == channelId && $0.profileId == profile })
+        descriptor.fetchLimit = 1
+        return ((try? modelContext.fetchCount(descriptor)) ?? 0) > 0
+    }
+}
+
 // MARK: - Searching the app
 
 /// The system's own "search in this app" action: asked to find something in KoTube, Siri and

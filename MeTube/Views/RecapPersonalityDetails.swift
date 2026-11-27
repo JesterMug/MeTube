@@ -44,7 +44,12 @@ struct RecapPersonalityDetails: View {
                 .ignoresSafeArea()
             ScrollView {
                 VStack(alignment: .leading, spacing: 34 * scale) {
-                    hero.rise(0, appeared)
+                    hero
+                        #if os(tvOS)
+                        // Where the remote starts, so the page opens at its top.
+                        .focusable()
+                        #endif
+                        .rise(0, appeared)
                     section("Behind the title", order: 1) {
                         ForEach(named, id: \.self) { TraitPanel(trait: $0, recap: recap, prominent: true) }
                     }
@@ -89,12 +94,17 @@ struct RecapPersonalityDetails: View {
         }
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
+        #if os(tvOS)
+        .onExitCommand { dismiss() }
+        #endif
         .onAppear {
             withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .smooth(duration: 0.6)) { appeared = true }
         }
         #if os(iOS)
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
+        // A page, not a small form: on iPad it's read like the cards behind it.
+        .presentationSizing(.page)
         #elseif os(macOS)
         .frame(minWidth: 520, idealWidth: 560, minHeight: 640, idealHeight: 760)
         #endif

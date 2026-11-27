@@ -173,9 +173,16 @@ struct RecapStoryView: View {
         .statusBarHidden()
         #endif
         .task { await load() }
+        #if os(tvOS)
+        // The whole screen on Apple TV, like the story it comes from.
+        .fullScreenCover(isPresented: $showingPersonality) {
+            if let recap { RecapPersonalityDetails(recap: recap) }
+        }
+        #else
         .sheet(isPresented: $showingPersonality) {
             if let recap { RecapPersonalityDetails(recap: recap) }
         }
+        #endif
         .task(id: AdvanceKey(index: index, paused: paused, restarts: restarts)) { await autoAdvance() }
         .onChange(of: paused) { _, nowPaused in
             if nowPaused { elapsed += Date.now.timeIntervalSince(runStart) } else { runStart = .now }
@@ -313,6 +320,10 @@ struct RecapStoryView: View {
         if let card = DemoLaunch.value("--demo-recap-card").flatMap(Int.init) {
             index = min(max(card, 0), cards.count - 1)
             pausedByUser = true
+        }
+        // `--demo-personality`: straight to why the personality is what it is.
+        if CommandLine.arguments.contains("--demo-personality") {
+            Task { try? await Task.sleep(for: .seconds(1.5)); showingPersonality = true }
         }
         #endif
         withAnimation(.smooth(duration: 0.4)) { recap = built }
@@ -1667,6 +1678,11 @@ private struct DiscoveriesCard: View {
 }
 
 private struct PersonalityCard: View {
+    #if os(tvOS)
+    private static let hint: String? = "Press to see why"
+    #else
+    private static let hint: String? = nil
+    #endif
     let recap: Recap
     let caption: String
     /// Opens the details: why this personality.
@@ -1675,7 +1691,7 @@ private struct PersonalityCard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        CardLayout(eyebrow: "Your viewing personality", caption: caption) {
+        CardLayout(eyebrow: "Your viewing personality", caption: caption, hint: Self.hint) {
           // The badge and the title are one button: tapping them asks why (a tap anywhere else on
           // the card moves the story on, as on every card).
           Button(action: onDetails) {

@@ -58,12 +58,14 @@ enum LibrarySearch {
         // to wait for it.
         if AppleIntelligence.isReady, isRequest(text) {
             // The same request asked again (back to a search, a filter changed): the model isn't.
-            if let known = understoodBefore[text] {
+            // (Per profile: what a request means leans on that profile's own channels.)
+            let asked = "\(Profiles.currentId)|\(text)"
+            if let known = understoodBefore[asked] {
                 filter = known
             } else if let understood = await understand(text) {
                 filter = understood
                 if understoodBefore.count >= 24 { understoodBefore.removeAll() }
-                understoodBefore[text] = understood
+                understoodBefore[asked] = understood
             }
         }
         #endif

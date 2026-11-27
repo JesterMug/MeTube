@@ -64,14 +64,16 @@ final class DurationStore {
             let id = queue.removeLast()
             running += 1
             Task {
-                let value = try? await YouTubeEngine.shared.duration(id)
+                // An answer of "no length" is remembered; no answer at all (offline, a timeout) isn't,
+                // or one dropped connection would leave every card that asked blank for a day.
+                let answer = try? await YouTubeEngine.shared.duration(id)
                 running -= 1
                 inFlight.remove(id)
-                if let value, value > 0 {
+                if let value = answer ?? nil, value > 0 {
                     seconds[id] = value
                     entries[id]?.seconds = value
                     scheduleSave()
-                } else {
+                } else if answer != nil {
                     misses[id] = .now
                 }
                 pump()

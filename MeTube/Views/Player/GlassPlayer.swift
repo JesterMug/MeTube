@@ -68,8 +68,9 @@ struct GlassPlayer: View {
     var body: some View {
         ZStack {
             Color.black
-                // Tells the session when it fills the screen: Auto quality asks for more then.
-                .onAppear { if isFullScreen { session.isShownFullScreen = true } }
+                // Tells the session when it fills the screen: Auto quality asks for more then. Told
+                // again when the video changes under a player that stays up (the next one in a queue).
+                .onChange(of: ObjectIdentifier(session), initial: true) { if isFullScreen { session.isShownFullScreen = true } }
                 .onDisappear { if isFullScreen { session.isShownFullScreen = false } }
             // Until the first frame, while audio only, and once the video has ended (with Replay over
             // it): the video's thumbnail (what a page zooms out of), not a black box.
@@ -80,7 +81,9 @@ struct GlassPlayer: View {
                 // the whole player with it and left the controls off-centre.
                 let fitted = isFullScreen && !fillsScreen
                 Color.clear
-                    .aspectRatio(fitted ? CGFloat(session.aspectRatio) : nil, contentMode: .fit)
+                    // The picture's own shape when it's fitted; otherwise the whole player (no ratio
+                    // at all: `nil` would mean square).
+                    .modifier(PictureShape(ratio: fitted ? CGFloat(session.aspectRatio) : nil))
                     .overlay {
                         // YouTube's 16:9 picture first: the smaller sizes are 4:3 with black bars.
                         RemoteImage(url: URL(string: "https://i.ytimg.com/vi/\(session.videoId)/hq720.jpg"), maxPixels: isFullScreen ? 1280 : 720,
@@ -717,6 +720,15 @@ struct VolumeControl: View {
 
 /// The progress bar: one segment per chapter, buffered range, SponsorBlock segments in green,
 /// and a hover/drag time preview.
+/// A fixed shape when there is one to keep, and none (fill what's offered) when there isn't.
+private struct PictureShape: ViewModifier {
+    let ratio: CGFloat?
+
+    func body(content: Content) -> some View {
+        if let ratio { content.aspectRatio(ratio, contentMode: .fit) } else { content }
+    }
+}
+
 /// "9:22 / 27:55" (just "9:22" when short of room; with the chapter's name when compact).
 ///
 /// A view of its own because the time changes four times a second: read in the player's body, as it
@@ -729,11 +741,12 @@ struct PlayerTimeLabel: View {
     var active = true
 
     var body: some View {
-        let now = formatDuration(Int(active ? session.time : 0))
+        // Hidden: the time as it stands, read without following it (never 0:00 on the way out).
+        let now = formatDuration(Int(active ? session.time : session.currentPosition))
         let length = formatDuration(Int(session.duration ?? 0))
         if compact {
             let base = "\(now) / \(length)"
-            Text((active ? session.currentChapter : nil).map { "\(base) · \($0.title)" } ?? base)
+            Text(session.currentChapter.map { "\(base) · \($0.title)" } ?? base)
                 .font(.caption.weight(.semibold).monospacedDigit())
         } else {
             let total = Text(short ? "" : " / \(length)").foregroundStyle(.white.opacity(0.6))
@@ -763,7 +776,7 @@ struct PlayerScrubber: View {
         GeometryReader { geo in
             let width = geo.size.width
             let duration = max(session.duration ?? 1, 1)
-            let shown = dragTime ?? (active ? session.time : 0)
+            let shown = dragTime ?? (active ? session.time : session.currentPosition)
             let barHeight: CGFloat = compact ? 4 : (dragTime != nil || hoverX != nil ? 8 : 6)
             ZStack(alignment: .leading) {
                 HStack(spacing: session.chapters.count > 1 ? 3 : 0) {

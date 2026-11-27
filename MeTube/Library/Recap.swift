@@ -733,10 +733,11 @@ extension LibraryMaintenance {
         // Watching again something already finished this period (songs aside: those are meant to repeat).
         let videoSittings = videos.values.reduce(0) { $0 + $1.sittings }
         let repeatShare = videoSittings > 0 ? Double(rewatches) / Double(videoSittings) : 0
-        // Shares of what's categorised, once that is a fair part of the watching: a handful of
-        // answers out of hundreds of videos says nothing about the rest.
+        // Shares of what's categorised, once that is most of the watching: a handful of answers out
+        // of hundreds of videos says nothing about the rest, and a share of less than most would
+        // overstate ("38% of what you watched").
         let categorised = categoryWeight.values.reduce(0, +)
-        let categories = plainWeight > 0 && categorised / plainWeight >= 0.4 ? categoryWeight.mapValues { $0 / categorised } : [:]
+        let categories = plainWeight > 0 && categorised / plainWeight >= 0.6 ? categoryWeight.mapValues { $0 / categorised } : [:]
         let traits = RecapTraits(clock: clock, videoCount: allVideos.count, channelCount: allChannels.count,
                                  averageLength: Self.averageLength(of: Array(videos.values)),
                                  topChannelShare: totalWeight > 0 ? (topChannels.first?.weight ?? 0) / totalWeight : 0,

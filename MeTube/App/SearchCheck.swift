@@ -41,7 +41,7 @@ extension EngineCheck {
             guard AppleIntelligence.isReady else { print("\nApple Intelligence isn't available here: \(AppleIntelligence.status)"); exit(0) }
             print("\nTOPICS")
             let began = Date.now
-            let interests = await Interests.written(from: videos) ?? []
+            let interests = await Interests.written(from: videos).interests ?? []
             print("  (took \(String(format: "%.1f", Date.now.timeIntervalSince(began))) s)")
             for interest in interests {
                 let members = videos.filter(interest.fits).map(\.title)

@@ -197,6 +197,10 @@ struct RecapStoryView: View {
             if down { touchIndex = index; touchWasHold = false }
         }
         .onChange(of: held) { _, isHeld in if isHeld { touchWasHold = true } }
+        #if os(macOS) || os(tvOS)
+        // Back from the details: the keys (and the remote) are the story's again.
+        .onChange(of: showingPersonality) { _, showing in if !showing { focused = true } }
+        #endif
         // The soundtrack rests while the story is held or out of sight, and ends with it.
         .onChange(of: held || pausedByUser || scenePhase != .active) { _, resting in soundtrack.setPaused(resting) }
         .onChange(of: soundtrackOn) { _, on in
@@ -1692,41 +1696,40 @@ private struct PersonalityCard: View {
 
     var body: some View {
         CardLayout(eyebrow: "Your viewing personality", caption: caption, hint: Self.hint) {
-          // The badge and the title are one button: tapping them asks why (a tap anywhere else on
-          // the card moves the story on, as on every card).
-          Button(action: onDetails) {
-           VStack(alignment: .leading, spacing: 22 * RecapMetrics.scale) {
-            ZStack {
-                Circle()
-                    .fill(.white.opacity(0.16))
-                    .frame(width: 190 * RecapMetrics.scale, height: 190 * RecapMetrics.scale)
-                    .scaleEffect(revealed ? 1 : 0.6)
-                Circle()
-                    .fill(.white.opacity(0.1))
-                    .frame(width: 250 * RecapMetrics.scale, height: 250 * RecapMetrics.scale)
-                    .scaleEffect(revealed ? 1 : 0.4)
-                    .opacity(revealed ? 1 : 0)
-                Image(systemName: recap.personality.symbol)
-                    .font(.system(size: 84 * RecapMetrics.scale, weight: .bold))
-                    .symbolRenderingMode(.hierarchical)
-                    .scaleEffect(revealed ? 1 : 0.3)
-                    .rotationEffect(.degrees(revealed || reduceMotion ? 0 : -25))
-                    .blur(radius: revealed ? 0 : 12)
+            // The badge and the title each open the details (a tap anywhere else on the card moves the
+            // story on or back, as on every card: the buttons are no bigger than what they show).
+            // On Apple TV, Select does it (see `select()`), and nothing here takes the focus.
+            tappable {
+                ZStack {
+                    Circle()
+                        .fill(.white.opacity(0.16))
+                        .frame(width: 190 * RecapMetrics.scale, height: 190 * RecapMetrics.scale)
+                        .scaleEffect(revealed ? 1 : 0.6)
+                    Circle()
+                        .fill(.white.opacity(0.1))
+                        .frame(width: 250 * RecapMetrics.scale, height: 250 * RecapMetrics.scale)
+                        .scaleEffect(revealed ? 1 : 0.4)
+                        .opacity(revealed ? 1 : 0)
+                    Image(systemName: recap.personality.symbol)
+                        .font(.system(size: 84 * RecapMetrics.scale, weight: .bold))
+                        .symbolRenderingMode(.hierarchical)
+                        .scaleEffect(revealed ? 1 : 0.3)
+                        .rotationEffect(.degrees(revealed || reduceMotion ? 0 : -25))
+                        .blur(radius: revealed ? 0 : 12)
+                }
+                .contentShape(.circle)
             }
             .frame(maxWidth: .infinity)
             .accessibilityHidden(true)
-            Text(recap.personalityTitle)
-                .font(RecapMetrics.font(42, .black))
-                .lineLimit(2)
-                .minimumScaleFactor(0.6)
-                .fixedSize(horizontal: false, vertical: true)
-                .entrance(4)
-           }
-           .contentShape(Rectangle())
-          }
-          .buttonStyle(.plain)
-          .accessibilityLabel(recap.personalityTitle)
-          .accessibilityHint("Shows why")
+            tappable {
+                Text(recap.personalityTitle)
+                    .font(RecapMetrics.font(42, .black))
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.6)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .entrance(4)
+            .accessibilityHint("Shows why")
             #if !os(tvOS)
             Button(action: onDetails) {
                 HStack(spacing: 6) {
@@ -1754,6 +1757,17 @@ private struct PersonalityCard: View {
         }
         // As the badge springs up to full size.
         .haptic(.success, after: reduceMotion ? 0.2 : 0.7)
+    }
+}
+
+private extension PersonalityCard {
+    /// A button for the details on iPhone, iPad and Mac; just the content on Apple TV.
+    @ViewBuilder func tappable<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        #if os(tvOS)
+        content()
+        #else
+        Button(action: onDetails, label: content).buttonStyle(.plain)
+        #endif
     }
 }
 

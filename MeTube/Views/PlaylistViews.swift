@@ -70,9 +70,10 @@ struct PlaylistView: View {
     private func share(_ playlist: Playlist) {
         isSharing = true
         Task {
-            defer { isSharing = false }
             do {
                 let sharedId = try await SharedPlaylists.shared.share(playlist.name, items: items)
+                // `isSharing` stays set from here: this page is on its way out, and the playlist
+                // vanishing must not be taken for a deletion (which leaves the page its own way).
                 // Only now that the shared one is safely made.
                 context.deletePlaylist(playlist)
                 #if !os(macOS)
@@ -83,6 +84,7 @@ struct PlaylistView: View {
                 DeepLinkRouter.shared.open(.sharedPlaylist(id: sharedId))
             } catch {
                 Log.library.error("sharing a playlist failed: \(error.localizedDescription, privacy: .public)")
+                isSharing = false
                 sharingFailed = true
             }
         }

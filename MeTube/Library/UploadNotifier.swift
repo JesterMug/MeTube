@@ -76,14 +76,22 @@ final class UploadNotifier: NSObject {
 
     #if os(iOS)
     /// The next background check, about half an hour from now (iOS decides exactly when).
-    func scheduleBackgroundCheck() {
-        Task {
-            guard !(await watchedChannels()).isEmpty else { return }
-            let request = BGAppRefreshTaskRequest(identifier: Self.refreshTaskId)
-            request.earliestBeginDate = .now.addingTimeInterval(30 * 60)
-            BGTaskScheduler.shared.submitTaskRequest(request) { _ in }
-        }
+    ///
+    /// Asked for there and then, without reading the library first: this is called as the app goes
+    /// to the background and at the end of a background check, and anything left for later there may
+    /// never run. Whether any channel is being watched is remembered from the last time it was read.
+    func scheduleBackgroundCheck(nowWatching: Bool = false) {
+        if nowWatching { UserDefaults.standard.set(true, forKey: Self.watchingKey) }
+        guard UserDefaults.standard.object(forKey: Self.watchingKey) as? Bool ?? true else { return }
+        let request = BGAppRefreshTaskRequest(identifier: Self.refreshTaskId)
+        request.earliestBeginDate = .now.addingTimeInterval(30 * 60)
+        BGTaskScheduler.shared.submitTaskRequest(request) { _ in }
     }
+    #endif
+
+    /// Whether the profile showing has any channel to watch, as last read (unknown counts as yes).
+    private static var watchingKey: String { "notify.watching.\(Profiles.currentId.isEmpty ? "main" : Profiles.currentId)" }
+    #if os(iOS)
     #endif
 
     // MARK: Which channels
@@ -92,8 +100,11 @@ final class UploadNotifier: NSObject {
     /// runs when the system wakes the app to check for uploads, and reading the library on the main
     /// thread there slows the launch (Xcode says as much).
     func watchedChannels() async -> [(id: String, name: String)] {
-        await LibraryMaintenance.background().watchedChannels(profile: Profiles.currentId,
-                                                              all: UserDefaults.standard.bool(forKey: Self.allChannelsKeyForProfile))
+        let key = Self.watchingKey
+        let channels = await LibraryMaintenance.background().watchedChannels(profile: Profiles.currentId,
+                                                                             all: UserDefaults.standard.bool(forKey: Self.allChannelsKeyForProfile))
+        UserDefaults.standard.set(!channels.isEmpty, forKey: key)
+        return channels
     }
 
     // MARK: Checking
@@ -156,6 +167,7 @@ final class UploadNotifier: NSObject {
 
     /// Forgets a channel's position (bell just turned on: the next check starts from now).
     func startWatching(_ channelId: String) {
+        UserDefaults.standard.set(true, forKey: Self.watchingKey)
         var seen = seen
         seen[channelId] = Date.now.timeIntervalSince1970
         self.seen = seen

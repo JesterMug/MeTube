@@ -28,6 +28,8 @@ struct SearchView: View {
     @State private var searchActive = false
     /// The filter chips are tucked away (scrolling down through results).
     @State private var chipsHidden = false
+    /// Room kept at the top of the results for the chips.
+    @State private var chipsHeight: CGFloat = 50
 
     #if os(iOS)
     /// Under the large title and always showing, never tucked away as the page scrolls.
@@ -95,7 +97,9 @@ struct SearchView: View {
                     filterBar
                         .padding(.horizontal, Layout.pagePadding)
                         .padding(.top, 4)
-                        .offset(y: chipsHidden ? -Self.chipsHeight : 0)
+                        // As tall as the chips really are (they grow with the text size).
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { chipsHeight = max(50, $0 + 8) }
+                        .offset(y: chipsHidden ? -chipsHeight : 0)
                         .opacity(chipsHidden ? 0 : 1)
                         .allowsHitTesting(!chipsHidden)
                         .accessibilityHidden(chipsHidden)
@@ -103,6 +107,9 @@ struct SearchView: View {
                 }
             }
             .onChange(of: generation) { chipsHidden = false }
+            // Back from the start page, or onto an error (which has nothing to scroll): shown again.
+            .onChange(of: showsStartPage) { chipsHidden = false }
+            .onChange(of: errorMessage) { chipsHidden = false }
         #else
         VStack(alignment: .leading, spacing: 0) {
             if !showsStartPage {
@@ -120,8 +127,6 @@ struct SearchView: View {
     }
 
     #if os(iOS)
-    /// Room kept at the top of the results for the chips.
-    private static let chipsHeight: CGFloat = 50
 
     /// Where a results list is, for hiding the chips: how far down, and how far it can go.
     private struct ScrollSpot: Equatable {
@@ -185,7 +190,7 @@ struct SearchView: View {
                     .padding(.top, 12)
                 ContentUnavailableView.search(text: submitted)
             }
-            .roomForChips()
+            .roomForChips(chipsHeight)
         } else {
             ScrollView {
                 // What you already have that fits, above YouTube's results.
@@ -199,7 +204,7 @@ struct SearchView: View {
             }
             .id(generation)  // a new search starts at the top
             #if os(iOS)
-            .roomForChips()
+            .roomForChips(chipsHeight)
             .scrollDismissesKeyboard(.immediately)
             // Down hides the chips, up brings them back; a few points of slack so a resting finger
             // doesn't flicker them, and nothing at the very end, where the list bounces.
@@ -207,7 +212,7 @@ struct SearchView: View {
                 ScrollSpot(offset: $0.contentOffset.y + $0.contentInsets.top,
                            end: $0.contentSize.height - $0.containerSize.height + $0.contentInsets.bottom)
             } action: { old, new in
-                if new.offset <= Self.chipsHeight { chipsHidden = false }
+                if new.offset <= chipsHeight { chipsHidden = false }
                 else if new.offset >= new.end - 4 { return }
                 else if new.offset - old.offset > 6 { chipsHidden = true }
                 else if old.offset - new.offset > 6 { chipsHidden = false }
@@ -472,9 +477,9 @@ struct SearchView: View {
 
 private extension View {
     /// Leaves the top of a results list clear for the floating filter chips (iPhone and iPad).
-    @ViewBuilder func roomForChips() -> some View {
+    @ViewBuilder func roomForChips(_ height: CGFloat) -> some View {
         #if os(iOS)
-        contentMargins(.top, 50, for: .scrollContent)
+        contentMargins(.top, height, for: .scrollContent)
         #else
         self
         #endif

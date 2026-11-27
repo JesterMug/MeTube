@@ -662,6 +662,8 @@ enum TakeoutBackfill {
                 }
             }
             try? context.save()
+            // The titles are in: said now, not after the channel pictures below (which can take minutes).
+            progress(untitled.count, untitled.count)
 
             let bare = (try? context.fetch(FetchDescriptor<Subscription>(predicate: #Predicate { $0.avatarURL == nil }))) ?? []
             for sub in bare {

@@ -122,6 +122,9 @@ final class PlaybackSession {
         self.speed = speed
 
         let item = source.makePlayerItem()
+        // A quality chosen by hand applies from the first segment (Auto's is set below, once the
+        // session exists to ask).
+        if cap != 0 { item.preferredMaximumResolution = Self.size(height: cap, portrait: false) }
         let player = AVPlayer(playerItem: item)
         player.defaultRate = Float(speed)
         player.volume = PlaybackPreferences.volume
@@ -373,7 +376,12 @@ final class PlaybackSession {
             let size = item.presentationSize
             if size.width > 0, size.height > 0 {
                 let ratio = (Double(size.width) / Double(size.height) * 100).rounded() / 100
-                if abs(ratio - aspectRatio) > 0.01 { aspectRatio = ratio }
+                if abs(ratio - aspectRatio) > 0.01 {
+                    let turned = (ratio < 1) != (aspectRatio < 1)
+                    aspectRatio = ratio
+                    // An upright video's limit is the other way round (see `size(height:portrait:)`).
+                    if turned { player.currentItem?.preferredMaximumResolution = resolution(forCap: qualityCap) }
+                }
             }
             if let range = item.loadedTimeRanges.last?.timeRangeValue {
                 let until = (range.start + range.duration).seconds.rounded()
@@ -429,7 +437,14 @@ final class PlaybackSession {
 
     private func resolution(forCap height: Int) -> CGSize {
         let height = height == 0 ? autoHeight : height
-        return height == 0 ? .zero : CGSize(width: Double(height) * 16 / 9, height: Double(height))
+        return height == 0 ? .zero : Self.size(height: height, portrait: aspectRatio < 1)
+    }
+
+    /// The largest picture a quality allows. "1080p" is the short side: for an upright video that is
+    /// the width, and the limit has to be turned to match or it would stop at 480 across.
+    private static func size(height: Int, portrait: Bool) -> CGSize {
+        let short = Double(height), long = short * 16 / 9
+        return portrait ? CGSize(width: short, height: long) : CGSize(width: long, height: short)
     }
 
     /// The player is filling the screen (set by the player's view). Auto asks for more then.

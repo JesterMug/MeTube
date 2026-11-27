@@ -103,11 +103,11 @@ enum Interests {
 
     /// What can be had without waiting: the topics last found, however old, else the plain word
     /// list. For a page to draw with at once while `current(for:)` works out better ones.
-    static func quick(for taste: Taste) -> [Interest] {
+    static func quick(for taste: Taste, profile: String) -> [Interest] {
         #if DEBUG
         if let demo = DemoLaunch.interests { return demo }
         #endif
-        let last = saved(profile: Profiles.currentId)
+        let last = saved(profile: profile)
         return last.isEmpty ? rules(from: taste.recentTitles) : last
     }
 
@@ -115,11 +115,12 @@ enum Interests {
     private static var inFlight: [String: Task<[Interest], Never>] = [:]
 
     /// Saved ones while fresh; otherwise found again (by Apple Intelligence when it's ready).
-    static func current(for taste: Taste) async -> [Interest] {
+    /// `profile` is whose taste this is: what's found is kept under it, whoever is showing by then.
+    static func current(for taste: Taste, profile: String) async -> [Interest] {
         #if DEBUG
         if let demo = DemoLaunch.interests { return demo }
         #endif
-        let storeKey = key(for: Profiles.currentId)
+        let storeKey = key(for: profile)
         let wantsWritten = AppleIntelligence.isReady
         if let data = UserDefaults.standard.data(forKey: storeKey), let saved = try? JSONDecoder().decode(Saved.self, from: data),
            Date.now.timeIntervalSince(saved.foundAt) < refreshAfter, saved.triedWriting || !wantsWritten {
@@ -129,13 +130,19 @@ enum Interests {
         if let running = inFlight[storeKey] { return await running.value }
         // Apple Intelligence works the chip hard: never while a video is playing. Until it can, the
         // last topics found (or the plain word list), and it's asked again next time.
-        if wantsWritten, PlaybackSession.current?.isPlaying == true { return quick(for: taste) }
+        if wantsWritten, !AppleIntelligence.mayWorkNow { return quick(for: taste, profile: profile) }
         // Low priority: nobody is waiting on this (pages draw with `quick(for:)` meanwhile).
         let task = Task<[Interest], Never>(priority: .utility) {
             var interests = rules(from: taste.recentTitles)
             #if !os(tvOS)
-            // Two topics at least, or the plain word list is the better page.
-            if wantsWritten, let written = await written(from: taste.recentVideos), written.count >= 2 { interests = written }
+            if wantsWritten {
+                let found = await written(from: taste.recentVideos)
+                // Cut short (a video started, the model failed part-way): nothing is kept, so it's
+                // done properly next time rather than held to a half answer for days.
+                guard found.finished else { return quick(for: taste, profile: profile) }
+                // Two topics at least, or the plain word list is the better page.
+                if let written = found.interests, written.count >= 2 { interests = written }
+            }
             #endif
             if let data = try? JSONEncoder().encode(Saved(interests: interests, foundAt: .now, triedWriting: wantsWritten)) {
                 UserDefaults.standard.set(data, forKey: storeKey)
@@ -188,21 +195,25 @@ enum Interests {
     /// they come out the same, the channel really is about it; if not, only the titles that say so
     /// join the topic and the channel stays out. (Asking the model to check titles against a name
     /// didn't work: it agreed with nearly anything, or with nearly nothing.)
-    static func written(from videos: [VideoSummary]) async -> [Interest]? {
+    ///
+    /// `finished` is false when it was cut short: a bad moment that didn't pass, or the model
+    /// failing for a channel. What it found by then isn't an answer.
+    static func written(from videos: [VideoSummary]) async -> (interests: [Interest]?, finished: Bool) {
         let videos = Array(videos.filter { !$0.title.isEmpty }.prefix(80))
         let byChannel = Dictionary(grouping: videos.indices.filter { videos[$0].channelId != nil }, by: { videos[$0].channelId ?? "" })
         let groups = byChannel.values.filter { $0.count >= 2 }.sorted { ($0.count, $1[0]) > ($1.count, $0[0]) }.prefix(8)
-        guard groups.count >= 2 else { return nil }
+        guard groups.count >= 2 else { return (nil, true) }
         var topics: [(name: String, titles: [Int])] = []
         var whole = Set<String>()
         for group in groups {
             // One short question, then a rest: spread over a minute or so rather than done in one
             // burst, and never in the first seconds of a launch or while a video plays.
-            await AppleIntelligence.rest()
-            guard !Task.isCancelled else { return nil }
+            guard await AppleIntelligence.rest() else { return (nil, false) }
             let members = Array(group.prefix(sample))
             let channel = videos[members[0]].author ?? ""
-            guard let name = await subject(of: members, in: videos, channel: channel) else { continue }
+            let answer = await subject(of: members, in: videos, channel: channel)
+            if case .failed = answer { return (nil, false) }
+            guard case .named(let name) = answer else { continue }
             let nameWords = Set(TitleWords.of(name))
             let saying = Set(group.filter { !nameWords.isDisjoint(with: TitleWords.of(videos[$0].title)) })
             let rest = members.filter { !saying.contains($0) }
@@ -210,10 +221,15 @@ enum Interests {
             if saying.isEmpty || rest.isEmpty {
                 // A name of the model's own for all of them (Cooking), or every title says it.
                 whole.insert(videos[members[0]].channelId ?? "")
-            } else if await AppleIntelligence.rest() == (), let other = await subject(of: rest, in: videos, channel: channel), agreed(other, name) != nil {
-                whole.insert(videos[members[0]].channelId ?? "")
             } else {
-                joining = group.filter(saying.contains)
+                guard await AppleIntelligence.rest() else { return (nil, false) }
+                let second = await subject(of: rest, in: videos, channel: channel)
+                if case .failed = second { return (nil, false) }
+                if case .named(let other) = second, agreed(other, name) != nil {
+                    whole.insert(videos[members[0]].channelId ?? "")
+                } else {
+                    joining = group.filter(saying.contains)
+                }
             }
             #if DEBUG
             if (CommandLine.arguments.contains("--search-check") || CommandLine.arguments.contains("--intelligence-bench")) { print("  [\(channel)] \(name): \(joining.count) of \(group.count)") }
@@ -224,11 +240,16 @@ enum Interests {
                 topics.append((name, joining))
             }
         }
-        return interests(from: topics, videos: videos, whole: whole)
+        return (interests(from: topics, videos: videos, whole: whole), true)
     }
 
-    /// The subject a set of one channel's titles share, or nil when they share none.
-    private static func subject(of members: [Int], in videos: [VideoSummary], channel: String) async -> String? {
+    /// What the model made of a set of titles: a subject, none they share, or no answer at all.
+    private enum Answer {
+        case named(String), mixed, failed
+    }
+
+    /// The subject a set of one channel's titles share.
+    private static func subject(of members: [Int], in videos: [VideoSummary], channel: String) async -> Answer {
         let instructions = """
             You name the subject of a group of videos someone watched, all from one channel. A subject is \
             what the videos are about (chess, cooking, science), never a format (videos, reviews, live \
@@ -248,11 +269,19 @@ enum Interests {
             #endif
             // Not a subject: "mixed", or the channel's name handed back.
             let flat = name.lowercased().replacingOccurrences(of: " ", with: ""), channelFlat = channel.lowercased().replacingOccurrences(of: " ", with: "")
-            guard isTopicName(name), flat != "mixed", flat != channelFlat else { return nil }
-            return name
+            guard isTopicName(name), flat != "mixed", flat != channelFlat else { return .mixed }
+            return .named(name)
+        } catch let error as LanguageModelError {
+            Log.intelligence.error("interests: \(String(describing: error), privacy: .public)")
+            // Declining these titles is an answer (the same one every time): the channel is left out.
+            // Being busy or cut off isn't: the whole search is given up and tried again later.
+            switch error {
+            case .guardrailViolation, .refusal, .unsupportedLanguageOrLocale: return .mixed
+            default: return .failed
+            }
         } catch {
             Log.intelligence.error("interests: \(String(describing: error), privacy: .public)")
-            return nil
+            return .failed
         }
     }
     #endif

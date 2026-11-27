@@ -48,9 +48,10 @@ final class BrowseModel {
         let taste = await LibraryMaintenance.background().taste(profile: key.0)
         // The topics last found show at once, if there are any; finding them afresh takes its time
         // (deliberately), and the tiles follow if they come out different.
+        guard mine == generation, key.0 == Profiles.currentId else { return }
         let last = Interests.saved(profile: key.0)
         if !last.isEmpty { build(with: last, taste: taste, feed: feed, progress: progress) }
-        let interests = await Interests.current(for: taste)
+        let interests = await Interests.current(for: taste, profile: key.0)
         guard mine == generation, key.0 == Profiles.currentId else { return }
         builtFor = key
         builtAt = .now

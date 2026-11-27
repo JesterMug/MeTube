@@ -25,7 +25,8 @@ extension View {
             let identifier = EntityIdentifier(for: type, identifier: id)
             appEntityIdentifier(identifier)
                 // The current activity as well: with one main thing on screen, that is what Siri reads.
-                .userActivity(SiriContext.viewingActivity, element: id) { _, activity in
+                // (Keyed by the title too, so a name that loads after the page still reaches it.)
+                .userActivity(SiriContext.viewingActivity, element: "\(id)|\(title)") { _, activity in
                     activity.title = title
                     activity.appEntityIdentifier = identifier
                     // KoTube's own index covers search, and nothing here is handed to another device.
@@ -183,19 +184,39 @@ enum LibraryIndex {
         let stamp = UserDefaults.standard.string(forKey: stampKey)?.split(separator: "|", maxSplits: 1).map(String.init) ?? []
         let fresh = stamp.count == 2 && stamp[0] == Profiles.currentId
             && Date.now.timeIntervalSince1970 - (Double(stamp[1]) ?? 0) < 6 * 3600
-        if !fresh { rebuild(after: .seconds(20)) }
+        if !fresh { schedule(after: .seconds(20), emptyingFirst: false) }
     }
 
     /// Something that must not stay findable changed (history cleared, a profile switched): emptied
-    /// and filled again shortly. Calls close together make one rebuild.
+    /// at once, and filled again shortly. Calls close together make one refill.
     static func rebuild(after delay: Duration = .seconds(3)) {
-        pending?.cancel()
+        schedule(after: delay, emptyingFirst: true)
+    }
+
+    private static func schedule(after delay: Duration, emptyingFirst: Bool) {
+        let before = pending
+        before?.cancel()
         pending = Task {
+            // One at a time: the one before finishes (or notices it was cancelled) first, so an
+            // older fill can never put its items back after this one's emptying.
+            await before?.value
+            if emptyingFirst { await empty() }
             try? await Task.sleep(for: delay)
-            // Never competing with a video for the chip.
+            // Refilling never competes with a video for the chip; emptying didn't wait.
             while !Task.isCancelled, PlaybackSession.current?.isPlaying == true { try? await Task.sleep(for: .seconds(30)) }
             guard !Task.isCancelled else { return }
             await fill()
+        }
+    }
+
+    private static func empty() async {
+        UserDefaults.standard.removeObject(forKey: stampKey)
+        do {
+            try await index.deleteAppEntities(ofType: VideoEntity.self)
+            try await index.deleteAppEntities(ofType: PlaylistEntity.self)
+            try await index.deleteAppEntities(ofType: ChannelEntity.self)
+        } catch {
+            Log.intelligence.error("spotlight: \(String(describing: error), privacy: .public)")
         }
     }
 
@@ -206,14 +227,17 @@ enum LibraryIndex {
         let playlists = library.playlists.map { PlaylistEntity(id: $0.id, name: $0.name, count: $0.count) }
         let channels = library.channels.map { ChannelEntity(id: $0.id, name: $0.name) }
         let videos = library.videos.map { VideoEntity($0) }
+        /// Still wanted, and still the same profile's: checked before every step that adds anything.
+        func current() -> Bool { !Task.isCancelled && profile == Profiles.currentId }
         do {
-            try await index.deleteAppEntities(ofType: VideoEntity.self)
-            try await index.deleteAppEntities(ofType: PlaylistEntity.self)
-            try await index.deleteAppEntities(ofType: ChannelEntity.self)
-            guard profile == Profiles.currentId else { return }
+            await empty()
+            guard current() else { return }
             try await index.indexAppEntities(playlists)
+            guard current() else { return }
             try await index.indexAppEntities(channels)
+            guard current() else { return }
             try await index.indexAppEntities(videos)
+            guard current() else { return }
             UserDefaults.standard.set("\(profile)|\(Date.now.timeIntervalSince1970)", forKey: stampKey)
         } catch {
             Log.intelligence.error("spotlight: \(String(describing: error), privacy: .public)")

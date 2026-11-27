@@ -145,7 +145,7 @@ final class TopPicksModel {
         guard mine == generation, profile == Profiles.currentId else { return }
         // Shown at once with the topics already known. Finding them afresh (every few days, and on a
         // first launch) can take Apple Intelligence many seconds: the row used to stay empty for all of it.
-        let known = Interests.quick(for: taste)
+        let known = Interests.quick(for: taste, profile: profile)
         var inside = TopPicks.inside(feed, taste: taste, interests: known)
 
         // What was found outside last time shows at once; a new search follows only when it's stale.
@@ -156,7 +156,7 @@ final class TopPicksModel {
         builtFor = key
         builtAt = .now
 
-        let interests = await Interests.current(for: taste)
+        let interests = await Interests.current(for: taste, profile: profile)
         guard mine == generation, profile == Profiles.currentId else { return }
         if interests != known {
             inside = TopPicks.inside(feed, taste: taste, interests: interests)

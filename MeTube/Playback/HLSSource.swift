@@ -373,10 +373,21 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
             guard let r = line.range(of: #"RESOLUTION=\d+x(\d+)"#, options: .regularExpression) else { return nil }
             return Int(line[r].split(separator: "x").last ?? "")
         }
+        /// Frames a second, rounded (30 when the line doesn't say).
+        func rate(_ line: String) -> Int {
+            guard let r = line.range(of: #"FRAME-RATE=[\d.]+"#, options: .regularExpression),
+                  let value = Double(line[r].dropFirst("FRAME-RATE=".count)) else { return 30 }
+            return Int(value.rounded())
+        }
         let variants = lines.indices.filter { lines[$0].hasPrefix("#EXT-X-STREAM-INF:") && $0 + 1 < lines.count }
-        let inH264 = Set(variants.filter { lines[$0].contains("avc1") }.compactMap { height(lines[$0]) })
+        // The smoothest H.264 at each size: another codec goes only when H.264 is at least as smooth
+        // there (a 60-frame VP9 isn't dropped for a 30-frame H.264).
+        var h264Rate: [Int: Int] = [:]
+        for index in variants where lines[index].contains("avc1") {
+            if let height = height(lines[index]) { h264Rate[height] = max(h264Rate[height] ?? 0, rate(lines[index])) }
+        }
         for index in variants.reversed() where !lines[index].contains("avc1") {
-            if let height = height(lines[index]), inH264.contains(height) { lines.removeSubrange(index...index + 1) }
+            if let height = height(lines[index]), let best = h264Rate[height], best >= rate(lines[index]) { lines.removeSubrange(index...index + 1) }
         }
         return lines.joined(separator: "\n")
     }

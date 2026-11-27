@@ -73,14 +73,26 @@ enum AppleIntelligence {
     /// along at a fraction of the chip instead of running flat out: a few seconds off after every
     /// short question, longer when the device is warm, and no work at all while a video is playing,
     /// the device is hot or Low Power Mode is on.
-    @MainActor static func rest() async {
-        let process = ProcessInfo.processInfo
-        try? await Task.sleep(for: .seconds(process.thermalState == .nominal ? 3 : 8))
-        while !Task.isCancelled,
-              PlaybackSession.current?.isPlaying == true || process.isLowPowerModeEnabled
-                || process.thermalState == .serious || process.thermalState == .critical {
+    ///
+    /// Returns whether the work may go on. It waits a while for a bad moment to pass, never for
+    /// ever: false means give up for now (nothing half-done is kept, and it's tried again later),
+    /// so nobody waiting on the result is left waiting for a film to end.
+    @MainActor static func rest() async -> Bool {
+        try? await Task.sleep(for: .seconds(ProcessInfo.processInfo.thermalState == .nominal ? 3 : 8))
+        var waited = 0
+        while !mayWorkNow, waited < 60, !Task.isCancelled {
             try? await Task.sleep(for: .seconds(10))
+            waited += 10
         }
+        return mayWorkNow && !Task.isCancelled
+    }
+
+    /// Whether this is a moment for model work nobody asked for: no video playing, the device not
+    /// hot, and not in Low Power Mode.
+    @MainActor static var mayWorkNow: Bool {
+        let process = ProcessInfo.processInfo
+        return PlaybackSession.current?.isPlaying != true && !process.isLowPowerModeEnabled
+            && process.thermalState != .serious && process.thermalState != .critical
     }
 
     /// The language to write in: the device's own.

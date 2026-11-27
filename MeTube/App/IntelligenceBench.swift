@@ -46,7 +46,7 @@ extension EngineCheck {
             guard AppleIntelligence.isReady else { print("\nApple Intelligence isn't available here: \(AppleIntelligence.status)"); exit(0) }
             print("\nWITH APPLE INTELLIGENCE")
             var interests: [Interest] = []
-            await timed("topics (Search tiles, Top Picks)") { interests = await Interests.written(from: taste.recentVideos) ?? [] }
+            await timed("topics (Search tiles, Top Picks)") { interests = await Interests.written(from: taste.recentVideos).interests ?? [] }
             print("      → \(interests.map { "\($0.name) [\($0.channels.count) ch, \($0.keywords.prefix(3).joined(separator: " "))]" }.joined(separator: ", "))")
             for request in ["something long I saved last month", "the video about cooking I didn't finish"] {
                 await timed("library search: “\(request)”") { _ = await LibrarySearch.search(request) }

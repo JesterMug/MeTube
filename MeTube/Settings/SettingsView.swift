@@ -372,7 +372,7 @@ private struct NotificationsSection: View {
                     if await UploadNotifier.shared.requestPermission() {
                         allChannels = true
                         #if os(iOS)
-                        UploadNotifier.shared.scheduleBackgroundCheck()
+                        UploadNotifier.shared.scheduleBackgroundCheck(nowWatching: true)
                         #endif
                     } else {
                         deniedAlert = true

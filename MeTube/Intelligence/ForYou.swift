@@ -32,8 +32,11 @@ enum ForYou {
     @MainActor
     static func picks(for videos: [VideoSummary], progress: [String: Double], limit: Int = 10) async -> [VideoSummary] {
         guard !videos.isEmpty else { return [] }
-        let taste = await LibraryMaintenance.background().taste(profile: Profiles.currentId)
-        let interests = await Interests.current(for: taste)
+        let profile = Profiles.currentId
+        let taste = await LibraryMaintenance.background().taste(profile: profile)
+        let interests = await Interests.current(for: taste, profile: profile)
+        // Another profile by now: its picks are for whoever asks next.
+        guard profile == Profiles.currentId else { return [] }
         return rank(videos, taste: taste, interests: interests, limit: limit).filter { !Watched.isFinished(progress: progress[$0.id], length: nil) }
     }
 }

@@ -162,6 +162,12 @@ struct MeTubeApp: App {
             await VideoKinds.catchUp()
         }
         guard LibraryStore.isSyncing else { return }
+        // Once more when iCloud's first imports have gone quiet: a new device's big first import can
+        // end while the merge above is still running, before anything below is listening for it.
+        Task {
+            await CloudSync.shared.waitUntilQuiet()
+            await maintenance.mergeDuplicates()
+        }
         var pending: Task<Void, Never>?
         let imports = NotificationCenter.default.notifications(named: NSPersistentCloudKitContainer.eventChangedNotification)
             .compactMap { note -> Bool? in

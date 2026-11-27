@@ -441,8 +441,9 @@ extension EngineCheck {
                         AppleMusic.agrees(track: "Halo", by: "Beyoncé", seconds: 261, song: "Halo", artist: "Beyonce", length: 263)],
                        [true, false, false, true, true])
                 expect("what's new: only what's newer than the last list seen",
-                       [WhatsNew.isDue(seen: nil), WhatsNew.isDue(seen: "0.3.3"), WhatsNew.isDue(seen: "0.3.4"), WhatsNew.isDue(seen: "0.3.5"), WhatsNew.isDue(seen: "0.3.10")],
-                       [true, true, true, false, false])
+                       [WhatsNew.isDue(seen: nil), WhatsNew.isDue(seen: "0.3.3"), WhatsNew.isDue(seen: "0.3.4"), WhatsNew.isDue(seen: "0.3.5"),
+                        WhatsNew.isDue(seen: "0.3.6"), WhatsNew.isDue(seen: "0.3.10")],
+                       [true, true, true, true, false, false])
 
                 // Backup and restore into an empty library, twice.
                 expect("backup covers every model", LibraryBackup.coverageProblems(), [String]())

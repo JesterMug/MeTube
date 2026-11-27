@@ -124,13 +124,15 @@ struct RecapStoryView: View {
     /// that touch became a hold. See `touched(forward:)`.
     @State private var touchIndex: Int?
     @State private var touchWasHold = false
+    /// The sheet saying why the personality is what it is (the story waits while it's up).
+    @State private var showingPersonality = false
     /// What each card is about, quietly, under the cards.
     @State private var soundtrack = RecapSoundtrack()
     @AppStorage(RecapSoundtrack.enabledKey) private var soundtrackOn = true
 
     /// Not moving on: held, in the background, with VoiceOver (it reads at its own pace), or at the end.
     private var paused: Bool {
-        pressing || pausedByUser || scenePhase != .active || voiceOver || card == nil || card == .summary
+        pressing || pausedByUser || showingPersonality || scenePhase != .active || voiceOver || card == nil || card == .summary
     }
 
     var body: some View {
@@ -171,6 +173,9 @@ struct RecapStoryView: View {
         .statusBarHidden()
         #endif
         .task { await load() }
+        .sheet(isPresented: $showingPersonality) {
+            if let recap { RecapPersonalityDetails(recap: recap) }
+        }
         .task(id: AdvanceKey(index: index, paused: paused, restarts: restarts)) { await autoAdvance() }
         .onChange(of: paused) { _, nowPaused in
             if nowPaused { elapsed += Date.now.timeIntervalSince(runStart) } else { runStart = .now }
@@ -222,7 +227,7 @@ struct RecapStoryView: View {
         if let recap, let captions, let card {
             if recap.hasEnough {
                 RecapCardView(card: card, recap: recap, captions: captions, owner: owner,
-                              onPlay: play, onReplay: replay, onDone: close)
+                              onPlay: play, onReplay: replay, onDone: close, onPersonality: { showingPersonality = true })
                     .id(card)
                     // Slides the way the story is going (on to the next card, or back), cross-fading,
                     // so one card hands over to the next rather than vanishing and reappearing.
@@ -398,7 +403,9 @@ struct RecapStoryView: View {
     /// Apple TV's Select: plays the card's video, closes at the end, otherwise moves on.
     private func select() {
         guard let recap, let card else { return }
-        if let video = card.featuredVideo(in: recap) {
+        if card == .personality, recap.hasEnough {
+            showingPersonality = true
+        } else if let video = card.featuredVideo(in: recap) {
             play(video)
         } else if card == .summary || !recap.hasEnough {
             close()
@@ -969,6 +976,7 @@ private struct RecapCardView: View {
     let onPlay: (RecapVideo) -> Void
     let onReplay: () -> Void
     let onDone: () -> Void
+    let onPersonality: () -> Void
 
     var body: some View {
         switch card {
@@ -986,7 +994,7 @@ private struct RecapCardView: View {
         case .finish: FinishCard(recap: recap, caption: captions.finish, onPlay: onPlay)
         case .koTube: KoTubeCard(recap: recap, caption: captions.koTube)
         case .discoveries: DiscoveriesCard(recap: recap, caption: captions.discoveries)
-        case .personality: PersonalityCard(recap: recap, caption: captions.personality)
+        case .personality: PersonalityCard(recap: recap, caption: captions.personality, onDetails: onPersonality)
         case .summary: SummaryCard(recap: recap, captions: captions, owner: owner, onPlay: onPlay, onReplay: onReplay, onDone: onDone)
         }
     }
@@ -1661,11 +1669,17 @@ private struct DiscoveriesCard: View {
 private struct PersonalityCard: View {
     let recap: Recap
     let caption: String
+    /// Opens the details: why this personality.
+    let onDetails: () -> Void
     @State private var revealed = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         CardLayout(eyebrow: "Your viewing personality", caption: caption) {
+          // The badge and the title are one button: tapping them asks why (a tap anywhere else on
+          // the card moves the story on, as on every card).
+          Button(action: onDetails) {
+           VStack(alignment: .leading, spacing: 22 * RecapMetrics.scale) {
             ZStack {
                 Circle()
                     .fill(.white.opacity(0.16))
@@ -1691,6 +1705,25 @@ private struct PersonalityCard: View {
                 .minimumScaleFactor(0.6)
                 .fixedSize(horizontal: false, vertical: true)
                 .entrance(4)
+           }
+           .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .accessibilityLabel(recap.personalityTitle)
+          .accessibilityHint("Shows why")
+            #if !os(tvOS)
+            Button(action: onDetails) {
+                HStack(spacing: 6) {
+                    Text("See Why")
+                    Image(systemName: "chevron.right").imageScale(.small)
+                }
+                    .font(RecapMetrics.font(15, .semibold))
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .background(.white.opacity(0.22), in: .capsule)
+            }
+            .buttonStyle(.plain)
+            .entrance(5)
+            #endif
             // The second trait is in the title; a third, when there is one, is named here.
             if let also = recap.alsoTrait {
                 Text("with \(also.trait)")

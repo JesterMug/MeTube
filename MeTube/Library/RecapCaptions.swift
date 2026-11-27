@@ -266,6 +266,38 @@ struct RecapLines: Sendable, Hashable {
         return RecapLine(fact, aside)
     }
 
+    /// The figure behind a trait, whether or not it's the one in the title: one plain sentence.
+    static func evidence(for trait: RecapPersonality, in recap: Recap) -> String {
+        let percent = RecapFormat.percent
+        switch trait {
+        case .nightOwl: return "\(percent(recap.share(hours: Recap.nightHours))) of your videos started after \(RecapFormat.hour(22))."
+        case .earlyBird: return "\(percent(recap.share(hours: Recap.morningHours))) of your videos started before \(RecapFormat.hour(9))."
+        case .lunchBreaker: return "\(percent(recap.share(hours: [11, 12, 13]))) of your videos started around midday."
+        case .deepDiver, .snacker: return "Your videos ran \(RecapFormat.duration(recap.averageLength)) on average."
+        case .loyalist:
+            guard let top = recap.topChannels.first, recap.totalWeight > 0 else { return "One channel had most of your attention." }
+            return "\(top.name) had \(percent(top.weight / recap.totalWeight)) of your attention."
+        case .explorer: return "\(RecapFormat.count(recap.channelCount, "channel")) across \(RecapFormat.count(recap.videoCount, "video"))."
+        case .completionist: return "\(percent(recap.finishRate ?? 0)) of videos watched to the end."
+        case .sampler: return "\(percent(1 - (recap.finishRate ?? 1))) of videos left before the end."
+        case .marathoner: return "A \(recap.longestStreak)-day streak."
+        case .weekender: return "\(percent(recap.share(hours: Array(0..<24), weekdays: Recap.weekend))) of your watching was at weekends."
+        case .binger:
+            if let binge = recap.binge { return "\(RecapFormat.count(binge.videos, "video")) from one channel in a day." }
+            if let day = recap.biggestDay { return "Your biggest day ran \(RecapFormat.duration(day.seconds))." }
+            return "Whole days given over to it."
+        case .rewatcher: return "\(percent(recap.repeatShare)) of your viewing was something you'd already seen."
+        case .collector: return "\(RecapFormat.count(recap.watchLaterBacklog, "video")) waiting in Watch Later."
+        case .musicLover: return "\(percent(recap.music?.share ?? 0)) of what you played was music."
+        case .podcastListener: return "\(percent(recap.podcasts?.share ?? 0)) of your time went on podcasts."
+        case .omnivore: return "\(recap.categories.values.filter { $0 >= 0.1 }.count) subjects with a real share each, and no favourite."
+        case .regular: return "A steady mix, with nothing far out in front."
+        case .gamer, .scholar, .technologist, .maker, .comedyFan, .sportsFan, .newsHound, .cinephile, .petrolhead, .traveller, .animalLover, .peopleWatcher:
+            let name = trait.category ?? ""
+            return "\(percent(recap.categories[name] ?? 0)) of your videos were in \(name)."
+        }
+    }
+
     /// "38% of what you watched was gaming."
     private static func subject(_ recap: Recap, _ was: String, _ aside: String) -> RecapLine {
         let share = recap.personality.category.flatMap { recap.categories[$0] } ?? 0

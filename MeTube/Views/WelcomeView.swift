@@ -32,6 +32,24 @@ struct WelcomeView: View {
     /// shows only what's newer than the last list this person saw.
     private static var everythingNew: [Feature] {
         var list = [
+            Feature(symbol: "person.crop.circle.badge.questionmark.fill", color: Color(red: 0.95, green: 0.35, blue: 0.65), title: "A Recap personality that's really you",
+                    detail: "Thirty personalities, from what you watch as well as how. Tap yours to see exactly why.",
+                    since: "0.3.6"),
+            Feature(symbol: "magnifyingglass.circle.fill", color: .blue, title: "KoTube in Spotlight and Siri",
+                    detail: "Your playlists, channels and videos turn up in Spotlight, and Siri knows which video, channel or playlist is on screen.",
+                    since: "0.3.6"),
+            Feature(symbol: "wand.and.stars", color: .purple, title: "Pick for Me that listens",
+                    detail: "Say what you're in the mood for and it looks through everything you've saved, and tells you when nothing fits.",
+                    since: "0.3.6"),
+            Feature(symbol: "leaf.fill", color: .green, title: "Cooler and smoother",
+                    detail: "Lighter on the battery while a video plays, and steadier scrolling through History and Home.",
+                    since: "0.3.6"),
+            Feature(symbol: "square.and.arrow.down.fill", color: .orange, title: "Imports you can follow",
+                    detail: "Importing from YouTube shows how far along it is, and the app stays usable throughout.",
+                    since: "0.3.6"),
+            Feature(symbol: "line.3.horizontal.decrease.circle.fill", color: .teal, title: "A tidier Search",
+                    detail: "Filters float over the results and step aside as you scroll, and topics no longer mix unrelated channels in.",
+                    since: "0.3.6"),
             Feature(symbol: "list.and.film", color: .metubeRed, title: "Playlists that play like playlists",
                     detail: "Start from any video and the rest follow, with the list and your place in it on the watch page. Shuffle and repeat too.",
                     since: "0.3.5"),
@@ -85,6 +103,8 @@ struct WelcomeView: View {
         #else
         // Widgets, photo editing, Continue Listening and the Apple Music link aren't on Apple TV.
         list.removeAll { $0.title == "New widgets" || $0.title.hasPrefix("Continue Listening") || $0.title.hasPrefix("Replay") }
+        // Nor are Spotlight, describing a mood, or importing.
+        list.removeAll { $0.title.hasPrefix("KoTube in Spotlight") || $0.title.hasPrefix("Pick for Me that") || $0.title.hasPrefix("Imports you") }
         if let index = list.firstIndex(where: { $0.title == "Shared playlists" }) {
             list[index] = Feature(symbol: "person.2.fill", color: .green, title: "Shared playlists",
                                   detail: "Playlists you share from iPhone, iPad or Mac, and ones shared with you, play here too.", since: "0.3.5")
@@ -332,7 +352,7 @@ extension View {
 enum WhatsNew {
     static let seenKey = "whatsNew.seenVersion"
     /// The last version with something to tell (the newest `since` in the list).
-    static let introducedIn = "0.3.5"
+    static let introducedIn = "0.3.6"
     static var current: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? introducedIn }
 
     /// Not seen yet: an earlier version's (or no) record of it.

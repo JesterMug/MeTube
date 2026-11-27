@@ -219,6 +219,8 @@ struct Recap: Sendable {
     /// What the videos were, by YouTube's own categories (music and podcasts aside): each one's share
     /// of the watching whose category is known. Empty until enough of it is.
     var categories: [String: Double] = [:]
+    /// The measurements the personality was read from, for showing why (see `RecapPersonalityDetails`).
+    var traits: RecapTraits? = nil
 
     /// The personality as shown: the strongest trait, described by the second ("The Late-Night
     /// Gamer"). Thirty traits, one about what you watch paired with one about how, make several
@@ -762,7 +764,7 @@ extension LibraryMaintenance {
                      shortsHidden: !PlaybackPreferences.showShorts, averageLength: traits.averageLength,
                      personality: personalities.first ?? .regular, runnerUp: personalities.dropFirst().first,
                      alsoTrait: personalities.dropFirst(2).first, repeatShare: repeatShare,
-                     music: music, podcasts: podcasts, binge: binge, categories: categories)
+                     music: music, podcasts: podcasts, binge: binge, categories: categories, traits: traits)
     }
 
     /// The songs saved in the Music Library (brought in from YouTube Music, or added since).
@@ -926,7 +928,7 @@ extension LibraryMaintenance {
 
 /// The measurements the personality is read from. Each personality scores how far past its own
 /// threshold you went (1 = just there); the strongest wins, and "The Regular" is the fallback.
-struct RecapTraits {
+struct RecapTraits: Sendable {
     let clock: [Int]
     let videoCount: Int
     let channelCount: Int

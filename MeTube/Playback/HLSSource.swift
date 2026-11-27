@@ -134,25 +134,45 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
         return Data(audioOnly.utf8)
     }
 
-    /// From a master playlist: the default audio rendition's group, plus one audio-only variant pointing at
-    /// that rendition. Nil when the master has no separate audio.
+    /// From a master playlist: the best audio group's renditions, plus one audio-only variant pointing
+    /// at the default one among them. Nil when the master has no separate audio.
+    ///
+    /// YouTube lists its audio twice: a low-bitrate stream (HE-AAC, about 48 kbps, for the smallest
+    /// pictures) first, and the full one (AAC, about 128 kbps) second. Taking the first, as this did,
+    /// meant Audio Only played the worse of the two: the one mode where the sound is all there is.
     static func audioOnlyMaster(from master: String, relativeTo base: URL) -> String? {
         let lines = master.components(separatedBy: "\n")
         let audio = lines.filter { $0.hasPrefix("#EXT-X-MEDIA:") && $0.contains("TYPE=AUDIO") && $0.contains("URI=") }
-        guard let chosen = audio.first(where: { $0.contains("DEFAULT=YES") }) ?? audio.first,
-              let group = attribute("GROUP-ID", in: Substring(chosen)),
+        let videoCodecs = ["avc1", "av01", "vp09", "hvc1", "hev1", "dvh1"]
+        /// The audio codec as the video variants using a group declare it (AAC unless said otherwise).
+        func codec(of group: String) -> String {
+            lines.lazy
+                .filter { $0.hasPrefix("#EXT-X-STREAM-INF:") && $0.contains("AUDIO=\"\(group)\"") }
+                .compactMap { attribute("CODECS", in: Substring($0)) }
+                .flatMap { $0.split(separator: ",").map(String.init) }
+                .first { codec in !videoCodecs.contains { codec.hasPrefix($0) } } ?? "mp4a.40.2"
+        }
+        /// Higher is better sound. Plain AAC (and the newer, richer codecs) over HE-AAC, which is
+        /// what a low-bitrate stream uses.
+        func quality(_ codec: String) -> Int {
+            if codec.hasPrefix("mp4a.40.5") || codec.hasPrefix("mp4a.40.29") { return 1 }
+            if codec.hasPrefix("mp4a.40.2") { return 3 }
+            if codec.hasPrefix("ec-3") || codec.hasPrefix("ac-3") || codec.hasPrefix("opus") { return 2 }
+            return 2
+        }
+        var groups: [String] = []
+        for line in audio {
+            if let group = attribute("GROUP-ID", in: Substring(line)), !groups.contains(group) { groups.append(group) }
+        }
+        // The best group; between equals, the one listed later (YouTube lists the better one last).
+        guard let group = groups.enumerated().max(by: { (quality(codec(of: $0.element)), $0.offset) < (quality(codec(of: $1.element)), $1.offset) })?.element
+        else { return nil }
+        let renditions = audio.filter { attribute("GROUP-ID", in: Substring($0)) == group }
+        guard let chosen = renditions.first(where: { $0.contains("DEFAULT=YES") }) ?? renditions.first,
               let uri = attribute("URI", in: Substring(chosen)),
               let url = URL(string: uri, relativeTo: base)?.absoluteString else { return nil }
-        // The audio codec as the video variants using this group declare it (AAC unless said otherwise).
-        let videoCodecs = ["avc1", "av01", "vp09", "hvc1", "hev1", "dvh1"]
-        let codec = lines.lazy
-            .filter { $0.hasPrefix("#EXT-X-STREAM-INF:") && $0.contains("AUDIO=\"\(group)\"") }
-            .compactMap { attribute("CODECS", in: Substring($0)) }
-            .flatMap { $0.split(separator: ",").map(String.init) }
-            .first { codec in !videoCodecs.contains { codec.hasPrefix($0) } } ?? "mp4a.40.2"
-        let renditions = audio.filter { attribute("GROUP-ID", in: Substring($0)) == group }
         return (["#EXTM3U", "#EXT-X-VERSION:7", "#EXT-X-INDEPENDENT-SEGMENTS"] + renditions + [
-            "#EXT-X-STREAM-INF:BANDWIDTH=160000,CODECS=\"\(codec)\",AUDIO=\"\(group)\"",
+            "#EXT-X-STREAM-INF:BANDWIDTH=160000,CODECS=\"\(codec(of: group))\",AUDIO=\"\(group)\"",
             url,
         ]).joined(separator: "\n") + "\n"
     }

@@ -307,6 +307,15 @@ extension EngineCheck {
                 expect("topics: a channel about one subject is filed whole", careful.first { $0.name == "Chess" }?.channels ?? [], ["UCChessTalk"])
                 expect("topics: two answers agree", [Interests.agreed("Chess", "chess"), Interests.agreed("PC Hardware", "Hardware"), Interests.agreed("GTA", "Gaming")].map { $0 ?? "-" },
                        ["Chess", "Hardware", "-"])
+                // Audio Only takes the full-quality sound, not the low-bitrate stream YouTube lists first.
+                let twoAudio = ["#EXTM3U",
+                                "#EXT-X-MEDIA:URI=\"https://a/low\",TYPE=AUDIO,GROUP-ID=\"233\",NAME=\"Default\",DEFAULT=YES",
+                                "#EXT-X-MEDIA:URI=\"https://a/full\",TYPE=AUDIO,GROUP-ID=\"234\",NAME=\"Default\",DEFAULT=YES",
+                                "#EXT-X-STREAM-INF:BANDWIDTH=1,CODECS=\"avc1.4D400C,mp4a.40.5\",RESOLUTION=256x144,AUDIO=\"233\"", "https://a/144",
+                                "#EXT-X-STREAM-INF:BANDWIDTH=2,CODECS=\"avc1.64002A,mp4a.40.2\",RESOLUTION=1920x1080,AUDIO=\"234\"", "https://a/1080"].joined(separator: "\n")
+                let audioOnly = HLSSource.audioOnlyMaster(from: twoAudio, relativeTo: URL(string: "https://a/")!) ?? ""
+                expect("audio only: the full-quality sound", [audioOnly.contains("https://a/full\n"), audioOnly.contains("GROUP-ID=\"233\""), audioOnly.contains("mp4a.40.2")],
+                       [true, false, true])
                 #if os(iOS)
                 let ladder = ["#EXTM3U", "#EXT-X-STREAM-INF:BANDWIDTH=1,CODECS=\"avc1.64002A\",RESOLUTION=1920x1080", "https://a/1080h264",
                               "#EXT-X-STREAM-INF:BANDWIDTH=2,CODECS=\"vp09.02.41.10\",RESOLUTION=1920x1080", "https://a/1080hdr",

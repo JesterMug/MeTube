@@ -43,6 +43,17 @@ final class DurationStore {
 
     func text(for videoId: String) -> String? { entry(videoId).seconds.map(formatDuration) }
 
+    /// A length already looked up, if there is one (no request is made).
+    func seconds(for videoId: String) -> Int? { seconds[videoId] }
+
+    /// A length found elsewhere (`PlaylistLengths`): cards showing the video get it too.
+    func learned(_ videoId: String, seconds value: Int) {
+        guard seconds[videoId] != value else { return }
+        seconds[videoId] = value
+        entries[videoId]?.seconds = value
+        scheduleSave()
+    }
+
     func request(_ videoId: String) {
         guard seconds[videoId] == nil, !inFlight.contains(videoId) else { return }
         if let missed = misses[videoId], Date.now.timeIntervalSince(missed) < 86_400 { return }

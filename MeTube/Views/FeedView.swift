@@ -300,7 +300,7 @@ struct ContinueListeningRow: View {
                     ForEach(records) { record in
                         NavigationLink(value: Route.video(record.summary)) { cover(record) }
                             .buttonStyle(.plain)
-                            .contextMenu { VideoContextMenu(video: record.summary) }
+                            .videoMenu(record.summary)
                     }
                 }
                 .scrollTargetLayout()
@@ -365,7 +365,7 @@ struct ContinueWatchingRow: View {
     private func link(for record: WatchRecord) -> some View {
         NavigationLink(value: Route.video(record.summary)) { card(record) }
             .buttonStyle(.plain)
-            .contextMenu {
+            .videoMenu(record.summary) {
                 // Back to the start: it stays in History, and no longer counts as started.
                 Button("Remove from Continue Watching", systemImage: "minus.circle") {
                     withAnimation(.smooth(duration: 0.3)) {
@@ -374,7 +374,6 @@ struct ContinueWatchingRow: View {
                     }
                 }
                 Divider()
-                VideoContextMenu(video: record.summary)
             }
     }
 

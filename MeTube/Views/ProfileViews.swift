@@ -705,6 +705,15 @@ extension ModelContext {
         }
         resetProfile(profile)
         if isCurrent {
+            // Everything built from the library that's gone, on this device, goes with it; and every
+            // page is rebuilt (they hold rows that no longer exist).
+            RecapWriter.shared.forgetInFlight()
+            TopPicksModel.shared.forget()
+            BrowseModel.shared.forget()
+            #if !os(tvOS)
+            WidgetShelfWriter.clearFeedShelves()
+            #endif
+            ProfileState.shared.libraryWasErased()
             RecentSearches.shared.profileChanged()
             #if !os(tvOS)
             LibraryIndex.rebuild()

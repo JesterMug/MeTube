@@ -953,12 +953,12 @@ struct RelatedRow: View {
         if let onPlay {
             Button { onPlay(video) } label: { row }
                 .buttonStyle(.plain)
-                .contextMenu { VideoContextMenu(video: video) }
+                .videoMenu(video)
         } else {
             NavigationLink(value: Route.video(video)) { row }
                 .buttonStyle(.plain)
                 .hoverLift()
-                .contextMenu { VideoContextMenu(video: video) }
+                .videoMenu(video)
         }
     }
 

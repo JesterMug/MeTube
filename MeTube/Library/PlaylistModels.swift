@@ -220,6 +220,9 @@ struct PlaylistStats: Sendable, Equatable {
     var count = 0
     /// Total length of the videos whose length is known.
     var seconds = 0
+    /// Videos whose length isn't known yet (imported ones, until `PlaylistLengths` has asked): the
+    /// total is then "at least" that long.
+    var unknownLengths = 0
     /// The newest addition (the playlist's artwork).
     var newest: VideoSummary?
 }
@@ -231,11 +234,13 @@ extension LibraryMaintenance {
             predicate: #Predicate { $0.profileId == profile },
             sortBy: [SortDescriptor(\.addedAt, order: .reverse)]))) ?? []
         var stats: [String: PlaylistStats] = [:]
+        let lengthless = PlaylistLengths.withoutLength()
         for item in items {
             var entry = stats[item.playlistId] ?? PlaylistStats()
             if entry.newest == nil { entry.newest = item.summary }
             entry.count += 1
             entry.seconds += item.lengthSeconds ?? 0
+            if item.lengthSeconds == nil, !lengthless.contains(item.videoId) { entry.unknownLengths += 1 }
             stats[item.playlistId] = entry
         }
         return stats

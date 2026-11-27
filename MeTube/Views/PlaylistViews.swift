@@ -214,6 +214,7 @@ struct PlaylistView: View {
         .navigationSubtitle(items.isEmpty ? "" : summaryLine)
         #endif
         .environment(\.playlistContext, playlistId)
+        .fillsInPlaylistLengths(of: playlistId)
         // A video opened from this page plays the playlist from there. (Changes to a playlist while
         // it plays are followed from the root view, whether or not its page is open.)
         .onAppear { PlayQueue.shared.browse(playlistId: playlistId, name: pageTitle, videos: items.map(\.summary)) }
@@ -322,8 +323,8 @@ struct PlaylistView: View {
         let total = items.compactMap(\.lengthSeconds).reduce(0, +)
         let count = "\(items.count) video\(items.count == 1 ? "" : "s")"
         guard total > 0 else { return count }
-        let hours = total / 3600, minutes = (total % 3600) / 60
-        return count + " · " + (hours > 0 ? "\(hours) hr \(minutes) min" : "\(minutes) min")
+        let lengthless = PlaylistLengths.withoutLength()
+        return count + " · " + playlistLength(total, more: items.contains { $0.lengthSeconds == nil && !lengthless.contains($0.videoId) })
     }
 }
 
@@ -398,6 +399,7 @@ struct LibraryView: View {
         #endif
         .task { await refreshStats() }
         .task { await SharedPlaylists.shared.refresh() }
+        .fillsInPlaylistLengths()
         .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { _ in scheduleStatsRefresh() }
         #if os(iOS)
         .toolbar {
@@ -522,7 +524,8 @@ struct LibraryView: View {
             }
             VStack(alignment: .leading, spacing: 3) {
                 Text(list.name).font(rowTitleFont).lineLimit(2)
-                Text(videoCount(listStats.count) + (total > 0 ? " · \(total / 3600 > 0 ? "\(total / 3600) hr" : "\(total / 60) min")" : ""))
+                // "+" while some lengths are still being looked up: the total so far, not the whole.
+                Text(videoCount(listStats.count) + (total > 0 ? " · " + playlistLength(total, more: listStats.unknownLengths > 0) : ""))
                     .font(rowDetailFont).foregroundStyle(.muted)
             }
             Spacer()
@@ -575,4 +578,25 @@ struct LikeMenuItem: View {
             context.toggleLike(video)
         }
     }
+}
+
+extension View {
+    /// Imported videos come without lengths: filled in while this page is up, gently, so each
+    /// playlist's total ("· 4 hr") appears and stays. (The saves refresh the pages' figures.)
+    func fillsInPlaylistLengths(of playlist: String? = nil) -> some View {
+        task {
+            let profile = Profiles.currentId
+            while !Task.isCancelled, await PlaylistLengths.catchUp(profile: profile, playlist: playlist) {
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+    }
+}
+
+/// A playlist's total, the same wherever it's shown: "6 hr 48 min", "24 min". With "+" while some
+/// lengths are still being looked up (imported videos arrive without one): the total so far.
+func playlistLength(_ seconds: Int, more: Bool) -> String {
+    let hours = seconds / 3600, minutes = (seconds % 3600) / 60
+    let text = hours > 0 ? (minutes > 0 ? "\(hours) hr \(minutes) min" : "\(hours) hr") : "\(max(minutes, 1)) min"
+    return more ? text + "+" : text
 }

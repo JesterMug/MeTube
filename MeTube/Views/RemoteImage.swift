@@ -17,9 +17,11 @@ final class ImageCache: @unchecked Sendable {
     }()
     private let lock = NSLock()
     private var inFlight: [String: Task<CGImage?, Never>] = [:]
-    /// Addresses the server said don't exist (a size a video wasn't given), so they're not asked again
-    /// this run and the caller's fallback is used straight away.
-    private var missing: Set<URL> = []
+    /// Addresses the server said don't exist (a size a video wasn't given), and when it said so: not
+    /// asked again for a while, and the caller's fallback is used straight away. Only for a while,
+    /// because a video just published gets its pictures some minutes after it appears in a feed.
+    private var missing: [URL: Date] = [:]
+    static let missingFor: TimeInterval = 300
     private let urlCache: URLCache
     private let session: URLSession
 
@@ -40,7 +42,15 @@ final class ImageCache: @unchecked Sendable {
     }
 
     /// Whether `url` is known not to exist, so the fallback can be drawn without waiting.
-    func isMissing(_ url: URL) -> Bool { lock.withLock { missing.contains(url) } }
+    func isMissing(_ url: URL) -> Bool { lock.withLock { isMissingLocked(url) } }
+
+    /// (With the lock held.) A "not found" older than a few minutes is forgotten.
+    private func isMissingLocked(_ url: URL) -> Bool {
+        guard let since = missing[url] else { return false }
+        if Date.now.timeIntervalSince(since) < Self.missingFor { return true }
+        missing[url] = nil
+        return false
+    }
 
     /// The image at `url`, or nil if there's none: a "not found" (whatever picture the server sends with
     /// it) is never shown or cached, and a dropped connection is tried again before giving up.
@@ -48,7 +58,7 @@ final class ImageCache: @unchecked Sendable {
         let key = Self.key(url, maxPixels)
         if let hit = memory.object(forKey: key as NSString) { return hit }
         let task: Task<CGImage?, Never> = lock.withLock {
-            if missing.contains(url) { return Task { nil } }
+            if isMissingLocked(url) { return Task { nil } }
             if let running = inFlight[key] { return running }
             let session = session, urlCache = urlCache
             let task = Task.detached(priority: .userInitiated) { [weak self] () -> CGImage? in
@@ -114,7 +124,7 @@ final class ImageCache: @unchecked Sendable {
 
     private func markMissing(_ url: URL, cache: URLCache) {
         cache.removeCachedResponse(for: URLRequest(url: url))
-        lock.withLock { _ = missing.insert(url) }
+        lock.withLock { missing[url] = .now }
     }
 
     /// YouTube's grey "no thumbnail" picture (120×90), which some servers send with a success status
@@ -178,7 +188,16 @@ struct RemoteImage<Placeholder: View>: View {
             // A picture that doesn't come (a dropped connection, a busy server) is asked for again
             // while it's still on screen, a little later each time, rather than left blank until
             // the card is scrolled away and back.
-            for wait in [0, 3, 8, 20] {
+            // After the quick tries it asks again now and then for as long as it's on screen, further
+            // apart each time, so a picture is never blank for good but nothing is asked for in a hurry.
+            var attempt = 0
+            let waits: [Double] = [0, 3, 8, 20, 60, 120, 300, 300, 300, 300]
+            while attempt < waits.count {
+                // Every address is known not to exist (a video just published has no pictures yet):
+                // nothing to ask until that's forgotten, and then only a few more times.
+                let allMissing = [url, fallback, lastResort].compactMap({ $0 }).allSatisfy(ImageCache.shared.isMissing)
+                let wait = allMissing ? ImageCache.missingFor + 5 : waits[attempt]
+                attempt = allMissing ? max(attempt + 1, waits.count - 3) : attempt + 1
                 if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
                 guard !Task.isCancelled else { return }
                 var image: CGImage?
@@ -191,8 +210,6 @@ struct RemoteImage<Placeholder: View>: View {
                     loadedURL = url
                     return
                 }
-                // Every address is known not to exist: asking again won't change that.
-                if [url, fallback, lastResort].compactMap({ $0 }).allSatisfy(ImageCache.shared.isMissing) { return }
             }
         }
     }

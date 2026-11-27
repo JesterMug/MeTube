@@ -36,7 +36,7 @@ struct VideoCard: View {
         VStack(alignment: .leading, spacing: 14) {
             NavigationLink(value: Route.video(video)) { VideoThumbnail(video: video, progress: progress) }
                 .buttonStyle(.card)
-                .contextMenu { VideoContextMenu(video: video) }
+                .videoMenu(video)
             captions
         }
         #elseif os(iOS)
@@ -48,7 +48,7 @@ struct VideoCard: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .contextMenu { VideoContextMenu(video: video) }
+            .videoMenu(video)
             HStack(alignment: .top, spacing: 12) {
                 channelAvatar
                 NavigationLink(value: Route.video(video)) {
@@ -94,7 +94,7 @@ struct VideoCard: View {
                 .buttonStyle(.plain)
             }
         }
-        .contextMenu { VideoContextMenu(video: video) }
+        .videoMenu(video)
         #endif
     }
 
@@ -236,6 +236,72 @@ struct VideoThumbnail: View {
             .onDisappear { if video.duration == nil { DurationStore.shared.cancel(video.id) } }
     }
 }
+
+extension View {
+    /// A video's menu. On iPhone and iPad, holding down also lifts a larger card that shows what the
+    /// small one cuts short: the whole title, who made it, and (where there is one) why it's here.
+    func videoMenu<Extra: View>(_ video: VideoSummary, note: String? = nil, @ViewBuilder extra: () -> Extra = { EmptyView() }) -> some View {
+        #if os(iOS)
+        contextMenu {
+            extra()
+            VideoContextMenu(video: video)
+        } preview: {
+            VideoPreviewCard(video: video, note: note)
+        }
+        #else
+        contextMenu {
+            extra()
+            VideoContextMenu(video: video)
+        }
+        #endif
+    }
+}
+
+#if os(iOS)
+/// What lifts off the page when a video is held down: its picture, and everything about it in full.
+private struct VideoPreviewCard: View {
+    let video: VideoSummary
+    let note: String?
+
+    private static let width: CGFloat = UIDevice.current.userInterfaceIdiom == .pad ? 400 : 340
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Color.black
+                .frame(width: Self.width, height: Self.width * 9 / 16)
+                .overlay {
+                    RemoteImage(url: URL(string: "https://i.ytimg.com/vi/\(video.id)/hq720.jpg"), maxPixels: 1080,
+                                fallback: URL(string: thumbnailURL(for: video.id))) { Color.black }
+                }
+                .clipped()
+            VStack(alignment: .leading, spacing: 6) {
+                if let note, !note.isEmpty {
+                    Label(note, systemImage: "sparkles")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.tint)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                // (A saved video YouTube no longer gives a title for: deleted, or made private.)
+                Text(video.displayTitle.isEmpty ? "Video Unavailable" : video.displayTitle)
+                    .font(.headline)
+                    .fixedSize(horizontal: false, vertical: true)
+                // (Feed videos arrive without a length; the one looked up for the card is used.)
+                let details = [video.author, video.duration ?? DurationStore.shared.text(for: video.id)].compactMap { $0 }.filter { !$0.isEmpty }
+                if !details.isEmpty {
+                    Text(details.joined(separator: " · "))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(14)
+            .frame(width: Self.width, alignment: .leading)
+        }
+        .background(.background)
+        .accessibilityElement(children: .combine)
+    }
+}
+#endif
 
 struct VideoContextMenu: View {
     let video: VideoSummary
@@ -486,6 +552,6 @@ struct ShortCard: View {
         .buttonStyle(.plain)
         .hoverLift()
         #endif
-        .contextMenu { VideoContextMenu(video: video) }
+        .videoMenu(video)
     }
 }

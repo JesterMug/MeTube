@@ -340,6 +340,30 @@ extension EngineCheck {
                 let savedForLater = mixed.map { PickForMe.Candidate(video: $0, length: 600, addedAt: .now) }
                 expect("mood: the videos that say so, most words first",
                        PickForMe.picks(from: savedForLater, matching: ["gta", "bank", "heist"]).map(\.video.id), ["c", "b"])
+                // Top Picks from outside: about your topics, never bait, never a clip.
+                expect("bait: shouting and stock phrases", [Clickbait.score("YOU WON'T BELIEVE WHAT HAPPENED NEXT!!!") >= Clickbait.limit,
+                                                           Clickbait.score("I Tried The INSANE 24 Hour Challenge (GONE WRONG) 😱😱😱") >= Clickbait.limit,
+                                                           Clickbait.score("The Sicilian Defence, explained move by move") < 0.1,
+                                                           Clickbait.score("GTA 6 trailer breakdown: every detail in the PC build") < Clickbait.limit],
+                       [true, true, true, true])
+                expect("bait: ordinary titles pass", ["初心者向けチェス講座 定跡の考え方", "LEGO Technic challenge", "Here's why the M5 is insanely fast",
+                                                    "WWDC reaction: what iOS 27 changes", "Chemical reactions explained", "NASA and ESA plan a Mars return"]
+                    .map { Clickbait.score($0) < Clickbait.limit }, [true, true, true, true, true, true])
+                let chessTopic = Interest(name: "Chess", keywords: ["chess", "sicilian"])
+                func outsider(_ id: String, _ title: String, channel: String, length: String = "12:00") -> VideoSummary {
+                    VideoSummary(id: id, title: title, author: channel, channelId: "UC" + channel, duration: length, thumbnail: nil, views: nil, published: nil)
+                }
+                let found: [(video: VideoSummary, interest: Interest?, source: String?)] = [
+                    (outsider("o1", "CHESS PRO DESTROYED?! YOU WON'T BELIEVE IT!!!", channel: "bait"), chessTopic, nil),
+                    (outsider("o2", "Sicilian Defence: the main ideas", channel: "calm"), chessTopic, nil),
+                    (outsider("o3", "My morning routine", channel: "other"), chessTopic, nil),
+                    (outsider("o4", "Chess in sixty seconds", channel: "clip", length: "0:58"), chessTopic, nil),
+                    (outsider("o5", "A quiet walk", channel: "known"), nil, "Something"),
+                    (outsider("o6", "Chess endgames for club players", channel: "followed"), chessTopic, nil),
+                ]
+                let outsideTaste = Taste(channels: ["UCknown": 0.6])
+                expect("outside picks: on topic or a known channel, no bait, no clips, nothing followed",
+                       TopPicks.chosen(from: found, interests: [chessTopic], taste: outsideTaste, subscribed: ["UCfollowed"], limit: 5).map(\.id).sorted(), ["o2", "o5"])
                 expect("mood: nothing fits, nothing picked", PickForMe.picks(from: savedForLater, matching: ["comedy", "prank"]).count, 0)
                 let asked = LibrarySearch.grounded(keywords: ["chess", "tournament", "long"], channel: "Magnus Carlsen", place: .liked, when: .thisWeek,
                                                    unfinished: true, length: .long, request: "the long chess video I didn't finish last week",

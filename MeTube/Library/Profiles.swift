@@ -75,6 +75,10 @@ final class ProfileState {
     static let shared = ProfileState()
 
     private(set) var currentId: String = Profiles.currentId
+    /// Bumped when the profile showing is emptied (Reset Profile): every page is rebuilt, as it is for
+    /// another profile, so none goes on holding rows that no longer exist.
+    private(set) var resets = 0
+    func libraryWasErased() { resets += 1 }
     /// Apple TV asks who's watching once per launch.
     var askedWhoIsWatching = false
 
@@ -195,6 +199,10 @@ extension ModelContext {
         let name = id.isEmpty ? "main" : id
         UserDefaults.standard.removeObject(forKey: id.isEmpty ? "search.recent" : "search.recent.\(id)")
         UserDefaults.standard.removeObject(forKey: "watchLog.backfilled.\(name)")
+        // Its saved feed and Top Picks: built from the library that's gone.
+        for file in id.isEmpty ? ["feed", "top-picks", "top-picks-v2"] : ["feed-\(id)", "top-picks-\(id)", "top-picks-v2-\(id)"] {
+            try? FileManager.default.removeItem(at: URL.cachesDirectory.appending(path: "MeTube/\(file).json"))
+        }
     }
 }
 

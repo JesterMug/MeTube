@@ -33,6 +33,14 @@ final class BrowseModel {
     /// Bumped per refresh, so a slower earlier one never replaces a newer result.
     private var generation = 0
 
+    /// The profile showing was emptied: its tiles go.
+    func forget() {
+        generation += 1
+        builtFor = nil
+        tiles = []
+        isLoaded = false
+    }
+
     /// Rebuilds when the profile or the feed has changed since the last time.
     func refresh(feed: [VideoSummary], progress: [String: Double]) async {
         let key = (Profiles.currentId, feed.count)

@@ -1,4 +1,9 @@
 import AVFoundation
+#if canImport(UIKit)
+import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
 import Observation
 #if os(macOS)
 import CoreAudio
@@ -39,8 +44,18 @@ final class RecapSoundtrack {
         /// Speech sits lower under the cards than music does.
         var level: Float { isSong ? 0.45 : 0.3 }
 
-        init(video: RecapVideo, isSong: Bool = false, picture: Bool = true) {
-            showsPicture = picture && !isSong
+        /// Moving pictures nobody pressed play on are the person's call: off when they've turned off
+        /// Auto-Play Video Previews, or asked for less motion. The sound plays either way.
+        @MainActor static var mayShowPictures: Bool {
+            #if os(macOS)
+            !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            #else
+            UIAccessibility.isVideoAutoplayEnabled && !UIAccessibility.isReduceMotionEnabled
+            #endif
+        }
+
+        @MainActor init(video: RecapVideo, isSong: Bool = false, picture: Bool = true) {
+            showsPicture = picture && !isSong && Self.mayShowPictures
             videoId = video.id
             if isSong {
                 let artist = WatchKind.artistName(fromChannel: video.channelName ?? "")

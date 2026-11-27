@@ -242,7 +242,7 @@ struct PlayingListSection: View {
                     .allowsHitTesting(!isCurrent)
                     .accessibilityAddTraits(isCurrent ? .isSelected : [])
                     .accessibilityRemoveTraits(isCurrent ? .isButton : [])
-                    .contextMenu { VideoContextMenu(video: video) }
+                    .videoMenu(video)
                 }
                 if list.videos.count > shown.count || showsAll {
                     Button(showsAll ? "Show Less" : "Show All \(list.videos.count)") { withAnimation(.smooth) { showsAll.toggle() } }

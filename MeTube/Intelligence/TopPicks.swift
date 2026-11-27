@@ -11,6 +11,50 @@ struct TopPick: Identifiable, Hashable, Sendable, Codable {
     var id: String { video.id }
 }
 
+/// How much a title is bait rather than a description of its video, 0...1, from the title alone:
+/// shouting, piled-up punctuation and emoji, and the stock phrases. Rules, not a model: it runs over
+/// every candidate, and a title either shouts or it doesn't.
+enum Clickbait {
+    static func score(_ title: String) -> Double {
+        // Words in a script that has capitals at all (Japanese, Chinese and Korean have none, and
+        // can't shout this way).
+        let words = title.split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "'" && $0 != "’" }).map(String.init)
+        let cased = words.filter { $0.lowercased() != $0.uppercased() }
+        guard title.filter(\.isLetter).count >= 8 else { return 0 }
+        var score = 0.0
+        // Shouting: whole words in capitals. Judged only in a title long enough to tell, and an
+        // acronym or two ("LEGO", "WWDC") is not shouting.
+        let shouted = cased.filter { $0.count >= 4 && $0 == $0.uppercased() }
+        if cased.count >= 5 {
+            let share = Double(shouted.count) / Double(cased.count)
+            score += share >= 0.6 ? 0.5 : share >= 0.35 && shouted.count >= 3 ? 0.3 : shouted.count >= 3 ? 0.15 : 0
+        }
+        // "!!!", "?!", "???"
+        if title.contains("!!") || title.contains("?!") || title.contains("!?") || title.contains("??") { score += 0.25 }
+        else if title.filter({ $0 == "!" }).count >= 2 { score += 0.15 }
+        let emoji = title.unicodeScalars.filter { $0.properties.isEmojiPresentation }.count
+        score += emoji >= 3 ? 0.3 : emoji >= 1 ? 0.1 : 0
+        // Stock phrases, matched as whole words ("insane", never "insanely"; "prank", never "prankster").
+        let spoken = " " + words.map { $0.lowercased().replacingOccurrences(of: "’", with: "'") }.joined(separator: " ") + " "
+        let hits = phrases.filter { spoken.contains(" \($0) ") }.count
+        score += hits >= 2 ? 0.5 : hits == 1 ? 0.3 : 0
+        return min(1, score)
+    }
+
+    /// At or above this, a video from outside your subscriptions isn't suggested.
+    static let limit = 0.45
+
+    /// Phrases that sell rather than describe. Kept to ones an honest title seldom needs: "reaction",
+    /// "challenge", "here's why" and the like are everyday words in chess, science and tech titles.
+    private static let phrases = [
+        "you won't believe", "you wont believe", "gone wrong", "goes wrong", "gone sexual", "not clickbait", "shocking",
+        "i can't believe", "what happens next", "will blow your mind", "mind blowing", "must see", "must watch",
+        "nobody is talking about", "no one is talking about", "it's over", "at 3am", "at 3 am", "prank", "pranked",
+        "giveaway", "free robux", "free v bucks", "secret trick", "one weird trick", "doctors hate", "watch before",
+        "deleted soon", "gets heated", "meltdown", "rage quit", "storytime", "caught on camera", "insane", "exposed",
+    ]
+}
+
 /// Top Picks for You (the first row on Home): a handful of things worth watching next. Mostly from the
 /// channels you follow, and not only their newest uploads; one you saved for later; and, for variety,
 /// a few from outside your subscriptions, found by searching for what you watch. Worked out on the
@@ -28,12 +72,15 @@ enum TopPicks {
             let affinity = taste.affinity(video.channelId)
             let topic = interests.first { $0.fits(video) }
             let age = video.publishedDate.map { max(0, now.timeIntervalSince($0)) / 86_400 } ?? 30
-            let score = affinity * 0.55 + (topic != nil ? 0.3 : 0) + max(0, 1 - age / 60) * 0.15
+            // Your channels' own videos are yours to judge, so bait only nudges them down the row.
+            let score = affinity * 0.55 + (topic != nil ? 0.3 : 0) + max(0, 1 - age / 60) * 0.15 - Clickbait.score(video.title) * 0.15
             guard score >= 0.25 else { continue }
             let isOlder = age > 14
             let reason: String
             if isOlder, let author = video.author {
                 reason = "You missed this from \(author)"
+            } else if taste.liked[video.channelId ?? ""] ?? 0 >= 0.5, let author = video.author {
+                reason = "Because you like \(author)"
             } else if affinity >= 0.5, let author = video.author {
                 reason = "Because you watch \(author)"
             } else if let topic {
@@ -62,36 +109,63 @@ enum TopPicks {
         return picks
     }
 
-    /// From outside your subscriptions: what YouTube returns for your top topics, and what it relates
-    /// to the last thing you watched, less anything you follow already, have seen, or that's a Short.
+    /// From outside your subscriptions, and held to a higher bar than what you follow: a video is
+    /// offered only if its title is plainly about one of your topics (or it's from a channel you
+    /// already watch without following), it isn't bait, and it isn't a clip. What YouTube returns for
+    /// a search is only where the candidates come from; which ones are shown is decided here, by
+    /// what you watch and like.
     @MainActor
-    static func outside(interests: [Interest], taste: Taste, subscribed: Set<String>, limit: Int = 4) async -> [TopPick] {
-        func isNew(_ video: VideoSummary) -> Bool {
-            video.isShort != true && !taste.watched.contains(video.id) && !(video.channelId.map(subscribed.contains) ?? false)
-        }
-        var picks: [TopPick] = []
-        var seen = Set<String>(), channels = Set<String>()
-        func take(_ videos: [VideoSummary], reason: String, upTo count: Int) {
-            var taken = 0
-            for video in videos where taken < count && isNew(video) && seen.insert(video.id).inserted {
-                // One a channel: these are for variety.
-                guard channels.insert(video.channelId ?? video.author ?? video.id).inserted else { continue }
-                picks.append(TopPick(video: video, reason: reason))
-                taken += 1
-            }
-        }
-        for interest in interests.prefix(2) {
+    static func outside(interests: [Interest], taste: Taste, subscribed: Set<String>, limit: Int = 3) async -> [TopPick] {
+        var candidates: [(video: VideoSummary, interest: Interest?, source: String?)] = []
+        for interest in interests.prefix(3) {
             guard let results = try? await YouTubeEngine.shared.search(interest.searchQuery).videos else { continue }
-            take(results, reason: "More \(interest.name), beyond your channels", upTo: 2)
+            candidates += results.map { ($0, interest, nil) }
         }
-        if picks.count < limit, let last = taste.recentVideos.first,
-           let related = try? await YouTubeEngine.shared.watchExtras(last.id).related {
-            take(related, reason: "Because you watched \(last.title)", upTo: limit - picks.count)
+        if let last = taste.recentVideos.first, let related = try? await YouTubeEngine.shared.watchExtras(last.id).related {
+            candidates += related.map { ($0, nil, last.title) }
         }
-        return Array(picks.prefix(limit))
+        return chosen(from: candidates, interests: interests, taste: taste, subscribed: subscribed, limit: limit)
     }
 
-    /// The row: mostly yours, with one from outside after every two, and the Watch Later reminder third.
+    /// The choosing, apart from the fetching (so it can be checked): the best few, one a channel.
+    static func chosen(from candidates: [(video: VideoSummary, interest: Interest?, source: String?)], interests: [Interest],
+                       taste: Taste, subscribed: Set<String>, limit: Int) -> [TopPick] {
+        struct Scored { let pick: TopPick; let score: Double; let channel: String }
+        var scored: [Scored] = []
+        var seen = Set<String>()
+        for candidate in candidates {
+            let video = candidate.video
+            guard video.isShort != true, !taste.watched.contains(video.id), !(video.channelId.map(subscribed.contains) ?? false),
+                  seen.insert(video.id).inserted else { continue }
+            // A clip under two minutes is rarely what a topic search was for.
+            if let length = video.duration.flatMap(parseDuration), length < 120 { continue }
+            let bait = Clickbait.score(video.title)
+            guard bait < Clickbait.limit else { continue }
+            let affinity = taste.affinity(video.channelId)
+            // About one of your topics by its own title or channel, not merely returned for the search.
+            let topic = candidate.interest.flatMap { $0.fits(video) ? $0 : nil } ?? interests.first { $0.fits(video) }
+            guard topic != nil || affinity >= 0.2 else { continue }
+            let score = (topic != nil ? 0.5 : 0) + affinity * 0.5 - bait * 0.4
+            let reason: String
+            if affinity >= 0.2, let author = video.author {
+                reason = "You watch \(author), but don't follow"
+            } else if let topic {
+                reason = "More \(topic.name), beyond your channels"
+            } else {
+                reason = candidate.source.map { "Because you watched \($0)" } ?? "Beyond your channels"
+            }
+            scored.append(Scored(pick: TopPick(video: video, reason: reason), score: score, channel: video.channelId ?? video.author ?? video.id))
+        }
+        var channels = Set<String>()
+        var picks: [TopPick] = []
+        for entry in scored.sorted(by: { ($0.score, $1.pick.id) > ($1.score, $0.pick.id) }) where picks.count < limit {
+            // One a channel: these are for variety.
+            if channels.insert(entry.channel).inserted { picks.append(entry.pick) }
+        }
+        return picks
+    }
+
+    /// The row: mostly yours, with one from outside after every three, and the Watch Later reminder third.
     static func mix(inside: [TopPick], saved: TopPick?, outside: [TopPick], limit: Int = TopPicks.limit) -> [TopPick] {
         var inside = inside, outside = outside
         var picks: [TopPick] = []
@@ -100,7 +174,7 @@ enum TopPicks {
         var slot = 0
         while picks.count < limit, !(inside.isEmpty && outside.isEmpty) {
             if slot == 2, let saved { add(saved) }
-            if slot % 3 == 2, !outside.isEmpty { add(outside.removeFirst()) } else if !inside.isEmpty { add(inside.removeFirst()) } else { add(outside.removeFirst()) }
+            if slot % 4 == 3, !outside.isEmpty { add(outside.removeFirst()) } else if !inside.isEmpty { add(inside.removeFirst()) } else { add(outside.removeFirst()) }
             slot += 1
         }
         if picks.count < 3, let saved { add(saved) }
@@ -128,7 +202,16 @@ final class TopPicksModel {
     }
 
     private static func outsideFile(_ profile: String) -> URL {
-        URL.cachesDirectory.appending(path: profile.isEmpty ? "MeTube/top-picks.json" : "MeTube/top-picks-\(profile).json")
+        URL.cachesDirectory.appending(path: // (v2: chosen by topic and likes, bait left out; what the first way found isn't shown again.)
+        profile.isEmpty ? "MeTube/top-picks-v2.json" : "MeTube/top-picks-v2-\(profile).json")
+    }
+
+    /// The profile showing was emptied: its picks go, here and in the widget.
+    func forget() {
+        generation += 1
+        builtFor = nil
+        builtAt = .distantPast
+        publish([])
     }
 
     /// Rebuilds when the profile or the feed has changed since the last time, or it has been a while.
@@ -254,7 +337,7 @@ private struct TopPickCard: View {
             #if os(tvOS)
             NavigationLink(value: Route.video(pick.video)) { VideoThumbnail(video: pick.video, progress: progress) }
                 .buttonStyle(.card)
-                .contextMenu { VideoContextMenu(video: pick.video) }
+                .videoMenu(pick.video, note: pick.reason)
             captions
             #else
             NavigationLink(value: Route.video(pick.video)) {
@@ -269,7 +352,7 @@ private struct TopPickCard: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .contextMenu { VideoContextMenu(video: pick.video) }
+            .videoMenu(pick.video, note: pick.reason)
             #endif
         }
         .accessibilityElement(children: .combine)

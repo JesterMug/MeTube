@@ -46,6 +46,13 @@ final class FeedModel {
     /// Another profile is showing: its own saved feed at once, refreshed by the home page as usual.
     func profileChanged() {
         guard profileId != Profiles.currentId else { return }
+        startAfresh()
+    }
+
+    /// The profile showing was emptied: nothing of its feed stays (its saved copy is already gone).
+    func libraryErased() { startAfresh() }
+
+    private func startAfresh() {
         profileId = Profiles.currentId
         refreshTask?.cancel()
         refreshTask = nil

@@ -106,6 +106,15 @@ enum WidgetShelfWriter {
         }
     }
 
+    /// The profile showing was emptied: the shelves that come from its feed are emptied too (the
+    /// library's own are rewritten by `update()` after the save).
+    static func clearFeedShelves() {
+        write { shelf in
+            shelf.topPicks = []
+            shelf.latest = []
+        }
+    }
+
     /// Home's Top Picks, with why each is there.
     static func setTopPicks(_ picks: [TopPick]) {
         let videos = picks.prefix(4).map { video($0.video, note: $0.reason) }

@@ -934,12 +934,13 @@ private struct CardLayout<Content: View>: View {
                     .frame(height: natural > 0 ? natural * fit : nil, alignment: .topLeading)
             }
             Spacer(minLength: 0)
-            // (Not under the picture floating in that corner.)
-            if let hint, soundtrack?.playing?.showsPicture != true {
+            if let hint {
                 Text(hint)
                     .font(RecapMetrics.font(13, .medium))
                     .opacity(0.6)
-                    .frame(maxWidth: .infinity)
+                    // Beside the picture floating in the trailing corner, not under it.
+                    .frame(maxWidth: .infinity, alignment: soundtrack?.playing?.showsPicture == true ? .leading : .center)
+                    .animation(.smooth(duration: 0.3), value: soundtrack?.playing?.showsPicture)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { hintHeight = $0 }
                     .entrance(8)
             }
@@ -1002,7 +1003,8 @@ private struct RecapVideoRow: View {
             Rectangle().fill(.white.opacity(0.12))
         }
         .frame(width: 112 * RecapMetrics.scale, height: 63 * RecapMetrics.scale)
-        .recapLivePicture(video.id)
+        // (Still: the video on the soundtrack plays in the floating picture alone. One player draws
+        // in one layer at a time.)
         .clipShape(.rect(cornerRadius: 10 * RecapMetrics.scale, style: .continuous))
         .overlay(alignment: .center) {
             Image(systemName: "play.fill")

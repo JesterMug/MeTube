@@ -14,10 +14,16 @@ struct Taste: Sendable {
     var watched: Set<String> = []
     /// Recently watched videos, newest first (for finding interests, and artwork for them).
     var recentVideos: [VideoSummary] = []
+    /// 0...1 per channel ID, from the videos you've liked (1 = the channel you've liked most from).
+    var liked: [String: Double] = [:]
 
     var recentTitles: [String] { recentVideos.map(\.title).filter { !$0.isEmpty } }
 
-    func affinity(_ channelId: String?) -> Double { channelId.flatMap { channels[$0] } ?? 0 }
+    /// How much a channel is yours: what you watch of it, lifted by what you've liked from it.
+    func affinity(_ channelId: String?) -> Double {
+        guard let channelId else { return 0 }
+        return min(1, (channels[channelId] ?? 0) + 0.35 * (liked[channelId] ?? 0))
+    }
 }
 
 extension LibraryMaintenance {
@@ -41,8 +47,20 @@ extension LibraryMaintenance {
         var recent = FetchDescriptor<WatchRecord>(predicate: #Predicate { $0.profileId == profile },
                                                   sortBy: [SortDescriptor(\.lastWatched, order: .reverse)])
         recent.fetchLimit = 80
+        // Likes: the newest few hundred, counted per channel.
+        let likedList = Playlist.likedId
+        var likes = FetchDescriptor<PlaylistItem>(predicate: #Predicate { $0.profileId == profile && $0.playlistId == likedList },
+                                                  sortBy: [SortDescriptor(\.addedAt, order: .reverse)])
+        likes.fetchLimit = 400
+        likes.propertiesToFetch = [\.channelId]
+        var likeCounts: [String: Double] = [:]
+        for item in (try? modelContext.fetch(likes)) ?? [] {
+            if let channel = item.channelId, !channel.isEmpty { likeCounts[channel, default: 0] += 1 }
+        }
+        let mostLiked = likeCounts.values.max() ?? 1
         return Taste(channels: channels, watched: Set(((try? modelContext.fetch(ids)) ?? []).map(\.videoId)),
-                     recentVideos: ((try? modelContext.fetch(recent)) ?? []).map(\.summary))
+                     recentVideos: ((try? modelContext.fetch(recent)) ?? []).map(\.summary),
+                     liked: likeCounts.mapValues { ($0 / mostLiked).squareRoot() })
     }
 }
 

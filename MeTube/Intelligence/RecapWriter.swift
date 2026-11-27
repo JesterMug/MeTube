@@ -137,6 +137,12 @@ final class RecapWriter {
         prepare(.year(of: .now), profile: profile)
     }
 
+    /// The profile's library was erased: a reading under way is for figures that no longer exist.
+    func forgetInFlight() {
+        resets += 1
+        inFlight = [:]
+    }
+
     // MARK: Reading
 
     #if !os(tvOS)

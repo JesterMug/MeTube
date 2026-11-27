@@ -131,6 +131,8 @@ struct SettingsView: View {
                 Toggle("Record Watch Time", isOn: $recordsWatchTime)
                 Toggle("Recap Soundtrack", isOn: $recapSoundtrack)
                 #if !os(tvOS)
+                // Only where it can be written again: Apple Intelligence does the writing.
+                if AppleIntelligence.isReady || recapWasReset {
                 Button(recapWasReset ? "Recap Reset" : "Reset Recap…", systemImage: recapWasReset ? "checkmark.circle.fill" : "arrow.counterclockwise") {
                     confirmResetRecap = true
                 }
@@ -149,6 +151,7 @@ struct SettingsView: View {
                     } message: {
                         Text("Its titles and personal touches are written again from your watch history. Nothing you watched is removed.")
                     }
+                }
                 #endif
                 Button("Clear Search History", systemImage: "magnifyingglass", role: .destructive) {
                     confirmClearSearches = true

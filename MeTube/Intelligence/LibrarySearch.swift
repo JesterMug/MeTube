@@ -392,7 +392,7 @@ private struct LibraryMatchRow: View {
         .buttonStyle(.borderless)
         #else
         .buttonStyle(.plain)
-        .contextMenu { VideoContextMenu(video: match.video) }
+        .videoMenu(match.video)
         #endif
     }
 

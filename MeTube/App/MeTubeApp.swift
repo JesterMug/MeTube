@@ -44,8 +44,10 @@ struct MeTubeApp: App {
         WindowGroup {
             RootView()
                 // Another profile: every page is rebuilt with that profile's library.
-                .id(ProfileState.shared.currentId)
+                // (And the same profile emptied: see `ProfileState.resets`.)
+                .id("\(ProfileState.shared.currentId)#\(ProfileState.shared.resets)")
                 .transition(.opacity)
+                .onChange(of: ProfileState.shared.resets) { feed.libraryErased() }
                 .onChange(of: ProfileState.shared.currentId) { _, profile in
                     feed.profileChanged()
                     Task { await LibraryMaintenance.background().backfillWatchLog(profile: profile) }

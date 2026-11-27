@@ -352,7 +352,10 @@ private struct HistoryCard: View {
             } else {
                 NavigationLink(value: Route.video(video)) { card }
                     .buttonStyle(.plain)
-                    .contextMenu { menu }
+                    .videoMenu(video) {
+                        Button("Remove from History", systemImage: "minus.circle", role: .destructive, action: remove)
+                        Divider()
+                    }
             }
         }
         #endif

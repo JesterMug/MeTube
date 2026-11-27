@@ -732,6 +732,9 @@ struct WatchView: View {
         .opacity(0.35)
         .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.35),
                                      .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+        // Drawn once and kept as a picture: a blur this wide, left live, is worked out again whenever
+        // anything over it moves (the page scrolling, the video beside it).
+        .drawingGroup()
         .ignoresSafeArea(edges: .top)
         .allowsHitTesting(false)
         .accessibilityHidden(true)

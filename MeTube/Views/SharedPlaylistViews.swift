@@ -154,10 +154,11 @@ struct SharedPlaylistView: View {
         // Only while the app is in front, and less often when iCloud isn't answering.
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
-            var wait = 15.0
+            var wait = 30.0
             while !Task.isCancelled {
-                await store.refresh()
-                wait = store.problem == nil ? 15 : min(wait * 2, 120)
+                // Each look reads every shared list from iCloud: not while a video is playing over this page.
+                if PlaybackSession.current?.isPlaying != true { await store.refresh() }
+                wait = store.problem == nil ? 30 : min(wait * 2, 120)
                 try? await Task.sleep(for: .seconds(wait))
             }
         }

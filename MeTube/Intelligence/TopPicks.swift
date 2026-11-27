@@ -251,7 +251,7 @@ private struct TopPickCard: View {
             NavigationLink(value: Route.video(pick.video)) {
                 VStack(alignment: .leading, spacing: 10) {
                     // Sized outright, so every card's picture is the same whatever its image or title.
-                    VideoThumbnail(video: pick.video, progress: progress, cornerRadius: 16)
+                    VideoThumbnail(video: pick.video, progress: progress, cornerRadius: 16, maxPixels: 800)
                         .frame(width: TopPicksRow.cardWidth, height: TopPicksRow.cardWidth * 9 / 16)
                         .shadow(color: .black.opacity(0.3), radius: 14, y: 8)
                     captions

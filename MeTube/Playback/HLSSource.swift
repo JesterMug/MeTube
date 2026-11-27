@@ -102,6 +102,9 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
         let (data, response) = try await URLSession.shared.data(from: manifestURL)
         if let http = response as? HTTPURLResponse, http.statusCode != 200 { throw URLError(.badServerResponse) }
         var master = Self.preferOriginalAudio(String(decoding: data, as: UTF8.self))
+        #if os(iOS)
+        master = Self.hardwareFirst(master)
+        #endif
         master = Self.startWithVariant(nearest: startHeight, in: master)
         #if os(tvOS)
         // Apple TV uses the system player, which shows subtitle groups natively; Mac and iPhone draw captions themselves.
@@ -357,6 +360,25 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
             let value = isOriginal(line) ? "YES" : "NO"
             return set("AUTOSELECT", value, in: set("DEFAULT", value, in: line))
         }.joined(separator: "\n")
+    }
+
+    /// iPhone and iPad: at every size YouTube offers in H.264, only the H.264 stream is kept. YouTube
+    /// lists each size two or three times over (H.264, VP9, and VP9 in HDR at up to twice the data),
+    /// and left to choose, AVPlayer takes the heaviest. H.264 is decoded by the chip on every device;
+    /// the others cost more power for a picture that looks the same on a small screen. Sizes YouTube
+    /// only has in VP9 (1440p, 4K) are left alone, so they can still be chosen.
+    static func hardwareFirst(_ master: String) -> String {
+        var lines = master.components(separatedBy: "\n")
+        func height(_ line: String) -> Int? {
+            guard let r = line.range(of: #"RESOLUTION=\d+x(\d+)"#, options: .regularExpression) else { return nil }
+            return Int(line[r].split(separator: "x").last ?? "")
+        }
+        let variants = lines.indices.filter { lines[$0].hasPrefix("#EXT-X-STREAM-INF:") && $0 + 1 < lines.count }
+        let inH264 = Set(variants.filter { lines[$0].contains("avc1") }.compactMap { height(lines[$0]) })
+        for index in variants.reversed() where !lines[index].contains("avc1") {
+            if let height = height(lines[index]), inH264.contains(height) { lines.removeSubrange(index...index + 1) }
+        }
+        return lines.joined(separator: "\n")
     }
 
     /// AVPlayer starts with the first variant listed. Put the best one at or below `height` first,

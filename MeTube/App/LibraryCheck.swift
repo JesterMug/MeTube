@@ -206,7 +206,7 @@ extension EngineCheck {
                 log("gta1aaaaaaa", "Breaking Heisenberg out of GTA Online", "Pathfinder Plays", at: -365 * day + 5000, seconds: 700, length: 716, kind: "yt:Gaming")
                 // Two years before: one video finished over three sittings then watched again (one rewatch
                 // in four viewings), and another only ever resumed (none).
-                for (part, seconds) in [400.0, 500, 290, 1100].enumerated() { log("rew1aaaaaaa", "A Long Build", "Slow Workshop", at: -730 * day + Double(part) * 4000, seconds: seconds, length: 1200) }
+                for (part, seconds) in ([400, 500, 290, 1100] as [Double]).enumerated() { log("rew1aaaaaaa", "A Long Build", "Slow Workshop", at: -730 * day + Double(part) * 4000, seconds: seconds, length: 1200) }
                 for part in 0..<3 { log("res1aaaaaaa", "Never Finished", "Slow Workshop", at: -729 * day + Double(part) * 4000, seconds: 200, length: 3600) }
                 try musicBox.mainContext.save()
                 let fewSongs = await musicLibrary.recap(for: .year(2022), profile: profile)
@@ -283,6 +283,24 @@ extension EngineCheck {
                 expect("topics: a channel that is mostly the topic", topics.last?.channels ?? [], ["UCKitchen"])
                 expect("topics: a cooking video fits Cooking, not Chess",
                        [topics[1].fits(watched("g", "Apple crumble", "Kitchen")), topics[0].fits(watched("g", "Apple crumble", "Kitchen"))], [true, false])
+                // A channel that covers all sorts lends a topic the titles that say so, never itself.
+                let mixed = [watched("a", "He Should Stop Going to Restaurants", "Commentary"), watched("b", "GTA 6 Got Delayed Again", "Commentary"),
+                             watched("c", "I Robbed A Bank In GTA RP", "Commentary"), watched("d", "This Airline is a Scam", "Commentary"),
+                             watched("e", "Chess opening traps", "ChessTalk"), watched("f", "Sicilian Defense explained", "ChessTalk")]
+                let careful = Interests.interests(from: [("GTA", [1, 2]), ("Chess", [4, 5])], videos: mixed, whole: ["UCChessTalk"])
+                expect("topics: a mixed channel isn't filed under one of its subjects", careful.first { $0.name == "GTA" }?.channels ?? ["-"], [String]())
+                expect("topics: its other videos stay out, the ones that say so are in",
+                       mixed.prefix(4).map { video in careful.first { $0.name == "GTA" }?.fits(video) ?? true }, [false, true, true, false])
+                expect("topics: a channel about one subject is filed whole", careful.first { $0.name == "Chess" }?.channels ?? [], ["UCChessTalk"])
+                expect("topics: two answers agree", [Interests.agreed("Chess", "chess"), Interests.agreed("PC Hardware", "Hardware"), Interests.agreed("GTA", "Gaming")].map { $0 ?? "-" },
+                       ["Chess", "Hardware", "-"])
+                #if os(iOS)
+                let ladder = ["#EXTM3U", "#EXT-X-STREAM-INF:BANDWIDTH=1,CODECS=\"avc1.64002A\",RESOLUTION=1920x1080", "https://a/1080h264",
+                              "#EXT-X-STREAM-INF:BANDWIDTH=2,CODECS=\"vp09.02.41.10\",RESOLUTION=1920x1080", "https://a/1080hdr",
+                              "#EXT-X-STREAM-INF:BANDWIDTH=3,CODECS=\"vp09.00.51.08\",RESOLUTION=3840x2160", "https://a/2160vp9"].joined(separator: "\n")
+                expect("streams: H.264 alone where there is one, 4K kept",
+                       HLSSource.hardwareFirst(ladder).split(separator: "\n").filter { $0.hasPrefix("https") }.map(String.init), ["https://a/1080h264", "https://a/2160vp9"])
+                #endif
                 let asked = LibrarySearch.grounded(keywords: ["chess", "tournament", "long"], channel: "Magnus Carlsen", place: .liked, when: .thisWeek,
                                                    unfinished: true, length: .long, request: "the long chess video I didn't finish last week",
                                                    knownChannels: ["ChessCorner"])

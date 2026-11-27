@@ -160,13 +160,16 @@ struct VideoThumbnail: View {
     var progress: Double? = nil
     var cornerRadius: CGFloat = Layout.thumbnailRadius
     var showsDuration = true
+    /// The widest the picture is drawn, in pixels: small cards say so, and are decoded (and kept in
+    /// memory) at that size rather than a full-width card's.
+    var maxPixels = VideoThumbnail.fullWidth
 
     #if os(tvOS)
-    private static let maxPixels = 1000
+    static let fullWidth = 1000
     #elseif os(iOS)
-    private static let maxPixels = 1100  // a full-width card on iPhone, at 3× (Retina)
+    static let fullWidth = 1100  // a full-width card on iPhone, at 3× (Retina)
     #else
-    private static let maxPixels = 720
+    static let fullWidth = 720
     #endif
 
     /// YouTube's 1280×720 thumbnail; the one the list gave (often 320×180) if a video has none.
@@ -177,12 +180,12 @@ struct VideoThumbnail: View {
         Color.clear
             .aspectRatio(16 / 9, contentMode: .fit)
             .overlay {
-                let original = RemoteImage(url: sharp ?? given, maxPixels: Self.maxPixels, fallback: sharp == nil ? nil : given) {
+                let original = RemoteImage(url: sharp ?? given, maxPixels: maxPixels, fallback: sharp == nil ? nil : given) {
                     Rectangle().fill(.quaternary)
                 }
                 // DeArrow's frame when there is one (YouTube's shows until it has loaded).
                 if let better = DeArrow.shared.thumbnail(id: video.id) {
-                    RemoteImage(url: better, maxPixels: Self.maxPixels) { original }
+                    RemoteImage(url: better, maxPixels: maxPixels) { original }
                         .transition(.opacity)
                 } else {
                     original
@@ -220,7 +223,14 @@ struct VideoThumbnail: View {
                 }
             }
             .clipShape(.rect(cornerRadius: cornerRadius, style: .continuous))
-            .onAppear { if video.duration == nil { DurationStore.shared.request(video.id) } }
+            // Its length, if the list didn't give one: asked for once the card has stayed on screen a
+            // moment, so scrolling quickly past a hundred cards asks about none of them.
+            .task(id: video.id) {
+                guard showsDuration, video.duration == nil else { return }
+                try? await Task.sleep(for: .milliseconds(350))
+                guard !Task.isCancelled else { return }
+                DurationStore.shared.request(video.id)
+            }
             .onDisappear { if video.duration == nil { DurationStore.shared.cancel(video.id) } }
     }
 }

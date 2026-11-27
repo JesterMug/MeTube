@@ -25,13 +25,24 @@ extension EngineCheck {
                 ("Chess endgames every beginner gets wrong", "Chess Talk"), ("James Webb found something strange", "PBS Space Time"),
                 ("How to season a cast iron pan", "Joshua Weissman"), ("Apple pie from scratch", "Joshua Weissman"),
                 ("Apple's new MacBook is weird", "Circuit Lab"), ("Me at the zoo", "jawed"),
+                // Channels that cover all sorts: they must not be filed whole under one title's subject.
+                ("He Should Stop Going to Restaurants", "frostbyte9"), ("He Might be Having the Saddest Thanksgiving", "frostbyte9"),
+                ("GTA 6 Got Delayed Again", "frostbyte9"), ("This Airline is a Scam", "frostbyte9"), ("Worst Movie of the Year", "frostbyte9"),
+                ("Why Is Everyone Smiling At Work...", "BrambleBox"), ("I Became A Millionaire In GTA 5 RP", "BrambleBox"),
+                ("GTA 5 But Every Car Explodes", "BrambleBox"), ("This Horror Game Made Me Quit", "BrambleBox"),
+                ("The Hardest Level In Geometry Dash", "BrambleBox"), ("I Robbed A Bank In GTA RP", "BrambleBox"),
+                ("Quantum gravity might be testable after all", "Veritasium"), ("The trouble with string theory", "Veritasium"),
+                ("How far away is the edge of the universe?", "PBS Space Time"), ("The $200 GPU that beats last year's flagship", "Hardware Unboxed"),
+                ("Is 8GB of VRAM enough in 2026?", "Hardware Unboxed"),
             ]
             let videos = titles.enumerated().map { video($0.offset, $0.element.0, $0.element.1) }
             print("WITHOUT APPLE INTELLIGENCE")
             for interest in Interests.rules(from: videos.map(\.title)) { print("  \(interest.name): \(interest.keywords)") }
             guard AppleIntelligence.isReady else { print("\nApple Intelligence isn't available here: \(AppleIntelligence.status)"); exit(0) }
             print("\nTOPICS")
+            let began = Date.now
             let interests = await Interests.written(from: videos) ?? []
+            print("  (took \(String(format: "%.1f", Date.now.timeIntervalSince(began))) s)")
             for interest in interests {
                 let members = videos.filter(interest.fits).map(\.title)
                 print("  \(interest.name) → search “\(interest.searchQuery)”; words \(interest.keywords); channels \(interest.channels.map { $0.dropFirst(2) })")

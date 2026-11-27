@@ -179,9 +179,7 @@ struct MacMiniPlayerBar: View {
                     if session.isLive {
                         Text("LIVE").font(.caption.weight(.heavy)).foregroundStyle(Color.metubeRed)
                     } else {
-                        Text("\(formatDuration(Int(session.time))) / \(formatDuration(Int(session.duration ?? 0)))")
-                            .font(.callout.monospacedDigit())
-                            .foregroundStyle(.secondary)
+                        MiniTime(session: session)
                     }
                 }
                 .fixedSize()
@@ -231,6 +229,17 @@ struct MacMiniPlayerBar: View {
 
 /// A small live view of the player: a second layer on the same AVPlayer, with its own Picture in
 /// Picture, so going home with a video minimised carries on in PiP, and expanding PiP comes back.
+/// The bar's clock, on its own so each tick of it redraws nothing else in the bar.
+private struct MiniTime: View {
+    let session: PlaybackSession
+
+    var body: some View {
+        Text("\(formatDuration(Int(session.time))) / \(formatDuration(Int(session.duration ?? 0)))")
+            .font(.callout.monospacedDigit())
+            .foregroundStyle(.secondary)
+    }
+}
+
 struct MiniVideo: View {
     let session: PlaybackSession
     @State private var host = PlayerLayerHost(fill: true)

@@ -165,7 +165,7 @@ final class PlaybackSession {
             PlaybackSession.current = self
             if !followsGroup { player.play() }
         }
-        // Positions save every 15 s while playing; also save the moment the app is backgrounded or quit,
+        // Positions save once a minute while playing; also save the moment the app is backgrounded or quit,
         // so a swipe-away or ⌘Q never loses where you were.
         backgroundObserver = NotificationCenter.default.addObserver(forName: Self.backgroundNotification, object: nil,
                                                                     queue: .main) { [weak self] _ in
@@ -183,6 +183,7 @@ final class PlaybackSession {
         }
         #endif
         observe(item)
+        watchDeviceHeat()
         SharePlayModel.shared.register(player: player, videoId: details.id)
         source.onQualitiesLoaded = { [weak self] options in
             self?.qualityOptions = options
@@ -338,6 +339,8 @@ final class PlaybackSession {
         player.pause()
         if let timeObserver { player.removeTimeObserver(timeObserver) }
         timeObserver = nil
+        heatTasks.forEach { $0.cancel() }
+        heatTasks = []
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         endObserver = nil
         if let backgroundObserver { NotificationCenter.default.removeObserver(backgroundObserver) }
@@ -393,9 +396,10 @@ final class PlaybackSession {
     }
 
     private func savePosition(_ seconds: Double, force: Bool) {
-        // Every 15 s while playing (and always on pause/leave): each save refreshes every view showing
-        // history, so saving more often costs smoothness for nothing.
-        guard seconds.isFinite, seconds > 0, force || abs(seconds - lastSaved) >= 15 else { return }
+        // Once a minute while playing, and always on pause, leaving, or the app going to the background.
+        // Each save is a write to disk, an upload to iCloud and a refresh of every view showing history;
+        // every 15 s, as it was, kept the phone busy the whole time a video played.
+        guard seconds.isFinite, seconds > 0, force || abs(seconds - lastSaved) >= 60 else { return }
         lastSaved = seconds
         // History can be cleared (or CloudKit can merge this record away) while the video plays.
         if record.isDeleted || record.modelContext == nil {
@@ -424,8 +428,41 @@ final class PlaybackSession {
     }
 
     private static func resolution(forCap height: Int) -> CGSize {
-        height == 0 ? .zero : CGSize(width: Double(height) * 16 / 9, height: Double(height))
+        let height = height == 0 ? autoHeight : height
+        return height == 0 ? .zero : CGSize(width: Double(height) * 16 / 9, height: Double(height))
     }
+
+    /// The most Auto asks for (0 = whatever there is). An iPhone's screen can't show more than 1080p's
+    /// detail and an iPad's little more than 1440p's, while 4K at 60 frames is several times the
+    /// download and the decoding, which is heat and battery. Anything higher is still there to choose.
+    /// A device that's already hot, or in Low Power Mode, is asked for 720p.
+    private static var autoHeight: Int {
+        #if os(iOS)
+        let process = ProcessInfo.processInfo
+        if process.isLowPowerModeEnabled || process.thermalState == .serious || process.thermalState == .critical { return 720 }
+        return UIDevice.current.userInterfaceIdiom == .phone ? 1080 : 1440
+        #else
+        return 0
+        #endif
+    }
+
+    /// Auto follows the device: when it heats up or Low Power Mode comes on, the picture steps down,
+    /// and back up afterwards.
+    private func watchDeviceHeat() {
+        #if os(iOS)
+        heatTasks = [ProcessInfo.thermalStateDidChangeNotification, Notification.Name.NSProcessInfoPowerStateDidChange].map { name in
+            Task { [weak self] in
+                for await _ in NotificationCenter.default.notifications(named: name).map({ _ in () }) {
+                    guard let self, !self.isStopped else { return }
+                    if self.qualityCap == 0, !self.isAudioOnly {
+                        self.player.currentItem?.preferredMaximumResolution = Self.resolution(forCap: 0)
+                    }
+                }
+            }
+        }
+        #endif
+    }
+    @ObservationIgnored private var heatTasks: [Task<Void, Never>] = []
 
     /// Only the sound is streamed (Quality › Audio Only): no video data, the artwork on screen instead.
     private(set) var isAudioOnly = false

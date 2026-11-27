@@ -10,6 +10,9 @@ struct RecapHubView: View {
     @State private var availability: [RecapAvailability]?
     @State private var household: [RecapHouseholdEntry] = []
     @State private var presented: RecapPeriod?
+    /// On screen (not under a video or another page), and whether the figures changed while it wasn't.
+    @State private var isShowing = true
+    @State private var isStale = false
     /// A video picked on a card, played once the story has closed.
     @State private var pendingVideo: RecapVideo?
     @AppStorage(WatchLog.enabledKey) private var recording = true
@@ -59,9 +62,15 @@ struct RecapHubView: View {
             await learnKinds()
         }
         // Saves while this page is up (a video finishing in the mini player, iCloud) refresh the figures.
+        // Not while another page is over this one (a video playing saves as it goes): once, on return.
         .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave).debounce(for: .seconds(2), scheduler: RunLoop.main)) { _ in
-            Task { await load() }
+            if isShowing { Task { await load() } } else { isStale = true }
         }
+        .onAppear {
+            isShowing = true
+            if isStale { isStale = false; Task { await load() } }
+        }
+        .onDisappear { isShowing = false }
         #if !os(macOS)
         .fullScreenCover(item: $presented, onDismiss: playPending) { period in
             RecapStoryView(period: period, owner: RecapOwner(currentProfile)) { pendingVideo = $0 }
@@ -113,10 +122,13 @@ struct RecapHubView: View {
     /// While the page is up, asks YouTube what the videos in the log are, a batch at a time, so the
     /// story knows the music and the podcasts by the time it's played.
     private func learnKinds() async {
+        var learned = false
         for _ in 0..<6 {
-            guard !Task.isCancelled, await VideoKinds.catchUp() else { return }
-            RecapWriter.shared.prepare(thisYear, profile: Profiles.currentId)
+            guard !Task.isCancelled, isShowing, await VideoKinds.catchUp() else { break }
+            learned = true
         }
+        // Captions once, at the end: written after each batch, Apple Intelligence ran six times over.
+        if learned { RecapWriter.shared.prepare(thisYear, profile: Profiles.currentId) }
     }
 
     private func playPending() {

@@ -37,10 +37,14 @@ extension Recap {
     /// binge day have captions, and the wording is drier. `v4`: the top channel's topic is taken from
     /// that channel alone.
     var fingerprint: String {
-        ["v4", String(videoCount), String(sittings), String(Int(totalSeconds / 300)), topChannels.first?.id ?? "",
-         topVideos.first?.id ?? "", personality.rawValue + (runnerUp?.rawValue ?? ""), String(appViewings), String(estimatedAds / 10),
-         String(newChannels.count), music?.topSongs.first?.id ?? "", music?.topArtists.first?.id ?? "",
-         podcasts?.topShows.first?.id ?? "", binge.map { "\($0.channel.id)\($0.videos)" } ?? ""].joined(separator: "/")
+        // Totals in coarse steps (the captions name no figures): watching one more video must not
+        // have Apple Intelligence write the whole year again.
+        let totals: [String] = [String(videoCount / 25), String(sittings / 25), String(Int(totalSeconds / 36_000)),
+                                String(appViewings / 25), String(estimatedAds / 100), String(newChannels.count / 5)]
+        let named: [String] = [topChannels.first?.id ?? "", topVideos.first?.id ?? "", personality.rawValue + (runnerUp?.rawValue ?? ""),
+                               music?.topSongs.first?.id ?? "", music?.topArtists.first?.id ?? "", podcasts?.topShows.first?.id ?? "",
+                               binge.map { "\($0.channel.id)\($0.videos)" } ?? ""]
+        return (["v5"] + totals + named).joined(separator: "/")
     }
 }
 
@@ -100,7 +104,8 @@ final class RecapWriter {
 
     /// The Recap page opening: this year's reading starts before the story is played.
     func prepare(_ period: RecapPeriod, profile: String) {
-        guard AppleIntelligence.isReady else { return }
+        // Not while a video is playing: writing works the chip hard, and the story asks again when opened.
+        guard AppleIntelligence.isReady, PlaybackSession.current?.isPlaying != true else { return }
         Task {
             let recap = await LibraryMaintenance.background().recap(for: period, profile: profile)
             _ = await captions(for: recap, profile: profile)

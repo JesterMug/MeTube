@@ -1,17 +1,31 @@
 import Foundation
 
 /// Video lengths for cards that arrive without one (the subscription feed comes from RSS, which has none).
-/// Fetched as cards appear, four at a time, and cached on disk so each video is looked up once.
-@MainActor @Observable
+/// Fetched as cards come to rest on screen, two at a time, and cached on disk so each video is looked
+/// up once.
+///
+/// Each lookup is a full request to YouTube, read by the engine, so it's the most expensive thing a
+/// card does. Hence: a card flung past asks for nothing (see `VideoThumbnail`), a video with no length
+/// to give (a live stream, a premiere) isn't asked about again for a day, and an answer redraws only
+/// the card it's for.
+@MainActor
 final class DurationStore {
     static let shared = DurationStore()
 
-    private(set) var seconds: [String: Int] = [:]
-    @ObservationIgnored private var inFlight: Set<String> = []
-    @ObservationIgnored private var queue: [String] = []
-    @ObservationIgnored private var running = 0
-    @ObservationIgnored private var saveTask: Task<Void, Never>?
-    @ObservationIgnored private let file = URL.cachesDirectory.appending(path: "MeTube/durations.json")
+    /// One video's length, observed by its own card alone.
+    @Observable final class Entry {
+        fileprivate(set) var seconds: Int?
+    }
+
+    private var entries: [String: Entry] = [:]
+    private var seconds: [String: Int] = [:]
+    /// Asked and given no length: when. Kept for this run of the app.
+    private var misses: [String: Date] = [:]
+    private var inFlight: Set<String> = []
+    private var queue: [String] = []
+    private var running = 0
+    private var saveTask: Task<Void, Never>?
+    private let file = URL.cachesDirectory.appending(path: "MeTube/durations.json")
 
     private init() {
         if let data = try? Data(contentsOf: file), let saved = try? JSONDecoder().decode([String: Int].self, from: data) {
@@ -19,10 +33,19 @@ final class DurationStore {
         }
     }
 
-    func text(for videoId: String) -> String? { seconds[videoId].map(formatDuration) }
+    private func entry(_ videoId: String) -> Entry {
+        if let entry = entries[videoId] { return entry }
+        let entry = Entry()
+        entry.seconds = seconds[videoId]
+        entries[videoId] = entry
+        return entry
+    }
+
+    func text(for videoId: String) -> String? { entry(videoId).seconds.map(formatDuration) }
 
     func request(_ videoId: String) {
         guard seconds[videoId] == nil, !inFlight.contains(videoId) else { return }
+        if let missed = misses[videoId], Date.now.timeIntervalSince(missed) < 86_400 { return }
         inFlight.insert(videoId)
         queue.append(videoId)
         pump()
@@ -36,8 +59,9 @@ final class DurationStore {
     }
 
     private func pump() {
-        while running < 4, !queue.isEmpty {
-            let id = queue.removeFirst()
+        while running < 2, !queue.isEmpty {
+            // Newest request first: what's on screen now, not what was passed on the way here.
+            let id = queue.removeLast()
             running += 1
             Task {
                 let value = try? await YouTubeEngine.shared.duration(id)
@@ -45,7 +69,10 @@ final class DurationStore {
                 inFlight.remove(id)
                 if let value, value > 0 {
                     seconds[id] = value
+                    entries[id]?.seconds = value
                     scheduleSave()
+                } else {
+                    misses[id] = .now
                 }
                 pump()
             }

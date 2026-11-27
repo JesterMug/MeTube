@@ -26,6 +26,8 @@ struct SearchView: View {
     @FocusState private var fieldFocused: Bool
     /// The field's active (editing) state; see `submit`.
     @State private var searchActive = false
+    /// The filter chips are tucked away (scrolling down through results).
+    @State private var chipsHidden = false
 
     #if os(iOS)
     /// Under the large title and always showing, never tucked away as the page scrolls.
@@ -81,8 +83,27 @@ struct SearchView: View {
             .task(id: feed.videos.count) { await BrowseModel.shared.refresh(feed: feed.videos, progress: progress) }
     }
 
-    /// Filter chips over the results.
+    /// Filter chips with the results. iPhone and iPad: the chips float over the results with nothing
+    /// behind them, slip away as you scroll down and come back as you scroll up. Mac and Apple TV keep
+    /// them in a row of their own above (a pointer or the remote needs them to stay put).
     private var resultsPage: some View {
+        #if os(iOS)
+        content
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(alignment: .top) {
+                if !showsStartPage {
+                    filterBar
+                        .padding(.horizontal, Layout.pagePadding)
+                        .padding(.top, 4)
+                        .offset(y: chipsHidden ? -Self.chipsHeight : 0)
+                        .opacity(chipsHidden ? 0 : 1)
+                        .allowsHitTesting(!chipsHidden)
+                        .accessibilityHidden(chipsHidden)
+                        .animation(.smooth(duration: 0.25), value: chipsHidden)
+                }
+            }
+            .onChange(of: generation) { chipsHidden = false }
+        #else
         VStack(alignment: .leading, spacing: 0) {
             if !showsStartPage {
                 filterBar
@@ -95,13 +116,25 @@ struct SearchView: View {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        #endif
     }
+
+    #if os(iOS)
+    /// Room kept at the top of the results for the chips.
+    private static let chipsHeight: CGFloat = 50
+
+    /// Where a results list is, for hiding the chips: how far down, and how far it can go.
+    private struct ScrollSpot: Equatable {
+        var offset: CGFloat
+        var end: CGFloat
+    }
+    #endif
 
     /// YouTube's suggestions while typing (recent searches show before typing).
     private func loadSuggestions() async {
         let text = query.trimmingCharacters(in: .whitespaces)
         guard !text.isEmpty, text != submitted else { suggestions = []; return }
-        try? await Task.sleep(for: .milliseconds(70))  // wait for a pause in typing
+        try? await Task.sleep(for: .milliseconds(220))  // wait for a pause in typing: each ask is a request
         guard !Task.isCancelled else { return }
         let list = (try? await YouTubeEngine.shared.searchSuggestions(text)) ?? []
         // Searched meanwhile: late suggestions mustn't pop up over the results.
@@ -152,6 +185,7 @@ struct SearchView: View {
                     .padding(.top, 12)
                 ContentUnavailableView.search(text: submitted)
             }
+            .roomForChips()
         } else {
             ScrollView {
                 // What you already have that fits, above YouTube's results.
@@ -165,7 +199,19 @@ struct SearchView: View {
             }
             .id(generation)  // a new search starts at the top
             #if os(iOS)
+            .roomForChips()
             .scrollDismissesKeyboard(.immediately)
+            // Down hides the chips, up brings them back; a few points of slack so a resting finger
+            // doesn't flicker them, and nothing at the very end, where the list bounces.
+            .onScrollGeometryChange(for: ScrollSpot.self) {
+                ScrollSpot(offset: $0.contentOffset.y + $0.contentInsets.top,
+                           end: $0.contentSize.height - $0.containerSize.height + $0.contentInsets.bottom)
+            } action: { old, new in
+                if new.offset <= Self.chipsHeight { chipsHidden = false }
+                else if new.offset >= new.end - 4 { return }
+                else if new.offset - old.offset > 6 { chipsHidden = true }
+                else if old.offset - new.offset > 6 { chipsHidden = false }
+            }
             #endif
             // Keep the old results on screen, dimmed, while a new search loads: no blank flash.
             .opacity(isLoading ? 0.45 : 1)
@@ -421,6 +467,17 @@ struct SearchView: View {
             results += page.videos.filter { !known.contains($0.id) }
             next = page.next
         }
+    }
+}
+
+private extension View {
+    /// Leaves the top of a results list clear for the floating filter chips (iPhone and iPad).
+    @ViewBuilder func roomForChips() -> some View {
+        #if os(iOS)
+        contentMargins(.top, 50, for: .scrollContent)
+        #else
+        self
+        #endif
     }
 }
 

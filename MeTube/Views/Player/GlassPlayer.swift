@@ -324,7 +324,7 @@ struct GlassPlayer: View {
             }
             Spacer()
             chapterLine
-            PlayerScrubber(session: session, onScrub: revealControls)
+            PlayerScrubber(session: session, active: showControls, onScrub: revealControls)
             GlassEffectContainer {
                 HStack(spacing: 2) {
                     // iPhone full screen has them big in the middle instead.
@@ -337,7 +337,7 @@ struct GlassPlayer: View {
                     }
                     VolumeControl(session: session, onChange: revealControls)
                     Group {
-                        if session.isLive { liveBadge } else { timeLabel(short: narrowBar && !(isFullScreen && Self.isPhone)) }
+                        if session.isLive { liveBadge } else { PlayerTimeLabel(session: session, short: narrowBar && !(isFullScreen && Self.isPhone), active: showControls) }
                     }
                     .padding(.leading, 8)
                     Spacer(minLength: 12)
@@ -410,12 +410,12 @@ struct GlassPlayer: View {
                 }
                 Spacer()
                 VStack(spacing: 6) {
-                    PlayerScrubber(session: session, compact: true, onScrub: revealControls)
+                    PlayerScrubber(session: session, compact: true, active: showControls, onScrub: revealControls)
                     HStack {
                         if session.isLive {
                             liveBadge
                         } else {
-                            Text(compactTimeText).font(.caption.weight(.semibold).monospacedDigit())
+                            PlayerTimeLabel(session: session, compact: true, active: showControls)
                         }
                         Spacer()
                         Button { toggleFullScreen() } label: {
@@ -443,15 +443,6 @@ struct GlassPlayer: View {
         }
     }
 
-    /// "9:22 / 27:55", or just "9:22" when the bar is short of room.
-    private func timeLabel(short: Bool) -> some View {
-        let total = Text(short ? "" : " / \(formatDuration(Int(session.duration ?? 0)))").foregroundStyle(.white.opacity(0.6))
-        return Text("\(formatDuration(Int(session.time)))\(total)")
-            .font(.callout.weight(.semibold).monospacedDigit())
-            .lineLimit(1)
-            .fixedSize()
-    }
-
     /// Live streams: a red dot when at the live edge; tap to jump back to it when behind.
     private var liveBadge: some View {
         Button { session.goLive(); revealControls() } label: {
@@ -465,11 +456,6 @@ struct GlassPlayer: View {
         }
         .buttonStyle(.bouncy)
         .accessibilityLabel(session.isAtLiveEdge ? "Live" : "Go to live")
-    }
-
-    private var compactTimeText: String {
-        let base = "\(formatDuration(Int(session.time))) / \(formatDuration(Int(session.duration ?? 0)))"
-        return session.currentChapter.map { "\(base) · \($0.title)" } ?? base
     }
 
     private var settingsButton: some View {
@@ -717,9 +703,40 @@ struct VolumeControl: View {
 
 /// The progress bar: one segment per chapter, buffered range, SponsorBlock segments in green,
 /// and a hover/drag time preview.
+/// "9:22 / 27:55" (just "9:22" when short of room; with the chapter's name when compact).
+///
+/// A view of its own because the time changes four times a second: read in the player's body, as it
+/// was, every one of those redrew the whole player (video, buttons, captions). While the controls
+/// are hidden (`active` false) it doesn't follow the time at all.
+struct PlayerTimeLabel: View {
+    let session: PlaybackSession
+    var short = false
+    var compact = false
+    var active = true
+
+    var body: some View {
+        let now = formatDuration(Int(active ? session.time : 0))
+        let length = formatDuration(Int(session.duration ?? 0))
+        if compact {
+            let base = "\(now) / \(length)"
+            Text((active ? session.currentChapter : nil).map { "\(base) · \($0.title)" } ?? base)
+                .font(.caption.weight(.semibold).monospacedDigit())
+        } else {
+            let total = Text(short ? "" : " / \(length)").foregroundStyle(.white.opacity(0.6))
+            Text("\(now)\(total)")
+                .font(.callout.weight(.semibold).monospacedDigit())
+                .lineLimit(1)
+                .fixedSize()
+        }
+    }
+}
+
 struct PlayerScrubber: View {
     let session: PlaybackSession
     var compact = false
+    /// False while the controls are hidden: the bar then stops following the time (and redrawing
+    /// four times a second where nobody can see it).
+    var active = true
     var onScrub: () -> Void = {}
 
     @State private var dragTime: Double?
@@ -732,7 +749,7 @@ struct PlayerScrubber: View {
         GeometryReader { geo in
             let width = geo.size.width
             let duration = max(session.duration ?? 1, 1)
-            let shown = dragTime ?? session.time
+            let shown = dragTime ?? (active ? session.time : 0)
             let barHeight: CGFloat = compact ? 4 : (dragTime != nil || hoverX != nil ? 8 : 6)
             ZStack(alignment: .leading) {
                 HStack(spacing: session.chapters.count > 1 ? 3 : 0) {
@@ -806,7 +823,7 @@ struct PlayerScrubber: View {
         #endif
         .accessibilityElement()
         .accessibilityLabel("Playback position")
-        .accessibilityValue("\(formatDuration(Int(session.time))) of \(formatDuration(Int(session.duration ?? 0)))")
+        .accessibilityValue("\(formatDuration(Int(active ? session.time : session.currentPosition))) of \(formatDuration(Int(session.duration ?? 0)))")
         .accessibilityAdjustableAction { direction in
             session.skip(by: direction == .increment ? 10 : -10)
         }

@@ -367,7 +367,7 @@ struct ContinueWatchingRow: View {
     private func card(_ record: WatchRecord) -> some View {
         let row = ThumbnailRowLayout(typeSize)
         return row.layout {
-            VideoThumbnail(video: record.summary, progress: record.progress, cornerRadius: 12)
+            VideoThumbnail(video: record.summary, progress: record.progress, cornerRadius: 12, maxPixels: row.isStacked ? 900 : 560)
                 .frame(width: row.isStacked ? 300 : 168)
             VStack(alignment: .leading, spacing: 6) {
                 Text(record.summary.displayTitle).font(.headline).lineLimit(3)

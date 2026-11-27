@@ -148,8 +148,9 @@ struct MeTubeApp: App {
     }
 
     /// Merge duplicate channels/videos now and whenever iCloud brings in changes from another device.
-    /// In the background, and at most every few seconds however often iCloud reports changes
-    /// (it reports one after each of our own saves too, e.g. every 15 s while a video plays).
+    /// Only when iCloud has actually brought something in: duplicates can't arrive any other way, and
+    /// the scan reads the whole library. (It used to follow every change to the store, which includes
+    /// each of the app's own saves, so it ran over and over for as long as a video played.)
     @MainActor
     private func watchForSyncedChanges() async {
         let maintenance = await LibraryMaintenance.background()
@@ -158,14 +159,20 @@ struct MeTubeApp: App {
         // Once the app has settled: what YouTube says the most recently watched videos are, for Recap.
         Task {
             try? await Task.sleep(for: .seconds(20))
-            await VideoKinds.catchUp()
+            await VideoKinds.dailyCatchUp()
         }
         guard LibraryStore.isSyncing else { return }
         var pending: Task<Void, Never>?
-        for await _ in NotificationCenter.default.notifications(named: .NSPersistentStoreRemoteChange) {
+        let imports = NotificationCenter.default.notifications(named: NSPersistentCloudKitContainer.eventChangedNotification)
+            .compactMap { note -> Bool? in
+                guard let event = note.userInfo?[NSPersistentCloudKitContainer.eventNotificationUserInfoKey] as? NSPersistentCloudKitContainer.Event,
+                      event.type == .import, event.endDate != nil, event.succeeded else { return nil }
+                return true
+            }
+        for await _ in imports {
             guard pending == nil else { continue }  // one run already queued covers this burst
             pending = Task {
-                try? await Task.sleep(for: .seconds(5))
+                try? await Task.sleep(for: .seconds(8))
                 await maintenance.mergeDuplicates()
                 pending = nil
             }

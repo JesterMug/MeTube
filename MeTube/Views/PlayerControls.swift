@@ -224,7 +224,7 @@ struct PlayingListSection: View {
                             }
                             .font(.caption.monospacedDigit().weight(.semibold))
                             .frame(width: 22)
-                            VideoThumbnail(video: video, cornerRadius: 10, showsDuration: false).frame(width: 96)
+                            VideoThumbnail(video: video, cornerRadius: 10, showsDuration: false, maxPixels: 320).frame(width: 96)
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(video.displayTitle).font(.system(size: 13.5, weight: .semibold)).lineLimit(3)
                                 if let author = video.author {
@@ -295,7 +295,7 @@ struct QueueSection: View {
                         .foregroundStyle(.muted).frame(width: 16)
                     Button { onPlay(video) } label: {
                         HStack(spacing: 12) {
-                            VideoThumbnail(video: video, cornerRadius: 10, showsDuration: false).frame(width: 96)
+                            VideoThumbnail(video: video, cornerRadius: 10, showsDuration: false, maxPixels: 320).frame(width: 96)
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(video.displayTitle).font(.system(size: 13.5, weight: .semibold)).lineLimit(3)
                                 if let author = video.author {

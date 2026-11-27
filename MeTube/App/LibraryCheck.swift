@@ -408,6 +408,13 @@ extension EngineCheck {
                 expect("autoplay: a creator you watch (not the one playing) is chosen over a stranger",
                        Autoplay.pick(after: apTalk, isMusic: false, length: 1450, related: sameCreator, played: [],
                                      library: Autoplay.Library(taste: Taste(channels: ["UCGamma": 0.9]), saved: []))?.id ?? "-", "c5")
+                let apAmbient = apVideo("z0", "Relaxing Sleep Music with Rain Sounds - Meditation Music, Deep Sleep Instantly", "The Soul of Wind", "3:00:00")
+                let apAfterAmbient = [apVideo("z1", "Culture Club - Karma Chameleon (Official Music Video)", "Culture Club", "3:59"),
+                                    apVideo("z2", "Wham! - Wake Me Up Before You Go-Go (Official Video)", "WHAM!", "3:54"),
+                                    apVideo("z3", "Deep Sleep Music with Soft Rain - Relaxing Piano for Meditation", "Calm Nights", "2:30:00"),
+                                    apVideo("z4", "Lofi beats to study to", "Chill Room", "1:10:00")]
+                expect("autoplay: after hours of sleep music, more long-form music like it (no singles)",
+                       Autoplay.lineup(after: apAmbient, isMusic: true, length: 10_800, related: apAfterAmbient, played: [], library: Autoplay.Library()).map(\.id), ["z3", "z4"])
                 expect("autoplay: with everything played, it still carries on",
                        Autoplay.pick(after: apPlaying, isMusic: true, length: 354, related: [apVideo("q2", "Bohemian Rhapsody - Queen (Lyrics)", "LyricsWorld")], played: [], library: Autoplay.Library())?.id ?? "-", "q2")
 

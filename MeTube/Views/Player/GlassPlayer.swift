@@ -25,6 +25,9 @@ struct GlassPlayer: View {
     var isTheatre = false
     var onToggleTheatre: (() -> Void)?
     var onToggleFullScreen: (() -> Void)?
+    /// Skips to what plays next (the queue, the playlist, or Autoplay's choice). Nil when nothing
+    /// would follow this video: then there is no Next button.
+    var onNext: (() -> Void)?
 
     @State private var host = PlayerLayerHost()
     @State private var controlsVisible = true
@@ -352,6 +355,9 @@ struct GlassPlayer: View {
                         iconButton("gobackward.10", "Back 10 seconds") { session.skip(by: -10) }
                         iconButton("goforward.10", "Forward 10 seconds") { session.skip(by: 10) }
                     }
+                    // Next sits with the transport, where every player keeps it. (On iPhone in full
+                    // screen the transport is big in the middle, so it leads the bar instead.)
+                    if let onNext { iconButton("forward.end.fill", "Next Video", action: onNext) }
                     VolumeControl(session: session, onChange: revealControls)
                     Group {
                         if session.isLive { liveBadge } else { PlayerTimeLabel(session: session, short: narrowBar && !(isFullScreen && Self.isPhone), active: showControls) }
@@ -435,6 +441,18 @@ struct GlassPlayer: View {
                             PlayerTimeLabel(session: session, compact: true, active: showControls)
                         }
                         Spacer()
+                        if let onNext {
+                            // Beside full screen, out of the way of the big transport: a skip is
+                            // meant, never brushed on the way to pause.
+                            Button { onNext() } label: {
+                                Image(systemName: "forward.end.fill").font(.footnote.weight(.semibold))
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.bouncy)
+                            .padding(.vertical, -12)
+                            .accessibilityLabel("Next Video")
+                        }
                         Button { toggleFullScreen() } label: {
                             Image(systemName: "arrow.up.left.and.arrow.down.right").font(.footnote.weight(.semibold))
                                 .frame(width: 44, height: 44)  // a full-size touch target

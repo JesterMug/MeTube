@@ -389,8 +389,28 @@ function storyboardOf(info) {
            columns: b.columns, rows: b.rows, interval: b.interval, sheets: b.storyboard_count };
 }
 
+// The watch page's own session, kept apart from the one everything else uses and replaced every few
+// videos. YouTube shapes "up next" for a logged-out session by what that session has asked about, and
+// the app asks about a great many videos for other reasons (what kind each watched video is, how long
+// each saved one runs): on the shared session a sleep-music video's Up Next filled with the songs in
+// someone's playlists. A session that has seen only the last few videos played gives what is related
+// to them.
+let relatedState;
+async function relatedTube() {
+  const fresh = relatedState && relatedState.uses < 4 && Date.now() - relatedState.at < 30 * 60 * 1000;
+  if (fresh) { relatedState.uses += 1; return relatedState.tube; }
+  try {
+    const tube = await library().Innertube.create({ fetch: nativeFetch, retrieve_player: false });
+    relatedState = { tube, at: Date.now(), uses: 1 };
+    return tube;
+  } catch {
+    // No new session to be had just now: the shared one's list is better than none.
+    return yt();
+  }
+}
+
 async function watchExtras({ id }) {
-  const info = await (await yt()).getInfo(id);
+  const info = await (await relatedTube()).getInfo(id);
   const owner = info.secondary_info?.owner;
   return {
     // As written (full addresses), not as YouTube displays it (links cut down to a few words).

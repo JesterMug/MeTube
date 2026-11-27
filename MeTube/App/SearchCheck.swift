@@ -75,13 +75,27 @@ extension EngineCheck {
         // (Optional: the starting video's title and channel, as the app would know them.)
         let startTitle = at + 3 < args.count ? args[at + 3] : "", startChannel = at + 4 < args.count ? args[at + 4] : nil
         Task { @MainActor in
-            var current = VideoSummary(id: args[at + 1], title: startTitle, author: startChannel, channelId: nil, duration: nil, thumbnail: nil, views: nil, published: nil)
+            // ("search:<words>" in place of an ID: the first video YouTube finds for them.)
+            if args[at + 1].hasPrefix("search:"), let found = try? await YouTubeEngine.shared.search(String(args[at + 1].dropFirst(7))).videos.first(where: { $0.isShort != true }) {
+                await chain(from: found, steps: steps)
+                exit(0)
+            }
+            await chain(from: VideoSummary(id: args[at + 1], title: startTitle, author: startChannel, channelId: nil, duration: nil, thumbnail: nil, views: nil, published: nil), steps: steps)
+            exit(0)
+        }
+        dispatchMain()
+    }
+
+    @MainActor
+    private static func chain(from start: VideoSummary, steps: Int) async {
+        do {
+            var current = VideoSummary(id: start.id, title: start.title, author: start.author, channelId: start.channelId, duration: start.duration, thumbnail: nil, views: nil, published: nil)
             var played: [Autoplay.Played] = []
             var reserve: [VideoSummary] = []
             for step in 1...steps {
                 guard let extras = try? await YouTubeEngine.shared.watchExtras(current.id) else { print("no related list for \(current.id)"); break }
                 let music = extras.category == "Music"
-                if step == 1 { print("START \(current.id)  [\(extras.category ?? "?")]") }
+                if step == 1 { print("START \(current.id)  \(current.title.prefix(60))  [\(extras.category ?? "?"), \(current.duration ?? "?")]") }
                 let old = extras.related.first { $0.id != current.id }
                 guard let next = Autoplay.pick(after: current, isMusic: music, length: current.duration.flatMap(parseDuration), related: extras.related, played: played, library: Autoplay.Library(), reserve: reserve) else { print("nothing to play"); break }
                 let lined = Autoplay.lineup(after: current, isMusic: music, length: nil, related: extras.related, played: played, library: Autoplay.Library())
@@ -91,9 +105,7 @@ extension EngineCheck {
                 played.append(Autoplay.Played(id: current.id, words: Autoplay.words(of: current.title, channel: current.author), channel: current.channelId, music: music))
                 current = next
             }
-            exit(0)
         }
-        dispatchMain()
     }
 }
 #endif

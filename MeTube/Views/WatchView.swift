@@ -424,7 +424,7 @@ struct WatchView: View {
                 GeometryReader { geo in
                     GlassPlayer(session: playback, channelName: model.author, isFullScreen: true, title: model.title,
                                 safeInsets: geo.safeAreaInsets,
-                                onExitFullScreen: { setFullScreen(false) }, onToggleFullScreen: { setFullScreen(false) })
+                                onExitFullScreen: { setFullScreen(false) }, onToggleFullScreen: { setFullScreen(false) }, onNext: skipToNext)
                         .overlay { upNextOverlay }
                         .ignoresSafeArea()
                 }
@@ -510,7 +510,7 @@ struct WatchView: View {
                 if let playback = model.playback {
                     GlassPlayer(session: playback, channelName: model.author, isFullScreen: true, title: model.title,
                                 safeInsets: geo.safeAreaInsets,
-                                onExitFullScreen: { setPhoneFullScreen(false) }, onToggleFullScreen: { setPhoneFullScreen(false) })
+                                onExitFullScreen: { setPhoneFullScreen(false) }, onToggleFullScreen: { setPhoneFullScreen(false) }, onNext: skipToNext)
                         .overlay { upNextOverlay }
                         .opacity(fullScreenTurned ? 1 : 0)
                         .animation(.easeOut(duration: 0.18), value: fullScreenTurned)
@@ -714,11 +714,11 @@ struct WatchView: View {
             if let playback = model.playback {
                 #if os(macOS)
                 GlassPlayer(session: playback, channelName: model.author, cornerRadius: isTheatre ? 0 : 26,
-                            isTheatre: isTheatre, onToggleTheatre: { toggleTheatre() }, onToggleFullScreen: { setFullScreen(true) })
+                            isTheatre: isTheatre, onToggleTheatre: { toggleTheatre() }, onToggleFullScreen: { setFullScreen(true) }, onNext: skipToNext)
                 #else
                 GlassPlayer(session: playback, channelName: model.author, cornerRadius: isCompact ? 0 : 26,
                             video: model.shareSummary, onClose: isCompact ? { if let minimizeVideo { minimizeVideo() } else { dismiss() } } : nil,
-                            onToggleFullScreen: { setPhoneFullScreen(true) })
+                            onToggleFullScreen: { setPhoneFullScreen(true) }, onNext: skipToNext)
                 #endif
             } else {
                 // The artwork fills the box without shaping it: placed beside the other layers, a 4:3
@@ -854,6 +854,13 @@ struct WatchView: View {
         }
     }
     #endif
+
+    /// The player's Next button: whatever would play when this ends (queued, the playlist's next, or
+    /// Autoplay's choice). Nil, and so no button, when nothing would.
+    private var skipToNext: (() -> Void)? {
+        guard let next = model.upNext else { return nil }
+        return { play(next) }
+    }
 
     @ViewBuilder private var upNextOverlay: some View {
         if showUpNext, let next = model.upNext {

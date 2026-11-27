@@ -126,6 +126,10 @@ enum Autoplay {
         // An evening of music stays one when a clip in the middle wasn't filed as music: after a
         // song, or with songs before it, what looks like a song comes first.
         let listening = isMusic || played.suffix(3).filter(\.music).count >= 2
+        // Long-form music (an hour of rain and piano, a mix, an album) is followed by more of its
+        // own kind, not by three-minute singles.
+        let longForm = isMusic && (length ?? 0) >= 20 * 60
+        let currentWords = words(of: current.title, channel: nil)
         var scored: [(video: VideoSummary, score: Double, index: Int, song: Bool)] = []
         for (index, video) in related.enumerated() {
             guard video.isShort != true, !playedIds.contains(video.id) else { continue }
@@ -142,7 +146,12 @@ enum Autoplay {
             let title = video.title.lowercased()
             let song = isSong(video)
             if song, listening { score += 0.3 }
-            if isMusic {
+            if longForm {
+                // What it shares with the one playing ("sleep", "rain", "piano") is what makes it next.
+                score += min(0.6, 0.15 * Double(currentWords.intersection(identity).count))
+                if let seconds, seconds < 10 * 60 { score -= 0.4 }
+                if let channel = video.channelId { score -= 0.2 * Double(lately.filter { $0 == channel }.count) }
+            } else if isMusic {
                 if let seconds, seconds > 12 * 60 { score -= 0.6 }
                 if collections.contains(where: title.contains) { score -= 0.5 }
                 // One artist after another, not one artist all evening: whoever's name has been in
@@ -172,8 +181,10 @@ enum Autoplay {
         }
         // After a song, songs alone; after anything else, no songs. Only when that would leave
         // nothing at all is the other kind let through.
-        let wanted = scored.filter { $0.song == listening }
-        if listening, wanted.isEmpty, !reserve.isEmpty {
+        let wanted = longForm
+            ? scored.filter { ($0.video.duration.flatMap(parseDuration) ?? 0) >= 15 * 60 }
+            : scored.filter { $0.song == listening }
+        if listening, !longForm, wanted.isEmpty, !reserve.isEmpty {
             let earlier = lineup(after: current, isMusic: isMusic, length: length, related: reserve, played: played, library: library)
             if earlier.contains(where: isSong) { return earlier.filter(isSong) }
         }

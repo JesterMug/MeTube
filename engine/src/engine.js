@@ -393,7 +393,8 @@ async function watchExtras({ id }) {
   const info = await (await yt()).getInfo(id);
   const owner = info.secondary_info?.owner;
   return {
-    description: text(info.secondary_info?.description),
+    // As written (full addresses), not as YouTube displays it (links cut down to a few words).
+    description: info.basic_info?.short_description || text(info.secondary_info?.description),
     published: text(info.primary_info?.published),
     relativeDate: text(info.primary_info?.relative_date),
     channelAvatar: thumb(owner?.author?.thumbnails),
@@ -523,6 +524,15 @@ async function channel({ id }) {
   };
 }
 
+// The channel behind an @handle (as written in a description or a comment), or null.
+async function channelForHandle({ handle }) {
+  const name = String(handle || '').replace(/^@/, '');
+  if (!/^[A-Za-z0-9_.-]{3,30}$/.test(name)) return { id: null };
+  const endpoint = await (await yt()).resolveURL(`https://www.youtube.com/@${name}`);
+  const id = endpoint?.payload?.browseId ?? null;
+  return { id: typeof id === 'string' && id.startsWith('UC') ? id : null };
+}
+
 // One of a channel's tabs (videos or Shorts), sorted Latest, Popular or Oldest. The channel object is
 // kept a few minutes, so switching sort or tab costs one request.
 const channelCache = new Map();
@@ -576,7 +586,7 @@ async function findInInfo({ id, phrase, client }) {
   return { hits };
 }
 
-const engine = { configure, channelTab, playlist, findInInfo, info, search, suggestions, video, duration, watchExtras, videoKind, comments, replies, channel, channelVideos };
+const engine = { configure, channelForHandle, channelTab, playlist, findInInfo, info, search, suggestions, video, duration, watchExtras, videoKind, comments, replies, channel, channelVideos };
 globalThis.engine = engine;
 
 globalThis.__engineCall = (callId, fn, jsonArgs) => {

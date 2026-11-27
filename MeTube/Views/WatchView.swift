@@ -414,6 +414,8 @@ struct WatchView: View {
         }
         // The video showing is what "this" means to Siri while the page is up.
         .onScreen(VideoEntity.self, id: summary.id, title: model.title)
+        // A time written in the description or a comment jumps there.
+        .environment(\.seekInVideo, SeekInVideo(videoId: summary.id) { [model] seconds in model.playback?.seek(to: seconds) })
         #if os(iOS)
         // iPhone width: the video and its title are the page, with no bars; the player has its own close
         // button. iPad width: the system's bar stays, so its back button is the way out (the player there
@@ -895,20 +897,46 @@ struct DescriptionBox: View {
     let stats: String
     let text: String?
     @State private var expanded = false
+    @Environment(\.seekInVideo) private var seek
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             if !stats.isEmpty { Text(stats).font(.subheadline.weight(.semibold)) }
-            if let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
-                // Collapsed, blank lines would waste the three-line preview.
-                Text(expanded ? text : text.replacingOccurrences(of: #"\n\s*\n"#, with: "\n", options: .regularExpression))
+            if let text = text.map(RichText.tidied), !text.isEmpty {
+                #if !os(tvOS)
+                // The video's hashtags up front, as on YouTube: each searches for itself.
+                let tags = RichText.hashtags(in: text)
+                if !tags.isEmpty {
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 8) {
+                            ForEach(tags, id: \.self) { tag in
+                                Button("#\(tag)") { DeepLinkRouter.shared.open(.search("#\(tag)")) }
+                                    .font(.footnote.weight(.semibold))
+                                    .padding(.horizontal, 10).padding(.vertical, 5)
+                                    .background(.tint.opacity(0.14), in: .capsule)
+                                    .buttonStyle(.plain)
+                                    .foregroundStyle(.tint)
+                            }
+                        }
+                    }
+                    .scrollIndicators(.hidden)
+                    .scrollClipDisabled()
+                }
+                #endif
+                // Collapsed, blank lines would waste the three-line preview. Links, @channels,
+                // #hashtags and times in it all work (see `RichText`).
+                Text(RichText.attributed(expanded ? text : text.replacingOccurrences(of: #"\n\s*\n"#, with: "\n", options: .regularExpression),
+                                         timestamps: seek != nil))
+                    .lineSpacing(3)
                     .lineLimit(expanded ? nil : 3)
                     .selectableText()
                 Button(expanded ? "Show Less" : "Show More") { withAnimation(.smooth) { expanded.toggle() } }
                     .buttonStyle(.borderless)
                     .font(.subheadline.weight(.semibold))
+                    .tint(.primary)
             }
         }
+        .richTextLinks()
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         // Content layer: a quiet fill, not glass (HIG: Materials).

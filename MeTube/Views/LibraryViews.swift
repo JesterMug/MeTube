@@ -597,7 +597,7 @@ struct ChannelView: View {
                     Spacer(minLength: 0)
                 }
                 if let description = page.description, !description.isEmpty {
-                    ExpandableText(text: description, lineLimit: 3).foregroundStyle(.muted)
+                    ExpandableText(text: RichText.tidied(description), lineLimit: 3).foregroundStyle(.muted)
                 }
             }
             .padding(.horizontal, Layout.pagePadding)
@@ -623,7 +623,7 @@ struct ChannelView: View {
                     .frame(maxWidth: Layout.readableWidth, alignment: .leading)
                     .padding(.horizontal, Layout.pagePadding)
                 #else
-                ExpandableText(text: description, lineLimit: 2)
+                ExpandableText(text: RichText.tidied(description), lineLimit: 2)
                     .foregroundStyle(.muted)
                     .frame(maxWidth: Layout.readableWidth, alignment: .leading)
                     .padding(.horizontal, Layout.pagePadding)

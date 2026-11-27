@@ -394,6 +394,13 @@ extension YouTubeEngine {
         try await call("channelVideos", ["token": continuation])
     }
 
+    /// The channel an @handle belongs to, or nil when there's no such channel.
+    func channelId(forHandle handle: String) async throws -> String? {
+        struct Result: Decodable { let id: String? }
+        let result: Result = try await call("channelForHandle", ["handle": handle])
+        return result.id
+    }
+
     func duration(_ id: String) async throws -> Int? {
         struct Result: Decodable { let seconds: Int? }
         let result: Result = try await call("duration", ["id": id])

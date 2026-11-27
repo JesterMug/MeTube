@@ -179,19 +179,22 @@ struct ExpandableText: View {
     @State private var expanded = false
     @State private var fullHeight: CGFloat = 0
     @State private var shownHeight: CGFloat = 0
+    @Environment(\.seekInVideo) private var seek
 
     private var isTruncated: Bool { fullHeight > shownHeight + 1 }
 
     var body: some View {
+        // Links, @channels, #hashtags and times all work (see `RichText`).
+        let rich = RichText.attributed(text, timestamps: seek != nil)
         VStack(alignment: .leading, spacing: 4) {
-            Text(text)
+            Text(rich)
                 .font(font)
                 .lineLimit(expanded ? nil : lineLimit)
                 .selectableText()
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shownHeight = $0 }
                 // The same text unlimited, measured but never shown, tells whether anything was cut.
                 .background(alignment: .topLeading) {
-                    Text(text)
+                    Text(rich)
                         .font(font)
                         .fixedSize(horizontal: false, vertical: true)
                         .hidden()
@@ -206,6 +209,7 @@ struct ExpandableText: View {
                 .foregroundStyle(.muted)
             }
         }
+        .richTextLinks()
     }
 }
 

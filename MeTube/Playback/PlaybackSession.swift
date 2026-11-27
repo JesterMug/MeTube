@@ -128,6 +128,10 @@ final class PlaybackSession {
         let player = AVPlayer(playerItem: item)
         player.defaultRate = Float(speed)
         player.volume = PlaybackPreferences.volume
+        #if DEBUG
+        // `--demo-silent`: checks that open a video make no sound.
+        if CommandLine.arguments.contains("--demo-silent") { player.isMuted = true }
+        #endif
         // While a video is playing on screen the display stays awake and the device doesn't lock (iPhone,
         // iPad, Mac and Apple TV alike); paused, or playing only as sound, it sleeps as usual.
         player.preventsDisplaySleepDuringVideoPlayback = true

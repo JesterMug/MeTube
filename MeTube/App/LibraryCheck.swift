@@ -307,6 +307,19 @@ extension EngineCheck {
                 expect("topics: a channel about one subject is filed whole", careful.first { $0.name == "Chess" }?.channels ?? [], ["UCChessTalk"])
                 expect("topics: two answers agree", [Interests.agreed("Chess", "chess"), Interests.agreed("PC Hardware", "Hardware"), Interests.agreed("GTA", "Gaming")].map { $0 ?? "-" },
                        ["Chess", "Hardware", "-"])
+                // Descriptions: links, @channels, #hashtags and times found, and nothing else.
+                let written = "New video! https://youtu.be/dQw4w9WgXcQ. Follow @Some.Channel and mail me@example.com #cooking #1 at 2:15 or https://example.com/a/very/long/path/that/goes/on/and/on/for/ever"
+                let rich = RichText.attributed(written, timestamps: true)
+                let links = rich.runs.compactMap { run in run.link.map { "\(String(rich[run.range].characters)) → \($0.scheme ?? "")://\($0.host() ?? "")" } }
+                expect("description: what's tappable",
+                       links, ["youtu.be/dQw4w9WgXcQ → kotube://watch", "@Some.Channel → kotube-text://handle", "me@example.com → mailto://", "#cooking → kotube-text://tag",
+                               "2:15 → kotube-text://time", "example.com/a/very/long/path/that/goes/on/… → https://example.com"])
+                expect("description: times aren't links where there's no video", RichText.attributed("at 2:15", timestamps: false).runs.contains { $0.link != nil }, false)
+                expect("description: its hashtags, without rankings", RichText.hashtags(in: written), ["cooking"])
+                let more = RichText.attributed("write to contact@example.org or see www.example.org/blog.", timestamps: false)
+                expect("description: email addresses and bare www links",
+                       more.runs.compactMap { run in run.link.map { "\(String(more[run.range].characters)) → \($0.absoluteString)" } },
+                       ["contact@example.org → mailto:contact@example.org", "example.org/blog → https://www.example.org/blog"])
                 // Audio Only takes the full-quality sound, not the low-bitrate stream YouTube lists first.
                 let twoAudio = ["#EXTM3U",
                                 "#EXT-X-MEDIA:URI=\"https://a/low\",TYPE=AUDIO,GROUP-ID=\"233\",NAME=\"Default\",DEFAULT=YES",

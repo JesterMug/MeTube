@@ -298,6 +298,115 @@ struct RecapLines: Sendable, Hashable {
         }
     }
 
+    /// A trait's figure on its own, large: the number and what it counts ("42%", "after 10 pm").
+    static func figure(for trait: RecapPersonality, in recap: Recap) -> (value: String, label: String)? {
+        let percent = RecapFormat.percent
+        switch trait {
+        case .nightOwl: return (percent(recap.share(hours: Recap.nightHours)), "after \(RecapFormat.hour(22))")
+        case .earlyBird: return (percent(recap.share(hours: Recap.morningHours)), "before \(RecapFormat.hour(9))")
+        case .lunchBreaker: return (percent(recap.share(hours: [11, 12, 13])), "around midday")
+        case .deepDiver, .snacker: return (RecapFormat.duration(recap.averageLength), "a typical video")
+        case .loyalist:
+            guard let top = recap.topChannels.first, recap.totalWeight > 0 else { return nil }
+            return (percent(top.weight / recap.totalWeight), "one channel")
+        case .explorer: return (recap.channelCount.formatted(), "channels")
+        case .completionist: return (percent(recap.finishRate ?? 0), "finished")
+        case .sampler: return (percent(1 - (recap.finishRate ?? 1)), "left early")
+        case .marathoner: return (recap.longestStreak.formatted(), "days in a row")
+        case .weekender: return (percent(recap.share(hours: Array(0..<24), weekdays: Recap.weekend)), "at weekends")
+        case .binger:
+            if let binge = recap.binge { return (binge.videos.formatted(), "videos in a day") }
+            return recap.biggestDay.map { (RecapFormat.duration($0.seconds), "in one day") }
+        case .rewatcher: return (percent(recap.repeatShare), "seen before")
+        case .collector: return (recap.watchLaterBacklog.formatted(), "saved for later")
+        case .musicLover: return (percent(recap.music?.share ?? 0), "music")
+        case .podcastListener: return (percent(recap.podcasts?.share ?? 0), "podcasts")
+        case .omnivore: return (recap.categories.values.filter { $0 >= 0.1 }.count.formatted(), "subjects")
+        case .regular: return nil
+        case .gamer, .scholar, .technologist, .maker, .comedyFan, .sportsFan, .newsHound, .cinephile, .petrolhead, .traveller, .animalLover, .peopleWatcher:
+            let name = trait.category ?? ""
+            return (percent(recap.categories[name] ?? 0), name)
+        }
+    }
+
+    /// Something that goes with a trait: a second fact from the same part of the watching, when
+    /// there is one worth saying.
+    static func context(for trait: RecapPersonality, in recap: Recap) -> String? {
+        switch trait {
+        case .nightOwl, .earlyBird, .lunchBreaker:
+            return peakHour(in: recap).map { "Your busiest hour was \(RecapFormat.hour($0))." }
+        case .deepDiver, .snacker:
+            guard let sitting = recap.longestSitting, sitting.seconds >= 60 else { return nil }
+            return "Your longest sitting: \(RecapFormat.duration(sitting.seconds)) of “\(sitting.title)”."
+        case .loyalist:
+            guard let top = recap.topChannels.first else { return nil }
+            return "\(RecapFormat.count(top.videos, "video")) across \(RecapFormat.count(top.days, "day"))."
+        case .explorer:
+            return recap.newChannels.isEmpty ? nil : "\(RecapFormat.count(recap.newChannels.count, "channel")) you started following \(recap.periodPhrase)."
+        case .completionist, .sampler:
+            return recap.averageLength > 0 ? "A typical video of yours runs \(RecapFormat.duration(recap.averageLength))." : nil
+        case .marathoner:
+            return "You watched on \(recap.daysWatched.formatted()) of \(RecapFormat.count(recap.daysInPeriod, "day"))."
+        case .weekender:
+            return peakWeekday(in: recap).map { "Your busiest day of the week: \($0)." }
+        case .binger:
+            guard let day = recap.binge?.date ?? recap.biggestDay?.date else { return nil }
+            let on = day.formatted(.dateTime.weekday(.wide).day().month(.wide))
+            return recap.binge.map { "\($0.channel.name), on \(on)." } ?? "That was \(on)."
+        case .rewatcher:
+            guard let most = recap.topVideos.max(by: { $0.sittings < $1.sittings }), most.sittings >= 2 else { return nil }
+            return "Most replayed: “\(most.title)”, \(most.sittings.formatted()) times."
+        case .collector:
+            return recap.watchLaterBacklogSeconds >= 600 ? "That's \(RecapFormat.duration(Double(recap.watchLaterBacklogSeconds))) of video waiting." : nil
+        case .musicLover:
+            if let song = recap.music?.topSongs.first { return "Most played: “\(song.title)”." }
+            return recap.music?.topArtists.first.map { "Most played artist: \($0.name)." }
+        case .podcastListener:
+            return recap.podcasts?.topShows.first.map { "Mostly \($0.name)." }
+        case .omnivore:
+            let top = recap.categories.sorted { ($0.value, $1.key) > ($1.value, $0.key) }.prefix(3).map(\.key)
+            return top.isEmpty ? nil : "Among them: \(top.formatted(.list(type: .and)))."
+        case .regular:
+            return nil
+        case .gamer, .scholar, .technologist, .maker, .comedyFan, .sportsFan, .newsHound, .cinephile, .petrolhead, .traveller, .animalLover, .peopleWatcher:
+            let own = trait.category ?? ""
+            guard let next = recap.categories.filter({ $0.key != own }).max(by: { ($0.value, $1.key) < ($1.value, $0.key) }), next.value >= 0.05 else { return nil }
+            return "Next came \(next.key), at \(RecapFormat.percent(next.value))."
+        }
+    }
+
+    /// The hour of the day most viewings started in, and the weekday most fell on.
+    static func peakHour(in recap: Recap) -> Int? {
+        let byHour = (0..<24).map { hour in (0..<7).reduce(0) { $0 + recap.clock[$1 * 24 + hour] } }
+        guard let most = byHour.max(), most > 0 else { return nil }
+        return byHour.firstIndex(of: most)
+    }
+
+    static func peakWeekday(in recap: Recap) -> String? {
+        let byDay = (0..<7).map { day in recap.clock[(day * 24)..<(day * 24 + 24)].reduce(0, +) }
+        guard let most = byDay.max(), most > 0, let day = byDay.firstIndex(of: most) else { return nil }
+        // The clock's first day is Sunday, as the calendar's list of names is.
+        return Calendar.current.weekdaySymbols[day]
+    }
+
+    /// The period in a handful of figures, for the grid: how much, how spread out, and when.
+    static func figures(in recap: Recap) -> [(value: String, label: String)] {
+        var list: [(value: String, label: String)] = []
+        let headline = RecapFormat.headline(recap.totalSeconds)
+        list.append((RecapFormat.number(headline.value, digits: headline.digits), "\(headline.unit) watched"))
+        list.append((recap.videoCount.formatted(), recap.videoCount == 1 ? "video" : "videos"))
+        list.append((recap.channelCount.formatted(), recap.channelCount == 1 ? "channel" : "channels"))
+        list.append((recap.daysWatched.formatted(), "of \(RecapFormat.count(recap.daysInPeriod, "day")) with a video in them"))
+        if let hour = peakHour(in: recap) { list.append((RecapFormat.hour(hour), "your busiest hour")) }
+        if let weekday = peakWeekday(in: recap) { list.append((weekday, "your busiest day")) }
+        if recap.longestStreak >= 2 { list.append((recap.longestStreak.formatted(), "days in a row, at best")) }
+        if let day = recap.biggestDay, day.seconds >= 1800 { list.append((RecapFormat.duration(day.seconds), "on your biggest day")) }
+        if recap.averageLength >= 30 { list.append((RecapFormat.duration(recap.averageLength), "a typical video")) }
+        if let rate = recap.finishRate { list.append((RecapFormat.percent(rate), "watched to the end")) }
+        // An even number, so the grid has no hole in it.
+        return Array(list.prefix(list.count - list.count % 2))
+    }
+
     /// "38% of what you watched was gaming."
     private static func subject(_ recap: Recap, _ was: String, _ aside: String) -> RecapLine {
         let share = recap.personality.category.flatMap { recap.categories[$0] } ?? 0

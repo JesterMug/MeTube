@@ -166,6 +166,19 @@ extension ModelContext {
     func deleteProfile(_ profile: Profile) {
         let id = profile.profileId
         guard id != Profiles.mainId else { return }
+        eraseLibrary(ofProfile: id)
+        delete(profile)
+        try? save()
+    }
+
+    /// Empties a profile: everything in its library goes, on all devices; its name, picture and
+    /// colour stay. (Any profile, the main one too.)
+    func resetProfile(_ profile: Profile) {
+        eraseLibrary(ofProfile: profile.profileId)
+        try? save()
+    }
+
+    private func eraseLibrary(ofProfile id: String) {
         try? delete(model: Subscription.self, where: #Predicate { $0.profileId == id })
         try? delete(model: WatchRecord.self, where: #Predicate { $0.profileId == id })
         try? delete(model: ChannelSettings.self, where: #Predicate { $0.profileId == id })
@@ -178,8 +191,10 @@ extension ModelContext {
         #if !os(tvOS)
         TakeoutImporter.Snapshot.forget(profile: id)
         #endif
-        delete(profile)
-        try? save()
+        // What this device alone keeps for the profile.
+        let name = id.isEmpty ? "main" : id
+        UserDefaults.standard.removeObject(forKey: id.isEmpty ? "search.recent" : "search.recent.\(id)")
+        UserDefaults.standard.removeObject(forKey: "watchLog.backfilled.\(name)")
     }
 }
 

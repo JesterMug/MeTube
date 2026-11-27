@@ -44,7 +44,7 @@ extension Recap {
         let named: [String] = [topChannels.first?.id ?? "", topVideos.first?.id ?? "", personality.rawValue + (runnerUp?.rawValue ?? ""),
                                music?.topSongs.first?.id ?? "", music?.topArtists.first?.id ?? "", podcasts?.topShows.first?.id ?? "",
                                binge.map { "\($0.channel.id)\($0.videos)" } ?? ""]
-        return (["v5"] + totals + named).joined(separator: "/")
+        return (["v6"] + totals + named).joined(separator: "/")
     }
 }
 
@@ -66,6 +66,12 @@ extension LibraryMaintenance {
         modelContext.insert(RecapNote(profileId: profile, periodId: recap.period.id, fingerprint: recap.fingerprint, payload: payload))
         try? modelContext.save()
     }
+
+    /// Reset Recap: everything Apple Intelligence wrote for the profile's recaps, on all devices.
+    func forgetReadings(profile: String) {
+        try? modelContext.delete(model: RecapNote.self, where: #Predicate { $0.profileId == profile })
+        try? modelContext.save()
+    }
 }
 
 /// Has Apple Intelligence read a recap: a saved reading if there is one for these figures, otherwise
@@ -75,12 +81,18 @@ extension LibraryMaintenance {
 /// every fact at once it mixed the cards up and invented details, and given one card at a time its
 /// jokes were mostly beside the point, now and then unkind. Naming a year and saying what a channel
 /// is about it does well, and both can be checked against the library before they're shown.
-@MainActor
+@MainActor @Observable
 final class RecapWriter {
     static let shared = RecapWriter()
 
+    /// Apple Intelligence is writing a recap's touches right now (the Recap page says so).
+    private(set) var isWriting = false
+    @ObservationIgnored private var writing = 0 { didSet { if isWriting != (writing > 0) { isWriting = writing > 0 } } }
+    /// Bumped by Reset Recap: a reading that was under way before it is not saved after it.
+    @ObservationIgnored private var resets = 0
+
     /// One request per recap at a time (the Recap page warms this year's up while the story may ask too).
-    private var inFlight: [String: Task<RecapReading?, Never>] = [:]
+    @ObservationIgnored private var inFlight: [String: Task<RecapReading?, Never>] = [:]
 
     func captions(for recap: Recap, profile: String) async -> RecapCaptions? {
         let key = "\(profile)/\(recap.period.id)/\(recap.fingerprint)"
@@ -90,15 +102,19 @@ final class RecapWriter {
             #if os(tvOS)
             return nil
             #else
-            guard AppleIntelligence.isReady, recap.hasEnough,
-                  let reading = await Self.read(recap, interests: Interests.saved(profile: profile).map(\.name)) else { return nil }
+            guard AppleIntelligence.isReady, recap.hasEnough else { return nil }
+            let began = self.resets
+            self.writing += 1
+            defer { self.writing -= 1 }
+            guard let reading = await Self.read(recap, interests: Interests.saved(profile: profile).map(\.name)),
+                  began == self.resets else { return nil }
             await maintenance.save(reading, for: recap, profile: profile)
             return reading
             #endif
         }
         inFlight[key] = task
         let reading = await task.value
-        inFlight[key] = nil
+        if inFlight[key] == task { inFlight[key] = nil }
         return reading.map { RecapCaptions.rules(for: recap, reading: $0) }
     }
 
@@ -110,6 +126,15 @@ final class RecapWriter {
             let recap = await LibraryMaintenance.background().recap(for: period, profile: profile)
             _ = await captions(for: recap, profile: profile)
         }
+    }
+
+    /// Reset Recap (Settings): forgets what was written for the profile's recaps, so each is written
+    /// afresh the next time it's opened; this year's starts now.
+    func reset(profile: String) async {
+        resets += 1
+        inFlight = [:]
+        await LibraryMaintenance.background().forgetReadings(profile: profile)
+        prepare(.year(of: .now), profile: profile)
     }
 
     // MARK: Reading
@@ -167,6 +192,7 @@ final class RecapWriter {
         return RecapReading(theme: nil, topChannelTopic: topic(reading.topChannelTopic, maxWords: 3, in: channelLine),
                             mainTopic: main.isEmpty ? nil : main.prefix(2).joined(separator: " and "))
     }
+
     #endif
 
     /// A title fit to show: a few words, no figures, in Title Case however the model cased it.
@@ -248,6 +274,8 @@ final class RecapWriter {
         if !interests.isEmpty {
             lines.append("Topics found in what they watch lately: " + interests.prefix(6).map(clipped).joined(separator: ", "))
         }
+        let subjects = recap.categories.filter { $0.value >= 0.15 }.sorted { ($0.value, $1.key) > ($1.value, $0.key) }.prefix(3).map(\.key)
+        if !subjects.isEmpty { lines.append("Subjects by YouTube's categories: " + subjects.joined(separator: ", ")) }
         if let music = recap.music, !music.topArtists.isEmpty {
             lines.append("Music, apart from the videos: " + music.topArtists.prefix(3).map { clipped($0.name) }.joined(separator: ", "))
         }

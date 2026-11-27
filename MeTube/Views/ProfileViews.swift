@@ -287,6 +287,7 @@ struct ProfileEditor: View {
     @State private var photo: Data?
     @State private var colorIndex: Int
     @State private var confirmingDelete = false
+    @State private var confirmingReset = false
     @State private var saved = false
     #if !os(tvOS)
     @State private var photoItem: PhotosPickerItem?
@@ -416,6 +417,7 @@ struct ProfileEditor: View {
                             .disabled(trimmedName.isEmpty)
                         if !isSetup {
                             Button("Cancel", role: .cancel) { dismiss() }
+                            if let existing { resetButton(existing) }
                             if let existing, existing.profileId != Profiles.mainId {
                                 Button("Delete Profile…", role: .destructive) { confirmingDelete = true }
                                     .confirmationDialog("Delete “\(existing.name)”?", isPresented: $confirmingDelete, titleVisibility: .visible) {
@@ -471,6 +473,13 @@ struct ProfileEditor: View {
                 }
                 Section("Color") {
                     colorPicker
+                }
+                if !isSetup, let existing {
+                    Section {
+                        resetButton(existing)
+                    } footer: {
+                        Text("Erases everything in this profile and keeps its name and picture.")
+                    }
                 }
                 if !isSetup, let existing, existing.profileId != Profiles.mainId {
                     Section {
@@ -590,6 +599,32 @@ struct ProfileEditor: View {
         if context.hasChanges { try? context.save() }
         if isSetup { Profiles.markSetUp() }
         Profiles.editingSetup = false
+        dismiss()
+    }
+
+    private func resetButton(_ existing: Profile) -> some View {
+        Button("Reset Profile…", role: .destructive) { confirmingReset = true }
+            .confirmationDialog("Reset “\(existing.name)”?", isPresented: $confirmingReset, titleVisibility: .visible) {
+                Button("Erase Everything in This Profile", role: .destructive) { reset() }
+            } message: {
+                Text("Its subscriptions, history, watch time, Watch Later, likes, playlists and Recap are deleted on all your devices. This can't be undone.")
+            }
+    }
+
+    private func reset() {
+        guard let existing else { return }
+        if existing.profileId == Profiles.currentId {
+            // Nothing of the old library carries on: what's playing, what's queued, what was searched.
+            NowPlaying.shared.stop()
+            PlayQueue.shared.reset()
+        }
+        context.resetProfile(existing)
+        if existing.profileId == Profiles.currentId {
+            RecentSearches.shared.profileChanged()
+            #if !os(tvOS)
+            LibraryIndex.rebuild()
+            #endif
+        }
         dismiss()
     }
 

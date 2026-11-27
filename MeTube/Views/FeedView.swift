@@ -341,6 +341,7 @@ struct ContinueListeningRow: View {
 struct ContinueWatchingRow: View {
     let records: [WatchRecord]
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.modelContext) private var context
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -364,7 +365,17 @@ struct ContinueWatchingRow: View {
     private func link(for record: WatchRecord) -> some View {
         NavigationLink(value: Route.video(record.summary)) { card(record) }
             .buttonStyle(.plain)
-            .contextMenu { VideoContextMenu(video: record.summary) }
+            .contextMenu {
+                // Back to the start: it stays in History, and no longer counts as started.
+                Button("Remove from Continue Watching", systemImage: "minus.circle") {
+                    withAnimation(.smooth(duration: 0.3)) {
+                        record.position = 0
+                        try? context.save()
+                    }
+                }
+                Divider()
+                VideoContextMenu(video: record.summary)
+            }
     }
 
     private func card(_ record: WatchRecord) -> some View {

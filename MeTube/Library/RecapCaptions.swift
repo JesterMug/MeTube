@@ -58,7 +58,6 @@ struct RecapReading: Codable, Sendable, Hashable {
     var topChannelTopic: String?
     /// What most of the watching was about: "chess and pc building".
     var mainTopic: String?
-
     var isEmpty: Bool { theme == nil && topChannelTopic == nil && mainTopic == nil }
 }
 
@@ -82,7 +81,7 @@ struct RecapLines: Sendable, Hashable {
                    videos: videos(recap), music: music(recap), podcasts: podcasts(recap), listening: listening(recap),
                    clock: clock(recap), rhythm: rhythm(recap),
                    binge: binge(recap), finish: finish(recap), koTube: koTube(recap), discoveries: discoveries(recap),
-                   personality: personality(recap))
+                   personality: personality(recap, reading))
     }
 
     private static let none = RecapLine("")
@@ -411,6 +410,16 @@ struct RecapLines: Sendable, Hashable {
     private static func subject(_ recap: Recap, _ was: String, _ aside: String) -> RecapLine {
         let share = recap.personality.category.flatMap { recap.categories[$0] } ?? 0
         return RecapLine(share > 0 ? "\(RecapFormat.percent(share)) of what you watched \(was)." : "A good part of what you watched \(was).", aside)
+    }
+
+    /// The figure is always the app's own; the remark after it is Apple Intelligence's line about
+    /// you when there is one, and the stock one otherwise.
+    private static func personality(_ recap: Recap, _ reading: RecapReading?) -> RecapLine {
+        let line = personality(recap)
+        // A habit, with what Apple Intelligence found the watching to be about ("Mostly chess and PC
+        // building. Who needs mornings."). A personality that is itself a subject already says it.
+        guard !recap.personality.isAboutContent, let topic = reading?.mainTopic, !line.aside.isEmpty else { return line }
+        return RecapLine(line.fact, "Mostly \(topic). \(line.aside)")
     }
 
     private static func personality(_ recap: Recap) -> RecapLine {

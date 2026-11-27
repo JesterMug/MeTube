@@ -16,6 +16,8 @@ struct RecapHubView: View {
     /// A video picked on a card, played once the story has closed.
     @State private var pendingVideo: RecapVideo?
     @AppStorage(WatchLog.enabledKey) private var recording = true
+    /// YouTube is still being asked which of the videos were songs and podcast episodes.
+    @State private var learningKinds = false
 
     private var thisYear: RecapPeriod { .year(of: .now) }
 
@@ -26,6 +28,7 @@ struct RecapHubView: View {
                     if availability.isEmpty {
                         empty
                     } else {
+                        if learningKinds || RecapWriter.shared.isWriting { gettingReady }
                         sections(availability)
                     }
                     // Arrives with the page, in its place: shown while loading, it slid down across
@@ -126,7 +129,9 @@ struct RecapHubView: View {
         for _ in 0..<6 {
             guard !Task.isCancelled, isShowing, await VideoKinds.catchUp() else { break }
             learned = true
+            if !learningKinds { withAnimation(.smooth(duration: 0.3)) { learningKinds = true } }
         }
+        if learningKinds { withAnimation(.smooth(duration: 0.3)) { learningKinds = false } }
         // Captions once, at the end: written after each batch, Apple Intelligence ran six times over.
         if learned { RecapWriter.shared.prepare(thisYear, profile: Profiles.currentId) }
     }
@@ -186,6 +191,35 @@ struct RecapHubView: View {
         }
         .frame(maxWidth: .infinity, minHeight: 320)
     }
+
+    /// Shown while the story is still gaining things: it can be played meanwhile, and says so.
+    private var gettingReady: some View {
+        HStack(alignment: .top, spacing: 12) {
+            ProgressView()
+                #if os(macOS)
+                .controlSize(.small)
+                #endif
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Still Getting Your Recap Ready").font(.subheadline.weight(.semibold))
+                Text(RecapWriter.shared.isWriting && !learningKinds
+                     ? "Apple Intelligence is adding its touches. You can play it now; they appear when they're done."
+                     : "Your songs, podcasts and personal touches are still being worked out. You can play it now; it fills in as they arrive.")
+                    .font(.footnote)
+                    .foregroundStyle(.muted)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(Self.noticePadding)
+        .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 16, style: .continuous))
+        .accessibilityElement(children: .combine)
+        .transition(.opacity)
+    }
+
+    #if os(tvOS)
+    private static let noticePadding: CGFloat = 28
+    #else
+    private static let noticePadding: CGFloat = 14
+    #endif
 
     private var footer: some View {
         VStack(alignment: .leading, spacing: 6) {

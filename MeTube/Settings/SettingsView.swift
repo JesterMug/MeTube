@@ -24,6 +24,7 @@ struct SettingsView: View {
     @State private var backup: LibraryBackupDocument?
     #endif
     @State private var confirmClearSearches = false
+    @State private var confirmResetRecap = false
     @AppStorage(WatchLog.enabledKey) private var recordsWatchTime = true
     @AppStorage(RecapSoundtrack.enabledKey) private var recapSoundtrack = true
 
@@ -127,6 +128,14 @@ struct SettingsView: View {
             Section {
                 Toggle("Record Watch Time", isOn: $recordsWatchTime)
                 Toggle("Recap Soundtrack", isOn: $recapSoundtrack)
+                #if !os(tvOS)
+                Button("Reset Recap…", systemImage: "arrow.counterclockwise") { confirmResetRecap = true }
+                    .confirmationDialog("Reset your Recap?", isPresented: $confirmResetRecap, titleVisibility: .visible) {
+                        Button("Reset Recap") { Task { await RecapWriter.shared.reset(profile: Profiles.currentId) } }
+                    } message: {
+                        Text("Its titles and personal touches are written again from your watch history. Nothing you watched is removed.")
+                    }
+                #endif
                 Button("Clear Search History", systemImage: "magnifyingglass", role: .destructive) {
                     confirmClearSearches = true
                 }

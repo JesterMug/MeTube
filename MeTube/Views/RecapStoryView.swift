@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 
 /// Whose recap it is, for the first and last cards.
@@ -105,10 +106,13 @@ struct RecapStoryView: View {
     @GestureState private var pressing = false
     /// Paused with Space on the Mac or Play/Pause on the Apple TV remote.
     @State private var pausedByUser = false
-    /// Time already shown of the current card before the latest pause.
-    @State private var elapsed: TimeInterval = 0
+    /// How long the card showing has been up. It names the card it is for: read for any other card
+    /// (in the instant after a move, before it has been started afresh) it counts as nothing, so a
+    /// card skipped near its end can never hand its "nearly over" to the next one.
+    @State private var timing = CardTiming(index: 0, elapsed: 0, runStart: .now)
+    private var shownSoFar: TimeInterval { timing.index == index ? timing.elapsed : 0 }
+    private var runStart: Date { timing.index == index ? timing.runStart : .now }
     @State private var restarts = 0
-    @State private var runStart = Date.now
     #if os(macOS) || os(tvOS)
     @FocusState private var focused: Bool
     #endif
@@ -173,6 +177,7 @@ struct RecapStoryView: View {
         .statusBarHidden()
         #endif
         .task { await load() }
+        .environment(soundtrack)
         #if os(tvOS)
         // The whole screen on Apple TV, like the story it comes from.
         .fullScreenCover(isPresented: $showingPersonality) {
@@ -185,11 +190,12 @@ struct RecapStoryView: View {
         #endif
         .task(id: AdvanceKey(index: index, paused: paused, restarts: restarts)) { await autoAdvance() }
         .onChange(of: paused) { _, nowPaused in
-            if nowPaused { elapsed += Date.now.timeIntervalSince(runStart) } else { runStart = .now }
+            var current = timing.index == index ? timing : CardTiming(index: index, elapsed: 0, runStart: .now)
+            if nowPaused { current.elapsed += Date.now.timeIntervalSince(current.runStart) } else { current.runStart = .now }
+            timing = current
         }
         .onChange(of: index) {
-            elapsed = 0
-            runStart = .now
+            timing = CardTiming(index: index, elapsed: 0, runStart: .now)
         }
         .storyHaptics(index: index, held: held)
         .task(id: pressing) { await noteHold() }
@@ -302,11 +308,19 @@ struct RecapStoryView: View {
     private func fraction(at date: Date) -> Double {
         guard let card else { return 0 }
         if card == .summary { return 1 }
-        let shown = elapsed + (paused ? 0 : date.timeIntervalSince(runStart))
+        let shown = shownSoFar + (paused ? 0 : date.timeIntervalSince(runStart))
         return min(1, max(0, shown / card.duration))
     }
 
     // MARK: Moving between cards
+
+    private struct CardTiming {
+        var index: Int
+        /// Time shown before the latest pause.
+        var elapsed: TimeInterval
+        /// When it last started (or resumed) running.
+        var runStart: Date
+    }
 
     private struct AdvanceKey: Equatable {
         let index: Int
@@ -323,7 +337,8 @@ struct RecapStoryView: View {
         #if DEBUG
         if let card = DemoLaunch.value("--demo-recap-card").flatMap(Int.init) {
             index = min(max(card, 0), cards.count - 1)
-            pausedByUser = true
+            // Held still for a screenshot, unless `--demo-recap-run` lets it play on.
+            pausedByUser = !CommandLine.arguments.contains("--demo-recap-run")
         }
         // `--demo-personality`: straight to why the personality is what it is.
         if CommandLine.arguments.contains("--demo-personality") {
@@ -331,7 +346,7 @@ struct RecapStoryView: View {
         }
         #endif
         withAnimation(.smooth(duration: 0.4)) { recap = built }
-        runStart = .now
+        timing = CardTiming(index: index, elapsed: 0, runStart: .now)
         followSoundtrack()
         // Apple Intelligence's wording (saved, or written now) replaces the rules' as it arrives.
         guard AppleIntelligence.isEnabled,
@@ -351,7 +366,8 @@ struct RecapStoryView: View {
         let showing = index
         // Resuming after a touch, the card stays at least a moment longer: a tap made in a card's
         // last instant is still on its way here, and it must arrive before the timer runs out.
-        try? await Task.sleep(for: .seconds(max(elapsed > 0 ? 0.45 : 0.05, card.duration - elapsed)))
+        let already = shownSoFar
+        try? await Task.sleep(for: .seconds(max(already > 0 ? 0.45 : 0.05, card.duration - already)))
         // Still on the card this was timing: a tap in the card's last moment has already moved the
         // story on, and moving on again here would skip a card.
         guard !Task.isCancelled, index == showing else { return }
@@ -389,8 +405,7 @@ struct RecapStoryView: View {
     private func previous() {
         guard index > 0 else {
             // At the first card: start it again.
-            elapsed = 0
-            runStart = .now
+            timing = CardTiming(index: index, elapsed: 0, runStart: .now)
             restarts += 1
             return
         }
@@ -546,11 +561,13 @@ private struct RecapNowPlaying: View {
 
     var body: some View {
         HStack(spacing: 8 * RecapMetrics.scale) {
-            RemoteImage(url: URL(string: thumbnailURL(for: pick.videoId)), maxPixels: 160) {
+            RemoteImage(url: URL(string: thumbnailURL(for: pick.videoId)), maxPixels: 240) {
                 Rectangle().fill(.white.opacity(0.15))
             }
-            .frame(width: 36 * RecapMetrics.scale, height: 20.25 * RecapMetrics.scale)
-            .clipShape(.rect(cornerRadius: 4 * RecapMetrics.scale, style: .continuous))
+            // A video is seen as well as heard, so its picture is given a little more room.
+            .frame(width: (pick.showsPicture ? 64 : 36) * RecapMetrics.scale, height: (pick.showsPicture ? 36 : 20.25) * RecapMetrics.scale)
+            .recapLivePicture(pick.videoId)
+            .clipShape(.rect(cornerRadius: (pick.showsPicture ? 7 : 4) * RecapMetrics.scale, style: .continuous))
             Image(systemName: "waveform")
                 .font(RecapMetrics.font(11, .bold))
                 .symbolEffect(.variableColor.iterative, options: .repeating)
@@ -945,6 +962,7 @@ private struct RecapVideoRow: View {
             Rectangle().fill(.white.opacity(0.12))
         }
         .frame(width: 112 * RecapMetrics.scale, height: 63 * RecapMetrics.scale)
+        .recapLivePicture(video.id)
         .clipShape(.rect(cornerRadius: 10 * RecapMetrics.scale, style: .continuous))
         .overlay(alignment: .center) {
             Image(systemName: "play.fill")
@@ -1964,3 +1982,66 @@ private struct NotEnoughCard: View {
         }
     }
 }
+
+// MARK: - A video's picture, playing
+
+private extension View {
+    /// Where a video's thumbnail is: its picture, playing, while the story's soundtrack is on that
+    /// video (the thumbnail shows until the first frame, and whenever it isn't).
+    func recapLivePicture(_ videoId: String) -> some View { overlay { RecapLivePicture(videoId: videoId) } }
+}
+
+private struct RecapLivePicture: View {
+    let videoId: String
+    @Environment(RecapSoundtrack.self) private var soundtrack: RecapSoundtrack?
+
+    var body: some View {
+        if let player = soundtrack?.picture(for: videoId) {
+            PlayerPicture(player: player)
+                .transition(.opacity)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+/// A player's picture, filling its frame. Nothing else: no controls, and it never takes a tap.
+#if os(macOS)
+private struct PlayerPicture: NSViewRepresentable {
+    let player: AVPlayer
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        let layer = AVPlayerLayer(player: player)
+        layer.videoGravity = .resizeAspectFill
+        view.layer = layer
+        view.wantsLayer = true
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        (view.layer as? AVPlayerLayer)?.player = player
+    }
+}
+#else
+private struct PlayerPicture: UIViewRepresentable {
+    let player: AVPlayer
+
+    final class LayerView: UIView {
+        override class var layerClass: AnyClass { AVPlayerLayer.self }
+        var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+    }
+
+    func makeUIView(context: Context) -> LayerView {
+        let view = LayerView()
+        view.isUserInteractionEnabled = false
+        view.playerLayer.videoGravity = .resizeAspectFill
+        view.playerLayer.player = player
+        return view
+    }
+
+    func updateUIView(_ view: LayerView, context: Context) {
+        if view.playerLayer.player !== player { view.playerLayer.player = player }
+    }
+}
+#endif

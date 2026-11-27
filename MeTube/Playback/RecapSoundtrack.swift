@@ -7,8 +7,8 @@ import CoreAudio
 /// The Recap story's soundtrack. Each card plays what it's about, quietly: the number-one channel's
 /// most-watched video under the card for that channel, the top song under the music card, the longest
 /// episode under the podcasts card, and so on; cards with nothing of their own carry on with what was
-/// playing. Moving between them cross-fades, and what's playing is named on screen. Only the sound is
-/// fetched.
+/// playing. Moving between them cross-fades, and what's playing is named on screen. A video's picture
+/// plays too, small, where its thumbnail is; for music and podcasts only the sound is fetched.
 ///
 /// It keeps out of the way: nothing plays over a video KoTube is already playing or over another
 /// app's audio, an iPhone's silent switch silences it, and it can be turned off from the story or in
@@ -29,6 +29,9 @@ final class RecapSoundtrack {
         /// The artist or channel.
         let byline: String?
         let isSong: Bool
+        /// A video to be seen as well as heard: its picture plays, small, where its thumbnail is
+        /// (see `RecapLivePicture`). Songs and podcast episodes are sound alone.
+        let showsPicture: Bool
 
         /// Where to come in, as a fraction of its length: past the quiet opening of a song, past a
         /// video's introduction.
@@ -36,7 +39,8 @@ final class RecapSoundtrack {
         /// Speech sits lower under the cards than music does.
         var level: Float { isSong ? 0.45 : 0.3 }
 
-        init(video: RecapVideo, isSong: Bool = false) {
+        init(video: RecapVideo, isSong: Bool = false, picture: Bool = true) {
+            showsPicture = picture && !isSong
             videoId = video.id
             if isSong {
                 let artist = WatchKind.artistName(fromChannel: video.channelName ?? "")
@@ -52,6 +56,12 @@ final class RecapSoundtrack {
 
     /// What is playing, for the story to show.
     private(set) var playing: Pick?
+
+    /// The player whose picture can stand in for a video's thumbnail: only for the video playing now.
+    func picture(for videoId: String) -> AVPlayer? {
+        guard let playing, playing.showsPicture, playing.videoId == videoId else { return nil }
+        return tracks[videoId]?.player
+    }
 
     private struct Track {
         let player: AVPlayer
@@ -84,7 +94,8 @@ final class RecapSoundtrack {
         case .topChannel, .channels: return video(recap.topChannels.first?.topVideo)
         case .videos: return video(recap.topVideos.first)
         case .music: return song(recap.music?.topSongs.first)
-        case .podcasts: return video(recap.podcasts?.longest ?? recap.podcasts?.topShows.first?.topVideo)
+        case .podcasts:
+            return (recap.podcasts?.longest ?? recap.podcasts?.topShows.first?.topVideo).map { Pick(video: $0, picture: false) }
         case .binge: return video(recap.binge?.channel.topVideo)
         case .finish: return video(recap.longestSitting)
         default: return nil
@@ -136,7 +147,18 @@ final class RecapSoundtrack {
     }
 
     private func add(_ pick: Pick, source: HLSSource, length: Int?) {
-        let player = AVPlayer(playerItem: source.makePlayerItem(audioOnly: true))
+        // A video comes with its picture, at a size fit for a thumbnail (360p at most, under a megabit):
+        // a preview, not a showing. Songs and episodes fetch no picture at all.
+        let item = source.makePlayerItem(audioOnly: !pick.showsPicture)
+        if pick.showsPicture {
+            item.preferredMaximumResolution = CGSize(width: 640, height: 360)
+            item.preferredPeakBitRate = 900_000
+        }
+        let player = AVPlayer(playerItem: item)
+        #if DEBUG
+        // `--demo-silent`: checks that open the story make no sound.
+        if CommandLine.arguments.contains("--demo-silent") { player.isMuted = true }
+        #endif
         player.volume = 0
         player.preventsDisplaySleepDuringVideoPlayback = false
         #if !os(macOS)

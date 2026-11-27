@@ -68,6 +68,14 @@ final class WatchModel {
                                                           channelName: details.author, length: details.lengthSeconds, tagged: nil))
     }
 
+    /// Up Next as listed on the page: in the order Autoplay would play it (after a song, songs).
+    var upNextList: [VideoSummary] {
+        guard let related = extras?.related, !related.isEmpty else { return [] }
+        let playing = VideoSummary(id: summary.id, title: details?.title ?? summary.title, author: details?.author ?? summary.author,
+                                   channelId: details?.channelId ?? summary.channelId, duration: nil, thumbnail: nil, views: nil, published: nil)
+        return AutoplayMemory.shared.lineup(after: playing, isMusic: isMusic, length: details?.lengthSeconds, related: related)
+    }
+
     var upNext: VideoSummary? {
         // Autoplay's choice from what YouTube relates to this video (see `Autoplay`), asked for only
         // when nothing is queued and no playlist is playing.
@@ -283,7 +291,8 @@ struct WatchView: View {
                 if model.details?.isLive != true {
                     TVCommentsShelf(videoId: model.summary.id).id(model.summary.id)
                 }
-                if let related = model.extras?.related, !related.isEmpty {
+                let related = model.upNextList
+                if !related.isEmpty {
                     VStack(alignment: .leading, spacing: 20) {
                         Text("Up Next").font(.title3.weight(.semibold))
                         ScrollView(.horizontal) {
@@ -892,8 +901,8 @@ struct WatchView: View {
                 .accessibilityAddTraits(queue.autoplay ? .isSelected : [])
                 #endif
             }
-            if let related = model.extras?.related {
-                ForEach(related) { video in
+            if model.extras != nil {
+                ForEach(model.upNextList) { video in
                     #if os(iOS)
                     RelatedRow(video: video) { play($0) }
                     #else

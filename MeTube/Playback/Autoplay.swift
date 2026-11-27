@@ -57,6 +57,17 @@ enum Autoplay {
         "x", "vs", "prod", "performance", "session", "acoustic", "instrumental", "karaoke", "hour", "hours", "loop", "1", "10",
     ]
 
+    /// Whose song a title says it is: what stands before the dash in "The Animals - It's My Life".
+    static func artist(of title: String) -> String? {
+        for separator in [" - ", " – ", " — "] {
+            if let range = title.range(of: separator) {
+                let name = tokens(String(title[..<range.lowerBound])).filter { $0 != "the" }.joined(separator: " ")
+                return name.isEmpty ? nil : name
+            }
+        }
+        return nil
+    }
+
     /// Whether two sets of identifying words name the same thing. Songs are matched loosely (one
     /// upload names the artist, another doesn't); anything else must be the same words exactly, or
     /// part two of a series would count as part one again.
@@ -76,17 +87,46 @@ enum Autoplay {
     /// A single song followed by an hour-long mix is a change of plan, not the next song.
     private static let collections = ["mix", "playlist", "compilation", "full album", "greatest hits", "best of", "top 10", "top 20", "top 50", "top 100", "nonstop", "non-stop"]
 
+    /// What plays next: the head of the lineup. With nothing left in it (a long evening of one genre,
+    /// everything related already played) still something new if there is any, and failing that
+    /// YouTube's first, so Autoplay never just stops.
     static func pick(after current: VideoSummary, isMusic: Bool, length: Int?, related: [VideoSummary],
-                     played: [Played], library: Library) -> VideoSummary? {
+                     played: [Played], library: Library, reserve: [VideoSummary] = []) -> VideoSummary? {
+        let playedIds = Set(played.map(\.id)).union([current.id])
+        return lineup(after: current, isMusic: isMusic, length: length, related: related, played: played, library: library, reserve: reserve).first
+            ?? related.first { !playedIds.contains($0.id) && $0.isShort != true }
+            ?? related.first { $0.id != current.id }
+    }
+
+    /// Whether a related video is a song, by its own signs: the app's song test, or "Artist - Title"
+    /// at a song's length. (YouTube doesn't say what kind each related video is.)
+    static func isSong(_ video: VideoSummary) -> Bool {
+        let seconds = video.duration.flatMap(parseDuration)
+        if WatchKind.looksLikeSong(WatchKind.Viewing(videoId: video.id, title: video.title, channelId: video.channelId,
+                                                     channelName: video.author, length: seconds, tagged: nil)) { return true }
+        guard let seconds, seconds >= 60, seconds <= 8 * 60 else { return false }
+        return [" - ", " – ", " — "].contains { video.title.contains($0) }
+    }
+
+    /// Up Next, in the order Autoplay would play it: what YouTube relates to the video, without
+    /// anything that has played (or is another upload of it), best first. After a song, only songs:
+    /// interviews, reactions and talent shows that YouTube relates to a music video are left out.
+    /// After any other video, no songs. (Unless nothing else is on offer.)
+    ///
+    /// `reserve`: the songs lined up after the song before. Some music videos are related only to
+    /// talk about music; then the evening carries on from that earlier lineup instead of leaving music.
+    static func lineup(after current: VideoSummary, isMusic: Bool, length: Int?, related: [VideoSummary],
+                       played: [Played], library: Library, reserve: [VideoSummary] = []) -> [VideoSummary] {
         let playedIds = Set(played.map(\.id)).union([current.id])
         let playedWords = played.map(\.words) + [words(of: current.title, channel: current.author)]
         let lately = played.suffix(3).compactMap(\.channel)
         // The last few things played, by their words: a run of one artist shows as names shared.
         let recentWords = (played.suffix(2).map(\.words) + [words(of: current.title, channel: current.author)])
+        let currentArtist = artist(of: current.title)
         // An evening of music stays one when a clip in the middle wasn't filed as music: after a
         // song, or with songs before it, what looks like a song comes first.
         let listening = isMusic || played.suffix(3).filter(\.music).count >= 2
-        var best: (video: VideoSummary, score: Double)?
+        var scored: [(video: VideoSummary, score: Double, index: Int, song: Bool)] = []
         for (index, video) in related.enumerated() {
             guard video.isShort != true, !playedIds.contains(video.id) else { continue }
             let identity = words(of: video.title, channel: video.author)
@@ -100,19 +140,19 @@ enum Autoplay {
             if library.taste.watched.contains(video.id) { score -= isMusic ? 0.1 : 0.45 }
             let seconds = video.duration.flatMap(parseDuration)
             let title = video.title.lowercased()
-            if listening {
-                let song = WatchKind.looksLikeSong(WatchKind.Viewing(videoId: video.id, title: video.title, channelId: video.channelId,
-                                                                     channelName: video.author, length: seconds, tagged: nil))
-                if song { score += 0.3 }
-            }
+            let song = isSong(video)
+            if song, listening { score += 0.3 }
             if isMusic {
                 if let seconds, seconds > 12 * 60 { score -= 0.6 }
                 if collections.contains(where: title.contains) { score -= 0.5 }
                 // One artist after another, not one artist all evening: whoever's name has been in
                 // the last few titles (whichever channels they came from) gives way to someone else.
                 if let channel = video.channelId, channel == current.channelId { score -= 0.15 }
+                if let channel = video.channelId { score -= 0.2 * Double(lately.filter { $0 == channel }.count) }
                 let sharing = recentWords.filter { $0.intersection(identity).count >= 2 }.count
                 if sharing >= 2 { score -= 0.2 * Double(sharing) }
+                // The artist just heard, named before the dash: a second song of theirs can wait.
+                if let currentArtist, artist(of: video.title) == currentArtist { score -= 0.35 }
             } else {
                 if let seconds, seconds < 90 { score -= 0.5 }
                 if let seconds, let length, length > 0, Double(seconds) < Double(length) * 0.2 { score -= 0.2 }
@@ -124,13 +164,17 @@ enum Autoplay {
                     score += 0.1 - 0.2 * Double(lately.filter { $0 == channel }.count)
                 }
             }
-            if score > (best?.score ?? -.infinity) { best = (video, score) }
+            scored.append((video, score, index, song))
         }
-        // Everything related has played already (a long evening of one genre): still something new
-        // if there is any, and failing that YouTube's first, so Autoplay never just stops.
-        return best?.video
-            ?? related.first { !playedIds.contains($0.id) && $0.isShort != true }
-            ?? related.first { $0.id != current.id }
+        // After a song, songs alone; after anything else, no songs. Only when that would leave
+        // nothing at all is the other kind let through.
+        let wanted = scored.filter { $0.song == listening }
+        if listening, wanted.isEmpty, !reserve.isEmpty {
+            let earlier = lineup(after: current, isMusic: isMusic, length: length, related: reserve, played: played, library: library)
+            if earlier.contains(where: isSong) { return earlier.filter(isSong) }
+        }
+        let kept = wanted.isEmpty ? scored : wanted
+        return kept.sorted { ($0.score, $1.index) > ($1.score, $0.index) }.map(\.video)
     }
 }
 
@@ -144,7 +188,9 @@ final class AutoplayMemory {
     private var libraryFor: (profile: String, at: Date)?
     private var reading: Task<Void, Never>?
     /// The last choice, kept while nothing it was made from has changed (the watch page asks often).
-    private var last: (key: String, video: VideoSummary?)?
+    private var last: (key: String, lineup: [VideoSummary], video: VideoSummary?)?
+    /// The songs lined up after the last song that had any (see `Autoplay.lineup`'s `reserve`).
+    private var reserve: [VideoSummary] = []
     private var stamp = 0
 
     /// A video has opened: it won't be chosen again, nor will another upload of it.
@@ -175,19 +221,34 @@ final class AutoplayMemory {
 
     func next(after current: VideoSummary, isMusic: Bool, length: Int?, related: [VideoSummary]) -> VideoSummary? {
         guard !related.isEmpty else { return nil }
+        return choice(after: current, isMusic: isMusic, length: length, related: related).video
+    }
+
+    /// Up Next as the watch page lists it: the order Autoplay would play it in.
+    func lineup(after current: VideoSummary, isMusic: Bool, length: Int?, related: [VideoSummary]) -> [VideoSummary] {
+        guard !related.isEmpty else { return [] }
+        let lineup = choice(after: current, isMusic: isMusic, length: length, related: related).lineup
+        // (Never an empty list where YouTube had one: everything played already, say.)
+        return lineup.isEmpty ? related.filter { $0.id != current.id } : lineup
+    }
+
+    private func choice(after current: VideoSummary, isMusic: Bool, length: Int?, related: [VideoSummary]) -> (lineup: [VideoSummary], video: VideoSummary?) {
         let key = "\(current.id)|\(isMusic)|\(related.count)|\(related.first?.id ?? "")|\(stamp)"
-        if let last, last.key == key { return last.video }
+        if let last, last.key == key { return (last.lineup, last.video) }
         // Another profile's history says nothing about this one.
         let known = libraryFor?.profile == Profiles.currentId ? library : Autoplay.Library()
-        let video = Autoplay.pick(after: current, isMusic: isMusic, length: length, related: related,
-                                  played: played.filter { $0.id != current.id }, library: known)
-        last = (key, video)
-        return video
+        let heard = played.filter { $0.id != current.id }
+        let lineup = Autoplay.lineup(after: current, isMusic: isMusic, length: length, related: related, played: heard, library: known, reserve: reserve)
+        let video = lineup.first ?? Autoplay.pick(after: current, isMusic: isMusic, length: length, related: related, played: heard, library: known)
+        if isMusic, lineup.count >= 3, lineup.allSatisfy(Autoplay.isSong) { reserve = lineup }
+        last = (key, lineup, video)
+        return (lineup, video)
     }
 
     /// Another profile is watching now: what played before isn't theirs.
     func forget() {
         played = []
+        reserve = []
         library = Autoplay.Library()
         libraryFor = nil
         last = nil

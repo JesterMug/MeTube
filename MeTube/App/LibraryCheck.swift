@@ -384,6 +384,22 @@ extension EngineCheck {
                        Autoplay.pick(after: apVideo("r3", "Robbie Williams - Feel", "C"), isMusic: true, length: 240,
                                      related: [apVideo("r4", "Robbie Williams - Millennium", "D"), apVideo("r5", "Take That - Back for Good", "E")],
                                      played: run, library: Autoplay.Library())?.id ?? "-", "r5")
+                expect("autoplay: after a band's song, another band's before more of theirs",
+                       Autoplay.pick(after: apVideo("a1", "The Animals - House Of The Rising Sun", "Timeless Music"), isMusic: true, length: 261,
+                                     related: [apVideo("a2", "The Animals - It's My Life", "Reddy"), apVideo("a3", "The Easybeats - Friday On My Mind", "Paulo")],
+                                     played: [], library: Autoplay.Library())?.id ?? "-", "a3")
+                expect("autoplay: a song related only to talk carries on from the songs lined up before",
+                       Autoplay.pick(after: apPlaying, isMusic: true, length: 354,
+                                     related: [apVideo("k1", "Vocal coach REACTS to Bohemian Rhapsody", "Coach", "18:02")], played: [], library: Autoplay.Library(),
+                                     reserve: [apVideo("k2", "David Bowie - Heroes (Official Video)", "David Bowie")])?.id ?? "-", "k2")
+                let afterSong = [apVideo("m1", "Freddie Mercury's Final Interview", "Docs", "14:20"), apVideo("m2", "Vocal coach REACTS to Bohemian Rhapsody", "Coach", "18:02"),
+                                 apVideo("m3", "David Bowie - Heroes (Official Video)", "David Bowie"), apVideo("m4", "Elton John - Rocket Man", "Elton John"),
+                                 apVideo("m5", "Heroes", "David Bowie - Topic", "3:30"), apVideo("m6", "Under Pressure (Lyrics)", "LyricsWorld", "4:05")]
+                expect("autoplay: after a song, Up Next is songs alone (no interviews or reactions), one upload of each",
+                       Autoplay.lineup(after: apPlaying, isMusic: true, length: 354, related: afterSong, played: [], library: Autoplay.Library()).map(\.id).sorted(), ["m3", "m4", "m5", "m6"])
+                let afterVideo = afterSong + [apVideo("m7", "How stockfish evaluates a position", "Beta", "16:00")]
+                expect("autoplay: after a talk, Up Next has no songs in it",
+                       Autoplay.lineup(after: apTalk, isMusic: false, length: 1450, related: afterVideo, played: [], library: Autoplay.Library()).map(\.id).sorted(), ["m1", "m2", "m7"])
                 expect("autoplay: with everything played, it still carries on",
                        Autoplay.pick(after: apPlaying, isMusic: true, length: 354, related: [apVideo("q2", "Bohemian Rhapsody - Queen (Lyrics)", "LyricsWorld")], played: [], library: Autoplay.Library())?.id ?? "-", "q2")
 

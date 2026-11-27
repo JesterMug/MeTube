@@ -77,12 +77,15 @@ extension EngineCheck {
         Task { @MainActor in
             var current = VideoSummary(id: args[at + 1], title: startTitle, author: startChannel, channelId: nil, duration: nil, thumbnail: nil, views: nil, published: nil)
             var played: [Autoplay.Played] = []
+            var reserve: [VideoSummary] = []
             for step in 1...steps {
                 guard let extras = try? await YouTubeEngine.shared.watchExtras(current.id) else { print("no related list for \(current.id)"); break }
                 let music = extras.category == "Music"
                 if step == 1 { print("START \(current.id)  [\(extras.category ?? "?")]") }
                 let old = extras.related.first { $0.id != current.id }
-                guard let next = Autoplay.pick(after: current, isMusic: music, length: current.duration.flatMap(parseDuration), related: extras.related, played: played, library: Autoplay.Library()) else { print("nothing to play"); break }
+                guard let next = Autoplay.pick(after: current, isMusic: music, length: current.duration.flatMap(parseDuration), related: extras.related, played: played, library: Autoplay.Library(), reserve: reserve) else { print("nothing to play"); break }
+                let lined = Autoplay.lineup(after: current, isMusic: music, length: nil, related: extras.related, played: played, library: Autoplay.Library())
+                if music, lined.count >= 3, lined.allSatisfy(Autoplay.isSong) { reserve = lined }
                 print("\(step). \(next.title.prefix(70))  —  \(next.author ?? "?")  [\(next.duration ?? "?")]"
                       + (old?.id == next.id ? "" : "\n      (before: \((old?.title ?? "-").prefix(60)) — \(old?.author ?? "?"))"))
                 played.append(Autoplay.Played(id: current.id, words: Autoplay.words(of: current.title, channel: current.author), channel: current.channelId, music: music))

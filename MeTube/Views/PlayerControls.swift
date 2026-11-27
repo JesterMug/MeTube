@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 #if !os(tvOS)
@@ -179,6 +180,94 @@ struct UpNextOverlay: View {
 // MARK: - Queue
 
 /// The queue above Up Next on the watch page: reorderable, removable, with Clear.
+/// The playlist being played, on the watch page: its name, where you are in it, shuffle and repeat,
+/// and its videos (the one playing marked), each a tap away.
+struct PlayingListSection: View {
+    let current: String
+    let onPlay: (VideoSummary) -> Void
+    @Environment(\.modelContext) private var context
+    private let queue = PlayQueue.shared
+    @State private var showsAll = false
+
+    var body: some View {
+        if let list = queue.list {
+            let position = queue.position(of: current)
+            // A window around the one playing, so a long playlist doesn't bury the rest of the page.
+            let start = showsAll ? 0 : max(0, (position?.index ?? 0) - 1)
+            let shown = showsAll ? list.videos[...] : list.videos[start...].prefix(6)
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Label(list.name, systemImage: "list.and.film").font(.system(size: 17, weight: .semibold)).lineLimit(1)
+                        Text(position.map { "\($0.index + 1) of \($0.count)" } ?? videoCount(list.videos.count))
+                            .font(.callout.monospacedDigit()).foregroundStyle(.muted)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 8)
+                    toggle("shuffle", "Shuffle", isOn: list.isShuffled) {
+                        queue.setShuffled(!list.isShuffled, current: current, inOrder: context.playable(list.playlistId).videos)
+                    }
+                    toggle(queue.repeatsList ? "repeat.circle.fill" : "repeat", "Repeat", isOn: queue.repeatsList) { queue.repeatsList.toggle() }
+                }
+                ForEach(Array(shown.enumerated()), id: \.element.id) { offset, video in
+                    let isCurrent = video.id == current
+                    Button { if !isCurrent { onPlay(video) } } label: {
+                        HStack(spacing: 12) {
+                            Group {
+                                if isCurrent {
+                                    Image(systemName: "speaker.wave.2.fill").foregroundStyle(Color.metubeRed)
+                                } else {
+                                    Text("\(start + offset + 1)").foregroundStyle(.muted)
+                                }
+                            }
+                            .font(.caption.monospacedDigit().weight(.semibold))
+                            .frame(width: 22)
+                            VideoThumbnail(video: video, cornerRadius: 10, showsDuration: false).frame(width: 96)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(video.displayTitle).font(.system(size: 13.5, weight: .semibold)).lineLimit(3)
+                                if let author = video.author {
+                                    Text(author).font(.system(size: 12)).foregroundStyle(.muted).lineLimit(2)
+                                }
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.vertical, 4)
+                        .padding(.horizontal, 6)
+                        .background(isCurrent ? AnyShapeStyle(.primary.opacity(0.08)) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 12, style: .continuous))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.bouncy)
+                    .accessibilityAddTraits(isCurrent ? .isSelected : [])
+                    .contextMenu { VideoContextMenu(video: video) }
+                }
+                if list.videos.count > shown.count || showsAll {
+                    Button(showsAll ? "Show Less" : "Show All \(list.videos.count)") { withAnimation(.smooth) { showsAll.toggle() } }
+                        .buttonStyle(.borderless)
+                        .font(.callout.weight(.semibold))
+                }
+            }
+            .padding(14)
+            .background(.primary.opacity(0.05), in: .rect(cornerRadius: 20, style: .continuous))
+            .animation(.smooth, value: queue.revision)
+        }
+    }
+
+    private func toggle(_ symbol: String, _ label: String, isOn: Bool, action: @escaping () -> Void) -> some View {
+        Button { withAnimation(.smooth) { action() } } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(isOn ? AnyShapeStyle(Color.metubeRed) : AnyShapeStyle(.secondary))
+                .frame(width: 36, height: 36)
+                .contentShape(.circle)
+        }
+        .buttonStyle(.bouncy)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+        .sensoryFeedback(.selection, trigger: isOn)
+    }
+}
+
 struct QueueSection: View {
     let onPlay: (VideoSummary) -> Void
     private let queue = PlayQueue.shared

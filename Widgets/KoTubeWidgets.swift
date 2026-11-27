@@ -1,3 +1,4 @@
+import ImageIO
 import SwiftUI
 import WidgetKit
 
@@ -146,21 +147,49 @@ struct RecapProvider: TimelineProvider {
 }
 
 /// Thumbnails downloaded once and kept in the shared container; ones no longer shown are deleted.
+/// Saved at the size a widget draws them (sharp on a Retina screen, a fraction of the original's
+/// weight: a widget has little memory to draw with).
 enum ThumbnailCache {
+    /// Longest side kept, in pixels: a large widget's artwork at three pixels a point.
+    private static let side = 720
+    /// In the file names, so pictures saved smaller by earlier versions are fetched again.
+    private static let version = "v2"
+
+    private static func fetch(_ url: URL?) async -> Data? {
+        guard let url else { return nil }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 10
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return data
+    }
+
+    /// The picture no larger than `side`, as a JPEG.
+    private static func sized(_ data: Data) -> Data? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                  kCGImageSourceCreateThumbnailFromImageAlways: true,
+                  kCGImageSourceCreateThumbnailWithTransform: true,
+                  kCGImageSourceThumbnailMaxPixelSize: side,
+              ] as CFDictionary) else { return nil }
+        let output = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(output, "public.jpeg" as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
+        return CGImageDestinationFinalize(destination) ? output as Data : nil
+    }
+
     static func images(for videos: [WidgetShelf.Video]) async -> [String: PlatformImage] {
         guard let directory = WidgetShelf.thumbnailDirectory else { return [:] }
         var images: [String: PlatformImage] = [:]
         await withTaskGroup(of: (String, PlatformImage?).self) { group in
             for video in videos {
                 group.addTask {
-                    let file = directory.appending(path: "\(video.id).jpg")
+                    let file = directory.appending(path: "\(video.id).\(version).jpg")
                     if let data = try? Data(contentsOf: file), let image = PlatformImage(data: data) { return (video.id, image) }
-                    guard let url = video.thumbnailURL else { return (video.id, nil) }
-                    var request = URLRequest(url: url)
-                    request.timeoutInterval = 10
-                    guard let (data, response) = try? await URLSession.shared.data(for: request),
-                          (response as? HTTPURLResponse)?.statusCode == 200,
-                          let image = PlatformImage(data: data) else { return (video.id, nil) }
+                    // The sharp one, else (a video without it) the small one every video has.
+                    var fetched = await fetch(video.sharpThumbnailURL)
+                    if fetched == nil { fetched = await fetch(video.thumbnailURL) }
+                    guard let fetched, let data = sized(fetched), let image = PlatformImage(data: data) else { return (video.id, nil) }
                     try? data.write(to: file, options: .atomic)
                     return (video.id, image)
                 }
@@ -175,7 +204,9 @@ enum ThumbnailCache {
 
     private static func prune(_ directory: URL, keeping ids: Set<String>) {
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
-        for file in files where !ids.contains(file.deletingPathExtension().lastPathComponent) {
+        // "<id>.v2.jpg": anything else (another video's, or an earlier version's "<id>.jpg") goes.
+        for file in files where !(file.lastPathComponent.hasSuffix(".\(version).jpg")
+                                  && ids.contains(String(file.lastPathComponent.dropLast(version.count + 5)))) {
             try? FileManager.default.removeItem(at: file)
         }
     }

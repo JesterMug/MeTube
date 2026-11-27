@@ -161,6 +161,15 @@ enum DemoLaunch {
             record.position = song.position
             context.insert(record)
         }
+        // A playlist of them, to play as a playlist.
+        let mix = Playlist(name: "Weekend Mix")
+        context.insert(mix)
+        for (offset, song) in songs.enumerated() {
+            let video = VideoSummary(id: song.id, title: song.title, author: song.artist, channelId: "UCdemoSong\(offset)",
+                                     duration: formatDuration(song.length), thumbnail: thumbnailURL(for: song.id), views: nil, published: nil)
+            context.insert(PlaylistItem(playlistId: mix.playlistId, video: video, lengthSeconds: song.length,
+                                        addedAt: Date.now.addingTimeInterval(-Double(offset) * 60)))
+        }
         let unfinished = WatchRecord(videoId: "jNQXAC9IVRw", title: "A long documentary about elephants", author: "Vsauce", channelId: "UC6nSFpj9HTCZ5t-N3Rm3-HA",
                                      lengthSeconds: 2400, lastWatched: Date.now.addingTimeInterval(-1_200))
         unfinished.position = 912

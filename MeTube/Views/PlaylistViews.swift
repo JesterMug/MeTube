@@ -186,6 +186,13 @@ struct PlaylistView: View {
         .navigationSubtitle(items.isEmpty ? "" : summaryLine)
         #endif
         .environment(\.playlistContext, playlistId)
+        // A video opened from this page plays the playlist from there; and while this playlist is
+        // the one playing, changes to it are followed.
+        .onAppear { PlayQueue.shared.browse(playlistId: playlistId, name: pageTitle, videos: items.map(\.summary)) }
+        .onChange(of: items.map(\.videoId)) {
+            PlayQueue.shared.browse(playlistId: playlistId, name: pageTitle, videos: items.map(\.summary))
+        }
+        .onDisappear { PlayQueue.shared.stopBrowsing(playlistId) }
         .sheet(isPresented: $pickingForMe, onDismiss: playPicked) {
             PickForMeView { pickedVideo = $0 }
         }

@@ -132,6 +132,12 @@ extension ModelContext {
         try? save()
     }
 
+    /// A playlist as it plays: its name and its videos in its own order (newest added first).
+    func playable(_ playlistId: String) -> (name: String, videos: [VideoSummary]) {
+        let name = playlist(playlistId)?.name ?? (playlistId == Playlist.watchLaterId ? "Watch Later" : playlistId == Playlist.likedId ? "Liked Videos" : "Playlist")
+        return (name, items(in: playlistId).map(\.summary))
+    }
+
     func items(in playlistId: String) -> [PlaylistItem] {
         let profile = Profiles.currentId
         return (try? fetch(FetchDescriptor<PlaylistItem>(predicate: #Predicate { $0.playlistId == playlistId && $0.profileId == profile },

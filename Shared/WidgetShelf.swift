@@ -16,7 +16,10 @@ struct WidgetShelf: Codable, Equatable {
         var note: String?
 
         /// The 320 × 180 thumbnail; widgets are small enough that the larger ones only cost memory.
+        /// The small thumbnail every video has (320×180).
         var thumbnailURL: URL? { URL(string: "https://i.ytimg.com/vi/\(id)/mqdefault.jpg") }
+        /// YouTube's 1280×720 one, which most videos have: a widget's artwork fills it edge to edge.
+        var sharpThumbnailURL: URL? { URL(string: "https://i.ytimg.com/vi/\(id)/hq720.jpg") }
     }
 
     /// This year's Recap at a glance.

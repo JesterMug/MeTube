@@ -326,6 +326,43 @@ extension EngineCheck {
                        [Watched.isInProgress(progress: 0.02, length: 600), Watched.isInProgress(progress: 0.5, length: 600),
                         Watched.isInProgress(progress: 0.97, length: 600), Watched.isInProgress(progress: nil, length: 600)],
                        [false, true, false, false])
+                // A playlist plays as a playlist.
+                let playlistResults: [(String, [String], [String])] = await MainActor.run {
+                    var results: [(String, [String], [String])] = []
+                    func expect(_ name: String, _ actual: [String], _ wanted: [String]) { results.append((name, actual, wanted)) }
+                    func v(_ id: String) -> VideoSummary { VideoSummary(id: id, title: id, author: nil, channelId: nil, duration: nil, thumbnail: nil, views: nil, published: nil) }
+                    let queue = PlayQueue.shared
+                    let wasAutoplay = queue.autoplay
+                    queue.autoplay = false
+                    queue.clear(); queue.leaveList()
+                    let videos = ["a", "b", "c", "d"].map(v)
+                    queue.browse(playlistId: "p", name: "Mix", videos: videos)
+                    queue.opening("b")
+                    expect("playlist: a video opened from its page plays the playlist from there",
+                           ["\(queue.position(of: "b")?.index ?? -1) of \(queue.position(of: "b")?.count ?? 0)", queue.next(after: "b", related: [])?.id ?? "-", queue.previous(before: "b")?.id ?? "-"],
+                           ["1 of 4", "c", "a"])
+                    queue.playNext(v("x"))
+                    expect("playlist: something queued plays first", [queue.next(after: "b", related: [])?.id ?? "-"], ["x"])
+                    queue.opening("x"); queue.started("x")
+                    expect("playlist: then the list carries on from where it was", [queue.list?.name ?? "-", queue.next(after: "x", related: [])?.id ?? "-"], ["Mix", "c"])
+                    queue.browse(playlistId: "p", name: "Mix", videos: ["a", "b", "e", "c"].map(v))
+                    queue.opening("b")
+                    expect("playlist: changes to it are followed while it plays", [queue.next(after: "b", related: [])?.id ?? "-", "\(queue.list?.videos.count ?? 0)"], ["e", "4"])
+                    queue.opening("c")
+                    expect("playlist: the end stops, or starts again with Repeat", [queue.next(after: "c", related: [])?.id ?? "-"], ["-"])
+                    queue.repeatsList = true
+                    expect("playlist: repeat goes back to the top", [queue.next(after: "c", related: [])?.id ?? "-"], ["a"])
+                    queue.repeatsList = false
+                    queue.setShuffled(true, current: "b", inOrder: [])
+                    expect("playlist: shuffling keeps what's played and the one playing in place",
+                           [queue.list?.videos.prefix(2).map(\.id).joined() ?? "", "\(Set(queue.list?.videos.map(\.id) ?? []).count)"], ["ab", "4"])
+                    queue.stopBrowsing("p")
+                    queue.opening("zzz")
+                    expect("playlist: a video from somewhere else leaves it", ["\(queue.list == nil)"], ["true"])
+                    queue.clear(); queue.leaveList(); queue.autoplay = wasAutoplay
+                    return results
+                }
+                for result in playlistResults { expect(result.0, result.1, result.2) }
                 expect("what's new: only what's newer than the last list seen",
                        [WhatsNew.isDue(seen: nil), WhatsNew.isDue(seen: "0.3.3"), WhatsNew.isDue(seen: "0.3.4"), WhatsNew.isDue(seen: "0.4.0")],
                        [true, true, false, false])

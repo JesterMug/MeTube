@@ -94,6 +94,7 @@ final class WatchModel {
     func load(context: ModelContext, autoplay: Bool) async {
         guard details == nil else { return }
         loadContext = context
+        PlayQueue.shared.opening(summary.id)
         #if !os(tvOS)
         let download = DownloadManager.shared.item(summary.id)
         let package = DownloadManager.shared.localPackage(for: summary.id)
@@ -800,6 +801,10 @@ struct WatchView: View {
     private var relatedColumn: some View {
         @Bindable var queue = queue
         return VStack(alignment: .leading, spacing: 18) {
+            if queue.list != nil {
+                PlayingListSection(current: model.summary.id, onPlay: play)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
             if !queue.isEmpty {
                 QueueSection(onPlay: play)
                     .transition(.move(edge: .top).combined(with: .opacity))

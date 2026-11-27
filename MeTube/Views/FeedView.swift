@@ -297,7 +297,8 @@ struct ContinueListeningRow: View {
         let artist = WatchKind.artistName(fromChannel: record.author ?? "")
         return VStack(alignment: .leading, spacing: 6) {
             // The middle square of the video's picture: where a song's artwork sits.
-            RemoteImage(url: URL(string: thumbnailURL(for: record.videoId)), maxPixels: 400) {
+            RemoteImage(url: URL(string: "https://i.ytimg.com/vi/\(record.videoId)/hq720.jpg"), maxPixels: 400,
+                        fallback: URL(string: thumbnailURL(for: record.videoId))) {
                 Rectangle().fill(.quaternary)
             }
             .frame(width: Self.side, height: Self.side)

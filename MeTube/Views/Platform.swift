@@ -66,10 +66,8 @@ private struct PlayAllView: View {
         }
         .task {
             guard first == nil else { return }
-            let items = context.items(in: playlistId).sorted { $0.addedAt > $1.addedAt }.map(\.summary)
-            let order = shuffled ? items.shuffled() : items
-            PlayQueue.shared.replace(with: Array(order.dropFirst()))
-            first = order.first
+            let playlist = context.playable(playlistId)
+            first = PlayQueue.shared.play(list: playlistId, name: playlist.name, videos: playlist.videos, shuffled: shuffled)
         }
     }
 }

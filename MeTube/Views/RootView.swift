@@ -455,10 +455,8 @@ struct RootView: View {
         case .video(let summary):
             video = summary
         case .playAll(let playlistId, let shuffled):
-            let items = context.items(in: playlistId).sorted { $0.addedAt > $1.addedAt }.map(\.summary)
-            let order = shuffled ? items.shuffled() : items
-            guard let first = order.first else { return true }
-            PlayQueue.shared.replace(with: Array(order.dropFirst()))
+            let playlist = context.playable(playlistId)
+            guard let first = PlayQueue.shared.play(list: playlistId, name: playlist.name, videos: playlist.videos, shuffled: shuffled) else { return true }
             video = first
         default:
             return false

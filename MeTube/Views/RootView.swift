@@ -81,6 +81,9 @@ struct RootView: View {
     var body: some View {
         @Bindable var appState = appState
         navigationRoot
+        #if !os(tvOS)
+        .overlay(alignment: .bottom) { LibraryWorkPill() }
+        #endif
         .firstLaunchWelcome()
         .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { _ in
             scheduleProgressRefresh()
@@ -598,6 +601,11 @@ struct RootView: View {
     #if DEBUG
     private func applyDemoLaunch() {
         DemoLaunch.seedIfNeeded(context)
+        #if !os(tvOS)
+        if CommandLine.arguments.contains("--hang-log") { DemoLaunch.logHangs() }
+        if let count = DemoLaunch.value("--demo-history").flatMap(Int.init) { DemoLaunch.fillHistory(count, in: context) }
+        if let folder = DemoLaunch.value("--demo-takeout") { appState.importFromTakeout(at: URL(fileURLWithPath: folder), into: context) }
+        #endif
         if DemoLaunch.value("--demo-palette") != nil { appState.showPalette = true }
         switch DemoLaunch.value("--demo-tab") {
         #if os(macOS)
@@ -742,6 +750,61 @@ private struct TabBarTapWatcher: UIViewRepresentable {
         }
 
         func gestureRecognizer(_ a: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith b: UIGestureRecognizer) -> Bool { true }
+    }
+}
+#endif
+
+#if !os(tvOS)
+/// What the library is busy with, wherever you are in the app: an import under way (with how far
+/// along it is), then the titles being fetched for what came in. Small, and never in the way of a tap.
+private struct LibraryWorkPill: View {
+    @Environment(AppState.self) private var appState
+
+    var body: some View {
+        ZStack {
+            if let work = appState.libraryWork {
+                pill(work, fraction: appState.libraryProgress)
+            } else if let titles = appState.titlesWork {
+                pill("Fetching titles: \(titles.done.formatted()) of \(titles.total.formatted())",
+                     fraction: Double(titles.done) / Double(max(titles.total, 1)))
+            }
+        }
+        .animation(.smooth(duration: 0.3), value: appState.libraryWork == nil && appState.titlesWork == nil)
+        .allowsHitTesting(false)
+    }
+
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    #endif
+
+    /// Clear of what lives at the bottom: the tab bar on iPhone, and the mini player when one is up.
+    /// (At the bottom because the top is where every page's title and buttons are.)
+    private var clearance: CGFloat {
+        let playing: CGFloat = NowPlaying.shared.model == nil ? 0 : 64
+        #if os(iOS)
+        return (sizeClass == .compact ? 62 : 14) + playing
+        #else
+        return 14 + playing + (NowPlaying.shared.model == nil ? 0 : 24)
+        #endif
+    }
+
+    private func pill(_ label: String, fraction: Double?) -> some View {
+        HStack(spacing: 10) {
+            if let fraction {
+                ProgressView(value: min(max(fraction, 0), 1)).progressViewStyle(.circular).controlSize(.small)
+            } else {
+                ProgressView().controlSize(.small)
+            }
+            Text(label).font(.footnote.weight(.semibold)).monospacedDigit().lineLimit(1)
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 36)
+        .glassCapsule(interactive: false)
+        .padding(.bottom, clearance)
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityValue(fraction.map { "\(Int($0 * 100)) percent" } ?? "")
     }
 }
 #endif

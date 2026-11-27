@@ -141,10 +141,12 @@ final class TopPicksModel {
         let mine = generation
         let maintenance = await LibraryMaintenance.background()
         let taste = await maintenance.taste(profile: profile)
-        let interests = await Interests.current(for: taste)
         let saved = await maintenance.unwatchedSaved(profile: profile).map { TopPick(video: $0, reason: "Saved in Watch Later") }
         guard mine == generation, profile == Profiles.currentId else { return }
-        let inside = TopPicks.inside(feed, taste: taste, interests: interests)
+        // Shown at once with the topics already known. Finding them afresh (every few days, and on a
+        // first launch) can take Apple Intelligence many seconds: the row used to stay empty for all of it.
+        let known = Interests.quick(for: taste)
+        var inside = TopPicks.inside(feed, taste: taste, interests: known)
 
         // What was found outside last time shows at once; a new search follows only when it's stale.
         let file = Self.outsideFile(profile)
@@ -153,6 +155,13 @@ final class TopPicksModel {
         publish(TopPicks.mix(inside: inside, saved: saved, outside: usable))
         builtFor = key
         builtAt = .now
+
+        let interests = await Interests.current(for: taste)
+        guard mine == generation, profile == Profiles.currentId else { return }
+        if interests != known {
+            inside = TopPicks.inside(feed, taste: taste, interests: interests)
+            publish(TopPicks.mix(inside: inside, saved: saved, outside: usable))
+        }
 
         guard cached.map({ Date.now.timeIntervalSince($0.foundAt) > Self.outsideMaxAge }) ?? true, !interests.isEmpty || !taste.recentVideos.isEmpty else { return }
         let outside = await TopPicks.outside(interests: interests, taste: taste, subscribed: subscribed)

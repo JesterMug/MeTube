@@ -68,6 +68,9 @@ struct GlassPlayer: View {
     var body: some View {
         ZStack {
             Color.black
+                // Tells the session when it fills the screen: Auto quality asks for more then.
+                .onAppear { if isFullScreen { session.isShownFullScreen = true } }
+                .onDisappear { if isFullScreen { session.isShownFullScreen = false } }
             // Until the first frame, while audio only, and once the video has ended (with Replay over
             // it): the video's thumbnail (what a page zooms out of), not a black box.
             if !host.hasPicture || session.isAudioOnly || session.hasEnded {

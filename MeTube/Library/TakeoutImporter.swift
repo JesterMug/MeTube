@@ -91,15 +91,28 @@ enum TakeoutImporter {
 
     /// Imports the export at `root` into `profile`'s library, given the snapshot of the previous
     /// import (nil if none), and returns what changed with the snapshot to keep for next time.
+    ///
+    /// `progress` is told what's being read and how far along the whole import is (0...1), a few
+    /// times a second at most.
     static func run(from root: URL, into context: ModelContext, profile: String, previous: Snapshot?,
-                    now: Date = .now) throws -> (result: Result, snapshot: Snapshot) {
+                    now: Date = .now, progress: (@Sendable (String, Double) -> Void)? = nil) throws -> (result: Result, snapshot: Snapshot) {
+        progress?("Looking through the export…", 0)
         let files = allFiles(under: root)
         var result = Result()
         var snapshot = Snapshot(importedAt: now, subscriptions: previous?.subscriptions, playlists: previous?.playlists ?? [:])
         var found = false
 
+        // How the bar divides: a step for subscriptions, one per playlist, one for the music library,
+        // and the watch history (by far the longest when there is one) as much as everything else.
+        let historyFile = files.first { $0.lastPathComponent.lowercased() == "watch-history.json" }
+        let playlistCount = files.filter(isPlaylistCSV).count
+        let small = Double(2 + playlistCount), total = small * (historyFile == nil ? 1 : 2) + 1
+        var done = 0.0
+        func step(_ label: String) { progress?(label, done / total); done += 1 }
+
         if let file = files.first(where: { $0.lastPathComponent.lowercased() == "subscriptions.csv" }) {
             found = true
+            step("Subscriptions…")
             importSubscriptions(from: file, into: context, profile: profile, previous: previous, snapshot: &snapshot, result: &result)
         }
 
@@ -107,7 +120,8 @@ enum TakeoutImporter {
         let playlistIndex = files.first { $0.lastPathComponent.lowercased() == "playlists.csv" }
         if !playlistFiles.isEmpty || playlistIndex != nil { found = true }
         var exportedLists: Set<String> = []
-        for file in playlistFiles {
+        for (index, file) in playlistFiles.enumerated() {
+            step("Playlist \(index + 1) of \(playlistFiles.count)…")
             if let id = importPlaylist(from: file, into: context, profile: profile, previous: previous, snapshot: &snapshot, result: &result) {
                 exportedLists.insert(id)
             }
@@ -119,19 +133,25 @@ enum TakeoutImporter {
 
         if let file = files.first(where: isMusicLibraryCSV) {
             found = true
+            step("Music library…")
             importMusicLibrary(from: file, into: context, profile: profile, previous: previous, snapshot: &snapshot, result: &result)
         }
 
-        if let file = files.first(where: { $0.lastPathComponent.lowercased() == "watch-history.json" }) {
+        if let file = historyFile {
             found = true
-            importHistory(from: file, into: context, profile: profile, result: &result)
+            progress?("Watch history…", small / total)
+            importHistory(from: file, into: context, profile: profile, result: &result) { fraction, count in
+                progress?("Watch history: \(count.formatted()) viewings…", (small + small * fraction) / total)
+            }
         } else if files.contains(where: { $0.lastPathComponent.lowercased() == "watch-history.html" }) {
             found = true
             result.historyWasHTML = true
         }
 
         guard found else { throw ImportError.nothingFound }
+        progress?("Saving…", (total - 1) / total)
         try context.save()
+        progress?("Saving…", 1)
         // Stamped once everything is in: what this import added is dated before it, and anything
         // added in KoTube from now on is dated after it (so a later import never removes it).
         snapshot.importedAt = .now
@@ -409,7 +429,8 @@ enum TakeoutImporter {
         let isMusic: Bool
     }
 
-    private static func importHistory(from file: URL, into context: ModelContext, profile: String, result: inout Result) {
+    private static func importHistory(from file: URL, into context: ModelContext, profile: String, result: inout Result,
+                                      progress: (Double, Int) -> Void = { _, _ in }) {
         guard let data = try? Data(contentsOf: file, options: .mappedIfSafe),
               let entries = try? JSONDecoder().decode([HistoryEntry].self, from: data) else { return }
         // Ads appear in history as "From Google Ads". YouTube Music plays come along for Recap only.
@@ -438,7 +459,8 @@ enum TakeoutImporter {
         var exportedIds: Set<String> = []
         var seen: Set<String> = []
 
-        for viewing in viewings {
+        for (index, viewing) in viewings.enumerated() {
+            if index % 500 == 0 { progress(Double(index) / Double(max(viewings.count, 1)), index) }
             // Every viewing also goes into the watch log (for Recap); IDs made from the video and the
             // time mean importing the same export twice adds nothing.
             if let watched = viewing.watched {
@@ -598,9 +620,10 @@ extension TakeoutImporter.Snapshot {
 extension LibraryMaintenance {
     /// Runs a Takeout import on the background context: a history export can hold tens of thousands
     /// of viewings.
-    func importTakeout(from folder: URL, profile: String, previous: TakeoutImporter.Snapshot?) throws
+    func importTakeout(from folder: URL, profile: String, previous: TakeoutImporter.Snapshot?,
+                       progress: (@Sendable (String, Double) -> Void)? = nil) throws
         -> (result: TakeoutImporter.Result, snapshot: TakeoutImporter.Snapshot) {
-        try TakeoutImporter.run(from: folder, into: modelContext, profile: profile, previous: previous)
+        try TakeoutImporter.run(from: folder, into: modelContext, profile: profile, previous: previous, progress: progress)
     }
 }
 
@@ -609,10 +632,17 @@ extension LibraryMaintenance {
 /// background, a few requests at a time, and only touches items still missing the information.
 @MainActor
 enum TakeoutBackfill {
-    static func run(in context: ModelContext) {
+    ///
+    /// Saved every few dozen titles, not after each handful: every save has the whole app look at the
+    /// library again, and a save every second or so for minutes on end is what made the app seize up
+    /// after an import. `progress` hears how many titles are in, of how many.
+    static func run(in context: ModelContext, progress: @escaping @MainActor (Int, Int) -> Void = { _, _ in }) {
         Task {
             let untitled = (try? context.fetch(FetchDescriptor<PlaylistItem>(predicate: #Predicate { $0.title == "" }))) ?? []
+            var unsaved = 0, filled = 0
+            defer { progress(untitled.count, untitled.count) }
             for batch in stride(from: 0, to: untitled.count, by: 6).map({ Array(untitled[$0..<min($0 + 6, untitled.count)]) }) {
+                progress(filled, untitled.count)
                 let resolved = await withTaskGroup(of: (String, OEmbed?).self) { group in
                     for item in batch { group.addTask { (item.videoId, await OEmbed.fetch(item.videoId)) } }
                     var found: [String: OEmbed] = [:]
@@ -624,8 +654,14 @@ enum TakeoutBackfill {
                     item.title = info.title
                     item.author = info.author_name
                 }
-                try? context.save()
+                filled += batch.count
+                unsaved += batch.count
+                if unsaved >= 60 {
+                    try? context.save()
+                    unsaved = 0
+                }
             }
+            try? context.save()
 
             let bare = (try? context.fetch(FetchDescriptor<Subscription>(predicate: #Predicate { $0.avatarURL == nil }))) ?? []
             for sub in bare {

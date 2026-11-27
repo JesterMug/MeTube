@@ -14,7 +14,61 @@ import SwiftData
 ///   --demo-recap-seed      fill an empty watch log with a year of sample viewings
 ///   --demo-recap-card <n>  open this year's recap at card n, held still (with --demo-tab recap)
 ///   --demo-interests <a,b> use these words as the profile's interests (Search's browse tiles)
+///   --demo-takeout <folder> import a Google Takeout export straight after launch
+///   --demo-history <n>     mark n saved videos as watched, unevenly across days
+///   --hang-log             print every time the main thread stalls for over a quarter of a second
 enum DemoLaunch {
+    /// `--hang-log`: prints every time the main thread goes unanswered for over a quarter of a second
+    /// (what a frozen screen is), and for how long. For checking that long jobs don't freeze the app.
+    static func logHangs() {
+        let thread = Thread {
+            var worst = 0.0, count = 0
+            while true {
+                let asked = Date.now
+                let answered = DispatchSemaphore(value: 0)
+                DispatchQueue.main.async { answered.signal() }
+                answered.wait()
+                let stall = Date.now.timeIntervalSince(asked)
+                if stall > 0.25 {
+                    count += 1
+                    worst = max(worst, stall)
+                    let line = String(format: "HANG %.2f s (number %d, worst %.2f s)\n", stall, count, worst)
+                    // To the file named after the flag when there is one (a simulator's output isn't easy to get at).
+                    if let path = value("--hang-log"), path.hasPrefix("/"), let handle = FileHandle(forWritingAtPath: path) ?? {
+                        FileManager.default.createFile(atPath: path, contents: nil)
+                        return FileHandle(forWritingAtPath: path)
+                    }() {
+                        handle.seekToEndOfFile()
+                        handle.write(Data(line.utf8))
+                        try? handle.close()
+                    } else {
+                        print(line, terminator: "")
+                        fflush(stdout)
+                    }
+                }
+                Thread.sleep(forTimeInterval: 0.05)
+            }
+        }
+        thread.start()
+    }
+
+    /// `--demo-history <n>`: marks up to n saved videos (playlists, Watch Later) as watched, some days
+    /// with a few and some with a great many, so History is as long and uneven as a real one.
+    @MainActor static func fillHistory(_ count: Int, in context: ModelContext) {
+        guard ((try? context.fetchCount(FetchDescriptor<WatchRecord>())) ?? 0) < count / 2 else { return }
+        let items = ((try? context.fetch(FetchDescriptor<PlaylistItem>(sortBy: [SortDescriptor(\.videoId)]))) ?? []).filter { !$0.title.isEmpty }
+        var seen = Set<String>()
+        for (index, item) in items.enumerated() where seen.count < count && seen.insert(item.videoId).inserted {
+            // Every seventh day is a heavy one (a hundred or so); the rest have a handful.
+            let day = index < 120 ? 1 : (index % 9 == 0 ? index / 9 : 7 * (index / 130))
+            let length = 300 + (index * 137) % 2400
+            context.insert(WatchRecord(videoId: item.videoId, title: item.title, author: item.author, channelId: item.channelId,
+                                       lengthSeconds: length, position: index % 5 == 0 ? Double(length) * 0.4 : Double(length),
+                                       lastWatched: Date.now.addingTimeInterval(-Double(day) * 86_400 - Double(index % 50) * 600)))
+        }
+        try? context.save()
+    }
+
     static func value(_ key: String) -> String? {
         let args = CommandLine.arguments
         guard let i = args.firstIndex(of: key), i + 1 < args.count else { return nil }

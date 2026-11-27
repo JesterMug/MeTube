@@ -156,9 +156,17 @@ struct SettingsView: View {
                 Button("Restore from Backup…", systemImage: "clock.arrow.circlepath") { pick(.backup) }
                     .disabled(appState.libraryWork != nil)
                 if let work = appState.libraryWork {
-                    HStack(spacing: 10) {
-                        ProgressView().controlSize(.small)
-                        Text(work).foregroundStyle(.muted)
+                    if let fraction = appState.libraryProgress {
+                        ProgressView(value: fraction) { Text(work).foregroundStyle(.muted) }
+                    } else {
+                        HStack(spacing: 10) {
+                            ProgressView().controlSize(.small)
+                            Text(work).foregroundStyle(.muted)
+                        }
+                    }
+                } else if let titles = appState.titlesWork {
+                    ProgressView(value: Double(titles.done), total: Double(max(titles.total, 1))) {
+                        Text("Fetching video titles: \(titles.done.formatted()) of \(titles.total.formatted())").foregroundStyle(.muted)
                     }
                 }
             } header: {

@@ -46,13 +46,26 @@ enum LibrarySearch {
         var id: String { video.id }
     }
 
+    /// Requests already understood in this run of the app, by their exact wording. Relative dates
+    /// ("last week") are kept as that, not as dates, so an answer doesn't go stale.
+    @MainActor private static var understoodBefore: [String: Filter] = [:]
+
     /// Understands the request (Apple Intelligence when ready) and searches the library.
-    static func search(_ text: String) async -> (matches: [Match], filter: Filter) {
+    @MainActor static func search(_ text: String) async -> (matches: [Match], filter: Filter) {
         var filter = Filter.words(of: text)
         #if !os(tvOS)
         // A word or two is a search, not a request: nothing for the model to understand, and no reason
         // to wait for it.
-        if AppleIntelligence.isReady, isRequest(text), let understood = await understand(text) { filter = understood }
+        if AppleIntelligence.isReady, isRequest(text) {
+            // The same request asked again (back to a search, a filter changed): the model isn't.
+            if let known = understoodBefore[text] {
+                filter = known
+            } else if let understood = await understand(text) {
+                filter = understood
+                if understoodBefore.count >= 24 { understoodBefore.removeAll() }
+                understoodBefore[text] = understood
+            }
+        }
         #endif
         let matches = await LibraryMaintenance.background().searchLibrary(filter, profile: Profiles.currentId)
         // Understood too narrowly (nothing found): fall back to the words themselves.
@@ -361,7 +374,7 @@ private struct LibraryMatchRow: View {
     var body: some View {
         NavigationLink(value: Route.video(match.video)) {
             HStack(spacing: 12) {
-                VideoThumbnail(video: match.video, progress: progress[match.video.id], cornerRadius: 10, showsDuration: false)
+                VideoThumbnail(video: match.video, progress: progress[match.video.id], cornerRadius: 10, showsDuration: false, maxPixels: Self.thumbPixels)
                     .frame(width: Self.thumbWidth)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(match.video.displayTitle).font(.subheadline.weight(.semibold)).lineLimit(2)
@@ -383,7 +396,9 @@ private struct LibraryMatchRow: View {
 
     #if os(tvOS)
     private static let thumbWidth: CGFloat = 220
+    private static let thumbPixels = 480
     #else
     private static let thumbWidth: CGFloat = 120
+    private static let thumbPixels = 400
     #endif
 }

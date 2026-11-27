@@ -6,13 +6,16 @@ import SwiftData
 /// HLS index, related, comments, channel) and exits. Used after engine updates and in CI-style runs.
 enum EngineCheck {
     static var isRequested: Bool {
-        ["--engine-check", "--feed-check", "--engine-update", "--takeout-check", "--library-check", "--hls-dump", "--download-test", "--find-in-info", "--license-check", "--recap-write-check", "--search-check", "--widget-render", "--cloud-schema", "--shared-playlist-check"].contains { CommandLine.arguments.contains($0) }
+        ["--engine-check", "--feed-check", "--engine-update", "--takeout-check", "--library-check", "--hls-dump", "--download-test", "--find-in-info", "--license-check", "--recap-write-check", "--search-check", "--widget-render", "--cloud-schema", "--shared-playlist-check", "--intelligence-bench"].contains { CommandLine.arguments.contains($0) }
     }
 
     static func runAndExit() -> Never {
         if CommandLine.arguments.contains("--feed-check") { feedCheckAndExit() }
         #if os(macOS)
         if CommandLine.arguments.contains("--cloud-schema") { cloudSchemaAndExit() }
+        #if DEBUG
+        if CommandLine.arguments.contains("--intelligence-bench") { intelligenceBenchAndExit() }
+        #endif
         if CommandLine.arguments.contains("--shared-playlist-check") { sharedPlaylistCheckAndExit() }
         #endif
         if CommandLine.arguments.contains("--engine-update") { updateAndExit() }

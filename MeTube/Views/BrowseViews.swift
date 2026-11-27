@@ -46,8 +46,18 @@ final class BrowseModel {
         generation += 1
         let mine = generation
         let taste = await LibraryMaintenance.background().taste(profile: key.0)
+        // The topics last found show at once, if there are any; finding them afresh takes its time
+        // (deliberately), and the tiles follow if they come out different.
+        let last = Interests.saved(profile: key.0)
+        if !last.isEmpty { build(with: last, taste: taste, feed: feed, progress: progress) }
         let interests = await Interests.current(for: taste)
         guard mine == generation, key.0 == Profiles.currentId else { return }
+        builtFor = key
+        builtAt = .now
+        if interests != last || !isLoaded { build(with: interests, taste: taste, feed: feed, progress: progress) }
+    }
+
+    private func build(with interests: [Interest], taste: Taste, feed: [VideoSummary], progress: [String: Double]) {
         let picks = ForYou.rank(feed, taste: taste, interests: interests, limit: 40).filter { !Watched.isFinished(progress: progress[$0.id], length: nil) }
 
         var tiles: [Tile] = []
@@ -65,8 +75,6 @@ final class BrowseModel {
             tiles.append(Tile(destination: .topic(interest),
                               title: interest.name, artwork: art, color: Self.palette[(tiles.count) % Self.palette.count]))
         }
-        builtFor = key
-        builtAt = .now
         withAnimation(.smooth(duration: 0.35)) {
             self.tiles = tiles
             isLoaded = true

@@ -301,6 +301,11 @@ extension EngineCheck {
                 expect("streams: H.264 alone where there is one, 4K kept",
                        HLSSource.hardwareFirst(ladder).split(separator: "\n").filter { $0.hasPrefix("https") }.map(String.init), ["https://a/1080h264", "https://a/2160vp9"])
                 #endif
+                // Pick for Me by mood: only videos whose titles carry the mood's words, and none when none do.
+                let savedForLater = mixed.map { PickForMe.Candidate(video: $0, length: 600, addedAt: .now) }
+                expect("mood: the videos that say so, most words first",
+                       PickForMe.picks(from: savedForLater, matching: ["gta", "bank", "heist"]).map(\.video.id), ["c", "b"])
+                expect("mood: nothing fits, nothing picked", PickForMe.picks(from: savedForLater, matching: ["comedy", "prank"]).count, 0)
                 let asked = LibrarySearch.grounded(keywords: ["chess", "tournament", "long"], channel: "Magnus Carlsen", place: .liked, when: .thisWeek,
                                                    unfinished: true, length: .long, request: "the long chess video I didn't finish last week",
                                                    knownChannels: ["ChessCorner"])

@@ -122,7 +122,6 @@ final class PlaybackSession {
         self.speed = speed
 
         let item = source.makePlayerItem()
-        item.preferredMaximumResolution = Self.resolution(forCap: cap)
         let player = AVPlayer(playerItem: item)
         player.defaultRate = Float(speed)
         player.volume = PlaybackPreferences.volume
@@ -182,6 +181,7 @@ final class PlaybackSession {
             }
         }
         #endif
+        item.preferredMaximumResolution = resolution(forCap: cap)
         observe(item)
         watchDeviceHeat()
         SharePlayModel.shared.register(player: player, videoId: details.id)
@@ -423,27 +423,41 @@ final class PlaybackSession {
     func setQualityCap(_ height: Int) {
         if isAudioOnly { setAudioOnly(false) }
         qualityCap = height
-        player.currentItem?.preferredMaximumResolution = Self.resolution(forCap: height)
+        player.currentItem?.preferredMaximumResolution = resolution(forCap: height)
         refreshTVControls()
     }
 
-    private static func resolution(forCap height: Int) -> CGSize {
+    private func resolution(forCap height: Int) -> CGSize {
         let height = height == 0 ? autoHeight : height
         return height == 0 ? .zero : CGSize(width: Double(height) * 16 / 9, height: Double(height))
     }
 
-    /// The most Auto asks for (0 = whatever there is). An iPhone's screen can't show more than 1080p's
-    /// detail and an iPad's little more than 1440p's, while 4K at 60 frames is several times the
-    /// download and the decoding, which is heat and battery. Anything higher is still there to choose.
-    /// A device that's already hot, or in Low Power Mode, is asked for 720p.
-    private static var autoHeight: Int {
+    /// The player is filling the screen (set by the player's view). Auto asks for more then.
+    @ObservationIgnored var isShownFullScreen = false {
+        didSet { if isShownFullScreen != oldValue { applyAutoCap() } }
+    }
+
+    /// The most Auto asks for (0 = no limit: AVPlayer then fits the stream to the size the picture is
+    /// drawn at, which for the player in the page is 720p on an iPhone; naming any limit switches
+    /// that fitting off, so one is only named when needed).
+    /// - Full screen on iPhone or iPad: 1080p or 1440p. The screen can't show more, while 4K at 60
+    ///   frames is several times the download and the decoding, which is heat and battery. Anything
+    ///   higher is still there to choose.
+    /// - A device that's already hot, or in Low Power Mode: 720p.
+    private var autoHeight: Int {
         #if os(iOS)
         let process = ProcessInfo.processInfo
         if process.isLowPowerModeEnabled || process.thermalState == .serious || process.thermalState == .critical { return 720 }
+        guard isShownFullScreen else { return 0 }
         return UIDevice.current.userInterfaceIdiom == .phone ? 1080 : 1440
         #else
         return 0
         #endif
+    }
+
+    private func applyAutoCap() {
+        guard qualityCap == 0, !isAudioOnly, !isStopped else { return }
+        player.currentItem?.preferredMaximumResolution = resolution(forCap: 0)
     }
 
     /// Auto follows the device: when it heats up or Low Power Mode comes on, the picture steps down,
@@ -454,9 +468,7 @@ final class PlaybackSession {
             Task { [weak self] in
                 for await _ in NotificationCenter.default.notifications(named: name).map({ _ in () }) {
                     guard let self, !self.isStopped else { return }
-                    if self.qualityCap == 0, !self.isAudioOnly {
-                        self.player.currentItem?.preferredMaximumResolution = Self.resolution(forCap: 0)
-                    }
+                    self.applyAutoCap()
                 }
             }
         }
@@ -475,7 +487,7 @@ final class PlaybackSession {
         let wasPlaying = player.rate != 0
         withAnimation(.smooth(duration: 0.3)) { isAudioOnly = on }
         let item = source.makePlayerItem(audioOnly: on)
-        item.preferredMaximumResolution = Self.resolution(forCap: qualityCap)
+        item.preferredMaximumResolution = resolution(forCap: qualityCap)
         observe(item)
         player.replaceCurrentItem(with: item)
         player.seek(to: CMTime(seconds: position, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)

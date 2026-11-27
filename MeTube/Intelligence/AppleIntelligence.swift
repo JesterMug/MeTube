@@ -69,6 +69,20 @@ enum AppleIntelligence {
         }
     }
 
+    /// A rest between pieces of model work nobody is waiting for (finding topics), so it trickles
+    /// along at a fraction of the chip instead of running flat out: a few seconds off after every
+    /// short question, longer when the device is warm, and no work at all while a video is playing,
+    /// the device is hot or Low Power Mode is on.
+    @MainActor static func rest() async {
+        let process = ProcessInfo.processInfo
+        try? await Task.sleep(for: .seconds(process.thermalState == .nominal ? 3 : 8))
+        while !Task.isCancelled,
+              PlaybackSession.current?.isPlaying == true || process.isLowPowerModeEnabled
+                || process.thermalState == .serious || process.thermalState == .critical {
+            try? await Task.sleep(for: .seconds(10))
+        }
+    }
+
     /// The language to write in: the device's own.
     static var outputLanguage: String {
         let code = Locale.current.language.languageCode?.identifier ?? "en"

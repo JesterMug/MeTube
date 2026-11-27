@@ -131,7 +131,8 @@ struct FeedView: View {
             // Full-bleed artwork under the tab bar, as on the Apple TV home screen.
             if let record = inProgress.first { TVHomeHero(record: record) }
             #endif
-            LazyVStack(alignment: .leading, spacing: Layout.sectionSpacing) {
+            // Not a lazy stack: the rows above are few, and the videos are one grid (see `VideoSections`).
+            VStack(alignment: .leading, spacing: Layout.sectionSpacing) {
                 #if os(macOS)
                 if showsTopPicks { TopPicksRow(picks: TopPicksModel.shared.picks) }
                 // Group chips (when there are groups); the other controls are in the toolbar.
@@ -167,8 +168,10 @@ struct FeedView: View {
                                            systemImage: hideWatched ? "checkmark.circle" : "folder",
                                            description: Text(activeGroup.map { "Nothing new from \($0.name)." } ?? "Nothing to show with these filters."))
                 }
-                ForEach(Array(sections.enumerated()), id: \.element.title) { index, section in
-                    VideoSection(title: section.title, videos: section.videos, note: index == 0 ? feedNote : nil)
+                if !visibleVideos.isEmpty {
+                    VideoSections(sections: sections.map { ($0.title, $0.videos) }, note: feedNote) { video in
+                        VideoCard(video: video, progress: progress[video.id])
+                    }
                 }
                 if !feed.failedChannels.isEmpty {
                     Label("Couldn't load \(feed.failedChannels.count) channel(s): \(feed.failedChannels.prefix(3).joined(separator: ", "))",

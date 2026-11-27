@@ -232,14 +232,20 @@ final class AppState {
     #if !os(tvOS)
     /// What the library is busy with ("Importing…"), shown in Settings; one thing at a time.
     private(set) var libraryWork: String?
+    /// How far along it is (0...1), when that's known.
+    private(set) var libraryProgress: Double?
+    /// After an import: titles still being fetched for playlist videos ("Fetching titles: 120 of 1,369").
+    /// The app is fully usable meanwhile; shown so the blank titles are explained.
+    private(set) var titlesWork: (done: Int, total: Int)?
 
     /// Imports a Google Takeout export (folder, or a .zip on the Mac) on the background worker, then
     /// fills in missing titles and channel pictures.
     func importFromTakeout(at url: URL, into context: ModelContext) {
         guard libraryWork == nil else { return }
         libraryWork = "Importing from YouTube…"
+        libraryProgress = 0
         Task {
-            defer { libraryWork = nil }
+            defer { libraryWork = nil; libraryProgress = nil }
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             do {
@@ -252,10 +258,18 @@ final class AppState {
                 #endif
                 let profile = Profiles.currentId
                 let (result, snapshot) = try await LibraryMaintenance.background()
-                    .importTakeout(from: folder, profile: profile, previous: .load(profile: profile))
+                    .importTakeout(from: folder, profile: profile, previous: .load(profile: profile)) { label, fraction in
+                        Task { @MainActor in
+                            guard self.libraryWork != nil, fraction >= (self.libraryProgress ?? 0) else { return }
+                            self.libraryWork = label
+                            self.libraryProgress = fraction
+                        }
+                    }
                 snapshot.save(profile: profile)
                 alert = AlertMessage(title: "YouTube Import Complete", message: result.summary)
-                TakeoutBackfill.run(in: context)
+                TakeoutBackfill.run(in: context) { done, total in
+                    self.titlesWork = done < total ? (done, total) : nil
+                }
             } catch {
                 alert = AlertMessage(title: "Import Failed", message: error.localizedDescription)
             }

@@ -29,6 +29,50 @@ struct VideoSection: View {
     }
 }
 
+/// Titled sections of video cards (Today, Yesterday, …) as ONE grid with a header per section.
+///
+/// It used to be a lazy stack of sections, each with a lazy grid of its own. A lazy stack has to guess
+/// the height of a section it hasn't laid out, and a section can be hundreds of cards: scrolling into
+/// one, the list would stay put for a moment (however fast the finger moved) while the guess was
+/// corrected, then jump on. One grid knows where every row is.
+struct VideoSections<Card: View, Item: Identifiable>: View {
+    let sections: [(title: String, items: [Item])]
+    /// A quiet word at the end of the first header ("Updated 3 min ago").
+    var note: String? = nil
+    @ViewBuilder var card: (Item) -> Card
+
+    private static var rowSpacing: CGFloat { Layout.gridSpacing * 1.4 }
+
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: Layout.gridMinimum), spacing: Layout.gridSpacing, alignment: .top)],
+                  alignment: .leading, spacing: Self.rowSpacing) {
+            ForEach(Array(sections.enumerated()), id: \.element.title) { index, section in
+                Section {
+                    ForEach(section.items) { card($0) }
+                } header: {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(section.title)
+                            .font(.title2.weight(.bold))
+                            .accessibilityAddTraits(.isHeader)
+                        Spacer(minLength: 12)
+                        if index == 0, let note {
+                            Text(note)
+                                .font(.footnote)
+                                .foregroundStyle(.muted)
+                                .lineLimit(1)
+                                .contentTransition(.opacity)
+                                .animation(.smooth(duration: 0.3), value: note)
+                        }
+                    }
+                    // The gaps the separate sections had: a section's worth above, 18 points below.
+                    .padding(.top, index == 0 ? 0 : max(Layout.sectionSpacing - Self.rowSpacing, 0))
+                    .padding(.bottom, 18 - Self.rowSpacing)
+                }
+            }
+        }
+    }
+}
+
 /// "Clear all watch history?", asked from whatever it's attached to.
 private struct ClearHistoryConfirmation: ViewModifier {
     @Binding var isPresented: Bool
@@ -58,11 +102,13 @@ struct HistoryView: View {
     @State private var removals = 0
 
     var body: some View {
+        // Worked out once per pass, not once for every place it's read.
+        let groups = groupedByDay
         Group {
             if records.isEmpty {
                 ContentUnavailableView("No History Yet", systemImage: "clock.arrow.circlepath",
                                        description: Text("Videos you watch show up here, and pick up where you left off."))
-            } else if visibleRecords.isEmpty {
+            } else if groups.isEmpty {
                 #if os(tvOS)
                 ContentUnavailableView.search
                 #else
@@ -70,7 +116,7 @@ struct HistoryView: View {
                 #endif
             } else {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: Layout.sectionSpacing) {
+                    VStack(alignment: .leading, spacing: Layout.sectionSpacing) {
                         #if os(tvOS)
                         // In the page, not the navigation bar: tvOS floats bar items over the content as
                         // it scrolls. A standard button, focused and drawn by the system.
@@ -81,13 +127,8 @@ struct HistoryView: View {
                         }
                         .focusSection()
                         #endif
-                        ForEach(groupedByDay, id: \.day) { group in
-                            VStack(alignment: .leading, spacing: 18) {
-                                Text(dayTitle(group.day))
-                                    .font(.title2.weight(.bold))
-                                    .accessibilityAddTraits(.isHeader)
-                                grid(group.records)
-                            }
+                        VideoSections(sections: groups.map { (dayTitle($0.day), $0.records) }) { record in
+                            card(record)
                         }
                     }
                     .padding(Layout.pagePadding)
@@ -131,20 +172,15 @@ struct HistoryView: View {
         #endif
     }
 
-    private func grid(_ records: [WatchRecord]) -> some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: Layout.gridMinimum), spacing: Layout.gridSpacing, alignment: .top)],
-                  alignment: .leading, spacing: Layout.gridSpacing * 1.4) {
-            ForEach(records) { record in
-                #if os(tvOS)
-                HistoryCard(record: record) { remove([record]) }
-                #else
-                HistoryCard(record: record, isSelecting: isSelecting,
-                            isSelected: selection.contains(record.persistentModelID),
-                            toggle: { toggle(record) }) { remove([record]) }
-                    .transition(.scale(scale: 0.9).combined(with: .opacity))
-                #endif
-            }
-        }
+    @ViewBuilder private func card(_ record: WatchRecord) -> some View {
+        #if os(tvOS)
+        HistoryCard(record: record) { remove([record]) }
+        #else
+        HistoryCard(record: record, isSelecting: isSelecting,
+                    isSelected: selection.contains(record.persistentModelID),
+                    toggle: { toggle(record) }) { remove([record]) }
+            .transition(.scale(scale: 0.9).combined(with: .opacity))
+        #endif
     }
 
     // MARK: Filtering and grouping
@@ -167,6 +203,10 @@ struct HistoryView: View {
         let calendar = Calendar.current
         if calendar.isDateInToday(day) { return "Today" }
         if calendar.isDateInYesterday(day) { return "Yesterday" }
+        // With the year once it isn't this one: "Friday 27 November" comes round every few years.
+        if calendar.component(.year, from: day) != calendar.component(.year, from: .now) {
+            return day.formatted(.dateTime.weekday(.wide).day().month(.wide).year())
+        }
         return day.formatted(.dateTime.weekday(.wide).day().month(.wide))
     }
 

@@ -27,16 +27,6 @@ enum VideoKinds {
     /// A catch-up under way: a second caller waits for it rather than being told there's nothing to do.
     private static var running: Task<Bool, Never>?
 
-    /// The catch-up at launch, at most once a day: each video asked about is a request to YouTube, and
-    /// the Recap page catches up by itself whenever it's opened. Not while something is playing.
-    static func dailyCatchUp() async {
-        let key = "videoKinds.lastCatchUp"
-        guard Date.now.timeIntervalSince1970 - UserDefaults.standard.double(forKey: key) > 86_400,
-              PlaybackSession.current?.isPlaying != true else { return }
-        UserDefaults.standard.set(Date.now.timeIntervalSince1970, forKey: key)
-        await catchUp()
-    }
-
     /// Asks about up to `limit` logged videos that have no answer yet. Returns whether that got
     /// anywhere (answers recorded, or videos given up on), so a caller can go again and Recap can
     /// refresh. Quietly does nothing offline.

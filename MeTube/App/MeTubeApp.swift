@@ -159,7 +159,7 @@ struct MeTubeApp: App {
         // Once the app has settled: what YouTube says the most recently watched videos are, for Recap.
         Task {
             try? await Task.sleep(for: .seconds(20))
-            await VideoKinds.dailyCatchUp()
+            await VideoKinds.catchUp()
         }
         guard LibraryStore.isSyncing else { return }
         var pending: Task<Void, Never>?

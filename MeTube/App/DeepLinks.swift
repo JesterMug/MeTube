@@ -49,6 +49,26 @@ extension ModelContext {
     }
 }
 
+extension LibraryMaintenance {
+    /// What the widgets show from the library: the videos part-way through, the newest in Watch
+    /// Later, and how many are saved there.
+    func widgetLists(profile: String) -> (continuing: [(summary: VideoSummary, progress: Double?)], saved: [VideoSummary], savedCount: Int) {
+        let later = Playlist.watchLaterId
+        let inWatchLater = #Predicate<PlaylistItem> { $0.playlistId == later && $0.profileId == profile }
+        var newest = FetchDescriptor<PlaylistItem>(predicate: inWatchLater, sortBy: [SortDescriptor(\.addedAt, order: .reverse)])
+        newest.fetchLimit = 4
+        var recent = FetchDescriptor<WatchRecord>(predicate: #Predicate { $0.profileId == profile },
+                                                  sortBy: [SortDescriptor(\.lastWatched, order: .reverse)])
+        recent.fetchLimit = 60
+        let continuing = ((try? modelContext.fetch(recent)) ?? []).lazy.filter(\.isInProgress).prefix(4).map { (summary: $0.summary, progress: $0.progress) }
+        return (Array(continuing), ((try? modelContext.fetch(newest)) ?? []).map(\.summary),
+                (try? modelContext.fetchCount(FetchDescriptor<PlaylistItem>(predicate: inWatchLater))) ?? 0)
+    }
+
+    /// An imported "Liked videos" playlist is merged into Liked Videos (see `ModelContext.foldImportedLikes`).
+    func foldImportedLikes() { modelContext.foldImportedLikes() }
+}
+
 #if !os(tvOS)
 /// Keeps the widgets' copy of the library current: Continue Watching and Watch Later after the library
 /// saves (debounced by the caller), Top Picks and the newest uploads when Home works them out, and
@@ -73,20 +93,16 @@ enum WidgetShelfWriter {
         if shelf.recap != previous.recap { WidgetCenter.shared.reloadTimelines(ofKind: WidgetShelf.Kind.recap) }
     }
 
-    static func update(from context: ModelContext) {
-        // Runs after saves (every 15 s while playing): only the four newest and a count, never the
-        // whole list.
-        let later = Playlist.watchLaterId, profile = Profiles.currentId
-        let inWatchLater = #Predicate<PlaylistItem> { $0.playlistId == later && $0.profileId == profile }
-        var newest = FetchDescriptor<PlaylistItem>(predicate: inWatchLater, sortBy: [SortDescriptor(\.addedAt, order: .reverse)])
-        newest.fetchLimit = 4
-        let continuing = context.inProgressRecords(limit: 4).map { video($0.summary, progress: $0.progress) }
-        let saved = ((try? context.fetch(newest)) ?? []).map { video($0.summary) }
-        let count = (try? context.fetchCount(FetchDescriptor<PlaylistItem>(predicate: inWatchLater))) ?? 0
+    /// Runs at launch and after saves: read on the background worker (never on the main thread, least
+    /// of all while the app is starting), and only the four newest and a count, never the whole list.
+    static func update() async {
+        let profile = Profiles.currentId
+        let found = await LibraryMaintenance.background().widgetLists(profile: profile)
+        guard profile == Profiles.currentId else { return }
         write { shelf in
-            shelf.continueWatching = continuing
-            shelf.watchLater = saved
-            shelf.watchLaterCount = count
+            shelf.continueWatching = found.continuing.map { video($0.summary, progress: $0.progress) }
+            shelf.watchLater = found.saved.map { video($0) }
+            shelf.watchLaterCount = found.savedCount
         }
     }
 

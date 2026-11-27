@@ -104,10 +104,11 @@ struct RootView: View {
         #endif
         .onAppear {
             #if !os(tvOS)
-            WidgetShelfWriter.update(from: context)
+            Task { await WidgetShelfWriter.update() }
             #endif
             NowPlaying.shared.context = context
-            context.foldImportedLikes()
+            // Off the main thread: nothing at launch should wait on the library being read.
+            Task { await LibraryMaintenance.background().foldImportedLikes() }
             #if !os(tvOS)
             // Reattach to downloads still running, and tidy any watched while the app was closed.
             DownloadManager.shared.tidyWatched(progress: progressByVideo)
@@ -407,7 +408,7 @@ struct RootView: View {
             guard !Task.isCancelled else { return }
             await refreshProgress()
             #if !os(tvOS)
-            WidgetShelfWriter.update(from: context)
+            await WidgetShelfWriter.update()
             #endif
         }
     }

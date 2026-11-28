@@ -168,6 +168,10 @@ final class WatchModel {
             playback?.onStreamFailed = { [weak self] in self?.streamFailed() }
             #if DEBUG
             NSLog("[playback] %@ via route %@", summary.id, details.route ?? "?")
+            if DemoLaunch.value("--demo-route") != nil,
+               let format = details.formats.first(where: { $0.hasVideo && !$0.hasAudio && $0.mimeType.contains("mp4") && $0.contentLength != nil }) {
+                print("[route-url] \(format.contentLength ?? 0) \(format.url)")
+            }
             #endif
             #if !os(tvOS)
             playback?.setStoryboard(details.storyboard)

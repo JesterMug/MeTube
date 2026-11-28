@@ -287,7 +287,7 @@ struct VideoPage: Codable {
 
 /// Optional search filters. Raw values are what the engine's `search` function expects.
 struct SearchFilters: Equatable {
-    /// What to search for, as YouTube's Type filter.
+    /// What to search for: videos, channels or playlists.
     enum Kind: String, CaseIterable, Identifiable {
         case videos = "video", channels = "channel", playlists = "playlist"
         var id: String { rawValue }

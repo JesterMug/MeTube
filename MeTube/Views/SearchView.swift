@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Search YouTube: videos (Shorts are filtered out by the engine), or channels or playlists with the
-/// Type filter, as on YouTube.
+/// Type filter.
 struct SearchView: View {
     var initialQuery: String? = nil
     @Environment(AppState.self) private var appState
@@ -360,7 +360,7 @@ struct SearchView: View {
         ScrollView(.horizontal) {
             GlassEffectContainer(spacing: 2) {
                 HStack(spacing: ChipLabel.spacing) {
-                    // What to search for, as YouTube's Type filter: one tap each, the choice always in view.
+                    // What to search for: one tap each, the choice always in view.
                     // (Apple TV: the scope bar under the keyboard instead.)
                     #if !os(tvOS)
                     ForEach(SearchFilters.Kind.allCases) { kind in

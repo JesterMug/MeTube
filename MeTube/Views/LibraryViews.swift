@@ -48,8 +48,7 @@ struct VideoSections<Card: View, Item: Identifiable>: View {
 
     var body: some View {
         #if os(tvOS)
-        // Apple TV: a shelf per section (Today, Yesterday…), each scrolling sideways, as in Apple's TV
-        // app. Every shelf is laid out, so the remote always has a next one to move down to: in one
+        // Apple TV: a shelf per section (Today, Yesterday…), each scrolling sideways. Every shelf is laid out, so the remote always has a next one to move down to: in one
         // tall grid the next section didn't exist yet, and focus couldn't leave the first.
         VStack(alignment: .leading, spacing: Layout.sectionSpacing) {
             ForEach(Array(sections.enumerated()), id: \.element.title) { index, section in

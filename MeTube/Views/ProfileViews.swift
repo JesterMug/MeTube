@@ -636,7 +636,7 @@ struct ProfileEditor: View {
 }
 
 #if os(tvOS)
-/// The top of the Apple TV sidebar: who's watching, and a press to switch (as in Apple's TV app).
+/// The top of the Apple TV sidebar: who's watching, and a press to switch.
 struct TVSidebarProfile: View {
     @Environment(\.modelContext) private var context
     @Query(sort: \Profile.createdAt) private var profiles: [Profile]

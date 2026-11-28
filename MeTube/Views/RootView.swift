@@ -324,8 +324,7 @@ struct RootView: View {
             .symbolEffect(.bounce, value: tabBounces[tab, default: 0])
     }
 
-    /// Home: the plain house of Apple's TV app (`home.simple`, our own symbol; SF Symbols' houses
-    /// have a chimney).
+    /// Home: a plain house (`home.simple`, our own symbol; SF Symbols' houses have a chimney).
     private var homeTabLabel: some View {
         Label("Home", image: "home.simple")
             .symbolEffect(.bounce, value: tabBounces[.feed, default: 0])
@@ -399,11 +398,10 @@ struct RootView: View {
     #endif
 
     #if os(tvOS)
-    /// Apple TV: the tvOS sidebar (as in Apple's TV and Music apps). It opens with Menu or a press
-    /// left, and folds into a small pill naming the section once one is chosen. Who's watching sits
-    /// at its top; the library's pages each have their own place in it. Filled symbols, as in the TV
-    /// app, and its plain house for Home (`home.simple`, a symbol of our own: SF Symbols' houses have
-    /// a chimney).
+    /// Apple TV: the tvOS sidebar. It opens with Menu or a press left, and folds into a small pill
+    /// naming the section once one is chosen. Who's watching sits at its top; the library's pages each
+    /// have their own place in it. Filled symbols, and a plain house for Home (`home.simple`, a symbol
+    /// of our own: SF Symbols' houses have a chimney).
     private var tvTabView: some View {
         TabView(selection: Binding(get: { selection }, set: { selection = $0 })) {
             Tab(value: AppTab.search, role: .search) {

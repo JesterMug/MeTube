@@ -160,11 +160,11 @@ struct WelcomeView: View {
         var list: [Feature] = []
         #if os(tvOS)
         list.append(Feature(symbol: "sidebar.left", color: .metubeRed, title: "A new look on Apple TV",
-                            detail: "A sidebar, as in Apple's TV and Music apps: press left to open it, with who's watching at the top and each part of your library a click away.",
+                            detail: "Press left to open the sidebar: who's watching is at the top, and each part of your library is a click away.",
                             since: "0.40.0"))
         #endif
         list.append(Feature(symbol: "magnifyingglass", color: .indigo, title: "Search for channels and playlists",
-                            detail: "Pick Channels or Playlists above the results, as on YouTube, and add a playlist you find to your library.",
+                            detail: "Pick Videos, Channels or Playlists for your results, and add a playlist you find to your library.",
                             since: "0.40.0"))
         list.append(Feature(symbol: "sparkles", color: .orange, title: "A fuller Recap",
                             detail: "What you watched on YouTube before KoTube now counts, timed from each video's length.",

@@ -3,7 +3,6 @@ import Foundation
 import SwiftData
 
 extension EngineCheck {
-
     /// `MeTube --library-check <scratch folder>`: imports two made-up Takeout exports in a row into a
     /// throwaway in-memory library (never the real one), checking what the second adds, updates and
     /// removes, then backs the library up and restores it into another, checking nothing is lost or

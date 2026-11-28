@@ -982,6 +982,16 @@ struct ChannelView: View {
                         .lineLimit(2)
                 }
                 Spacer(minLength: 12)
+                #if os(macOS)
+                if let latest = latestVideo {
+                    NavigationLink(value: Route.video(latest)) {
+                        Label("Play Latest", systemImage: "play.fill")
+                    }
+                    .buttonStyle(.glass)
+                    .controlSize(.large)
+                    .help("Play \(latest.displayTitle)")
+                }
+                #endif
                 SubscribeButton(channelId: page.id, name: page.name, avatarURL: page.avatar)
             }
             .padding(.horizontal, Layout.pagePadding)
@@ -1073,7 +1083,7 @@ struct ChannelView: View {
     private var listKey: String { "\(showingShorts)|\(sort.rawValue)" }
 
     /// "Videos" (or a Videos/Shorts switch when Shorts are on), and how they're sorted.
-    #if os(iOS)
+    #if !os(tvOS)
     /// The newest video, for Play Latest (only while the list is the videos, newest first).
     private var latestVideo: VideoSummary? {
         guard !showingShorts, sort == .latest else { return nil }

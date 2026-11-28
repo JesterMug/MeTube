@@ -862,6 +862,15 @@ struct WatchView: View {
                     .padding(.leading, 6)
                 Spacer(minLength: 8)
                 LikeButton(video: model.shareSummary)
+                // The same glass capsule as Like beside it.
+                WatchLaterButton(video: model.shareSummary)
+                    .buttonStyle(.plain)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .padding(.horizontal, 15)
+                    .frame(height: 36)
+                    .glassCapsule()
+                    .contentShape(.capsule)
+                    .help("Save to Watch Later, or take it out again")
                 #else
                 Spacer(minLength: 8)
                 SubscribeButton(channelId: channelId, name: model.author, avatarURL: model.channelAvatar)

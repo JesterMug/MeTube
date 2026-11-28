@@ -738,6 +738,7 @@ struct RootView: View {
             selection = .search
             #endif
         }
+        if let id = DemoLaunch.value("--demo-channel") { show(.channel(id: id, name: nil)) }
         if let id = DemoLaunch.value("--demo-video") {
             show(.video(VideoSummary(id: id, title: "", author: nil, channelId: nil, duration: nil,
                                      thumbnail: nil, views: nil, published: nil)))

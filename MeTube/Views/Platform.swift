@@ -38,6 +38,7 @@ extension View {
                 case .playAll(let id, let shuffled): PlayAllView(playlistId: id, shuffled: shuffled)
                 case .recap: RecapHubView()
                 case .browse(let destination): BrowsePage(destination: destination)
+                case .youtubePlaylist(let id, let title): YouTubePlaylistView(playlistId: id, title: title)
                 case .downloads:
                     #if os(tvOS)
                     EmptyView()
@@ -113,7 +114,7 @@ struct TVRowButtonStyle: ButtonStyle {
             label
                 .padding(.horizontal, 24)
                 .padding(.vertical, 16)
-                .background(.white.opacity(focused ? 0.16 : 0), in: .rect(cornerRadius: 24, style: .continuous))
+                .background(.white.opacity(focused ? 0.3 : 0), in: .rect(cornerRadius: 24, style: .continuous))
                 .scaleEffect(pressed ? 0.98 : focused ? 1.03 : 1)
                 .shadow(color: .black.opacity(focused ? 0.3 : 0), radius: 18, y: 10)
                 .animation(.smooth(duration: 0.2), value: focused)
@@ -244,6 +245,28 @@ extension Color {
     @MainActor static var metubeRed: Color { ProfileState.shared.accent }
     /// SponsorBlock segments on the scrubber.
     static let sponsorGreen = Color(red: 0.19, green: 0.82, blue: 0.35)
+}
+
+extension ButtonRole {
+    /// A destructive button in a list row: red, except on Apple TV, where red words go pale pink on the
+    /// focused row's white plate. (The question that follows still asks in red.)
+    static var destructiveRow: ButtonRole? {
+        #if os(tvOS)
+        nil
+        #else
+        .destructive
+        #endif
+    }
+}
+
+/// A sidebar page's title: none on Apple TV, where the sidebar's folded pill already names the page
+/// (an empty bar still keeps the page clear of the pill). Elsewhere the title as given.
+func tvUntitled(_ title: String) -> String {
+    #if os(tvOS)
+    ""
+    #else
+    title
+    #endif
 }
 
 enum Layout {

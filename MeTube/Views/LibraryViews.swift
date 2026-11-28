@@ -149,8 +149,8 @@ struct HistoryView: View {
                         #if os(tvOS)
                         // In the page, not the navigation bar: tvOS floats bar items over the content as
                         // it scrolls. A standard button, focused and drawn by the system.
+                        // No title: the sidebar's pill already says History.
                         HStack {
-                            Text("History").font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
                             Spacer()
                             Button("Clear History", systemImage: "trash", role: .destructive) { confirmClear = true }
                         }

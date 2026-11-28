@@ -27,7 +27,33 @@ struct VideoSummary: Codable, Identifiable, Hashable {
 
 struct SearchResults: Codable {
     let videos: [VideoSummary]
+    /// Filled when channels were searched for (see `SearchFilters.Kind`).
+    var channels: [ChannelResult]? = nil
+    /// Filled when playlists were searched for.
+    var playlists: [PlaylistResult]? = nil
+    /// Kinds of results the engine couldn't read (YouTube changed a layout), for the log.
+    var unread: [String]? = nil
     var next: String? = nil
+}
+
+/// A channel found by searching: enough to show it and open its page.
+struct ChannelResult: Codable, Hashable, Identifiable {
+    let id: String
+    let name: String
+    var handle: String? = nil
+    /// "90.1K subscribers".
+    var subscribers: String? = nil
+    var avatar: String? = nil
+}
+
+/// A YouTube playlist found by searching.
+struct PlaylistResult: Codable, Hashable, Identifiable {
+    let id: String
+    let title: String
+    var author: String? = nil
+    /// "41 videos".
+    var videoCount: String? = nil
+    var thumbnail: String? = nil
 }
 
 struct SearchSuggestions: Codable {
@@ -239,6 +265,8 @@ struct YouTubePlaylist: Codable {
     let title: String
     let author: String?
     let videos: [VideoSummary]
+    /// "41 videos" (all of them, when only some were fetched).
+    var videoCount: String? = nil
 
     /// The playlist ID in a YouTube link ("…?list=PL…"), or a bare ID.
     static func id(from text: String) -> String? {
@@ -259,6 +287,26 @@ struct VideoPage: Codable {
 
 /// Optional search filters. Raw values are what the engine's `search` function expects.
 struct SearchFilters: Equatable {
+    /// What to search for, as YouTube's Type filter.
+    enum Kind: String, CaseIterable, Identifiable {
+        case videos = "video", channels = "channel", playlists = "playlist"
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .videos: "Videos"
+            case .channels: "Channels"
+            case .playlists: "Playlists"
+            }
+        }
+        var symbol: String {
+            switch self {
+            case .videos: "play.rectangle"
+            case .channels: "person.crop.circle"
+            case .playlists: "list.and.film"
+            }
+        }
+    }
+
     enum UploadDate: String, CaseIterable, Identifiable {
         case hour, today, week, month, year
         var id: String { rawValue }
@@ -301,11 +349,14 @@ struct SearchFilters: Equatable {
         }
     }
 
+    var kind = Kind.videos
     var uploadDate: UploadDate?
     var duration: Duration?
     var sortBy: SortBy?
 
-    var isEmpty: Bool { uploadDate == nil && duration == nil && sortBy == nil }
+    var isEmpty: Bool { kind == .videos && !narrowsVideos }
+    /// A date, length or sort is set (YouTube has them for videos only).
+    var narrowsVideos: Bool { uploadDate != nil || duration != nil || sortBy != nil }
 }
 
 /// Searches already run, kept for a few minutes: running one again (a recent search, going back and forth
@@ -315,7 +366,7 @@ enum SearchCache {
     private static var entries: [String: (date: Date, results: SearchResults)] = [:]
 
     private static func key(_ query: String, _ filters: SearchFilters) -> String {
-        "\(query.lowercased())|\(filters.uploadDate?.rawValue ?? "")|\(filters.duration?.rawValue ?? "")|\(filters.sortBy?.rawValue ?? "")"
+        "\(query.lowercased())|\(filters.kind.rawValue)|\(filters.uploadDate?.rawValue ?? "")|\(filters.duration?.rawValue ?? "")|\(filters.sortBy?.rawValue ?? "")"
     }
 
     static func results(for query: String, _ filters: SearchFilters) -> SearchResults? {
@@ -334,6 +385,15 @@ enum SearchCache {
 extension YouTubeEngine {
     func search(_ query: String, filters: SearchFilters = SearchFilters()) async throws -> SearchResults {
         var args: [String: Any] = ["query": query]
+        if filters.kind != .videos {
+            // Channels and playlists: YouTube's date, length and sort filters are for videos only.
+            args["kind"] = filters.kind.rawValue
+            let page = try await call("search", args, as: SearchResults.self)
+            if let unread = page.unread {
+                Log.engine.error("search for \(filters.kind.rawValue, privacy: .public)s: couldn't read \(unread.joined(separator: ", "), privacy: .public)")
+            }
+            return page
+        }
         if let uploadDate = filters.uploadDate { args["uploadDate"] = uploadDate.rawValue }
         if let duration = filters.duration { args["duration"] = duration.rawValue }
         if let sortBy = filters.sortBy { args["sortBy"] = sortBy.rawValue }
@@ -387,9 +447,10 @@ extension YouTubeEngine {
         try await call("channelTab", ["id": id, "tab": shorts ? "shorts" : "videos", "sort": sort.rawValue])
     }
 
-    /// A YouTube playlist's title and videos (for importing it).
-    func playlist(_ id: String) async throws -> YouTubePlaylist {
-        try await call("playlist", ["id": id])
+    /// A YouTube playlist's title and videos: all of them (up to 2,000) to import it, or the first
+    /// `limit` or so to show it.
+    func playlist(_ id: String, limit: Int = 2000) async throws -> YouTubePlaylist {
+        try await call("playlist", ["id": id, "limit": limit])
     }
 
     func channelVideos(continuation: String) async throws -> VideoPage {

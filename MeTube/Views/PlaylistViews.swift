@@ -162,8 +162,9 @@ struct PlaylistView: View {
                 ContentUnavailableView(isWatchLater ? "Nothing Saved Yet" : isLiked ? "No Liked Videos" : "Empty Playlist",
                                        systemImage: isWatchLater ? "clock" : isLiked ? "hand.thumbsup" : "list.and.film",
                                        description: Text(isWatchLater ? "Save videos from their menu to watch them later."
-                                                         : isLiked ? "Tap Like on a video and it's kept here, on all your devices."
+                                                         : isLiked ? "Like a video and it's kept here, on all your devices."
                                                          : "Add videos from their menu with Add to Playlist."))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
@@ -224,7 +225,9 @@ struct PlaylistView: View {
         .sheet(isPresented: $pickingForMe, onDismiss: playPicked) {
             PickForMeView { pickedVideo = $0 }
         }
-        .navigationTitle(pageTitle)
+        // Watch Later and Liked are sidebar pages on Apple TV (the pill names them); a playlist opened
+        // from Playlists keeps its name.
+        .navigationTitle(isWatchLater || isLiked ? tvUntitled(pageTitle) : pageTitle)
         .onScreen(PlaylistEntity.self, id: playlistId, title: pageTitle)
         // The playlist is gone (deleted here, or on another device while this page was open): the page
         // goes with it, rather than staying up as an empty "Playlist". Watch Later and Liked Videos
@@ -327,26 +330,27 @@ struct PlaylistView: View {
     }
 }
 
-/// iPhone and Apple TV: Watch Later and History as large tiles, then playlists with artwork.
-/// The Mac lists these in the sidebar.
+/// iPhone and iPad: Recap, then Watch Later, Liked, History and Downloads as large tiles, then playlists
+/// with artwork. The Mac and Apple TV list those in the sidebar, and this page is the playlists.
 struct LibraryView: View {
     @Environment(AppState.self) private var appState
     @Query(filter: Playlist.inProfile, sort: \Playlist.name) private var playlists: [Playlist]
     /// Counts, lengths and artwork per playlist, worked out on the background worker (a library can hold
     /// thousands of saved videos, and the page would otherwise re-read them all after every save).
     @State private var stats: [String: PlaylistStats] = [:]
+    #if !os(tvOS)
     @State private var hasHistory = false
+    #endif
     @State private var statsRefresh: Task<Void, Never>?
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Layout.sectionSpacing) {
+                // Apple TV: Recap, Watch Later, Liked and History each have a place in the sidebar, so
+                // this page is the playlists.
+                #if !os(tvOS)
                 NavigationLink(value: Route.recap) { RecapBanner() }
-                    #if os(tvOS)
-                    .buttonStyle(.tvTile)
-                    #else
                     .buttonStyle(.pressable)
-                    #endif
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: tileSpacing), GridItem(.flexible(), spacing: tileSpacing)],
                           spacing: tileSpacing) {
                     tile("Watch Later", "clock", detail: videoCount(count(Playlist.watchLaterId)),
@@ -358,15 +362,16 @@ struct LibraryView: View {
                     tile("History", "clock.arrow.circlepath", detail: hasHistory ? "Pick up again" : "Nothing yet",
                          colors: [Color(red: 0.12, green: 0.29, blue: 0.35), Color(red: 0.07, green: 0.15, blue: 0.18)],
                          route: .history)
-                    #if !os(tvOS)
                     tile("Downloads", "arrow.down.circle", detail: downloadsDetail,
                          colors: [Color(red: 0.36, green: 0.13, blue: 0.16), Color(red: 0.17, green: 0.07, blue: 0.09)],
                          route: .downloads)
-                    #endif
                 }
+                #endif
                 VStack(alignment: .leading, spacing: 14) {
                     HStack {
+                        #if !os(tvOS)
                         Text("Playlists").font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
+                        #endif
                         if appState.importingPlaylist { ProgressView().padding(.leading, 6) }
                         Spacer()
                         Button("New") { appState.requestNewPlaylist(adding: nil) }.font(.headline)
@@ -409,21 +414,9 @@ struct LibraryView: View {
         #endif
     }
 
-    #if os(tvOS)
-    private let tileSpacing: CGFloat = 48
-    #else
+    #if !os(tvOS)
     private let tileSpacing: CGFloat = 14
-    #endif
-
-    #if os(tvOS)
-    private let tileScale: CGFloat = 2.5  // read from across the room
-    #else
     private let tileScale: CGFloat = 1
-    #endif
-
-    #if os(tvOS)
-    private let tileHeight: CGFloat = 220
-    #else
     private let tileHeight: CGFloat = 120
     #endif
 
@@ -461,10 +454,15 @@ struct LibraryView: View {
     private func refreshStats() async {
         let worker = await LibraryMaintenance.background()
         let profile = Profiles.currentId
-        let (newStats, history) = (await worker.playlistStats(profile: profile), await worker.hasHistory(profile: profile))
+        let newStats = await worker.playlistStats(profile: profile)
+        #if !os(tvOS)
+        let history = await worker.hasHistory(profile: profile)  // the History tile (the sidebar on Apple TV)
+        #endif
         guard !Task.isCancelled else { return }
         if newStats != stats { stats = newStats }
+        #if !os(tvOS)
         if history != hasHistory { hasHistory = history }
+        #endif
     }
 
     /// Saves come in bursts (every 15 s while a video plays): one refresh per burst.
@@ -477,6 +475,7 @@ struct LibraryView: View {
         }
     }
 
+    #if !os(tvOS)
     private func tile(_ title: String, _ symbol: String, detail: String, colors: [Color], route: Route) -> some View {
         NavigationLink(value: route) {
             VStack(alignment: .leading) {
@@ -491,12 +490,9 @@ struct LibraryView: View {
             .background(LinearGradient(colors: colors, startPoint: UnitPoint(x: 0.34, y: 0), endPoint: UnitPoint(x: 0.66, y: 1)),
                         in: .rect(cornerRadius: 24, style: .continuous))
         }
-        #if os(tvOS)
-        .buttonStyle(.tvTile)
-        #else
         .buttonStyle(.pressable)
-        #endif
     }
+    #endif
 
     private func playlistRow(_ list: Playlist) -> some View {
         let listStats = stats[list.playlistId] ?? PlaylistStats()

@@ -52,7 +52,7 @@ struct RecapHubView: View {
             }
         }
         #endif
-        .navigationTitle("Recap")
+        .navigationTitle(tvUntitled("Recap"))
         .task {
             await load()
             // Once per visit (not on the reloads below): this year's captions start being written

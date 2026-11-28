@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Search YouTube (videos). Shorts are filtered out by the engine.
+/// Search YouTube: videos (Shorts are filtered out by the engine), or channels or playlists with the
+/// Type filter, as on YouTube.
 struct SearchView: View {
     var initialQuery: String? = nil
     @Environment(AppState.self) private var appState
@@ -12,6 +13,10 @@ struct SearchView: View {
     @State private var query = ""
     @State private var submitted = ""
     @State private var results: [VideoSummary] = []
+    @State private var channelResults: [ChannelResult] = []
+    @State private var playlistResults: [PlaylistResult] = []
+    /// What the results on screen are (the filter may have moved on while the next ones load).
+    @State private var shownKind = SearchFilters.Kind.videos
     @State private var next: String?
     @State private var filters = SearchFilters()
     @State private var isLoading = false
@@ -31,6 +36,14 @@ struct SearchView: View {
     /// Room kept at the top of the results for the chips.
     @State private var chipsHeight: CGFloat = 50
 
+    #if os(tvOS)
+    /// Room between the filter chips and the results: a focused card or channel picture grows, and
+    /// mustn't reach the chips.
+    private static let resultsInset: CGFloat = 44
+    #else
+    private static let resultsInset: CGFloat = 12
+    #endif
+
     #if os(iOS)
     /// Under the large title and always showing, never tucked away as the page scrolls.
     private static let fieldPlacement = SearchFieldPlacement.navigationBarDrawer(displayMode: .always)
@@ -41,13 +54,18 @@ struct SearchView: View {
     var body: some View {
         resultsPage
             // Always "Search": what was searched is already in the field.
-            .navigationTitle("Search")
+            .navigationTitle(tvUntitled("Search"))
             #if os(iOS)
             .tabPageTitle()
             #endif
             // The system search field: under the title on iPhone, in the toolbar on Mac, the keyboard on TV.
             #if os(tvOS)
             .searchable(text: $query, prompt: "Search YouTube")
+            // What to search for: the system's scope bar, right under the keyboard where the remote
+            // reaches it with one press down.
+            .searchScopes($filters.kind) {
+                ForEach(SearchFilters.Kind.allCases) { kind in Text(kind.label).tag(kind) }
+            }
             #else
             .searchable(text: $query, isPresented: $searchActive, placement: Self.fieldPlacement, prompt: "Search YouTube")
             .searchFocused($fieldFocused)
@@ -110,18 +128,30 @@ struct SearchView: View {
             // Back from the start page, or onto an error (which has nothing to scroll): shown again.
             .onChange(of: showsStartPage) { chipsHidden = false }
             .onChange(of: errorMessage) { chipsHidden = false }
+        #elseif os(tvOS)
+        // Apple TV: the chips scroll with the results (see `tvChips`), as the keyboard above them does
+        // once focus moves down into the results.
+        content
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         #else
         VStack(alignment: .leading, spacing: 0) {
             if !showsStartPage {
                 filterBar
                     .padding(.horizontal, Layout.pagePadding)
-                    #if os(macOS)
                     .padding(.top, 18)
-                    #endif
                     .padding(.bottom, 8)
             }
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        #endif
+    }
+
+    /// Apple TV: the video filters at the head of the results, scrolling with them.
+    @ViewBuilder private var tvChips: some View {
+        #if os(tvOS)
+        if filters.kind == .videos {
+            filterBar.padding(.horizontal, Layout.pagePadding)
         }
         #endif
     }
@@ -173,7 +203,7 @@ struct SearchView: View {
     @ViewBuilder private var content: some View {
         if showsStartPage {
             startPage
-        } else if isLoading && results.isEmpty {
+        } else if isLoading && !hasResults {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let errorMessage {
             ContentUnavailableView {
@@ -183,23 +213,38 @@ struct SearchView: View {
             } actions: {
                 Button("Try Again") { submit(submitted) }.actionButtonStyle()
             }
-        } else if results.isEmpty {
+        } else if !hasResults {
             ScrollView {
-                LibraryMatchesSection(query: submitted)
-                    .padding(.horizontal, Layout.pagePadding)
-                    .padding(.top, 12)
+                tvChips
+                if shownKind == .videos {
+                    LibraryMatchesSection(query: submitted)
+                        .padding(.horizontal, Layout.pagePadding)
+                        .padding(.top, 12)
+                }
                 ContentUnavailableView.search(text: submitted)
             }
             .roomForChips(chipsHeight)
         } else {
             ScrollView {
-                // What you already have that fits, above YouTube's results.
-                LibraryMatchesSection(query: submitted)
-                    .padding(.horizontal, Layout.pagePadding)
-                    .padding(.top, 12)
-                VideoGrid(videos: results) { loadMore() }
-                    .padding(.horizontal, Layout.pagePadding)
-                    .padding(.vertical, 12)
+                tvChips
+                switch shownKind {
+                case .videos:
+                    // What you already have that fits, above YouTube's results.
+                    LibraryMatchesSection(query: submitted)
+                        .padding(.horizontal, Layout.pagePadding)
+                        .padding(.top, 12)
+                    VideoGrid(videos: results) { loadMore() }
+                        .padding(.horizontal, Layout.pagePadding)
+                        .padding(.vertical, Self.resultsInset)
+                case .channels:
+                    ChannelResultGrid(channels: channelResults) { loadMore() }
+                        .padding(.horizontal, Layout.pagePadding)
+                        .padding(.vertical, Self.resultsInset)
+                case .playlists:
+                    PlaylistResultGrid(playlists: playlistResults) { loadMore() }
+                        .padding(.horizontal, Layout.pagePadding)
+                        .padding(.vertical, Self.resultsInset)
+                }
                 if isLoadingMore { ProgressView().frame(maxWidth: .infinity).padding(.bottom, 24) }
             }
             .id(generation)  // a new search starts at the top
@@ -315,26 +360,32 @@ struct SearchView: View {
         ScrollView(.horizontal) {
             GlassEffectContainer(spacing: 2) {
                 HStack(spacing: ChipLabel.spacing) {
-                    menuChip("Upload date", value: filters.uploadDate?.label) {
-                        optionButton("Any", selected: filters.uploadDate == nil) { filters.uploadDate = nil }
-                        ForEach(SearchFilters.UploadDate.allCases) { option in
-                            optionButton(option.label, selected: filters.uploadDate == option) { filters.uploadDate = option }
+                    // What to search for, as YouTube's Type filter: one tap each, the choice always in view.
+                    // (Apple TV: the scope bar under the keyboard instead.)
+                    #if !os(tvOS)
+                    ForEach(SearchFilters.Kind.allCases) { kind in
+                        Button { filters.kind = kind } label: {
+                            ChipLabel(title: kind.label, selected: filters.kind == kind)
                         }
+                        .chipButton()
+                        .accessibilityAddTraits(filters.kind == kind ? .isSelected : [])
                     }
-                    menuChip("Duration", value: filters.duration?.label) {
-                        optionButton("Any", selected: filters.duration == nil) { filters.duration = nil }
-                        ForEach(SearchFilters.Duration.allCases) { option in
-                            optionButton(option.label, selected: filters.duration == option) { filters.duration = option }
-                        }
+                    #endif
+                    // Date, length and sort: YouTube has them for videos only.
+                    if filters.kind == .videos {
+                        #if !os(tvOS)
+                        Divider().frame(height: 22)
+                        #endif
+                        videoFilters
                     }
-                    menuChip("Sort by", value: filters.sortBy?.label) {
-                        optionButton("Any", selected: filters.sortBy == nil) { filters.sortBy = nil }
-                        ForEach(SearchFilters.SortBy.allCases) { option in
-                            optionButton(option.label, selected: filters.sortBy == option) { filters.sortBy = option }
-                        }
-                    }
-                    if !filters.isEmpty {
-                        Button { filters = SearchFilters() } label: {
+                    if Self.showsClear(for: filters) {
+                        Button {
+                            #if os(tvOS)
+                            filters = SearchFilters(kind: filters.kind)  // the scope bar keeps its choice
+                            #else
+                            filters = SearchFilters()
+                            #endif
+                        } label: {
                             ChipLabel(title: "Clear", symbol: "xmark", selected: false)
                         }
                         .chipButton()
@@ -348,6 +399,37 @@ struct SearchView: View {
         #if os(tvOS)
         .focusSection()
         #endif
+    }
+
+    /// Clear takes off the date, length and sort, and (where the type is a chip) the type too.
+    private static func showsClear(for filters: SearchFilters) -> Bool {
+        #if os(tvOS)
+        filters.narrowsVideos
+        #else
+        !filters.isEmpty
+        #endif
+    }
+
+    /// Upload date, duration and sort, each a menu.
+    @ViewBuilder private var videoFilters: some View {
+        menuChip("Upload date", value: filters.uploadDate?.label) {
+            optionButton("Any", selected: filters.uploadDate == nil) { filters.uploadDate = nil }
+            ForEach(SearchFilters.UploadDate.allCases) { option in
+                optionButton(option.label, selected: filters.uploadDate == option) { filters.uploadDate = option }
+            }
+        }
+        menuChip("Duration", value: filters.duration?.label) {
+            optionButton("Any", selected: filters.duration == nil) { filters.duration = nil }
+            ForEach(SearchFilters.Duration.allCases) { option in
+                optionButton(option.label, selected: filters.duration == option) { filters.duration = option }
+            }
+        }
+        menuChip("Sort by", value: filters.sortBy?.label) {
+            optionButton("Any", selected: filters.sortBy == nil) { filters.sortBy = nil }
+            ForEach(SearchFilters.SortBy.allCases) { option in
+                optionButton(option.label, selected: filters.sortBy == option) { filters.sortBy = option }
+            }
+        }
     }
 
     private func optionButton(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
@@ -388,7 +470,7 @@ struct SearchView: View {
         withAnimation(.smooth(duration: 0.25)) {
             submitted = ""
             query = ""
-            results = []
+            show(SearchResults(videos: []), kind: .videos)
             next = nil
             errorMessage = nil
             isLoading = false
@@ -433,7 +515,7 @@ struct SearchView: View {
         errorMessage = nil
         // Seen a moment ago: show it straight away.
         if let cached = SearchCache.results(for: trimmed, filters) {
-            results = cached.videos
+            show(cached, kind: filters.kind)
             next = cached.next
             isLoading = false
             return
@@ -445,12 +527,12 @@ struct SearchView: View {
                 let page = try await YouTubeEngine.shared.search(trimmed, filters: filters)
                 guard mine == generation else { return }
                 SearchCache.store(page, for: trimmed, filters)
-                results = page.videos
+                show(page, kind: filters.kind)
                 next = page.next
             } catch {
                 guard mine == generation, !Task.isCancelled else { return }
                 errorMessage = error.localizedDescription
-                results = []
+                show(SearchResults(videos: []), kind: filters.kind)
             }
             if mine == generation { isLoading = false }
         }
@@ -468,9 +550,34 @@ struct SearchView: View {
                 return
             }
             guard mine == generation else { return }
-            let known = Set(results.map(\.id))
-            results += page.videos.filter { !known.contains($0.id) }
+            switch shownKind {
+            case .videos:
+                let known = Set(results.map(\.id))
+                results += page.videos.filter { !known.contains($0.id) }
+            case .channels:
+                let known = Set(channelResults.map(\.id))
+                channelResults += (page.channels ?? []).filter { !known.contains($0.id) }
+            case .playlists:
+                let known = Set(playlistResults.map(\.id))
+                playlistResults += (page.playlists ?? []).filter { !known.contains($0.id) }
+            }
             next = page.next
+        }
+    }
+
+    /// Puts a page of results on screen, of whichever kind was searched for.
+    private func show(_ page: SearchResults, kind: SearchFilters.Kind) {
+        shownKind = kind
+        results = page.videos
+        channelResults = page.channels ?? []
+        playlistResults = page.playlists ?? []
+    }
+
+    private var hasResults: Bool {
+        switch shownKind {
+        case .videos: !results.isEmpty
+        case .channels: !channelResults.isEmpty
+        case .playlists: !playlistResults.isEmpty
         }
     }
 }

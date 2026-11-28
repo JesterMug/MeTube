@@ -70,6 +70,18 @@ enum EngineCheck {
                 guard more.videos.count > 5, !suggestions.isEmpty else { throw URLError(.cannotParseResponse) }
                 return "page 1: \(page.videos.count), page 2: \(more.videos.count), filtered next: \(filtered.next != nil), suggestions: \(suggestions.prefix(3).joined(separator: " | "))"
             }
+            await check("search channels + playlists") {
+                let channels = try await engine.search("woodworking", filters: SearchFilters(kind: .channels))
+                guard let channel = channels.channels?.first, channel.id.hasPrefix("UC"), !channel.name.isEmpty,
+                      channel.avatar != nil, let token = channels.next else { throw URLError(.cannotParseResponse) }
+                let moreChannels = try await engine.searchMore(token)
+                let lists = try await engine.search("woodworking hand plane", filters: SearchFilters(kind: .playlists))
+                guard let list = lists.playlists?.first, !list.title.isEmpty, list.thumbnail != nil,
+                      (moreChannels.channels?.count ?? 0) > 3 else { throw URLError(.cannotParseResponse) }
+                let preview = try await engine.playlist(list.id, limit: 50)
+                guard !preview.videos.isEmpty else { throw URLError(.cannotParseResponse) }
+                return "\(channels.channels?.count ?? 0) channels (\(channel.name), \(channel.subscribers ?? "-")), next page \(moreChannels.channels?.count ?? 0); \(lists.playlists?.count ?? 0) playlists (\(list.title), \(list.videoCount ?? "-")), first \(preview.videos.count) of \(preview.videoCount ?? "?")"
+            }
             guard let video = first else { done.signal(); return }
             await check("video + HLS (late segment)") {
                 let details = try await engine.video(video.id)

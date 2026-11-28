@@ -216,12 +216,84 @@ function searchParams({ uploadDate, duration, sortBy }) {
   return encodeURIComponent(base64(bytes));
 }
 
-async function search({ query, uploadDate, duration, sortBy, token }) {
-  if (token) {
-    const page = await more(token);
-    return { videos: videos(page.videos), next: stash(page) };
+// The first list of images anywhere inside a node (a channel's picture sits at different depths
+// depending on the layout YouTube sends).
+function firstImages(node, depth = 0) {
+  if (!node || typeof node !== 'object' || depth > 8) return null;
+  if (Array.isArray(node)) return node.length && node.every((i) => i && typeof i.url === 'string') ? node : null;
+  for (const value of Object.values(node)) {
+    const found = firstImages(value, depth + 1);
+    if (found) return found;
   }
+  return null;
+}
+
+// A channel in search results, in either of the layouts YouTube sends: the older Channel item, where
+// the @handle sits in the subscriber field and the subscriber count in the video field (so each is
+// found by what it looks like), or the newer lockup.
+function mapChannelResult(c) {
+  if (c?.type === 'LockupView' && c.content_type === 'CHANNEL' && c.content_id) {
+    const parts = (c.metadata?.metadata?.metadata_rows || []).flatMap((r) => (r.metadata_parts || []).map((p) => text(p.text)).filter(Boolean));
+    return {
+      id: c.content_id,
+      name: text(c.metadata?.title) || '',
+      handle: parts.find((p) => p.startsWith('@')) ?? null,
+      subscribers: parts.find((p) => /subscriber/i.test(p)) ?? null,
+      // The picture: in the lockup's image, or (as with playlists' avatars) beside the title.
+      avatar: thumb(firstImages(c.content_image) ?? firstImages(c.metadata)),
+    };
+  }
+  if (c?.type !== 'Channel') return null;
+  const id = c.id ?? c.author?.id;
+  if (!id) return null;
+  const parts = [text(c.subscriber_count), text(c.video_count)].filter(Boolean);
+  return {
+    id,
+    name: c.author?.name ?? text(c.short_byline) ?? '',
+    handle: parts.find((p) => p.startsWith('@')) ?? null,
+    subscribers: parts.find((p) => /subscriber/i.test(p)) ?? null,
+    avatar: thumb(c.author?.thumbnails),
+  };
+}
+
+// A playlist in search results: its title, who made it, how many videos, and its cover.
+function mapPlaylistResult(l) {
+  if (l?.type !== 'LockupView' || l.content_type !== 'PLAYLIST' || !l.content_id) return null;
+  const rows = (l.metadata?.metadata?.metadata_rows || []).map((r) => (r.metadata_parts || []).map((p) => text(p.text)).filter(Boolean));
+  const cover = l.content_image?.primary_thumbnail;
+  const count = (cover?.overlays || []).flatMap((o) => o.badges || []).map((b) => text(b.text)).find(Boolean);
+  return {
+    id: l.content_id,
+    title: text(l.metadata?.title) || '',
+    author: rows[0]?.[0] ?? null,
+    videoCount: count ?? null,
+    thumbnail: thumb(cover?.image),
+  };
+}
+
+// One page of results, whatever kind was searched for.
+function searchPage(page) {
+  const items = page.results || [];
+  const channels = items.map(mapChannelResult).filter(Boolean);
+  const playlists = items.map(mapPlaylistResult).filter(Boolean);
+  const found = videos(page.videos);
+  // Results of a kind this can't read (YouTube changed a layout): said, so the app can log it.
+  const unread = !found.length && !channels.length && !playlists.length && items.length
+    ? [...new Set(items.map((i) => `${i.type}${i.content_type ? `:${i.content_type}` : ''}`))].slice(0, 6) : null;
+  return {
+    videos: found,
+    ...(channels.length ? { channels } : {}),
+    ...(playlists.length ? { playlists } : {}),
+    ...(unread ? { unread } : {}),
+    next: stash(page),
+  };
+}
+
+async function search({ query, uploadDate, duration, sortBy, kind, token }) {
+  if (token) return searchPage(await more(token));
   const client = await yt();
+  // Channels and playlists: YouTube's own Type filter (its date, length and sort filters are for videos).
+  if (kind === 'channel' || kind === 'playlist') return searchPage(await client.search(query, { type: kind }));
   if (!uploadDate && !duration && !sortBy) {
     const res = await client.search(query, { type: 'video' });
     return { videos: videos(res.videos), next: stash(res) };
@@ -571,8 +643,9 @@ async function channelTab({ id, tab, sort }) {
   return { videos: items, next: stash(list) };
 }
 
-// A YouTube playlist (for importing): its title and every video, up to 2,000.
-async function playlist({ id }) {
+// A YouTube playlist: its title, who made it, and its videos (up to `limit`: all of them, up to 2,000,
+// to import it; the first page or two to show it).
+async function playlist({ id, limit = 2000 }) {
   let page = await (await yt()).getPlaylist(id);
   const title = text(page.info?.title) || 'Playlist';
   const author = page.info?.author?.name ?? null;
@@ -580,10 +653,11 @@ async function playlist({ id }) {
   const seen = new Set();
   for (;;) {
     for (const v of videos(page.videos)) if (!seen.has(v.id)) { seen.add(v.id); all.push(v); }
-    if (!page.has_continuation || all.length >= 2000) break;
+    if (!page.has_continuation || all.length >= limit) break;
     page = await page.getContinuation();
   }
-  return { title, author, videos: all };
+  const count = text(page.info?.total_items);
+  return { title, author, videos: all, ...(count ? { videoCount: count } : {}) };
 }
 
 async function channelVideos({ token }) {

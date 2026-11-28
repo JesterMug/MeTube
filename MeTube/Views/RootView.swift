@@ -27,6 +27,8 @@ enum Route: Hashable {
     case recap
     /// A browse tile on the Search page.
     case browse(BrowseDestination)
+    /// A playlist on YouTube (found by searching), not yet in the library.
+    case youtubePlaylist(id: String, title: String)
 
     /// A watch page (a video, or a playlist playing from the top).
     var isVideoPage: Bool {
@@ -38,7 +40,7 @@ enum Route: Hashable {
 }
 
 /// One adaptive TabView for every platform (HIG: "Consider adapting your tab bar into a sidebar"):
-/// a Liquid Glass sidebar on macOS and iPad, a floating tab bar on iPhone, top tabs on Apple TV.
+/// a Liquid Glass sidebar on macOS and iPad, a floating tab bar on iPhone, the tvOS sidebar on Apple TV.
 struct RootView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.modelContext) private var context
@@ -60,6 +62,7 @@ struct RootView: View {
     @State private var searchPath: [Route] = []
     #if os(tvOS)
     @State private var askingWhoIsWatching = false
+    @State private var tvPaths: [AppTab: [Route]] = [:]
     #endif
     #if os(macOS)
     #endif
@@ -280,6 +283,8 @@ struct RootView: View {
             // Nor does a full-screen video keep the toolbar: set here, on the window's root, because
             // the watch page's own request for a hidden toolbar lost to this one.
             .toolbar(appState.presentedRecap == nil && !appState.playerFullScreen ? .automatic : .hidden, for: .windowToolbar)
+        #elseif os(tvOS)
+        tvTabView
         #else
         tabView
         #endif
@@ -319,6 +324,14 @@ struct RootView: View {
             .symbolEffect(.bounce, value: tabBounces[tab, default: 0])
     }
 
+    /// Home: the plain house of Apple's TV app (`home.simple`, our own symbol; SF Symbols' houses
+    /// have a chimney).
+    private var homeTabLabel: some View {
+        Label("Home", image: "home.simple")
+            .symbolEffect(.bounce, value: tabBounces[.feed, default: 0])
+    }
+
+    #if os(iOS)
     private var tabView: some View {
         TabView(selection: Binding(get: { selection }, set: { new in
             // Picking Search shows the page (recent searches and the browse tiles); the keyboard waits
@@ -329,18 +342,13 @@ struct RootView: View {
         })) {
             Tab(value: AppTab.feed) {
                 NavigationStack(path: stack($feedPath)) { FeedView().withRoutes().modifier(TabBarCollapseTracker()) }.miniPlayerInset(open: openNowPlaying).tint(.primary)
-            } label: { tabLabel("Home", "play.rectangle", .feed) }
+            } label: { homeTabLabel }
             Tab(value: AppTab.library) {
                 NavigationStack(path: stack($libraryPath)) { LibraryView().withRoutes().modifier(TabBarCollapseTracker()) }.miniPlayerInset(open: openNowPlaying).tint(.primary)
             } label: { tabLabel("Library", "books.vertical", .library) }
             Tab(value: AppTab.channels) {
                 NavigationStack(path: stack($channelsPath)) { ChannelListView().withRoutes().modifier(TabBarCollapseTracker()) }.miniPlayerInset(open: openNowPlaying).tint(.primary)
             } label: { tabLabel("Channels", "person.2", .channels) }
-            #if os(tvOS)
-            Tab("Settings", systemImage: "gearshape", value: AppTab.settings) {
-                NavigationStack { SettingsView() }
-            }
-            #endif
             Tab(value: AppTab.search, role: Self.searchRole) {
                 NavigationStack(path: stack($searchPath)) { SearchView(initialQuery: demoSearch).withRoutes().modifier(TabBarCollapseTracker()) }.miniPlayerInset(open: openNowPlaying).tint(.primary)
             } label: { tabLabel("Search", "magnifyingglass", .search) }
@@ -386,6 +394,58 @@ struct RootView: View {
             MiniPlayerAccessory(onOpen: openNowPlaying)
         }
         #endif
+    }
+    #endif
+    #endif
+
+    #if os(tvOS)
+    /// Apple TV: the tvOS sidebar (as in Apple's TV and Music apps). It opens with Menu or a press
+    /// left, and folds into a small pill naming the section once one is chosen. Who's watching sits
+    /// at its top; the library's pages each have their own place in it. Filled symbols, as in the TV
+    /// app, and its plain house for Home (`home.simple`, a symbol of our own: SF Symbols' houses have
+    /// a chimney).
+    private var tvTabView: some View {
+        TabView(selection: Binding(get: { selection }, set: { selection = $0 })) {
+            Tab(value: AppTab.search, role: .search) {
+                NavigationStack(path: $searchPath) { SearchView(initialQuery: demoSearch).withRoutes() }
+            } label: { Label("Search", systemImage: "magnifyingglass") }
+            Tab(value: AppTab.feed) {
+                NavigationStack(path: $feedPath) { FeedView().withRoutes() }
+            } label: { Label("Home", image: "home.simple") }
+            Tab(value: AppTab.channels) {
+                NavigationStack(path: $channelsPath) { ChannelListView().withRoutes() }
+            } label: { Label("Channels", systemImage: "person.2.fill") }
+            TabSection("Library") {
+                Tab(value: AppTab.watchLater) {
+                    NavigationStack(path: tvPath(.watchLater)) { PlaylistView(playlistId: Playlist.watchLaterId).withRoutes() }
+                } label: { Label("Watch Later", systemImage: "clock.fill") }
+                Tab(value: AppTab.liked) {
+                    NavigationStack(path: tvPath(.liked)) { PlaylistView(playlistId: Playlist.likedId).withRoutes() }
+                } label: { Label("Liked", systemImage: "hand.thumbsup.fill") }
+                Tab(value: AppTab.history) {
+                    NavigationStack(path: tvPath(.history)) { HistoryView().withRoutes() }
+                } label: { Label("History", systemImage: "clock.arrow.circlepath") }
+                Tab(value: AppTab.recap) {
+                    NavigationStack(path: tvPath(.recap)) { RecapHubView().withRoutes() }
+                } label: { Label("Recap", systemImage: "sparkles") }
+                Tab(value: AppTab.library) {
+                    NavigationStack(path: $libraryPath) { LibraryView().withRoutes() }
+                } label: { Label("Playlists", systemImage: "music.note.list") }
+            }
+            // In a section of its own so it sits at the bottom (loose tabs are listed above sections).
+            TabSection {
+                Tab(value: AppTab.settings) {
+                    NavigationStack(path: tvPath(.settings)) { SettingsView().withRoutes() }
+                } label: { Label("Settings", systemImage: "gearshape.fill") }
+            }
+        }
+        .tabViewStyle(.sidebarAdaptable)
+        .tabViewSidebarHeader { TVSidebarProfile { askingWhoIsWatching = true } }
+    }
+
+    /// The stacks of the sidebar's library pages and Settings.
+    private func tvPath(_ tab: AppTab) -> Binding<[Route]> {
+        Binding(get: { tvPaths[tab, default: []] }, set: { tvPaths[tab] = $0 })
     }
     #endif
 
@@ -564,6 +624,9 @@ struct RootView: View {
         case .library: libraryPath.append(route)
         case .channels: channelsPath.append(route)
         case .search: searchPath.append(route)
+        #if os(tvOS)
+        case .watchLater, .liked, .history, .recap, .settings: tvPaths[selection, default: []].append(route)
+        #endif
         default:
             selection = .feed
             feedPath.append(route)
@@ -633,13 +696,17 @@ struct RootView: View {
         case "browse": selection = .browse
         case "history": selection = .history
         case "watchlater": selection = .watchLater
+        #elseif os(tvOS)
+        case "history": selection = .history
+        case "watchlater": selection = .watchLater
+        case "library": selection = .library
         #else
         case "history", "library", "watchlater": selection = .library
         #endif
         case "channels": selection = .channels
         case "search": selection = .search
         case "recap":
-            #if os(macOS)
+            #if os(macOS) || os(tvOS)
             selection = .recap
             #else
             selection = .library
@@ -694,11 +761,9 @@ struct ChannelListView: View {
                 }
             }
         }
-        .navigationTitle("Channels")
+        .navigationTitle(tvUntitled("Channels"))
         #if os(iOS)
         .tabPageTitle()
-        #elseif os(tvOS)
-        .toolbar(.hidden, for: .navigationBar)  // the tab bar already says where you are
         #endif
     }
 }
@@ -706,7 +771,7 @@ struct ChannelListView: View {
 
 #if os(iOS)
 /// iPad gets a sidebar; iPhone gets the system Liquid Glass tab bar, with Search in its own circle
-/// at the trailing edge (the `.search` role). Apple TV keeps its default top tab bar.
+/// at the trailing edge (the `.search` role). Apple TV has its own sidebar (`tvTabView`).
 private struct AdaptiveTabStyle: ViewModifier {
     func body(content: Content) -> some View {
         if UIDevice.current.userInterfaceIdiom == .pad {

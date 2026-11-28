@@ -227,7 +227,12 @@ struct ProfilesSection: View {
                 Text(profile.name).foregroundStyle(.primary)
                 Spacer()
                 if isCurrent {
+                    // (Apple TV: the row turns white when focused, so not the white tint.)
+                    #if os(tvOS)
+                    Image(systemName: "checkmark").fontWeight(.semibold)
+                    #else
                     Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(.tint)
+                    #endif
                 }
                 if showsEditButtons {
                     Button("Edit \(profile.name)", systemImage: "pencil") { editing = .existing(profile) }
@@ -631,10 +636,38 @@ struct ProfileEditor: View {
 }
 
 #if os(tvOS)
+/// The top of the Apple TV sidebar: who's watching, and a press to switch (as in Apple's TV app).
+struct TVSidebarProfile: View {
+    @Environment(\.modelContext) private var context
+    @Query(sort: \Profile.createdAt) private var profiles: [Profile]
+    let onSwitch: () -> Void
+
+    private var current: Profile? { profiles.profile(ProfileState.shared.currentId) }
+
+    var body: some View {
+        Button(action: onSwitch) {
+            HStack(spacing: 20) {
+                ProfileAvatar(profile: current, size: 64)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(current?.name ?? Profiles.mainDefaultName).font(.headline).lineLimit(1)
+                    Text("Switch Profile").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Profile, \(current?.name ?? Profiles.mainDefaultName)")
+        .accessibilityHint("Shows who's watching, to switch")
+        // A new library has no profile saved yet: make the main one, so its picture and name show.
+        .onAppear { if profiles.isEmpty { context.mainProfile() } }
+    }
+}
+
 /// Apple TV: "Who's watching?" when the app opens and there's more than one profile, as on the TV
 /// apps people share a living room with.
 struct WhoIsWatching: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var context
     @Query(sort: \Profile.createdAt) private var profiles: [Profile]
 
     var body: some View {
@@ -652,12 +685,14 @@ struct WhoIsWatching: View {
                         }
                         .padding(20)
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.tvAvatar)
                 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.black.ignoresSafeArea())
+        // Never an empty screen: the main profile is there even before one is saved.
+        .onAppear { if profiles.isEmpty { context.mainProfile() } }
     }
 }
 #endif
@@ -674,7 +709,7 @@ struct ResetProfileButton: View {
     @State private var wasReset = false
 
     var body: some View {
-        Button(role: wasReset ? nil : .destructive) { confirming = true } label: {
+        Button(role: wasReset ? nil : ButtonRole.destructiveRow) { confirming = true } label: {
             if wasReset {
                 Label("Profile Reset", systemImage: "checkmark.circle.fill")
             } else if let systemImage {

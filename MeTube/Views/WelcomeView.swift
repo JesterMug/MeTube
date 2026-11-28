@@ -151,6 +151,34 @@ struct WelcomeView: View {
                                   detail: "Start from any video in a playlist and the rest follow, in order.", since: "0.3.5")
         }
         #endif
+        list.insert(contentsOf: newest, at: 0)
+        return list
+    }
+
+    /// 0.40.0: the redesign, first on Apple TV.
+    private static var newest: [Feature] {
+        var list: [Feature] = []
+        #if os(tvOS)
+        list.append(Feature(symbol: "sidebar.left", color: .metubeRed, title: "A new look on Apple TV",
+                            detail: "A sidebar, as in Apple's TV and Music apps: press left to open it, with who's watching at the top and each part of your library a click away.",
+                            since: "0.40.0"))
+        #endif
+        list.append(Feature(symbol: "magnifyingglass", color: .indigo, title: "Search for channels and playlists",
+                            detail: "Pick Channels or Playlists above the results, as on YouTube, and add a playlist you find to your library.",
+                            since: "0.40.0"))
+        list.append(Feature(symbol: "sparkles", color: .orange, title: "A fuller Recap",
+                            detail: "What you watched on YouTube before KoTube now counts, timed from each video's length.",
+                            since: "0.40.0"))
+        #if !os(tvOS)
+        list.append(Feature(symbol: "rectangle.stack.fill", color: .blue, title: "Open anything in your Recap",
+                            detail: "Tap a video or a channel to see it, then carry on with your Recap where you left off.",
+                            since: "0.40.0"))
+        #endif
+        #if os(iOS)
+        list.append(Feature(symbol: "person.crop.circle", color: .teal, title: "Channels open where you are",
+                            detail: "Tap a channel's picture on any video to open it, with your video carrying on in the mini player.",
+                            since: "0.40.0"))
+        #endif
         return list
     }
 
@@ -416,7 +444,7 @@ extension View {
 enum WhatsNew {
     static let seenKey = "whatsNew.seenVersion"
     /// The last version with something to tell (the newest `since` in the list).
-    static let introducedIn = "0.30.7"
+    static let introducedIn = "0.40.0"
     static var current: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? introducedIn }
 
     /// Not seen yet: an earlier version's (or no) record of it.

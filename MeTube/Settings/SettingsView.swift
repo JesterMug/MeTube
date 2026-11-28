@@ -149,7 +149,7 @@ struct SettingsView: View {
                     }
                 }
                 #endif
-                Button("Clear Search History", systemImage: "magnifyingglass", role: .destructive) {
+                Button("Clear Search History", systemImage: "magnifyingglass", role: ButtonRole.destructiveRow) {
                     confirmClearSearches = true
                 }
                 .disabled(RecentSearches.shared.items.isEmpty)
@@ -222,7 +222,10 @@ struct SettingsView: View {
         .formStyle(.grouped)
         .navigationTitle("Settings")
         #if os(tvOS)
-        .toolbar(.hidden, for: .navigationBar)  // the tab bar already says where you are
+        .toolbar(.hidden, for: .navigationBar)  // the sidebar's pill already says where you are
+        // A focused row turns white: buttons take the text colour (dark there), not the app's white tint,
+        // which left their words invisible.
+        .tint(Color.primary)
         #endif
         #if os(macOS)
         .frame(width: 520)

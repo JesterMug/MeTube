@@ -27,6 +27,10 @@ struct MeTubeApp: App {
         #endif
         PrivateNetwork.refuseCookies()
         EncryptedDNS.shared.start()
+        #if os(iOS) || os(macOS)
+        // Control Center's controls open KoTube and act here (set before the first one can arrive).
+        ControlActions.perform = { DeepLinkRouter.shared.open($0) }
+        #endif
         #if os(iOS) || os(tvOS)
         // Plays with the silent switch on and keeps audio going in Picture in Picture.
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)

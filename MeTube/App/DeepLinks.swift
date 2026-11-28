@@ -25,6 +25,22 @@ final class DeepLinkRouter {
         defer { pending = nil }
         return pending
     }
+
+    /// Pick for Me was asked for from outside (Control Center): Watch Later's page opens it once.
+    private(set) var pickForMeRequests = 0
+    private var pickForMeAskedAt: Date?
+
+    func requestPickForMe() {
+        pickForMeAskedAt = .now
+        pickForMeRequests += 1
+    }
+
+    /// Watch Later's page is showing: whether to open Pick for Me now. Once per request, and only
+    /// just after it (Watch Later opened later on, by hand, opens as usual).
+    func takePickForMe() -> Bool {
+        defer { pickForMeAskedAt = nil }
+        return pickForMeAskedAt.map { Date.now.timeIntervalSince($0) < 10 } ?? false
+    }
 }
 
 extension ModelContext {

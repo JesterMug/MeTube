@@ -2060,6 +2060,8 @@ struct RecapSummaryContent: View {
                     tile("Ads watched") { Text("0") }
                 }
             }
+            // Its own height, not the card's: the tiles fill their rows, not the space left over.
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -2071,7 +2073,9 @@ struct RecapSummaryContent: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        // Each row's tiles the same height, read from the top: a name on two lines ("Bingeing
+        // Gamer") makes its row taller without putting the tiles out of line.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(14 * RecapMetrics.scale)
         .background(.white.opacity(0.12), in: .rect(cornerRadius: 16 * RecapMetrics.scale, style: .continuous))
     }

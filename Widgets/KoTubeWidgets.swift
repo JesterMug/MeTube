@@ -1,9 +1,10 @@
+import AppIntents
 import ImageIO
 import SwiftUI
 import WidgetKit
 
 // KoTube's widgets: four lists of videos (Continue Watching, Watch Later, Top Picks, New from Your
-// Channels) and the year's Recap. This file is the WidgetKit side: which widgets there are, their
+// Channels) and the year's Recap; and two Control Center controls (Watch Later, Pick for Me). This file is the WidgetKit side: which widgets there are, their
 // timelines and their thumbnails. What they draw is in Shared/WidgetViews.swift.
 
 @main
@@ -14,6 +15,37 @@ struct KoTubeWidgets: WidgetBundle {
         LatestUploadsWidget()
         WatchLaterWidget()
         RecapWidget()
+        PlayWatchLaterControl()
+        PickForMeControl()
+    }
+}
+
+// MARK: - Controls
+
+/// Control Center, the Lock Screen and the Action button: Watch Later from the newest video. It opens
+/// KoTube and plays there (see Shared/ControlIntents.swift), so nothing runs in the background.
+struct PlayWatchLaterControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: "dev.metube.app.control.watch-later") {
+            ControlWidgetButton(action: PlayWatchLaterControlIntent()) {
+                Label("Watch Later", systemImage: "play.square.stack")
+            }
+        }
+        .displayName("Play Watch Later")
+        .description("Plays Watch Later from the newest video.")
+    }
+}
+
+/// Watch Later, with Pick for Me choosing something that fits the time you have.
+struct PickForMeControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: "dev.metube.app.control.pick-for-me") {
+            ControlWidgetButton(action: PickForMeControlIntent()) {
+                Label("Pick for Me", systemImage: "wand.and.stars")
+            }
+        }
+        .displayName("Pick for Me")
+        .description("Chooses something from Watch Later that fits the time you have.")
     }
 }
 

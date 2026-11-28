@@ -264,6 +264,17 @@ struct RootView: View {
         case .playlistPage(let id):
             revealPages()
             show(.playlist(id))
+        case .pickForMe:
+            revealPages()
+            DeepLinkRouter.shared.requestPickForMe()
+            // Watch Later already in front: Pick for Me opens over it, rather than a second copy.
+            if feedPath.last == .playlist(Playlist.watchLaterId) {
+                #if !os(macOS)
+                selection = .feed
+                #endif
+            } else {
+                show(.playlist(Playlist.watchLaterId))
+            }
         case .sharedPlaylist(let id):
             revealPages()
             #if os(macOS)

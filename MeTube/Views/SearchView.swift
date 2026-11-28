@@ -99,6 +99,9 @@ struct SearchView: View {
             .onChange(of: filters) {
                 if !submitted.isEmpty { submit(submitted) }
             }
+            #if os(iOS)
+            .sensoryFeedback(.selection, trigger: filters)
+            #endif
             // The browse tiles, worked out again when the feed changes.
             .task(id: feed.videos.count) { await BrowseModel.shared.refresh(feed: feed.videos, progress: progress) }
     }

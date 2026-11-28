@@ -104,6 +104,11 @@ struct FeedView: View {
                 .sharedBackgroundVisibility(.hidden)
         }
         #endif
+        #if os(iOS)
+        // A group or Unwatched picked: a tick, as the timeline changes under it.
+        .sensoryFeedback(.selection, trigger: groupId)
+        .sensoryFeedback(.selection, trigger: hideWatched)
+        #endif
         .task(id: subscriptions.count) { await feed.refreshIfStale(channels: channels) }
         .task(id: records.map(\.videoId)) {
             let found = await LibraryMaintenance.background().musicVideos(among: records.map(\.videoId), profile: Profiles.currentId)
@@ -222,10 +227,10 @@ struct FeedView: View {
     /// Unwatched, the group, and the groups' editor, in one menu; filled while a filter is on.
     private var filterMenu: some View {
         Menu {
-            Toggle("Unwatched Only", systemImage: "eye.slash", isOn: $hideWatched)
+            Toggle("Unwatched Only", systemImage: "eye.slash", isOn: $hideWatched.animation(.smooth))
                 .toggleStyle(.automatic)  // a menu's checkmark, not the app's red switch
             if !groupList.isEmpty {
-                Picker("Group", selection: $groupId) {
+                Picker("Group", selection: $groupId.animation(.smooth)) {
                     Text("All Channels").tag("")
                     ForEach(groupList.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) { group in
                         Text(group.name).tag(group.groupId)
@@ -278,7 +283,7 @@ struct FeedView: View {
         }
         ToolbarItemGroup(placement: .primaryAction) {
             Menu {
-                Picker("Group", selection: $groupId) {
+                Picker("Group", selection: $groupId.animation(.smooth)) {
                     Text("All Channels").tag("")
                     ForEach(groupList.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) { group in
                         Text(group.name).tag(group.groupId)

@@ -209,6 +209,9 @@ struct PickForMeView: View {
                     .pickerStyle(.segmented)
                     .labelsHidden()
                     #endif
+                    #if os(iOS)
+                    .sensoryFeedback(.selection, trigger: minutes)
+                    #endif
                 }
                 #if !os(tvOS)
                 if canUseMood {

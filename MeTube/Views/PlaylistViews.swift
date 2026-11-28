@@ -968,6 +968,9 @@ struct WatchLaterButton: View {
                 .contentTransition(.symbolEffect(.replace))
                 .symbolEffect(.bounce, value: saved)
         }
+        #if os(iOS)
+        .sensoryFeedback(.impact(weight: .light), trigger: saved)
+        #endif
     }
 }
 

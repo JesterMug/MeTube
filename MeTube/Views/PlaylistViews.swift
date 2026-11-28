@@ -72,6 +72,12 @@ struct PlaylistView: View {
     /// Bumped as a video is removed or moved by a swipe: a tap of feedback.
     @State private var swiped = 0
     #endif
+    #if os(macOS)
+    /// The Mac shows a playlist as a table (sortable, many at once) or as a grid of pictures.
+    @AppStorage("playlist.showsTable") private var showsTable = true
+    @State private var tableSelection: Set<String> = []
+    @State private var sortOrder: [KeyPathComparator<PlaylistRow>] = []
+    #endif
 
     /// Makes this playlist a shared one and goes to its page, which opens the sheet to invite people.
     private func share(_ playlist: Playlist) {
@@ -182,6 +188,8 @@ struct PlaylistView: View {
             } else {
                 #if os(iOS)
                 if sizeClass == .compact { phoneList } else { gridPage }
+                #elseif os(macOS)
+                if showsTable { macTable } else { gridPage }
                 #else
                 gridPage
                 #endif
@@ -225,6 +233,18 @@ struct PlaylistView: View {
         }
         .listSearch($query, prompt: "Search \(pageTitle)")
         .toolbar {
+            #if os(macOS)
+            ToolbarItem(placement: .primaryAction) {
+                Picker("View", selection: $showsTable.animation(.smooth(duration: 0.2))) {
+                    Label("As List", systemImage: "list.bullet").tag(true)
+                    Label("As Pictures", systemImage: "square.grid.2x2").tag(false)
+                }
+                .pickerStyle(.segmented)
+                .labelStyle(.iconOnly)
+                .help("Show the playlist as a list or as pictures")
+                .disabled(items.isEmpty)
+            }
+            #endif
             ToolbarItem(placement: .primaryAction) {
                 Menu {
                     Button("Add All to Queue", systemImage: "text.badge.plus.ltr") {
@@ -331,6 +351,169 @@ struct PlaylistView: View {
                     .padding(Layout.pagePadding)
                 }
     }
+
+    #if os(macOS)
+    /// The cover, the name and the buttons, then the videos as a table: double-click (or Return) plays
+    /// from that video on, the columns sort, and the menu acts on every selected video.
+    private var macTable: some View {
+        VStack(spacing: 0) {
+            macHeader
+                .padding(.horizontal, Layout.pagePadding)
+                .padding(.top, 8)
+                .padding(.bottom, 18)
+            Table(macRows, selection: $tableSelection, sortOrder: $sortOrder) {
+                TableColumn("#", value: \.position) { row in
+                    Text(row.position.formatted())
+                        .font(.callout.monospacedDigit())
+                        .foregroundStyle(.muted)
+                }
+                .width(min: 28, ideal: 36, max: 52)
+                TableColumn("Title", value: \.title) { row in
+                    HStack(spacing: 12) {
+                        VideoThumbnail(video: row.item.summary, progress: row.progress, cornerRadius: 6, maxPixels: 220)
+                            .frame(width: 88)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(row.item.summary.displayTitle).lineLimit(2)
+                            if let state = row.state {
+                                Text(state).font(.caption).foregroundStyle(.muted)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+                .width(min: 260, ideal: 460)
+                TableColumn("Channel", value: \.channel) { row in
+                    Text(row.channel).foregroundStyle(.muted).lineLimit(1)
+                }
+                .width(min: 100, ideal: 170)
+                TableColumn("Length", value: \.length) { row in
+                    Text(row.length > 0 ? formatDuration(row.length) : "–")
+                        .font(.callout.monospacedDigit())
+                        .foregroundStyle(.muted)
+                }
+                .width(min: 56, ideal: 70, max: 90)
+                TableColumn("Added", value: \.added) { row in
+                    Text(Self.addedText(row.added)).foregroundStyle(.muted).lineLimit(1)
+                }
+                .width(min: 70, ideal: 96, max: 130)
+            }
+            .tableStyle(.inset)
+            .alternatingRowBackgrounds(.enabled)
+            .contextMenu(forSelectionType: String.self) { ids in
+                tableMenu(for: ids)
+            } primaryAction: { ids in
+                if let id = ids.first, let item = items.first(where: { $0.videoId == id }) {
+                    DeepLinkRouter.shared.open(.video(id: item.videoId, title: item.title))
+                }
+            }
+            .onDeleteCommand(perform: isLiked ? nil : { removeSelected() })
+            .overlay {
+                if shownItems.isEmpty { ContentUnavailableView.search(text: query) }
+            }
+        }
+    }
+
+    private var macHeader: some View {
+        HStack(alignment: .center, spacing: 22) {
+            PlaylistCover(videos: items.prefix(4).map(\.summary))
+                .frame(width: 132)
+                .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(isWatchLater || isLiked ? "Your list" : "Playlist")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.muted)
+                Text(pageTitle)
+                    .font(.system(size: 30, weight: .bold))
+                    .lineLimit(2)
+                Text(summaryLine).foregroundStyle(.muted)
+                HStack(spacing: 10) {
+                    playButtons(fill: false)
+                    if isWatchLater {
+                        Button { pickingForMe = true } label: {
+                            Label("Pick for Me", systemImage: "wand.and.stars")
+                        }
+                        .actionButtonStyle()
+                        .help(AppleIntelligence.isReady ? "Something that fits your time and your mood" : "Something that fits the time you have")
+                    }
+                }
+                .controlSize(.large)
+                .padding(.top, 6)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    /// The selected videos (or the one clicked): play, queue, move up, remove.
+    @ViewBuilder private func tableMenu(for ids: Set<String>) -> some View {
+        let chosen = items.filter { ids.contains($0.videoId) }
+        if chosen.count == 1, let item = chosen.first {
+            Button("Play", systemImage: "play.fill") { DeepLinkRouter.shared.open(.video(id: item.videoId, title: item.title)) }
+            Divider()
+            VideoContextMenu(video: item.summary)
+            if !isLiked {
+                Divider()
+                Button("Move to Top", systemImage: "arrow.up.to.line") { moveToTop(chosen) }
+                    .disabled(items.first?.videoId == item.videoId)
+                Button("Remove from \(pageTitle)", systemImage: "minus.circle") { remove(chosen) }
+            }
+        } else if !chosen.isEmpty {
+            Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") {
+                for item in chosen.reversed() { PlayQueue.shared.playNext(item.summary) }
+            }
+            Button("Add \(chosen.count) to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") {
+                for item in chosen { PlayQueue.shared.add(item.summary) }
+            }
+            if !isLiked {
+                Divider()
+                Button("Move to Top", systemImage: "arrow.up.to.line") { moveToTop(chosen) }
+                Button("Remove \(chosen.count) Videos", systemImage: "minus.circle") { remove(chosen) }
+            }
+        }
+    }
+
+    /// The rows, in the list's own order (newest first) or the order a column was sorted by.
+    private var macRows: [PlaylistRow] {
+        let progress = progress
+        var rows = shownItems.enumerated().map { offset, item in
+            PlaylistRow(item: item, position: offset + 1, progress: progress[item.videoId])
+        }
+        if !sortOrder.isEmpty { rows.sort(using: sortOrder) }
+        return rows
+    }
+
+    private func removeSelected() {
+        remove(items.filter { tableSelection.contains($0.videoId) })
+    }
+
+    private func remove(_ chosen: [PlaylistItem]) {
+        guard !chosen.isEmpty else { return }
+        withAnimation(.smooth) {
+            for item in chosen { context.remove(item.videoId, from: playlistId) }
+        }
+        tableSelection.subtract(chosen.map(\.videoId))
+    }
+
+    /// To the top of the list (where Play All starts), in the order they were chosen.
+    private func moveToTop(_ chosen: [PlaylistItem]) {
+        let now = Date.now
+        withAnimation(.smooth) {
+            for (offset, item) in chosen.enumerated() { item.addedAt = now.addingTimeInterval(-Double(offset) * 0.01) }
+            playlist?.updatedAt = .now
+            try? context.save()
+        }
+        sortOrder = []
+    }
+
+    /// "Today", "Yesterday", the weekday this week, else the date.
+    private static func addedText(_ date: Date) -> String {
+        let calendar = Calendar.current
+        if calendar.isDateInToday(date) { return "Today" }
+        if calendar.isDateInYesterday(date) { return "Yesterday" }
+        if date > .now.addingTimeInterval(-6 * 86_400) { return date.formatted(.dateTime.weekday(.wide)) }
+        let sameYear = calendar.isDate(date, equalTo: .now, toGranularity: .year)
+        return sameYear ? date.formatted(.dateTime.day().month(.abbreviated)) : date.formatted(.dateTime.day().month(.abbreviated).year())
+    }
+    #endif
 
     #if os(iOS)
     /// Removing, moving and reordering are for playlists of your own and Watch Later, with nothing
@@ -832,6 +1015,41 @@ struct PlaylistCover: View {
                     .scaledToFill()
             }
             .clipped()
+    }
+}
+#endif
+
+#if os(macOS)
+/// One video of a playlist as the Mac's table shows it, with the values its columns sort by.
+struct PlaylistRow: Identifiable {
+    let item: PlaylistItem
+    let position: Int
+    let progress: Double?
+    let id: String
+    let title: String
+    let channel: String
+    let length: Int
+    let added: Date
+
+    @MainActor init(item: PlaylistItem, position: Int, progress: Double?) {
+        self.item = item
+        self.position = position
+        self.progress = progress
+        id = item.videoId
+        title = item.summary.displayTitle
+        channel = item.author ?? ""
+        // The stored length, or the one written on the picture ("1:02:03").
+        length = item.lengthSeconds ?? item.summary.duration.map { clock in
+            clock.split(separator: ":").reduce(0) { $0 * 60 + (Int($1) ?? 0) }
+        } ?? 0
+        added = item.addedAt
+    }
+
+    /// "Half watched", "Watched", or nothing for a video not started.
+    var state: String? {
+        guard let progress, progress > 0.02 else { return nil }
+        if Watched.isFinished(progress: progress, length: nil) { return "Watched" }
+        return progress < 0.35 ? "Started" : progress < 0.65 ? "Half watched" : "Nearly finished"
     }
 }
 #endif

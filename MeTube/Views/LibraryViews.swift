@@ -1,4 +1,4 @@
-#if os(iOS)
+#if !os(tvOS)
 import Charts
 #endif
 import SwiftData
@@ -151,6 +151,8 @@ struct HistoryView: View {
             } else {
                 #if os(iOS)
                 if sizeClass == .compact { phoneList(groups) } else { grid(groups) }
+                #elseif os(macOS)
+                macPage(groups)
                 #else
                 grid(groups)
                 #endif
@@ -252,6 +254,59 @@ struct HistoryView: View {
         .listStyle(.plain)
         .navigationLinkIndicatorVisibility(.hidden)
         .environment(\.editMode, .constant(isSelecting ? .active : .inactive))
+    }
+    #endif
+
+    #if os(macOS)
+    @State private var pageWidth: CGFloat = 0
+
+    /// The days as rows (with the time each was watched; click to select, Delete to remove), and
+    /// beside them, when the window is wide enough, this week's watching and what was left unfinished.
+    private func macPage(_ groups: [(day: Date, records: [WatchRecord])]) -> some View {
+        let showsSide = pageWidth > 920 && query.isEmpty && !isSelecting
+        return HStack(alignment: .top, spacing: 0) {
+            List(selection: $selection) {
+                ForEach(groups, id: \.day) { group in
+                    Section {
+                        ForEach(group.records) { record in
+                            HistoryRow(record: record) { remove([record]) }
+                                .tag(record.persistentModelID)
+                                .listRowSeparator(.hidden)
+                                .padding(.vertical, 3)
+                        }
+                    } header: {
+                        Text(dayTitle(group.day))
+                            .font(.title3.weight(.bold))
+                            .foregroundStyle(.primary)
+                            .padding(.top, 8)
+                    }
+                }
+            }
+            .listStyle(.inset)
+            .scrollContentBackground(.hidden)
+            .onDeleteCommand { remove(selectedRecords) }
+            if showsSide {
+                ScrollView {
+                    VStack(spacing: 14) {
+                        if WatchLog.isEnabled { HistoryWeekCard(sidePanel: true) }
+                        HistoryUnfinishedCard(records: unfinishedThisWeek)
+                    }
+                    .padding(.vertical, 12)
+                    .padding(.trailing, Layout.pagePadding)
+                }
+                .scrollIndicators(.never)
+                .frame(width: 300)
+                .transition(.opacity.combined(with: .move(edge: .trailing)))
+            }
+        }
+        .animation(.smooth(duration: 0.25), value: showsSide)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pageWidth = $0 }
+    }
+
+    /// Started this week and not finished, newest first.
+    private var unfinishedThisWeek: [WatchRecord] {
+        let start = Calendar.current.dateInterval(of: .weekOfYear, for: .now)?.start ?? .now.addingTimeInterval(-7 * 86_400)
+        return Array(records.lazy.filter { $0.lastWatched >= start && $0.isInProgress }.prefix(50))
     }
     #endif
 
@@ -399,9 +454,9 @@ struct HistoryView: View {
     #endif
 }
 
-#if os(iOS)
-/// iPhone History: the time it was watched, the picture with how far you got, the title, and how
-/// much is left (or that it's been watched).
+#if !os(tvOS)
+/// History on iPhone and the Mac: the time it was watched, the picture with how far you got, the
+/// title, and how much is left (or that it's been watched).
 private struct HistoryRow: View {
     let record: WatchRecord
     let remove: () -> Void
@@ -421,7 +476,9 @@ private struct HistoryRow: View {
                 }
                 VideoThumbnail(video: video, progress: record.progress, cornerRadius: 10, maxPixels: 400)
                     .frame(width: typeSize.isAccessibilitySize ? 110 : 124)
+                    #if os(iOS)
                     .zoomSource(id: video.id, in: NowPlaying.shared.model?.summary.id == video.id ? nil : transition)
+                    #endif
                 VStack(alignment: .leading, spacing: 3) {
                     Text(video.displayTitle).font(.subheadline.weight(.semibold)).lineLimit(2)
                     Text(detail).font(.caption).foregroundStyle(.muted).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
@@ -452,13 +509,16 @@ private struct HistoryRow: View {
     }
 }
 
-/// iPhone History: time spent watching this week, a bar for each day, and how that compares with this
-/// point last week. Shown once there's a minute or more to show.
+/// Time spent watching this week, a bar for each day, and how that compares with this point last
+/// week. Shown once there's a minute or more to show. Across the top of History on iPhone; a panel
+/// beside it on the Mac, with a taller chart and the days named.
 private struct HistoryWeekCard: View {
     @Query private var sessions: [WatchSession]
     private let week: DateInterval
+    private let sidePanel: Bool
 
-    init() {
+    init(sidePanel: Bool = false) {
+        self.sidePanel = sidePanel
         let calendar = Calendar.current
         let week = calendar.dateInterval(of: .weekOfYear, for: .now)
             ?? DateInterval(start: calendar.startOfDay(for: .now), duration: 7 * 86_400)
@@ -484,7 +544,9 @@ private struct HistoryWeekCard: View {
                 let seconds = thisWeek.filter { calendar.isDate($0.startedAt, inSameDayAs: date) }.reduce(0) { $0 + $1.countedSeconds }
                 return Day(date: date, seconds: seconds)
             }
-            HStack(alignment: .bottom, spacing: 18) {
+            let layout = sidePanel ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
+                                   : AnyLayout(HStackLayout(alignment: .bottom, spacing: 18))
+            layout {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("This Week")
                         .font(.caption.weight(.semibold))
@@ -508,15 +570,24 @@ private struct HistoryWeekCard: View {
                         .foregroundStyle(calendar.isDateInToday(day.date) ? Color.cyan : Color.cyan.opacity(0.5))
                         .cornerRadius(4)
                 }
-                .chartXAxis(.hidden)
+                .chartXAxis(sidePanel ? .automatic : .hidden)
+                .chartXAxis {
+                    AxisMarks(values: .stride(by: .day)) { _ in
+                        AxisValueLabel(format: .dateTime.weekday(.narrow), centered: true)
+                    }
+                }
                 .chartYAxis(.hidden)
                 .chartXScale(domain: week.start...week.end)
-                .frame(width: 140, height: 62)
+                .frame(width: sidePanel ? nil : 140, height: sidePanel ? 110 : 62)
                 .accessibilityLabel("Watching time each day this week")
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 16)
+            #if os(iOS)
             .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 22, style: .continuous))
+            #else
+            .background(Color.primary.opacity(0.06), in: .rect(cornerRadius: 18, style: .continuous))
+            #endif
             .accessibilityElement(children: .combine)
         }
     }
@@ -537,6 +608,56 @@ private struct HistoryWeekCard: View {
         let minutes = Int(seconds / 60)
         let units: Set<Duration.UnitsFormatStyle.Unit> = minutes >= 60 ? [.hours, .minutes] : [.minutes]
         return Duration.seconds(minutes * 60).formatted(.units(allowed: units, width: .narrow))
+    }
+}
+#endif
+
+#if os(macOS)
+/// Beside the Mac's History: the videos started this week and not finished, the first few one click
+/// from picking up again.
+private struct HistoryUnfinishedCard: View {
+    let records: [WatchRecord]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Left Unfinished")
+                    .font(.caption.weight(.semibold))
+                    .textCase(.uppercase)
+                    .foregroundStyle(.muted)
+                Text(records.isEmpty ? "Everything you started this week is finished."
+                     : records.count == 1 ? "1 video you started this week." : "\(records.count) videos you started this week.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(records.prefix(4)) { record in
+                NavigationLink(value: Route.video(record.summary)) {
+                    HStack(spacing: 10) {
+                        VideoThumbnail(video: record.summary, progress: record.progress, cornerRadius: 6, maxPixels: 200)
+                            .frame(width: 72)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(record.summary.displayTitle).font(.callout.weight(.medium)).lineLimit(2)
+                            if let left = remaining(record) {
+                                Text(left).font(.caption).foregroundStyle(.muted)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .hoverLift()
+                .help("Resume")
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.primary.opacity(0.06), in: .rect(cornerRadius: 18, style: .continuous))
+    }
+
+    private func remaining(_ record: WatchRecord) -> String? {
+        guard let length = record.lengthSeconds, length > 0 else { return nil }
+        return "\(max(1, Int((Double(length) - record.position) / 60))) min left"
     }
 }
 #endif

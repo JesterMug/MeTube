@@ -69,7 +69,17 @@ enum DemoLaunch {
                 print("window-shot: no window"); exit(1)
             }
             view.cacheDisplay(in: view.bounds, to: rep)
-            let data = rep.representation(using: .png, properties: [:])
+            // See-through parts would come out white: put the window's own background under them.
+            let size = NSSize(width: rep.pixelsWide, height: rep.pixelsHigh)
+            let image = NSImage(size: size, flipped: false) { rect in
+                window.effectiveAppearance.performAsCurrentDrawingAppearance {
+                    NSColor.windowBackgroundColor.setFill()
+                    rect.fill()
+                }
+                rep.draw(in: rect)
+                return true
+            }
+            let data = image.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:))?.representation(using: .png, properties: [:])
             let written = (try? data?.write(to: URL(fileURLWithPath: path))) != nil
             print(written ? "window-shot: \(path)" : "window-shot: couldn't write \(path)")
             exit(written ? 0 : 1)

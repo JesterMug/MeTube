@@ -13,7 +13,8 @@ struct RecapHubView: View {
     /// On screen (not under a video or another page), and whether the figures changed while it wasn't.
     @State private var isShowing = true
     @State private var isStale = false
-    @AppStorage(WatchLog.enabledKey) private var recording = true
+    private static let recordingSetting = WatchedSetting(WatchLog.enabledKey, default: true)
+    private var recording: Bool { Self.recordingSetting.value }
     /// YouTube is still being asked which of the videos were songs and podcast episodes.
     @State private var learningKinds = false
     #if !os(tvOS)

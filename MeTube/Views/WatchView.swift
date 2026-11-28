@@ -417,7 +417,8 @@ struct WatchView: View {
     @State private var fullScreenTurned = false
     #endif
     private let queue = PlayQueue.shared
-    @AppStorage(AppleMusic.enabledKey) private var appleMusic = true
+    private static let appleMusicSetting = WatchedSetting(AppleMusic.enabledKey, default: true)
+    private var appleMusic: Bool { Self.appleMusicSetting.value }
     #if os(macOS)
     @State private var isOnScreen = false
     #endif

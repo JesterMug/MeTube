@@ -21,7 +21,8 @@ struct MacSplitView: View {
     @State private var freshChannels: Set<String> = []
     /// Each playlist's newest video, for the little cover beside its name.
     @State private var covers: [String: String] = [:]
-    @AppStorage("sidebar.channelsExpanded") private var channelsExpanded = true
+    @State private var channelsExpanded = Self.channelsExpandedSetting
+    private static let channelsExpandedSetting = WatchedSetting("sidebar.channelsExpanded", default: true)
     @State private var recountQueued = false
 
     var body: some View {
@@ -53,7 +54,7 @@ struct MacSplitView: View {
                         }
                     }
                 }
-                Section("Channels", isExpanded: $channelsExpanded) {
+                Section("Channels", isExpanded: $channelsExpanded.value) {
                     row(.channels, "All Channels", "person.2", count: subscriptions.count)
                     ForEach(subscriptions) { sub in
                         channelRow(sub)

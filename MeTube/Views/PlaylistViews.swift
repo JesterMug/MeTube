@@ -78,7 +78,9 @@ struct PlaylistView: View {
     #endif
     #if os(macOS)
     /// The Mac shows a playlist as a table (sortable, many at once) or as a grid of pictures.
-    @AppStorage("playlist.showsTable") private var showsTable = true
+    @State private var tableSetting = Self.showsTableSetting
+    private static let showsTableSetting = WatchedSetting("playlist.showsTable", default: true)
+    private var showsTable: Bool { tableSetting.value }
     @State private var tableSelection: Set<String> = []
     @State private var sortOrder: [KeyPathComparator<PlaylistRow>] = []
     #endif
@@ -239,7 +241,7 @@ struct PlaylistView: View {
         .toolbar {
             #if os(macOS)
             ToolbarItem(placement: .primaryAction) {
-                Picker("View", selection: $showsTable.animation(.smooth(duration: 0.2))) {
+                Picker("View", selection: $tableSetting.value.animation(.smooth(duration: 0.2))) {
                     Label("As List", systemImage: "list.bullet").tag(true)
                     Label("As Pictures", systemImage: "square.grid.2x2").tag(false)
                 }

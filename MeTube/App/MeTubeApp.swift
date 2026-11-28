@@ -420,7 +420,8 @@ final class AppState {
 
 /// Settings › Appearance. Apple TV stays dark (its artwork-led screens are designed for it).
 struct AppearanceModifier: ViewModifier {
-    @AppStorage(PlaybackPreferences.appearanceKey) private var appearance = AppAppearance.system.rawValue
+    private static let appearanceSetting = WatchedSetting(PlaybackPreferences.appearanceKey, default: AppAppearance.system.rawValue)
+    private var appearance: String { Self.appearanceSetting.value }
 
     func body(content: Content) -> some View {
         #if os(tvOS)

@@ -20,8 +20,12 @@ struct FeedView: View {
         descriptor.fetchLimit = 60
         return descriptor
     }
-    @AppStorage(FeedFilter.groupKey) private var groupId = ""
-    @AppStorage(FeedFilter.hideWatchedKey) private var hideWatched = false
+    /// The group and Unwatched filters. Not `@AppStorage`: that redraws the whole page whenever any
+    /// setting is saved (the Spotlight index, Siri, the window's own frame…), and on the Mac a redraw
+    /// mid-scroll snapped the page back up.
+    @State private var filters = FeedFilters.shared
+    private var groupId: String { filters.groupId }
+    private var hideWatched: Bool { filters.hideWatched }
     @State private var editingGroups = false
 
     private var channels: [(id: String, name: String)] { subscriptions.map { ($0.channelId, $0.name) } }
@@ -157,7 +161,7 @@ struct FeedView: View {
                         ChannelStrip(subscriptions: subscriptions, videos: feed.videos, watched: watchedIds)
                     }
                 }
-                FeedFilterBar(groupId: $groupId, hideWatched: $hideWatched, compact: true) { editingGroups = true }
+                FeedFilterBar(groupId: $filters.groupId, hideWatched: $filters.hideWatched, compact: true) { editingGroups = true }
                 #elseif os(tvOS)
                 VStack(alignment: .leading, spacing: 18) {
                     HStack(spacing: 16) {
@@ -169,7 +173,7 @@ struct FeedView: View {
                 // With no hero artwork above, start below the tab bar instead of under it.
                 .padding(.top, inProgress.isEmpty ? 150 : 0)
                 if showsTopPicks { TopPicksRow(picks: TopPicksModel.shared.picks).focusSection() }
-                FeedFilterBar(groupId: $groupId, hideWatched: $hideWatched) { editingGroups = true }
+                FeedFilterBar(groupId: $filters.groupId, hideWatched: $filters.hideWatched) { editingGroups = true }
                 #else
                 // Your channels first, then what's picked for you. Unwatched and the groups' editor are in
                 // the toolbar's filter menu; the group chips stay here, one tap from the timeline.
@@ -178,7 +182,7 @@ struct FeedView: View {
                     ChannelStrip(subscriptions: subscriptions, videos: feed.videos, watched: watchedIds)
                 }
                 if showsTopPicks { TopPicksRow(picks: TopPicksModel.shared.picks) }
-                FeedFilterBar(groupId: $groupId, hideWatched: $hideWatched, compact: true) { editingGroups = true }
+                FeedFilterBar(groupId: $filters.groupId, hideWatched: $filters.hideWatched, compact: true) { editingGroups = true }
                 #endif
                 #if !os(tvOS)
                 if !listening.isEmpty && activeGroup == nil {
@@ -230,10 +234,10 @@ struct FeedView: View {
     /// Unwatched, the group, and the groups' editor, in one menu; filled while a filter is on.
     private var filterMenu: some View {
         Menu {
-            Toggle("Unwatched Only", systemImage: "eye.slash", isOn: $hideWatched.animation(.smooth))
+            Toggle("Unwatched Only", systemImage: "eye.slash", isOn: $filters.hideWatched.animation(.smooth))
                 .toggleStyle(.automatic)  // a menu's checkmark, not the app's red switch
             if !groupList.isEmpty {
-                Picker("Group", selection: $groupId.animation(.smooth)) {
+                Picker("Group", selection: $filters.groupId.animation(.smooth)) {
                     Text("All Channels").tag("")
                     ForEach(groupList.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) { group in
                         Text(group.name).tag(group.groupId)
@@ -276,7 +280,7 @@ struct FeedView: View {
 
     @ToolbarContentBuilder private var macToolbar: some ToolbarContent {
         ToolbarItem(placement: .primaryAction) {
-            Picker("Show", selection: $hideWatched.animation(.smooth)) {
+            Picker("Show", selection: $filters.hideWatched.animation(.smooth)) {
                 Text("All").tag(false)
                 Text("Unwatched").tag(true)
             }
@@ -286,7 +290,7 @@ struct FeedView: View {
         }
         ToolbarItemGroup(placement: .primaryAction) {
             Menu {
-                Picker("Group", selection: $groupId.animation(.smooth)) {
+                Picker("Group", selection: $filters.groupId.animation(.smooth)) {
                     Text("All Channels").tag("")
                     ForEach(groupList.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) { group in
                         Text(group.name).tag(group.groupId)

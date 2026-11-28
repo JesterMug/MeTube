@@ -867,7 +867,8 @@ struct ChannelView: View {
     @State private var isSwitching = false
     /// A saved copy of the channel is showing while the fresh one loads.
     @State private var isRefreshing = false
-    @AppStorage(PlaybackPreferences.showShortsKey) private var shortsEnabled = false
+    private static let shortsSetting = WatchedSetting(PlaybackPreferences.showShortsKey, default: false)
+    private var shortsEnabled: Bool { Self.shortsSetting.value }
 
     var body: some View {
         Group {

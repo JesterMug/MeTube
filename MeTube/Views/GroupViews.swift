@@ -7,6 +7,23 @@ enum FeedFilter {
     static let hideWatchedKey = "feed.hideWatched"
 }
 
+/// Home's group and Unwatched filters, kept between launches (see `WatchedSetting`).
+@MainActor
+final class FeedFilters {
+    static let shared = FeedFilters()
+    private let group = WatchedSetting(FeedFilter.groupKey, default: "")
+    private let unwatched = WatchedSetting(FeedFilter.hideWatchedKey, default: false)
+
+    var groupId: String {
+        get { group.value }
+        set { group.value = newValue }
+    }
+    var hideWatched: Bool {
+        get { unwatched.value }
+        set { unwatched.value = newValue }
+    }
+}
+
 /// Feed filters as a row of glass chips: All, each group, Unwatched, and Edit Groups.
 /// "All" only means something next to groups, so it's left out until there's at least one; the
 /// compact Mac header (group chips only) then shows nothing at all.

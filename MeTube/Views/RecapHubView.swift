@@ -16,8 +16,8 @@ struct RecapHubView: View {
     @AppStorage(WatchLog.enabledKey) private var recording = true
     /// YouTube is still being asked which of the videos were songs and podcast episodes.
     @State private var learningKinds = false
-    #if os(iOS)
-    /// The year on show (iPhone and iPad), picked from the menu in the bar; nil is the latest.
+    #if !os(tvOS)
+    /// The year on show (iPhone, iPad and Mac), picked from the menu in the bar; nil is the latest.
     @State private var chosenYear: Int?
     #endif
 
@@ -50,6 +50,19 @@ struct RecapHubView: View {
         #if os(macOS)
         .navigationSubtitle("Your watching, looked back on")
         .toolbar {
+            let years = availableYears
+            if years.count > 1 {
+                ToolbarItem(placement: .primaryAction) {
+                    Picker("Year", selection: Binding(get: { shownYear ?? thisYear.year }, set: { year in
+                        withAnimation(.smooth(duration: 0.3)) { chosenYear = year }
+                    })) {
+                        ForEach(years, id: \.self) { year in Text(String(year)).tag(year) }
+                    }
+                    .pickerStyle(.menu)
+                    .fixedSize()
+                    .help("Which year to show")
+                }
+            }
             ToolbarItem(placement: .primaryAction) {
                 Button("Refresh", systemImage: "arrow.clockwise") { Task { await refresh() } }
                     .help("Refresh")
@@ -165,14 +178,14 @@ struct RecapHubView: View {
     /// "Years" first: each year's full recap, this year's as the big card. Then a heading per year
     /// ("2027", "2026", newest first) with that year's months under it.
     @ViewBuilder private func sections(_ availability: [RecapAvailability]) -> some View {
-        #if os(iOS)
-        phoneSections(availability)
-        #else
+        #if os(tvOS)
         allSections(availability)
+        #else
+        phoneSections(availability)
         #endif
     }
 
-    #if os(iOS)
+    #if !os(tvOS)
     private var availableYears: [Int] {
         Array(Set((availability ?? []).filter(\.period.isYear).map(\.period.year))).sorted(by: >)
     }
@@ -184,8 +197,8 @@ struct RecapHubView: View {
         return years.contains(thisYear.year) ? thisYear.year : years.first
     }
 
-    /// iPhone and iPad: one year at a time (the menu in the bar picks it), as a big card that plays
-    /// the year, then its months in a row.
+    /// One year at a time (the menu in the bar picks it), as a big card that plays the year, then its
+    /// months: in a row on iPhone and iPad, a grid on the Mac.
     @ViewBuilder private func phoneSections(_ availability: [RecapAvailability]) -> some View {
         let year = shownYear
         if let entry = availability.first(where: { $0.period.isYear && $0.period.year == year }) {
@@ -195,6 +208,14 @@ struct RecapHubView: View {
         let months = availability.filter { !$0.period.isYear && $0.period.year == year }
         if !months.isEmpty {
             section("Month by Month") {
+                #if os(macOS)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 170, maximum: 240), spacing: 12)], spacing: 12) {
+                    ForEach(months) { month in
+                        Button { present(month.period) } label: { RecapMonthCard(entry: month) }
+                            .recapTileStyle()
+                    }
+                }
+                #else
                 ScrollView(.horizontal) {
                     LazyHStack(spacing: 10) {
                         ForEach(months) { month in
@@ -207,6 +228,7 @@ struct RecapHubView: View {
                 .scrollIndicators(.hidden)
                 .scrollClipDisabled()
                 .padding(.horizontal, -Layout.pagePadding)
+                #endif
             }
         }
         if household.count > 1, year == thisYear.year {
@@ -397,15 +419,76 @@ private struct RecapTile: View {
     }
 }
 
-#if os(iOS)
-/// iPhone and iPad: the year's card. Its time, videos and channels, and Play Your Recap.
+#if !os(tvOS)
+/// The year's card: its time, videos and channels, and Play Your Recap. Tall on iPhone and iPad;
+/// across the width on the Mac, the year on the left and the figures on the right.
 private struct RecapYearCard: View {
     let entry: RecapAvailability
     let isCurrent: Bool
 
     var body: some View {
+        #if os(macOS)
+        wide
+        #else
+        tall
+        #endif
+    }
+
+    #if os(macOS)
+    private var wide: some View {
         let time = RecapFormat.headline(entry.seconds)
-        VStack(alignment: .leading, spacing: 0) {
+        return HStack(alignment: .bottom, spacing: 32) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Your \(entry.period.title) on KoTube")
+                    .font(.footnote.weight(.bold))
+                    .textCase(.uppercase)
+                    .tracking(1)
+                    .opacity(0.85)
+                Text(entry.period.title)
+                    .font(.system(size: 96, weight: .black, design: .rounded))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+                if isCurrent {
+                    Text("So far this year").font(.headline).opacity(0.85)
+                }
+                if let top = entry.topChannel {
+                    Text("Mostly \(top)")
+                        .font(.subheadline.weight(.semibold))
+                        .opacity(0.85)
+                        .lineLimit(1)
+                        .padding(.top, 10)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(spacing: 12) {
+                HStack(spacing: 8) {
+                    stat(time.value.formatted(.number.precision(.fractionLength(time.digits))), "\(time.unit) watched")
+                    stat(entry.viewings.formatted(), entry.viewings == 1 ? "video" : "videos")
+                    if entry.channels > 0 { stat(entry.channels.formatted(), entry.channels == 1 ? "channel" : "channels") }
+                }
+                Label("Play Your Recap", systemImage: "play.fill")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: 44)
+                    .background(.white, in: .capsule)
+                    .foregroundStyle(.black)
+            }
+            .frame(maxWidth: 420)
+        }
+        .foregroundStyle(.white)
+        .padding(28)
+        .frame(maxWidth: .infinity, minHeight: 300, alignment: .bottomLeading)
+        .background { RecapBackground(theme: RecapCard.intro.theme, animated: false) }
+        .clipShape(.rect(cornerRadius: 28, style: .continuous))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Your \(entry.period.title) Recap. \(RecapFormat.duration(entry.seconds)) watched, \(RecapFormat.count(entry.viewings, "video")).")
+        .accessibilityHint("Plays the story")
+    }
+    #endif
+
+    private var tall: some View {
+        let time = RecapFormat.headline(entry.seconds)
+        return VStack(alignment: .leading, spacing: 0) {
             Text("Your \(entry.period.title) on KoTube")
                 .font(.footnote.weight(.bold))
                 .textCase(.uppercase)
@@ -454,7 +537,7 @@ private struct RecapYearCard: View {
     }
 }
 
-/// iPhone and iPad: a month in the row under the year: its time, and the channel it was mostly.
+/// A month under the year: its time, and the channel it was mostly.
 private struct RecapMonthCard: View {
     let entry: RecapAvailability
 
@@ -472,7 +555,11 @@ private struct RecapMonthCard: View {
         }
         .foregroundStyle(.white)
         .padding(14)
+        #if os(macOS)
+        .frame(maxWidth: .infinity, minHeight: 150, maxHeight: 150, alignment: .leading)
+        #else
         .frame(width: 156, height: 168, alignment: .leading)
+        #endif
         .background(RecapTile.theme(for: entry.period).linear, in: .rect(cornerRadius: 22, style: .continuous))
         .accessibilityElement(children: .combine)
         .accessibilityHint("Plays the month's story")

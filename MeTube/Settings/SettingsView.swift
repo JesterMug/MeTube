@@ -279,7 +279,10 @@ struct SettingsView: View {
                 #if !os(tvOS)
                 .tint(.metubeRed)
                 #endif
-            Toggle("Show Like and Dislike Counts", isOn: $showDislikes)
+            Toggle(isOn: $showDislikes) {
+                Text("Show Like and Dislike Counts")
+                Text("From Return YouTube Dislike, which is sent the ID of each video you open.")
+            }
                 #if !os(tvOS)
                 .tint(.metubeRed)
                 #endif
@@ -512,6 +515,7 @@ private struct AppleIntelligenceSection: View {
 
 private struct EngineSection: View {
     @State private var updater = EngineUpdater.shared
+    @State private var dns = EncryptedDNS.shared
 
     var body: some View {
         Section {
@@ -540,6 +544,30 @@ private struct EngineSection: View {
             SettingsHeading("YouTube Engine")
         }
         .task { await updater.refreshRunning() }
+        Section {
+            Picker("Encrypted DNS", selection: Binding(get: { dns.provider }, set: { dns.provider = $0 })) {
+                ForEach(EncryptedDNS.Provider.allCases) { Text($0.label).tag($0) }
+            }
+            switch dns.status {
+            case .off:
+                EmptyView()
+            case .checking:
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Checking it works on this network…").foregroundStyle(.muted)
+                }
+            case .on:
+                Label("Lookups are going to \(dns.provider.label)", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+            case .unavailable:
+                Label("\(dns.provider.label) couldn't be confirmed here, so the network's own lookups are used for now.",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+            }
+        } footer: {
+            Text("Looks up servers' addresses over an encrypted connection, so the network you're on can't see which ones KoTube contacts. Video streams are fetched by the system's player, which uses the network's own lookups.")
+        }
+        .animation(.smooth, value: dns.status)
     }
 }
 

@@ -26,6 +26,7 @@ struct MeTubeApp: App {
         assert(uncovered.isEmpty, "Backups would miss: \(uncovered.joined(separator: ", "))")
         #endif
         PrivateNetwork.refuseCookies()
+        EncryptedDNS.shared.start()
         #if os(iOS) || os(tvOS)
         // Plays with the silent switch on and keeps audio going in Picture in Picture.
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)

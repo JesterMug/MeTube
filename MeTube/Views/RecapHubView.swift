@@ -16,6 +16,10 @@ struct RecapHubView: View {
     @AppStorage(WatchLog.enabledKey) private var recording = true
     /// YouTube is still being asked which of the videos were songs and podcast episodes.
     @State private var learningKinds = false
+    #if os(iOS)
+    /// The year on show (iPhone and iPad), picked from the menu in the bar; nil is the latest.
+    @State private var chosenYear: Int?
+    #endif
 
     private var thisYear: RecapPeriod { .year(of: .now) }
 
@@ -53,6 +57,28 @@ struct RecapHubView: View {
         }
         #endif
         .navigationTitle(tvUntitled("Recap"))
+        #if os(iOS)
+        .toolbar {
+            let years = availableYears
+            if years.count > 1 {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Picker("Year", selection: Binding(get: { shownYear ?? thisYear.year }, set: { chosenYear = $0 })) {
+                            ForEach(years, id: \.self) { year in Text(String(year)).tag(year) }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(String(shownYear ?? thisYear.year)).monospacedDigit()
+                            Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold))
+                        }
+                    }
+                    .accessibilityLabel("Year")
+                    .accessibilityValue(String(shownYear ?? thisYear.year))
+                }
+            }
+        }
+        .sensoryFeedback(.selection, trigger: chosenYear)
+        #endif
         .task {
             await load()
             // Once per visit (not on the reloads below): this year's captions start being written
@@ -139,6 +165,57 @@ struct RecapHubView: View {
     /// "Years" first: each year's full recap, this year's as the big card. Then a heading per year
     /// ("2027", "2026", newest first) with that year's months under it.
     @ViewBuilder private func sections(_ availability: [RecapAvailability]) -> some View {
+        #if os(iOS)
+        phoneSections(availability)
+        #else
+        allSections(availability)
+        #endif
+    }
+
+    #if os(iOS)
+    private var availableYears: [Int] {
+        Array(Set((availability ?? []).filter(\.period.isYear).map(\.period.year))).sorted(by: >)
+    }
+
+    /// The chosen year, or this year when it has anything, or the latest that does.
+    private var shownYear: Int? {
+        let years = availableYears
+        if let chosenYear, years.contains(chosenYear) { return chosenYear }
+        return years.contains(thisYear.year) ? thisYear.year : years.first
+    }
+
+    /// iPhone and iPad: one year at a time (the menu in the bar picks it), as a big card that plays
+    /// the year, then its months in a row.
+    @ViewBuilder private func phoneSections(_ availability: [RecapAvailability]) -> some View {
+        let year = shownYear
+        if let entry = availability.first(where: { $0.period.isYear && $0.period.year == year }) {
+            Button { present(entry.period) } label: { RecapYearCard(entry: entry, isCurrent: entry.period == thisYear) }
+                .recapTileStyle()
+        }
+        let months = availability.filter { !$0.period.isYear && $0.period.year == year }
+        if !months.isEmpty {
+            section("Month by Month") {
+                ScrollView(.horizontal) {
+                    LazyHStack(spacing: 10) {
+                        ForEach(months) { month in
+                            Button { present(month.period) } label: { RecapMonthCard(entry: month) }
+                                .recapTileStyle()
+                        }
+                    }
+                    .padding(.horizontal, Layout.pagePadding)
+                }
+                .scrollIndicators(.hidden)
+                .scrollClipDisabled()
+                .padding(.horizontal, -Layout.pagePadding)
+            }
+        }
+        if household.count > 1, year == thisYear.year {
+            section("Everyone in \(thisYear.title)") { HouseholdChart(entries: household, profiles: profiles) }
+        }
+    }
+    #endif
+
+    @ViewBuilder private func allSections(_ availability: [RecapAvailability]) -> some View {
         let years = availability.filter(\.period.isYear)
         let featured = years.first { $0.period == thisYear } ?? years.first
         let earlier = years.filter { $0.period != featured?.period }
@@ -308,15 +385,100 @@ private struct RecapTile: View {
         .accessibilityLabel("\(entry.period.title), \(entry.seconds >= 60 ? RecapFormat.duration(entry.seconds) : RecapFormat.count(entry.viewings, "video"))")
     }
 
+    private var theme: RecapTheme { Self.theme(for: entry.period) }
+
     /// Each month in its own colour.
-    private var theme: RecapTheme {
+    static func theme(for period: RecapPeriod) -> RecapTheme {
         let cards: [RecapCard] = [.time, .topChannel, .channels, .videos, .clock, .rhythm, .finish, .discoveries, .personality, .intro, .koTube, .summary]
-        switch entry.period {
+        switch period {
         case .month(_, let month): return cards[(month - 1) % cards.count].theme
         case .year(let year): return cards[year % cards.count].theme
         }
     }
 }
+
+#if os(iOS)
+/// iPhone and iPad: the year's card. Its time, videos and channels, and Play Your Recap.
+private struct RecapYearCard: View {
+    let entry: RecapAvailability
+    let isCurrent: Bool
+
+    var body: some View {
+        let time = RecapFormat.headline(entry.seconds)
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Your \(entry.period.title) on KoTube")
+                .font(.footnote.weight(.bold))
+                .textCase(.uppercase)
+                .tracking(1)
+                .opacity(0.85)
+            Text(entry.period.title)
+                .font(.system(size: 84, weight: .black, design: .rounded))
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+            if isCurrent {
+                Text("So far this year").font(.subheadline.weight(.semibold)).opacity(0.85)
+            }
+            Spacer(minLength: 32)
+            HStack(spacing: 8) {
+                stat(time.value.formatted(.number.precision(.fractionLength(time.digits))), "\(time.unit) watched")
+                stat(entry.viewings.formatted(), entry.viewings == 1 ? "video" : "videos")
+                if entry.channels > 0 { stat(entry.channels.formatted(), entry.channels == 1 ? "channel" : "channels") }
+            }
+            Label("Play Your Recap", systemImage: "play.fill")
+                .font(.headline)
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: 50)
+                .background(.white, in: .capsule)
+                .foregroundStyle(.black)
+                .padding(.top, 14)
+        }
+        .foregroundStyle(.white)
+        .padding(22)
+        .frame(maxWidth: .infinity, minHeight: 380, alignment: .leading)
+        .background { RecapBackground(theme: RecapCard.intro.theme, animated: false) }
+        .clipShape(.rect(cornerRadius: 28, style: .continuous))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Your \(entry.period.title) Recap. \(RecapFormat.duration(entry.seconds)) watched, \(RecapFormat.count(entry.viewings, "video")).")
+        .accessibilityHint("Plays the story")
+    }
+
+    private func stat(_ value: String, _ label: String) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(value).font(.title3.weight(.heavy)).lineLimit(1).minimumScaleFactor(0.6)
+            Text(label).font(.caption).opacity(0.85).lineLimit(1).minimumScaleFactor(0.8)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(.white.opacity(0.16), in: .rect(cornerRadius: 14, style: .continuous))
+    }
+}
+
+/// iPhone and iPad: a month in the row under the year: its time, and the channel it was mostly.
+private struct RecapMonthCard: View {
+    let entry: RecapAvailability
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(entry.period.shortTitle).font(.subheadline.weight(.bold))
+            Spacer(minLength: 12)
+            Text(entry.seconds >= 60 ? RecapFormat.duration(entry.seconds) : RecapFormat.count(entry.viewings, "video"))
+                .font(.title3.weight(.heavy))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            if let top = entry.topChannel {
+                Text("Mostly \(top)").font(.caption).opacity(0.85).lineLimit(2)
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(14)
+        .frame(width: 156, height: 168, alignment: .leading)
+        .background(RecapTile.theme(for: entry.period).linear, in: .rect(cornerRadius: 22, style: .continuous))
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Plays the month's story")
+    }
+}
+#endif
 
 /// Each profile's time this year, side by side.
 private struct HouseholdChart: View {

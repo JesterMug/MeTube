@@ -31,192 +31,32 @@ struct SettingsView: View {
     @AppStorage(RecapSoundtrack.enabledKey) private var recapSoundtrack = true
 
     var body: some View {
+        #if os(iOS)
+        phoneHome
+        #else
         Form {
             ProfilesSection()
-
-            #if !os(tvOS)
-            Section("Appearance") {
-                Picker("Appearance", selection: $appearance) {
-                    ForEach(AppAppearance.allCases) { Text($0.label).tag($0.rawValue) }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-            }
+            #if os(macOS)
+            appearanceSection
             #endif
-            Section {
-                Picker("Maximum Quality", selection: $quality) {
-                    ForEach(VideoQuality.allCases) { Text($0.label).tag($0.rawValue) }
-                }
-                Picker("Default Speed", selection: $speed) {
-                    ForEach(PlaybackPreferences.speeds, id: \.self) { Text(formatSpeed($0)).tag($0) }
-                }
-                LabeledContent("Channel Speeds") {
-                    HStack {
-                        Text(channelSettings.isEmpty ? "None" : "\(channelSettings.count) channel\(channelSettings.count == 1 ? "" : "s")")
-                            .foregroundStyle(.muted)
-                        if !channelSettings.isEmpty {
-                            Button("Reset") {
-                                channelSettings.forEach(context.delete)
-                                try? context.save()
-                            }
-                        }
-                    }
-                }
-            } header: {
-                Text("Playback")
-            }
-
-            #if !os(tvOS)
+            playbackSection
+            #if os(macOS)
             DownloadsSettingsSection()
-
-            Section {
-                Picker("When Leaving a Video", selection: $keepsPlaying) {
-                    Text("Mini Player").tag(true)
-                    Text("Pause").tag(false)
-                }
-                #if os(iOS)
-                Toggle("Background Playback", isOn: $backgroundPlayback)
-                    .tint(.metubeRed)
-                    .onChange(of: backgroundPlayback) { NowPlaying.shared.applyBackgroundPolicy() }
-                #endif
-            } header: {
-                Text("Mini Player")
-            }
+            miniPlayerSection
             #endif
-
-            Section {
-                Toggle("Show Shorts", isOn: $showShorts)
-                    #if !os(tvOS)
-                    .tint(.metubeRed)
-                    #endif
-                    .onChange(of: showShorts) {
-                        YouTubeEngine.shared.applyShortsPreference()
-                        SearchCache.clear()
-                        appState.requestFeedRefresh()
-                    }
-                #if !os(tvOS)
-                Toggle("Found on Apple Music", isOn: $appleMusic).tint(.metubeRed)
-                #endif
-                Toggle("Better Titles and Thumbnails", isOn: $deArrow)
-                    #if !os(tvOS)
-                    .tint(.metubeRed)
-                    #endif
-                Toggle("Show Like and Dislike Counts", isOn: $showDislikes)
-                    #if !os(tvOS)
-                    .tint(.metubeRed)
-                    #endif
-            } header: {
-                Text("Content")
-            }
-
-            Section {
-                Toggle("Skip Segments", isOn: $sponsorBlock)
-                ForEach(SponsorCategory.allCases) { category in
-                    CategoryToggle(category: category).disabled(!sponsorBlock)
-                }
-            } header: {
-                Text("SponsorBlock")
-            }
-
-            #if !os(tvOS)
+            contentSection
+            sponsorSection
+            #if os(macOS)
             NotificationsSection()
             AppleIntelligenceSection()
             #endif
-
-            Section {
-                Toggle("Record Watch Time", isOn: $recordsWatchTime)
-                Toggle("Recap Soundtrack", isOn: $recapSoundtrack)
-                #if !os(tvOS)
-                // Only where it can be written again: Apple Intelligence does the writing.
-                if AppleIntelligence.isReady || recapWasReset {
-                Button(recapWasReset ? "Recap Reset" : "Reset Recap…", systemImage: recapWasReset ? "checkmark.circle.fill" : "arrow.counterclockwise") {
-                    confirmResetRecap = true
-                }
-                    .contentTransition(.symbolEffect(.replace))
-                    .disabled(recapWasReset)
-                    .sensoryFeedback(.success, trigger: recapWasReset) { _, now in now }
-                    .confirmationDialog("Reset your Recap?", isPresented: $confirmResetRecap, titleVisibility: .visible) {
-                        Button("Reset Recap") {
-                            Task {
-                                await RecapWriter.shared.reset(profile: Profiles.currentId)
-                                withAnimation(.smooth(duration: 0.3)) { recapWasReset = true }
-                                try? await Task.sleep(for: .seconds(4))
-                                withAnimation(.smooth(duration: 0.3)) { recapWasReset = false }
-                            }
-                        }
-                    } message: {
-                        Text("Its titles and personal touches are written again from your watch history. Nothing you watched is removed.")
-                    }
-                }
-                #endif
-                Button("Clear Search History", systemImage: "magnifyingglass", role: ButtonRole.destructiveRow) {
-                    confirmClearSearches = true
-                }
-                .disabled(RecentSearches.shared.items.isEmpty)
-                .confirmationDialog("Clear search history?", isPresented: $confirmClearSearches, titleVisibility: .visible) {
-                    Button("Clear Search History", role: .destructive) { RecentSearches.shared.clear() }
-                } message: {
-                    Text("Your recent searches are removed from this device.")
-                }
-            } header: {
-                Text("History")
-            }
-
-            #if !os(tvOS)
-            Section {
-                Button("Import from YouTube…", systemImage: "square.and.arrow.down") { pick(.takeout) }
-                    .disabled(appState.libraryWork != nil)
-                #if os(macOS)
-                Button("Import from FreeTube…", systemImage: "square.and.arrow.down.on.square") { appState.importFromFreeTube(into: context) }
-                    .disabled(appState.libraryWork != nil)
-                #endif
-                Button("Back Up Library…", systemImage: "externaldrive") { Task { await backUp() } }
-                    .disabled(appState.libraryWork != nil)
-                    .fileExporter(isPresented: $exporting, document: backup, contentType: .json,
-                                  defaultFilename: LibraryBackup.fileName) { result in
-                        if case .failure(let error) = result { appState.reportExportFailure(error) }
-                        backup = nil
-                    }
-                Button("Restore from Backup…", systemImage: "clock.arrow.circlepath") { pick(.backup) }
-                    .disabled(appState.libraryWork != nil)
-                if let work = appState.libraryWork {
-                    if let fraction = appState.libraryProgress {
-                        ProgressView(value: fraction) { Text(work).foregroundStyle(.muted) }
-                    } else {
-                        HStack(spacing: 10) {
-                            ProgressView().controlSize(.small)
-                            Text(work).foregroundStyle(.muted)
-                        }
-                    }
-                } else if let titles = appState.titlesWork {
-                    ProgressView(value: Double(titles.done), total: Double(max(titles.total, 1))) {
-                        Text("Fetching video titles: \(titles.done.formatted()) of \(titles.total.formatted())").foregroundStyle(.muted)
-                    }
-                }
-            } header: {
-                Text("Import and Backup")
-            } footer: {
-                Text(Self.takeoutHint)
-            }
-            .fileImporter(isPresented: $picking, allowedContentTypes: pickKind.types) { result in
-                guard case .success(let url) = result else { return }
-                switch pickKind {
-                case .takeout: appState.importFromTakeout(at: url, into: context)
-                case .backup: appState.restoreBackup(from: url)
-                }
-            }
-            #endif
-
-            EngineSection()
-
+            historySection
             #if os(macOS)
-            Section("Keyboard Shortcuts") {
-                shortcut("Play or Pause", "Space or K")
-                shortcut("Back or Forward 10 Seconds", "J  L")
-                shortcut("Back or Forward 5 Seconds", "←  →")
-                shortcut("Slower or Faster", "<  >")
-                shortcut("Previous or Next Chapter", "[  ]")
-            }
+            importSection
+            #endif
+            EngineSection()
+            #if os(macOS)
+            shortcutsSection
             #endif
         }
         .formStyle(.grouped)
@@ -231,7 +71,291 @@ struct SettingsView: View {
         .frame(width: 520)
         .frame(minHeight: 560)
         #endif
+        #endif
     }
+
+    #if os(iOS)
+    /// iPhone and iPad: profiles across the top, then a row for each part of Settings, each opening a
+    /// page of its own.
+    private var phoneHome: some View {
+        List {
+            Section {
+                ProfileStrip()
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+            }
+            Section {
+                settingsLink("Profiles", "person.2.fill", Color.green) {
+                    ProfilesSection(showsEditButtons: true)
+                }
+                settingsLink("Playback", "play.fill", Color.red) {
+                    playbackSection
+                    miniPlayerSection
+                    DownloadsSettingsSection()
+                }
+                settingsLink("Appearance and Content", "circle.lefthalf.filled", Color.orange) {
+                    appearanceSection
+                    contentSection
+                }
+                settingsLink("Notifications", "bell.badge.fill", Color.pink) {
+                    NotificationsSection()
+                }
+                settingsLink("Apple Intelligence", "apple.intelligence",
+                             LinearGradient(colors: [.orange, .pink, .indigo], startPoint: .topLeading, endPoint: .bottomTrailing)) {
+                    AppleIntelligenceSection()
+                }
+            }
+            Section {
+                settingsLink("Skip Sponsors", "forward.end.fill", Color.indigo, value: sponsorBlock ? "On" : "Off") {
+                    sponsorSection
+                }
+                settingsLink("History and Recap", "clock.arrow.circlepath", Color.cyan) {
+                    historySection
+                }
+                settingsLink("Import and Backup", "square.and.arrow.down.fill", Color.blue) {
+                    importSection
+                }
+                settingsLink("YouTube Engine", "gearshape.2.fill", Color.gray) {
+                    EngineSection()
+                }
+            } footer: {
+                Text("KoTube \(WhatsNew.current)")
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 8)
+            }
+        }
+        .navigationTitle("Settings")
+    }
+
+    /// A row that opens a page of settings: a coloured icon, the name, and (for a switch) its state.
+    private func settingsLink<Page: View>(_ title: String, _ symbol: String, _ fill: some ShapeStyle, value: String? = nil,
+                                          @ViewBuilder page: @escaping () -> Page) -> some View {
+        NavigationLink {
+            Form { page() }
+                .navigationTitle(title)
+                .navigationBarTitleDisplayMode(.inline)
+        } label: {
+            LabeledContent {
+                if let value { Text(value) }
+            } label: {
+                Label {
+                    Text(title)
+                } icon: {
+                    Image(systemName: symbol)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 30, height: 30)
+                        .background(fill, in: .rect(cornerRadius: 8, style: .continuous))
+                }
+            }
+        }
+    }
+    #endif
+
+    #if !os(tvOS)
+    /// Light, dark or the system's.
+    @ViewBuilder private var appearanceSection: some View {
+        Section("Appearance") {
+            Picker("Appearance", selection: $appearance) {
+                ForEach(AppAppearance.allCases) { Text($0.label).tag($0.rawValue) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+        }
+    }
+
+    #endif
+
+    /// Quality, speed, and speeds kept per channel.
+    @ViewBuilder private var playbackSection: some View {
+        Section {
+            Picker("Maximum Quality", selection: $quality) {
+                ForEach(VideoQuality.allCases) { Text($0.label).tag($0.rawValue) }
+            }
+            Picker("Default Speed", selection: $speed) {
+                ForEach(PlaybackPreferences.speeds, id: \.self) { Text(formatSpeed($0)).tag($0) }
+            }
+            LabeledContent("Channel Speeds") {
+                HStack {
+                    Text(channelSettings.isEmpty ? "None" : "\(channelSettings.count) channel\(channelSettings.count == 1 ? "" : "s")")
+                        .foregroundStyle(.muted)
+                    if !channelSettings.isEmpty {
+                        Button("Reset") {
+                            channelSettings.forEach(context.delete)
+                            try? context.save()
+                        }
+                    }
+                }
+            }
+        } header: {
+            Text("Playback")
+        }
+    }
+
+    #if !os(tvOS)
+    /// What leaving a video does, and playing in the background.
+    @ViewBuilder private var miniPlayerSection: some View {
+        Section {
+            Picker("When Leaving a Video", selection: $keepsPlaying) {
+                Text("Mini Player").tag(true)
+                Text("Pause").tag(false)
+            }
+            #if os(iOS)
+            Toggle("Background Playback", isOn: $backgroundPlayback)
+                .tint(.metubeRed)
+                .onChange(of: backgroundPlayback) { NowPlaying.shared.applyBackgroundPolicy() }
+            #endif
+        } header: {
+            Text("Mini Player")
+        }
+    }
+
+    #endif
+
+    /// Shorts, Apple Music, titles and counts.
+    @ViewBuilder private var contentSection: some View {
+        Section {
+            Toggle("Show Shorts", isOn: $showShorts)
+                #if !os(tvOS)
+                .tint(.metubeRed)
+                #endif
+                .onChange(of: showShorts) {
+                    YouTubeEngine.shared.applyShortsPreference()
+                    SearchCache.clear()
+                    appState.requestFeedRefresh()
+                }
+            #if !os(tvOS)
+            Toggle("Found on Apple Music", isOn: $appleMusic).tint(.metubeRed)
+            #endif
+            Toggle("Better Titles and Thumbnails", isOn: $deArrow)
+                #if !os(tvOS)
+                .tint(.metubeRed)
+                #endif
+            Toggle("Show Like and Dislike Counts", isOn: $showDislikes)
+                #if !os(tvOS)
+                .tint(.metubeRed)
+                #endif
+        } header: {
+            Text("Content")
+        }
+    }
+
+    /// SponsorBlock: whether to skip, and which kinds of segment.
+    @ViewBuilder private var sponsorSection: some View {
+        Section {
+            Toggle("Skip Segments", isOn: $sponsorBlock)
+            ForEach(SponsorCategory.allCases) { category in
+                CategoryToggle(category: category).disabled(!sponsorBlock)
+            }
+        } header: {
+            Text("SponsorBlock")
+        }
+    }
+
+    /// Watch time, Recap and search history.
+    @ViewBuilder private var historySection: some View {
+        Section {
+            Toggle("Record Watch Time", isOn: $recordsWatchTime)
+            Toggle("Recap Soundtrack", isOn: $recapSoundtrack)
+            #if !os(tvOS)
+            // Only where it can be written again: Apple Intelligence does the writing.
+            if AppleIntelligence.isReady || recapWasReset {
+            Button(recapWasReset ? "Recap Reset" : "Reset Recap…", systemImage: recapWasReset ? "checkmark.circle.fill" : "arrow.counterclockwise") {
+                confirmResetRecap = true
+            }
+                .contentTransition(.symbolEffect(.replace))
+                .disabled(recapWasReset)
+                .sensoryFeedback(.success, trigger: recapWasReset) { _, now in now }
+                .confirmationDialog("Reset your Recap?", isPresented: $confirmResetRecap, titleVisibility: .visible) {
+                    Button("Reset Recap") {
+                        Task {
+                            await RecapWriter.shared.reset(profile: Profiles.currentId)
+                            withAnimation(.smooth(duration: 0.3)) { recapWasReset = true }
+                            try? await Task.sleep(for: .seconds(4))
+                            withAnimation(.smooth(duration: 0.3)) { recapWasReset = false }
+                        }
+                    }
+                } message: {
+                    Text("Its titles and personal touches are written again from your watch history. Nothing you watched is removed.")
+                }
+            }
+            #endif
+            Button("Clear Search History", systemImage: "magnifyingglass", role: ButtonRole.destructiveRow) {
+                confirmClearSearches = true
+            }
+            .disabled(RecentSearches.shared.items.isEmpty)
+            .confirmationDialog("Clear search history?", isPresented: $confirmClearSearches, titleVisibility: .visible) {
+                Button("Clear Search History", role: .destructive) { RecentSearches.shared.clear() }
+            } message: {
+                Text("Your recent searches are removed from this device.")
+            }
+        } header: {
+            Text("History")
+        }
+    }
+
+    #if !os(tvOS)
+    /// Importing, backing up and restoring the library.
+    @ViewBuilder private var importSection: some View {
+        Section {
+            Button("Import from YouTube…", systemImage: "square.and.arrow.down") { pick(.takeout) }
+                .disabled(appState.libraryWork != nil)
+            #if os(macOS)
+            Button("Import from FreeTube…", systemImage: "square.and.arrow.down.on.square") { appState.importFromFreeTube(into: context) }
+                .disabled(appState.libraryWork != nil)
+            #endif
+            Button("Back Up Library…", systemImage: "externaldrive") { Task { await backUp() } }
+                .disabled(appState.libraryWork != nil)
+                .fileExporter(isPresented: $exporting, document: backup, contentType: .json,
+                              defaultFilename: LibraryBackup.fileName) { result in
+                    if case .failure(let error) = result { appState.reportExportFailure(error) }
+                    backup = nil
+                }
+            Button("Restore from Backup…", systemImage: "clock.arrow.circlepath") { pick(.backup) }
+                .disabled(appState.libraryWork != nil)
+            if let work = appState.libraryWork {
+                if let fraction = appState.libraryProgress {
+                    ProgressView(value: fraction) { Text(work).foregroundStyle(.muted) }
+                } else {
+                    HStack(spacing: 10) {
+                        ProgressView().controlSize(.small)
+                        Text(work).foregroundStyle(.muted)
+                    }
+                }
+            } else if let titles = appState.titlesWork {
+                ProgressView(value: Double(titles.done), total: Double(max(titles.total, 1))) {
+                    Text("Fetching video titles: \(titles.done.formatted()) of \(titles.total.formatted())").foregroundStyle(.muted)
+                }
+            }
+        } header: {
+            Text("Import and Backup")
+        } footer: {
+            Text(Self.takeoutHint)
+        }
+        .fileImporter(isPresented: $picking, allowedContentTypes: pickKind.types) { result in
+            guard case .success(let url) = result else { return }
+            switch pickKind {
+            case .takeout: appState.importFromTakeout(at: url, into: context)
+            case .backup: appState.restoreBackup(from: url)
+            }
+        }
+    }
+
+    #endif
+
+    #if os(macOS)
+    /// The main player keys.
+    @ViewBuilder private var shortcutsSection: some View {
+        Section("Keyboard Shortcuts") {
+            shortcut("Play or Pause", "Space or K")
+            shortcut("Back or Forward 10 Seconds", "J  L")
+            shortcut("Back or Forward 5 Seconds", "←  →")
+            shortcut("Slower or Faster", "<  >")
+            shortcut("Previous or Next Chapter", "[  ]")
+        }
+    }
+
+    #endif
 
     #if !os(tvOS)
     /// What the file picker is choosing.

@@ -289,6 +289,24 @@ struct SearchView: View {
 
     @ViewBuilder private var browsePage: some View {
         let browse = BrowseModel.shared
+        #if os(iOS)
+        // iPhone and iPad: Pick for Me and your recent searches come first, then Browse.
+        ScrollView {
+            VStack(alignment: .leading, spacing: 26) {
+                PickForMeCard()
+                if !recents.items.isEmpty { recentChips }
+                if !browse.tiles.isEmpty {
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text("Browse").font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
+                        BrowseGrid()
+                    }
+                }
+            }
+            .padding(.horizontal, Layout.pagePadding)
+            .padding(.vertical, 12)
+        }
+        .scrollDismissesKeyboard(.immediately)
+        #else
         if browse.tiles.isEmpty {
             if browse.isLoaded {
                 ContentUnavailableView("Search YouTube", systemImage: "magnifyingglass")
@@ -304,13 +322,46 @@ struct SearchView: View {
                 .padding(.horizontal, Layout.pagePadding)
                 .padding(.vertical, 12)
             }
-            #if os(iOS)
-            .scrollDismissesKeyboard(.immediately)
-            #endif
         }
+        #endif
     }
 
     #if os(iOS)
+    /// Recent searches as chips: tap to search again, hold to remove one, Clear for all of them.
+    private var recentChips: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Recent").font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button("Clear") { withAnimation(.smooth) { recents.clear() } }
+                    .font(.body.weight(.medium))
+                    .accessibilityLabel("Clear recent searches")
+            }
+            ScrollView(.horizontal) {
+                GlassEffectContainer(spacing: 2) {
+                    HStack(spacing: ChipLabel.spacing) {
+                        ForEach(recents.items, id: \.self) { text in
+                            Button { submit(text) } label: {
+                                ChipLabel(title: text, symbol: "clock.arrow.circlepath", selected: false)
+                            }
+                            .chipButton()
+                            .contextMenu {
+                                Button("Remove from Recent Searches", systemImage: "trash", role: .destructive) {
+                                    withAnimation(.smooth) { recents.remove(text) }
+                                }
+                            }
+                        }
+                    }
+                    .padding(.vertical, 4)
+                    .padding(.horizontal, Layout.pagePadding)
+                }
+            }
+            .scrollIndicators(.hidden)
+            .scrollClipDisabled()
+            .padding(.horizontal, -Layout.pagePadding)
+        }
+    }
+
     private var recentSection: some View {
         Section {
             ForEach(recents.items, id: \.self) { text in

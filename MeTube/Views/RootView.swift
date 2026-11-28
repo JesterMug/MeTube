@@ -706,7 +706,9 @@ struct RootView: View {
         case "watchlater": selection = .watchLater
         case "library": selection = .library
         #else
-        case "history", "library", "watchlater": selection = .library
+        case "library": selection = .library
+        case "history": selection = .library; libraryPath = [.history]
+        case "watchlater": selection = .library; libraryPath = [.playlist(Playlist.watchLaterId)]
         #endif
         case "channels": selection = .channels
         case "search": selection = .search
@@ -720,6 +722,7 @@ struct RootView: View {
         case "settings":
             #if os(iOS)
             selection = .library
+            libraryPath = [.settings]
             #else
             selection = .settings
             #endif

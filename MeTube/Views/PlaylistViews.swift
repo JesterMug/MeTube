@@ -65,6 +65,13 @@ struct PlaylistView: View {
     @State private var isSharing = false
     @State private var sharingFailed = false
     @Environment(\.dismiss) private var dismiss
+    #if os(iOS)
+    /// iPhone: the name shows in the bar once the header's own name has scrolled away.
+    @State private var barTitleShown = false
+    @State private var editMode: EditMode = .inactive
+    /// Bumped as a video is removed or moved by a swipe: a tap of feedback.
+    @State private var swiped = 0
+    #endif
 
     /// Makes this playlist a shared one and goes to its page, which opens the sheet to invite people.
     private func share(_ playlist: Playlist) {
@@ -137,7 +144,14 @@ struct PlaylistView: View {
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
+            #if os(iOS)
+            .background(LinearGradient(colors: [Color.metubeRed.opacity(0.16), Color.indigo.opacity(0.16)],
+                                       startPoint: .leading, endPoint: .trailing),
+                        in: .rect(cornerRadius: 18, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(.primary.opacity(0.08)))
+            #else
             .background(.quaternary.opacity(0.55), in: .rect(cornerRadius: 18, style: .continuous))
+            #endif
             .contentShape(Rectangle())
         }
         #if os(tvOS)
@@ -166,48 +180,11 @@ struct PlaylistView: View {
                                                          : "Add videos from their menu with Add to Playlist."))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        #if os(macOS)
-                        HStack(spacing: 10) { playButtons(fill: false) }.controlSize(.large)
-                        #else
-                        // One row when it fits; otherwise the count goes above and the buttons share the
-                        // width. Buttons never shrink or wrap their labels.
-                        ViewThatFits(in: .horizontal) {
-                            HStack(spacing: 12) {
-                                Text(summaryLine).foregroundStyle(.muted).lineLimit(1).fixedSize()
-                                Spacer(minLength: 12)
-                                playButtons(fill: false)
-                            }
-                            VStack(alignment: .leading, spacing: 12) {
-                                Text(summaryLine).foregroundStyle(.muted)
-                                HStack(spacing: 12) { playButtons(fill: true) }
-                            }
-                        }
-                        #if !os(tvOS)
-                        .controlSize(.large)
-                        #endif
-                        #endif
-                        if isWatchLater { pickForMeButton }
-                        if shownItems.isEmpty {
-                            ContentUnavailableView.search(text: query).frame(maxWidth: .infinity, minHeight: 240)
-                        } else {
-                            #if os(iOS)
-                            if sizeClass == .compact {
-                                // iPhone: compact rows, like a music playlist, so long lists stay quick to scan.
-                                LazyVStack(alignment: .leading, spacing: 14) {
-                                    ForEach(shownItems) { item in RelatedRow(video: item.summary) }
-                                }
-                            } else {
-                                VideoGrid(videos: shownItems.map(\.summary))
-                            }
-                            #else
-                            VideoGrid(videos: shownItems.map(\.summary))
-                            #endif
-                        }
-                    }
-                    .padding(Layout.pagePadding)
-                }
+                #if os(iOS)
+                if sizeClass == .compact { phoneList } else { gridPage }
+                #else
+                gridPage
+                #endif
             }
         }
         #if os(macOS)
@@ -320,6 +297,193 @@ struct PlaylistView: View {
             }
         }
     }
+
+    private var gridPage: some View {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        #if os(macOS)
+                        HStack(spacing: 10) { playButtons(fill: false) }.controlSize(.large)
+                        #else
+                        // One row when it fits; otherwise the count goes above and the buttons share the
+                        // width. Buttons never shrink or wrap their labels.
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 12) {
+                                Text(summaryLine).foregroundStyle(.muted).lineLimit(1).fixedSize()
+                                Spacer(minLength: 12)
+                                playButtons(fill: false)
+                            }
+                            VStack(alignment: .leading, spacing: 12) {
+                                Text(summaryLine).foregroundStyle(.muted)
+                                HStack(spacing: 12) { playButtons(fill: true) }
+                            }
+                        }
+                        #if !os(tvOS)
+                        .controlSize(.large)
+                        #endif
+                        #endif
+                        if isWatchLater { pickForMeButton }
+                        if shownItems.isEmpty {
+                            ContentUnavailableView.search(text: query).frame(maxWidth: .infinity, minHeight: 240)
+                        } else {
+                            VideoGrid(videos: shownItems.map(\.summary))
+                        }
+                    }
+                    .padding(Layout.pagePadding)
+                }
+    }
+
+    #if os(iOS)
+    /// Removing, moving and reordering are for playlists of your own and Watch Later, with nothing
+    /// typed in the search (Liked Videos follows what you've liked).
+    private var canEdit: Bool { !isLiked && query.isEmpty }
+
+    /// iPhone: the cover, name and Play and Shuffle centred at the top, then the videos as rows you can
+    /// swipe (Play Next one way; Remove and To Top the other) and, with Edit, drag into order.
+    private var phoneList: some View {
+        List {
+            phoneHeader
+                .listRowInsets(EdgeInsets(top: 4, leading: Layout.pagePadding, bottom: 14, trailing: Layout.pagePadding))
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+            if shownItems.isEmpty {
+                ContentUnavailableView.search(text: query)
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+            } else {
+                ForEach(shownItems) { item in
+                    RelatedRow(video: item.summary)
+                        .listRowInsets(EdgeInsets(top: 7, leading: Layout.pagePadding, bottom: 7, trailing: Layout.pagePadding))
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
+                        .swipeActions(edge: .leading) {
+                            Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") {
+                                PlayQueue.shared.playNext(item.summary)
+                            }
+                            .tint(.indigo)
+                        }
+                        .swipeActions(edge: .trailing) {
+                            if !isLiked {
+                                Button("Remove", systemImage: "trash", role: .destructive) { remove(item) }
+                                    .tint(.red)
+                                if canEdit, item.persistentModelID != items.first?.persistentModelID {
+                                    Button("To Top", systemImage: "arrow.up.to.line") { moveToTop(item) }
+                                        .tint(.orange)
+                                }
+                            }
+                        }
+                }
+                .onDelete(perform: canEdit ? { offsets in offsets.map { shownItems[$0] }.forEach(remove) } : nil)
+                .onMove(perform: canEdit ? move : nil)
+            }
+        }
+        .listStyle(.plain)
+        .navigationLinkIndicatorVisibility(.hidden)
+        .environment(\.editMode, $editMode)
+        .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 250 } action: { _, past in
+            withAnimation(.easeOut(duration: 0.2)) { barTitleShown = past }
+        }
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Text(pageTitle).font(.headline).lineLimit(1).opacity(barTitleShown ? 1 : 0)
+            }
+            if canEdit {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(editMode.isEditing ? "Done" : "Edit") {
+                        withAnimation { editMode = editMode.isEditing ? .inactive : .active }
+                    }
+                    .fontWeight(editMode.isEditing ? .semibold : .regular)
+                }
+            }
+        }
+        .onChange(of: canEdit) { _, can in if !can { editMode = .inactive } }
+        .sensoryFeedback(.impact(weight: .light), trigger: swiped)
+    }
+
+    private var phoneHeader: some View {
+        VStack(spacing: 0) {
+            PlaylistCover(videos: items.prefix(4).map(\.summary))
+                .frame(width: 200)
+                .shadow(color: .black.opacity(0.22), radius: 22, y: 12)
+            Text(pageTitle)
+                .font(.title2.weight(.heavy))
+                .multilineTextAlignment(.center)
+                .padding(.top, 16)
+                .accessibilityAddTraits(.isHeader)
+            Text(summaryLine)
+                .font(.subheadline)
+                .foregroundStyle(.muted)
+                .multilineTextAlignment(.center)
+                .padding(.top, 3)
+            // Buttons rather than links: in a list row, links lose their button look and share one tap.
+            HStack(spacing: 12) {
+                Button { playAll(shuffled: false) } label: {
+                    Label("Play", systemImage: "play.fill").frame(maxWidth: .infinity)
+                }
+                Button { playAll(shuffled: true) } label: {
+                    Label("Shuffle", systemImage: "shuffle").frame(maxWidth: .infinity)
+                }
+            }
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.capsule)
+            .controlSize(.large)
+            .fontWeight(.semibold)
+            .tint(.metubeRed)
+            .foregroundStyle(Color.metubeRed)
+            .padding(.top, 18)
+            if isWatchLater { pickForMeButton.padding(.top, 12) }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    /// Plays the whole list from the top (or shuffled), as Play All does.
+    private func playAll(shuffled: Bool) {
+        let list = context.playable(playlistId)
+        guard let first = PlayQueue.shared.play(list: playlistId, name: list.name, videos: list.videos, shuffled: shuffled) else { return }
+        DeepLinkRouter.shared.open(.video(id: first.id, title: first.title))
+    }
+
+    private func remove(_ item: PlaylistItem) {
+        withAnimation(.smooth) { context.remove(item.videoId, from: playlistId) }
+        swiped += 1
+    }
+
+    /// To the top of the list (which is also where Play starts): it counts as just added.
+    private func moveToTop(_ item: PlaylistItem) {
+        withAnimation(.smooth) {
+            item.addedAt = .now
+            playlist?.updatedAt = .now
+            try? context.save()
+        }
+        swiped += 1
+    }
+
+    /// The list is newest first, so a moved video takes a date between its new neighbours'.
+    private func move(from source: IndexSet, to destination: Int) {
+        guard let first = source.first else { return }
+        var order = items
+        let moved = order[first]
+        order.move(fromOffsets: source, toOffset: destination)
+        guard let index = order.firstIndex(where: { $0.persistentModelID == moved.persistentModelID }) else { return }
+        let newer = index > 0 ? order[index - 1].addedAt : nil
+        let older = index < order.count - 1 ? order[index + 1].addedAt : nil
+        switch (newer, older) {
+        case let (newer?, older?) where newer.timeIntervalSince(older) > 0.002:
+            moved.addedAt = older.addingTimeInterval(newer.timeIntervalSince(older) / 2)
+        case (nil, let older?):
+            moved.addedAt = max(.now, older.addingTimeInterval(1))
+        case (let newer?, nil):
+            moved.addedAt = newer.addingTimeInterval(-1)
+        default:
+            // Neighbours added at the same moment: space the whole list out, keeping this order.
+            let top = order.first?.addedAt ?? .now
+            for (offset, item) in order.enumerated() { item.addedAt = top.addingTimeInterval(-Double(offset)) }
+        }
+        playlist?.updatedAt = .now
+        try? context.save()
+        swiped += 1
+    }
+    #endif
 
     private var summaryLine: String {
         let total = items.compactMap(\.lengthSeconds).reduce(0, +)

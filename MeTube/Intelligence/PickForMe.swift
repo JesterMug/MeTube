@@ -144,9 +144,12 @@ struct PickForMeView: View {
     @State private var picks: [PickForMe.Pick]?
     @State private var working = false
     @State private var message: String?
+    /// Chosen before the sheet opened (Search's quick choices): use these and pick straight away.
+    private let preset: (minutes: Int?, mood: String)?
 
-    init(onPlay: @escaping (VideoSummary) -> Void) {
+    init(minutes: Int?? = nil, mood: String = "", onPlay: @escaping (VideoSummary) -> Void) {
         self.onPlay = onPlay
+        preset = minutes.map { ($0, mood) } ?? (mood.isEmpty ? nil : (20, mood))
         let profile = Profiles.currentId, later = Playlist.watchLaterId
         _items = Query(filter: #Predicate<PlaylistItem> { $0.playlistId == later && $0.profileId == profile })
     }
@@ -221,7 +224,15 @@ struct PickForMeView: View {
             .sensoryFeedback(.success, trigger: picks) { _, new in new?.isEmpty == false }
             #endif
         }
-        .onAppear { minutes = savedMinutes == 0 ? nil : savedMinutes }
+        .onAppear {
+            if let preset {
+                minutes = preset.minutes
+                mood = canUseMood ? preset.mood : ""
+                Task { await pick() }
+            } else {
+                minutes = savedMinutes == 0 ? nil : savedMinutes
+            }
+        }
         .onChange(of: minutes) { _, new in savedMinutes = new ?? 0 }
         #if os(macOS)
         .frame(minWidth: 460, minHeight: 520)
@@ -287,3 +298,90 @@ struct PickForMeView: View {
         picks = PickForMe.picks(from: ranked, taste: taste)
     }
 }
+
+#if os(iOS)
+/// Search's Pick for Me: something from Watch Later that fits the time you have (and, with Apple
+/// Intelligence, your mood). Its quick choices open the sheet with that already picked.
+struct PickForMeCard: View {
+    /// Just whether Watch Later has anything: the card goes when it's empty.
+    @Query private var anySaved: [PlaylistItem]
+    @State private var choice: Choice?
+    @State private var picked: VideoSummary?
+
+    struct Choice: Identifiable {
+        let id = UUID()
+        let label: String
+        /// Nil: open the sheet as it is, without picking.
+        let minutes: Int??
+        var mood = ""
+    }
+
+    init() {
+        let profile = Profiles.currentId, later = Playlist.watchLaterId
+        var descriptor = FetchDescriptor<PlaylistItem>(predicate: #Predicate { $0.playlistId == later && $0.profileId == profile })
+        descriptor.fetchLimit = 1
+        _anySaved = Query(descriptor)
+    }
+
+    private var quickChoices: [Choice] {
+        if AppleIntelligence.isReady {
+            [Choice(label: "Something calm", minutes: .some(20), mood: "something calm and relaxing"),
+             Choice(label: "Something to learn", minutes: .some(45), mood: "something to learn from"),
+             Choice(label: "Under 10 minutes", minutes: .some(10))]
+        } else {
+            [Choice(label: "Under 10 minutes", minutes: .some(10)),
+             Choice(label: "About 20 minutes", minutes: .some(20)),
+             Choice(label: "Up to 45 minutes", minutes: .some(45))]
+        }
+    }
+
+    var body: some View {
+        if !anySaved.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                Button { choice = Choice(label: "", minutes: nil) } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "wand.and.stars").font(.title3.weight(.semibold)).foregroundStyle(Color.metubeRed)
+                        Text("Pick for Me").font(.headline)
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Picks something from Watch Later")
+                Text(AppleIntelligence.isReady ? "Say what you're in the mood for, or pick a length. Picks come from Watch Later."
+                                               : "Something from Watch Later that fits the time you have.")
+                    .font(.subheadline)
+                    .foregroundStyle(.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                ScrollView(.horizontal) {
+                    HStack(spacing: ChipLabel.spacing) {
+                        ForEach(quickChoices) { option in
+                            Button { choice = option } label: { ChipLabel(title: option.label, selected: false) }
+                                .chipButton()
+                        }
+                    }
+                    .padding(.vertical, 4)
+                    .padding(.horizontal, 16)
+                }
+                .scrollIndicators(.hidden)
+                .padding(.horizontal, -16)
+            }
+            .padding(16)
+            .background(LinearGradient(colors: [Color.metubeRed.opacity(0.16), Color.indigo.opacity(0.16)],
+                                       startPoint: .leading, endPoint: .trailing),
+                        in: .rect(cornerRadius: 22, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(.primary.opacity(0.08)))
+            .sheet(item: $choice, onDismiss: playPicked) { option in
+                PickForMeView(minutes: option.minutes, mood: option.mood) { picked = $0 }
+            }
+        }
+    }
+
+    private func playPicked() {
+        guard let video = picked else { return }
+        picked = nil
+        DeepLinkRouter.shared.open(.video(id: video.id, title: video.title))
+    }
+}
+#endif

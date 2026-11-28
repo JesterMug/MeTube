@@ -3,6 +3,15 @@ import Foundation
 import SwiftData
 
 extension EngineCheck {
+    /// iPhone and iPad have news of their own in 0.41.0.
+    static var isPhoneOrPad: Bool {
+        #if os(iOS)
+        true
+        #else
+        false
+        #endif
+    }
+
     /// `MeTube --library-check <scratch folder>`: imports two made-up Takeout exports in a row into a
     /// throwaway in-memory library (never the real one), checking what the second adds, updates and
     /// removes, then backs the library up and restores it into another, checking nothing is lost or
@@ -580,8 +589,10 @@ extension EngineCheck {
                 expect("what's new: only what's newer than the last list seen",
                        [WhatsNew.isDue(seen: nil), WhatsNew.isDue(seen: "0.3.3"), WhatsNew.isDue(seen: "0.3.4"), WhatsNew.isDue(seen: "0.3.5"),
                         WhatsNew.isDue(seen: "0.30.6"), WhatsNew.isDue(seen: "0.30.7"), WhatsNew.isDue(seen: "0.31.0"),
-                        WhatsNew.isDue(seen: "0.40.0"), WhatsNew.isDue(seen: "0.40.1"), WhatsNew.isDue(seen: "0.41.0")],
-                       [true, true, true, true, true, true, true, false, false, false])
+                        WhatsNew.isDue(seen: "0.40.0"), WhatsNew.isDue(seen: "0.40.1"), WhatsNew.isDue(seen: "0.41.0"),
+                        WhatsNew.isDue(seen: "0.41.1")],
+                       // 0.41.0's news is for iPhone and iPad.
+                       [true, true, true, true, true, true, true, Self.isPhoneOrPad, Self.isPhoneOrPad, false, false])
 
                 // Backup and restore into an empty library, twice.
                 expect("backup covers every model", LibraryBackup.coverageProblems(), [String]())

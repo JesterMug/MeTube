@@ -155,9 +155,26 @@ struct WelcomeView: View {
         return list
     }
 
-    /// 0.40.0: the redesign, first on Apple TV.
+    /// 0.41.0: iPhone and iPad pages, one by one. 0.40.0: the redesign, first on Apple TV.
     private static var newest: [Feature] {
         var list: [Feature] = []
+        #if os(iOS)
+        list.append(Feature(symbol: "list.bullet.rectangle.portrait.fill", color: .metubeRed, title: "Playlists you can arrange",
+                            detail: "Swipe a video to remove it, move it to the top or play it next, or tap Edit to drag videos into order.",
+                            since: "0.41.0"))
+        list.append(Feature(symbol: "chart.bar.fill", color: .cyan, title: "Your week in History",
+                            detail: "See how long you've watched this week, day by day, and swipe away anything you'd rather forget.",
+                            since: "0.41.0"))
+        list.append(Feature(symbol: "wand.and.stars", color: .purple, title: "Pick for Me, from Search",
+                            detail: "Choose a length or a mood on the Search page and get something from Watch Later straight away.",
+                            since: "0.41.0"))
+        list.append(Feature(symbol: "sparkles", color: .orange, title: "Your year at a glance",
+                            detail: "Recap shows your time, videos and channels for the year, then each month and the channel you watched most.",
+                            since: "0.41.0"))
+        list.append(Feature(symbol: "gearshape.fill", color: .gray, title: "Settings, in order",
+                            detail: "Your profiles sit at the top, and each part of Settings has a page of its own. Open it from your picture too.",
+                            since: "0.41.0"))
+        #endif
         #if os(tvOS)
         list.append(Feature(symbol: "sidebar.left", color: .metubeRed, title: "A new look on Apple TV",
                             detail: "Press left to open the sidebar: who's watching is at the top, and each part of your library is a click away.",
@@ -444,7 +461,7 @@ extension View {
 enum WhatsNew {
     static let seenKey = "whatsNew.seenVersion"
     /// The last version with something to tell (the newest `since` in the list).
-    static let introducedIn = "0.40.0"
+    static let introducedIn = "0.41.0"
     static var current: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? introducedIn }
 
     /// Not seen yet: an earlier version's (or no) record of it.

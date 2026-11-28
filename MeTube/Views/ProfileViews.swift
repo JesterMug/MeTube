@@ -122,6 +122,9 @@ struct ProfileMenu: View {
     private let state = ProfileState.shared
     var size: CGFloat = 30
     @State private var showingAll = false
+    #if os(iOS)
+    @State private var showingSettings = false
+    #endif
 
     private var current: Profile? { profiles.profile(state.currentId) }
     private var others: [Profile] { profiles.distinct.filter { $0.profileId != state.currentId } }
@@ -136,6 +139,9 @@ struct ProfileMenu: View {
             }
             Section {
                 Button("View All", systemImage: "person.2") { showingAll = true }
+                #if os(iOS)
+                Button("Settings", systemImage: "gearshape") { showingSettings = true }
+                #endif
             }
         } label: {
             ProfileAvatar(profile: current, size: size)
@@ -149,6 +155,18 @@ struct ProfileMenu: View {
         .accessibilityValue(current?.name ?? Profiles.mainDefaultName)
         .help("Switch profile")
         .sheet(isPresented: $showingAll) { ProfilesPage() }
+        #if os(iOS)
+        .sheet(isPresented: $showingSettings) {
+            NavigationStack {
+                SettingsView()
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done", systemImage: "checkmark") { showingSettings = false }
+                        }
+                    }
+            }
+        }
+        #endif
         .onAppear { if profiles.isEmpty { context.mainProfile() } }
     }
 
@@ -770,3 +788,74 @@ extension ModelContext {
         }
     }
 }
+
+#if os(iOS)
+/// Settings' row of profiles: tap one to switch to it (the one in use has a ring), hold one to edit
+/// it, and Add for another.
+struct ProfileStrip: View {
+    @Environment(\.modelContext) private var context
+    @Query(sort: \Profile.createdAt) private var profiles: [Profile]
+    private let state = ProfileState.shared
+    @State private var editing: ProfileEditor.Target?
+
+    var body: some View {
+        // Centred while they fit; a row to scroll once there are too many.
+        ViewThatFits(in: .horizontal) {
+            strip.frame(maxWidth: .infinity)
+            ScrollView(.horizontal) { strip }.scrollIndicators(.hidden)
+        }
+        .sensoryFeedback(.selection, trigger: state.currentId)
+        .sheet(item: $editing) { target in ProfileEditor(target: target) }
+        .onAppear { context.mainProfile() }
+    }
+
+    private var strip: some View {
+            HStack(alignment: .top, spacing: 18) {
+                ForEach(profiles.distinct, id: \.profileId) { profile in
+                    let isCurrent = profile.profileId == state.currentId
+                    Button { state.switchTo(profile.profileId) } label: {
+                        tile(name: profile.name, isCurrent: isCurrent) {
+                            ProfileAvatar(profile: profile, size: Self.size)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(profile.name)
+                    .accessibilityAddTraits(isCurrent ? .isSelected : [])
+                    .accessibilityHint(isCurrent ? "" : "Switches to this profile")
+                    .contextMenu {
+                        Button("Edit \(profile.name)", systemImage: "pencil") { editing = .existing(profile) }
+                    }
+                }
+                Button { editing = .new(color: context.unusedProfileColor()) } label: {
+                    tile(name: "Add", isCurrent: false) {
+                        Image(systemName: "plus")
+                            .font(.title2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: Self.size, height: Self.size)
+                            .background(.quaternary, in: .circle)
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Add Profile")
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 6)
+    }
+
+    private static let size: CGFloat = 60
+
+    private func tile(name: String, isCurrent: Bool, @ViewBuilder picture: () -> some View) -> some View {
+        VStack(spacing: 7) {
+            picture()
+                .padding(3)
+                .overlay { Circle().strokeBorder(isCurrent ? Color.accentColor : .clear, lineWidth: 2.5) }
+            Text(name)
+                .font(.footnote.weight(isCurrent ? .semibold : .regular))
+                .foregroundStyle(isCurrent ? .primary : .secondary)
+                .lineLimit(1)
+        }
+        .frame(width: Self.size + 16)
+        .contentShape(Rectangle())
+    }
+}
+#endif

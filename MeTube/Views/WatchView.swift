@@ -412,6 +412,8 @@ struct WatchView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.videoTransition) private var videoTransition
     @Environment(\.minimizeVideo) private var minimizeVideo
+    /// iPhone: the description opens as a sheet from "more" under the title.
+    @State private var showDescription = false
     #endif
 
     init(summary: VideoSummary) {
@@ -539,6 +541,10 @@ struct WatchView: View {
             }
             .onDisappear { Orientation.setFullScreen(false) }
         }
+        #endif
+        #if os(iOS)
+        .sheet(isPresented: $showDescription) { descriptionSheet }
+        .onChange(of: model.summary.id) { showDescription = false }
         #endif
         .sensoryFeedback(.impact(weight: .light), trigger: model.summary.id)
         .sensoryFeedback(.success, trigger: queue.revision)
@@ -683,9 +689,14 @@ struct WatchView: View {
 
     private var infoColumn: some View {
             VStack(alignment: .leading, spacing: 16) {
-                Text(model.title)
-                    .font(.system(size: isCompact ? 19 : 24, weight: .bold))
-                    .selectableText()
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(model.title)
+                        .font(.system(size: isCompact ? 21 : 24, weight: .bold))
+                        .selectableText()
+                    #if os(iOS)
+                    if isCompact { moreLine }
+                    #endif
+                }
                 channelRow
                 #if os(iOS)
                 actionPills
@@ -693,7 +704,9 @@ struct WatchView: View {
                 shortcutHints
                 #endif
                 if let playback = model.playback { ChaptersRow(session: playback) }
-                DescriptionBox(stats: model.stats, text: model.extras?.description ?? model.details?.description)
+                if !isCompact {
+                    DescriptionBox(stats: model.stats, text: description)
+                }
                 #if !os(tvOS)
                 // Under the description: it arrives a moment after the page, and what's being read
                 // above it mustn't move.
@@ -714,6 +727,58 @@ struct WatchView: View {
             .padding(.horizontal, isCompact ? Layout.pagePadding : 0)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
+
+    private var description: String? { model.extras?.description ?? model.details?.description }
+
+    #if os(iOS)
+    /// iPhone: views and date under the title, and "more" for the description (in a sheet, so the
+    /// chapters, comments and Up Next stay close to the video).
+    @ViewBuilder private var moreLine: some View {
+        let line = [model.details?.viewCount.map(compactViews), model.extras?.published]
+            .compactMap { $0 }.joined(separator: " · ")
+        let hasMore = !(description ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if hasMore {
+            Button { showDescription = true } label: {
+                Text("\(line.isEmpty ? "" : line + " · ")\(Text("more").fontWeight(.semibold).foregroundStyle(.primary))")
+                    .font(.subheadline)
+                    .foregroundStyle(.muted)
+                    .multilineTextAlignment(.leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(line.isEmpty ? "Description" : line)
+            .accessibilityHint("Shows the description")
+        } else if !line.isEmpty {
+            Text(line).font(.subheadline).foregroundStyle(.muted)
+        }
+    }
+
+    private var descriptionSheet: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text(model.title).font(.title3.weight(.bold)).selectableText()
+                    DescriptionBox(stats: model.stats, text: description, alwaysExpanded: true)
+                }
+                .padding(Layout.pagePadding)
+            }
+            .navigationTitle("Description")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done", systemImage: "checkmark") { showDescription = false }
+                }
+            }
+        }
+        // A time in the description jumps there, and the sheet goes so you can see it.
+        .environment(\.seekInVideo, SeekInVideo(videoId: summary.id) { [model] seconds in
+            model.playback?.seek(to: seconds)
+            showDescription = false
+        })
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+    #endif
 
     private var player: some View {
         ZStack {
@@ -817,9 +882,9 @@ struct WatchView: View {
                 SavePill(video: model.shareSummary)
                 DownloadButton(video: model.shareSummary, details: model.details, pill: true)
                     .menuStyle(.button).buttonStyle(.plain)
-                SharePlayButton(video: model.shareSummary).modifier(ActionPill())
                 ShareLink(item: model.summary.watchURL) { Label("Share", systemImage: "square.and.arrow.up") }
                     .modifier(ActionPill())
+                SharePlayButton(video: model.shareSummary).modifier(ActionPill())
             }
             // Room for a pressed pill to grow without being cut off by the scroll view's edges.
             .padding(.vertical, 8)
@@ -897,29 +962,22 @@ struct WatchView: View {
                     .foregroundStyle(.muted)
                     .fixedSize()
                 #else
-                // A small capsule on iPhone: a full-size switch would outweigh the heading.
-                Button { withAnimation(.morph) { queue.autoplay.toggle() } } label: {
-                    Label("Autoplay", systemImage: queue.autoplay ? "play.circle.fill" : "play.circle")
-                        .contentTransition(.symbolEffect(.replace))
-                        .symbolEffect(.bounce, value: queue.autoplay)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(queue.autoplay ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
-                        .padding(.horizontal, 12)
-                        .frame(height: 30)
-                        .glassCapsule(tint: queue.autoplay ? Color.metubeRed : nil)
-                }
-                .buttonStyle(.plain)
-                .animation(.morph, value: queue.autoplay)
-                .sensoryFeedback(.selection, trigger: queue.autoplay)
-                .accessibilityAddTraits(queue.autoplay ? .isSelected : [])
+                Toggle("Autoplay", isOn: $queue.autoplay.animation(.smooth))
+                    .toggleStyle(.switch)
+                    .tint(.metubeRed)
+                    .font(.subheadline.weight(.medium))
+                    .fixedSize()
+                    .sensoryFeedback(.selection, trigger: queue.autoplay)
                 #endif
             }
             if model.extras != nil {
+                // The one that will play when this ends is marked, while Autoplay is on.
+                let playsNext = queue.autoplay && queue.isEmpty && queue.list == nil ? model.upNext?.id : nil
                 ForEach(model.upNextList) { video in
                     #if os(iOS)
-                    RelatedRow(video: video) { play($0) }
+                    RelatedRow(video: video, playsNext: video.id == playsNext) { play($0) }
                     #else
-                    RelatedRow(video: video)
+                    RelatedRow(video: video, playsNext: video.id == playsNext)
                     #endif
                 }
             } else {
@@ -933,6 +991,8 @@ struct WatchView: View {
 struct DescriptionBox: View {
     let stats: String
     let text: String?
+    /// Shown whole, with no Show More (the iPhone's description sheet).
+    var alwaysExpanded = false
     @State private var expanded = false
     @Environment(\.seekInVideo) private var seek
 
@@ -962,15 +1022,18 @@ struct DescriptionBox: View {
                 #endif
                 // Collapsed, blank lines would waste the three-line preview. Links, @channels,
                 // #hashtags and times in it all work (see `RichText`).
-                Text(RichText.attributed(expanded ? text : text.replacingOccurrences(of: #"\n\s*\n"#, with: "\n", options: .regularExpression),
+                let whole = expanded || alwaysExpanded
+                Text(RichText.attributed(whole ? text : text.replacingOccurrences(of: #"\n\s*\n"#, with: "\n", options: .regularExpression),
                                          timestamps: seek != nil))
                     .lineSpacing(3)
-                    .lineLimit(expanded ? nil : 3)
+                    .lineLimit(whole ? nil : 3)
                     .selectableText()
-                Button(expanded ? "Show Less" : "Show More") { withAnimation(.smooth) { expanded.toggle() } }
-                    .buttonStyle(.borderless)
-                    .font(.subheadline.weight(.semibold))
-                    .tint(.primary)
+                if !alwaysExpanded {
+                    Button(expanded ? "Show Less" : "Show More") { withAnimation(.smooth) { expanded.toggle() } }
+                        .buttonStyle(.borderless)
+                        .font(.subheadline.weight(.semibold))
+                        .tint(.primary)
+                }
             }
         }
         .richTextLinks()
@@ -983,6 +1046,8 @@ struct DescriptionBox: View {
 
 struct RelatedRow: View {
     let video: VideoSummary
+    /// Autoplay will play this one next: it says so above the title.
+    var playsNext = false
     /// iPhone and iPad: play in place on the same page instead of pushing a page.
     var onPlay: ((VideoSummary) -> Void)? = nil
 
@@ -1006,6 +1071,12 @@ struct RelatedRow: View {
         return row.layout {
             VideoThumbnail(video: video, cornerRadius: 14).frame(width: row.isStacked ? nil : 168)
             VStack(alignment: .leading, spacing: 5) {
+                if playsNext {
+                    Text("Plays Next")
+                        .font(.caption2.weight(.bold))
+                        .textCase(.uppercase)
+                        .foregroundStyle(Color.metubeRed)
+                }
                 Text(video.displayTitle).font(.subheadline.weight(.semibold)).lineLimit(3)
                 Text(video.metadataLine).font(.caption).foregroundStyle(.muted).lineLimit(2)
             }

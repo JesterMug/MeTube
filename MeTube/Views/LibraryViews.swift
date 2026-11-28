@@ -1,3 +1,6 @@
+#if os(iOS)
+import Charts
+#endif
 import SwiftData
 import SwiftUI
 
@@ -128,6 +131,9 @@ struct HistoryView: View {
     #endif
     /// Bumped on every removal, to play a light haptic on iPhone.
     @State private var removals = 0
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    #endif
 
     var body: some View {
         // Worked out once per pass, not once for every place it's read.
@@ -143,24 +149,11 @@ struct HistoryView: View {
                 ContentUnavailableView.search(text: query)
                 #endif
             } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: Layout.sectionSpacing) {
-                        #if os(tvOS)
-                        // In the page, not the navigation bar: tvOS floats bar items over the content as
-                        // it scrolls. A standard button, focused and drawn by the system.
-                        // No title: the sidebar's pill already says History.
-                        HStack {
-                            Spacer()
-                            Button("Clear History", systemImage: "trash", role: .destructive) { confirmClear = true }
-                        }
-                        .focusSection()
-                        #endif
-                        VideoSections(sections: groups.map { (dayTitle($0.day), $0.records) }) { record in
-                            card(record)
-                        }
-                    }
-                    .padding(Layout.pagePadding)
-                }
+                #if os(iOS)
+                if sizeClass == .compact { phoneList(groups) } else { grid(groups) }
+                #else
+                grid(groups)
+                #endif
             }
         }
         .navigationTitle("History")
@@ -203,6 +196,64 @@ struct HistoryView: View {
         .modifier(ClearHistoryConfirmation(isPresented: $confirmClear, clear: clearAll))
         #endif
     }
+
+    private func grid(_ groups: [(day: Date, records: [WatchRecord])]) -> some View {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: Layout.sectionSpacing) {
+                        #if os(tvOS)
+                        // In the page, not the navigation bar: tvOS floats bar items over the content as
+                        // it scrolls. A standard button, focused and drawn by the system.
+                        // No title: the sidebar's pill already says History.
+                        HStack {
+                            Spacer()
+                            Button("Clear History", systemImage: "trash", role: .destructive) { confirmClear = true }
+                        }
+                        .focusSection()
+                        #endif
+                        VideoSections(sections: groups.map { (dayTitle($0.day), $0.records) }) { record in
+                            card(record)
+                        }
+                    }
+                    .padding(Layout.pagePadding)
+                }
+    }
+
+    #if os(iOS)
+    /// iPhone: this week's watching, then the days as sections of rows (with the time each was watched),
+    /// each swiped away on its own or picked in Select.
+    private func phoneList(_ groups: [(day: Date, records: [WatchRecord])]) -> some View {
+        List(selection: $selection) {
+            if query.isEmpty, !isSelecting, WatchLog.isEnabled {
+                HistoryWeekCard()
+                    .listRowInsets(EdgeInsets(top: 4, leading: Layout.pagePadding, bottom: 10, trailing: Layout.pagePadding))
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+            }
+            ForEach(groups, id: \.day) { group in
+                Section {
+                    ForEach(group.records) { record in
+                        HistoryRow(record: record) { remove([record]) }
+                            .tag(record.persistentModelID)
+                            .listRowInsets(EdgeInsets(top: 6, leading: Layout.pagePadding, bottom: 6, trailing: Layout.pagePadding))
+                            .listRowSeparator(.hidden)
+                            .swipeActions(edge: .trailing) {
+                                Button("Remove", systemImage: "trash", role: .destructive) { remove([record]) }
+                                    .tint(.red)
+                            }
+                    }
+                } header: {
+                    Text(dayTitle(group.day))
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(.primary)
+                        .textCase(nil)
+                }
+            }
+        }
+        .listStyle(.plain)
+        .navigationLinkIndicatorVisibility(.hidden)
+        .environment(\.editMode, .constant(isSelecting ? .active : .inactive))
+    }
+    #endif
 
     @ViewBuilder private func card(_ record: WatchRecord) -> some View {
         #if os(tvOS)
@@ -347,6 +398,148 @@ struct HistoryView: View {
     }
     #endif
 }
+
+#if os(iOS)
+/// iPhone History: the time it was watched, the picture with how far you got, the title, and how
+/// much is left (or that it's been watched).
+private struct HistoryRow: View {
+    let record: WatchRecord
+    let remove: () -> Void
+    @Environment(\.videoTransition) private var transition
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var video: VideoSummary { record.summary }
+
+    var body: some View {
+        NavigationLink(value: Route.video(video)) {
+            HStack(spacing: 12) {
+                if !typeSize.isAccessibilitySize {
+                    Text(record.lastWatched, format: .dateTime.hour().minute())
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.muted)
+                        .frame(width: 44, alignment: .leading)
+                }
+                VideoThumbnail(video: video, progress: record.progress, cornerRadius: 10, maxPixels: 400)
+                    .frame(width: typeSize.isAccessibilitySize ? 110 : 124)
+                    .zoomSource(id: video.id, in: NowPlaying.shared.model?.summary.id == video.id ? nil : transition)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(video.displayTitle).font(.subheadline.weight(.semibold)).lineLimit(2)
+                    Text(detail).font(.caption).foregroundStyle(.muted).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .videoMenu(video) {
+            Button("Remove from History", systemImage: "minus.circle", role: .destructive, action: remove)
+            Divider()
+        }
+    }
+
+    /// "Slow Workshop · 20 min left", or "· Watched" once it's finished.
+    private var detail: String {
+        var parts: [String] = []
+        if typeSize.isAccessibilitySize { parts.append(record.lastWatched.formatted(.dateTime.hour().minute())) }
+        if let author = video.author, !author.isEmpty { parts.append(author) }
+        if Watched.isFinished(progress: record.progress, length: record.lengthSeconds) {
+            parts.append("Watched")
+        } else if let length = record.lengthSeconds, length > 0, record.position > 0 {
+            let left = max(1, Int((Double(length) - record.position) / 60))
+            parts.append("\(left) min left")
+        }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// iPhone History: time spent watching this week, a bar for each day, and how that compares with this
+/// point last week. Shown once there's a minute or more to show.
+private struct HistoryWeekCard: View {
+    @Query private var sessions: [WatchSession]
+    private let week: DateInterval
+
+    init() {
+        let calendar = Calendar.current
+        let week = calendar.dateInterval(of: .weekOfYear, for: .now)
+            ?? DateInterval(start: calendar.startOfDay(for: .now), duration: 7 * 86_400)
+        self.week = week
+        let from = calendar.date(byAdding: .day, value: -7, to: week.start) ?? week.start
+        let profile = Profiles.currentId
+        _sessions = Query(filter: #Predicate<WatchSession> { $0.profileId == profile && $0.startedAt >= from })
+    }
+
+    private struct Day: Identifiable {
+        let date: Date
+        let seconds: Double
+        var id: Date { date }
+    }
+
+    var body: some View {
+        let calendar = Calendar.current
+        let thisWeek = sessions.filter { week.contains($0.startedAt) }
+        let total = thisWeek.reduce(0) { $0 + $1.countedSeconds }
+        if total >= 60 {
+            let days = (0..<7).compactMap { offset -> Day? in
+                guard let date = calendar.date(byAdding: .day, value: offset, to: week.start) else { return nil }
+                let seconds = thisWeek.filter { calendar.isDate($0.startedAt, inSameDayAs: date) }.reduce(0) { $0 + $1.countedSeconds }
+                return Day(date: date, seconds: seconds)
+            }
+            HStack(alignment: .bottom, spacing: 18) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("This Week")
+                        .font(.caption.weight(.semibold))
+                        .textCase(.uppercase)
+                        .foregroundStyle(.muted)
+                    Text(Self.duration(total))
+                        .font(.title.weight(.heavy))
+                        .contentTransition(.numericText())
+                    if let comparison = comparison(total) {
+                        Text(comparison).font(.caption).foregroundStyle(.muted)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                let most = max(days.map(\.seconds).max() ?? 0, 60) / 60
+                Chart(days) { day in
+                    // A faint full-height bar for every day, so the week's shape reads before it's filled in.
+                    BarMark(x: .value("Day", day.date, unit: .day), yStart: .value("Minutes", 0), yEnd: .value("Minutes", most))
+                        .foregroundStyle(Color.cyan.opacity(0.12))
+                        .cornerRadius(4)
+                    BarMark(x: .value("Day", day.date, unit: .day), yStart: .value("Minutes", 0), yEnd: .value("Minutes", day.seconds / 60))
+                        .foregroundStyle(calendar.isDateInToday(day.date) ? Color.cyan : Color.cyan.opacity(0.5))
+                        .cornerRadius(4)
+                }
+                .chartXAxis(.hidden)
+                .chartYAxis(.hidden)
+                .chartXScale(domain: week.start...week.end)
+                .frame(width: 140, height: 62)
+                .accessibilityLabel("Watching time each day this week")
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 16)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 22, style: .continuous))
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    /// Against last week up to the same day and time, so a Tuesday isn't measured against a whole week.
+    private func comparison(_ total: Double) -> String? {
+        let elapsed = Date.now.timeIntervalSince(week.start)
+        let lastStart = week.start.addingTimeInterval(-7 * 86_400)
+        let lastSoFar = sessions.filter { $0.startedAt >= lastStart && $0.startedAt < lastStart.addingTimeInterval(elapsed) }
+            .reduce(0) { $0 + $1.countedSeconds }
+        guard lastSoFar >= 60 else { return nil }
+        let difference = total - lastSoFar
+        if abs(difference) < 5 * 60 { return "About the same as last week" }
+        return "\(Self.duration(abs(difference))) \(difference > 0 ? "more" : "less") than last week"
+    }
+
+    static func duration(_ seconds: Double) -> String {
+        let minutes = Int(seconds / 60)
+        let units: Set<Duration.UnitsFormatStyle.Unit> = minutes >= 60 ? [.hours, .minutes] : [.minutes]
+        return Duration.seconds(minutes * 60).formatted(.units(allowed: units, width: .narrow))
+    }
+}
+#endif
 
 /// A history entry: like `VideoCard`, with the watch time in its metadata, "Remove from History"
 /// in its context menu, and (Mac/iPhone) a checkmark while History is in Select mode.

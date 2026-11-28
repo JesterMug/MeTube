@@ -37,7 +37,8 @@ struct VideoSection: View {
 /// It used to be a lazy stack of sections, each with a lazy grid of its own. A lazy stack has to guess
 /// the height of a section it hasn't laid out, and a section can be hundreds of cards: scrolling into
 /// one, the list would stay put for a moment (however fast the finger moved) while the guess was
-/// corrected, then jump on. One grid knows where every row is.
+/// corrected, then jump on. One grid knows where every row is. (The Mac has a grid per section under
+/// a plain stack: see below.)
 struct VideoSections<Card: View, Item: Identifiable>: View {
     let sections: [(title: String, items: [Item])]
     /// A quiet word at the end of the first header ("Updated 3 min ago").
@@ -67,6 +68,20 @@ struct VideoSections<Card: View, Item: Identifiable>: View {
                     .scrollIndicators(.hidden)
                 }
                 .focusSection()
+            }
+        }
+        #elseif os(macOS)
+        // The Mac: each section's title above a grid of its own. Headers inside a lazy grid threw the
+        // page back up whenever the grid came into view during a trackpad scroll.
+        VStack(alignment: .leading, spacing: Layout.sectionSpacing) {
+            ForEach(Array(sections.enumerated()), id: \.element.title) { index, section in
+                VStack(alignment: .leading, spacing: 18) {
+                    header(section.title, index: index)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: Layout.gridMinimum), spacing: Layout.gridSpacing, alignment: .top)],
+                              alignment: .leading, spacing: Self.rowSpacing) {
+                        ForEach(section.items) { card($0) }
+                    }
+                }
             }
         }
         #else

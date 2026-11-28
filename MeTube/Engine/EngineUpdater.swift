@@ -106,6 +106,12 @@ final class EngineUpdater {
         }
     }
 
+    /// Settings › Check for Update: youtubei.js releases, then the engine pack from Apple.
+    func checkEverything() async {
+        await check()
+        if let arrived = await EnginePack.checkNow() { message = arrived }
+    }
+
     func refreshRunning() async { running = await YouTubeEngine.shared.library() }
 
     /// Go back to the built-in youtubei.js (Settings › Use Built-In Version).

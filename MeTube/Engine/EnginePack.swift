@@ -92,30 +92,51 @@ enum EnginePack {
 
     // MARK: Staying current
 
-    private static let checkedKey = "enginePack.checkedAt"
+    /// When to ask next. (Replaces `enginePack.checkedAt`, which was set before asking, so a launch
+    /// before any pack was published held the next try off for twelve hours.)
+    private static let nextCheckKey = "enginePack.nextCheck"
 
-    /// Once the app has settled, at most twice a day: asks for the latest pack, in the background and
-    /// at low priority, so it's here (and used) from the next launch. The system also updates the pack
-    /// by itself; this covers a device that hasn't been given the new one yet.
+    /// Once the app has settled: asks for the latest pack, in the background and at low priority, so
+    /// it's here (and used) from the next launch. Twice a day once a check has gone through; within the
+    /// hour after one that didn't (nothing published yet, offline). The system also updates the pack by
+    /// itself; this covers a device that hasn't been given the new one yet.
     static func refreshInBackground() {
         guard isAvailable else { return }
         let now = Date.now.timeIntervalSince1970
-        guard now - UserDefaults.standard.double(forKey: checkedKey) > 12 * 3600 else { return }
-        UserDefaults.standard.set(now, forKey: checkedKey)
+        guard now >= UserDefaults.standard.double(forKey: nextCheckKey) else { return }
+        // Held off meanwhile, so launches in quick succession don't each ask.
+        UserDefaults.standard.set(now + 3600, forKey: nextCheckKey)
         Task.detached(priority: .background) {
             try? await Task.sleep(for: .seconds(30))
-            let manager = AssetPackManager.shared
-            do {
-                // The system may already be fetching a newer version by itself: nothing to add then.
-                let (updating, _) = try await manager.checkForUpdates()
-                guard !updating.contains(id) else { return }
-                guard let pack = try await manager.manifest.assetPack(withID: id) else { return }
-                try await manager.ensureLocalAvailability(of: pack, requireLatestVersion: true)
-            } catch {
-                // None published yet, offline, or a build that can't use Apple-hosted packs: the
-                // built-in engine carries on.
-                Log.engine.notice("engine pack not updated: \(error.localizedDescription, privacy: .public)")
-            }
+            _ = await fetchLatest()
+        }
+    }
+
+    /// Settings › Check for Update: asks now. Says so when a newer engine than the running one has
+    /// arrived (it's used from the next launch); nil otherwise.
+    static func checkNow() async -> String? {
+        guard isAvailable else { return nil }
+        guard let revision = await fetchLatest(), revision > (current?.revision ?? builtIn?.revision ?? 0) else { return nil }
+        return "A newer engine from Apple has arrived. KoTube uses it from the next time it opens."
+    }
+
+    /// Makes sure the latest pack is on the device. Its revision when it is, nil when it couldn't be had.
+    private static func fetchLatest() async -> Int? {
+        let manager = AssetPackManager.shared
+        do {
+            // The system may already be fetching a newer version by itself: ask again within the hour.
+            let (updating, _) = try await manager.checkForUpdates()
+            guard !updating.contains(id) else { return nil }
+            guard let pack = try await manager.manifest.assetPack(withID: id) else { return nil }
+            try await manager.ensureLocalAvailability(of: pack, requireLatestVersion: true)
+            UserDefaults.standard.set(Date.now.timeIntervalSince1970 + 12 * 3600, forKey: nextCheckKey)
+            guard let url = try? manager.url(for: FilePath("\(folder)/engine-info.json")), let data = try? Data(contentsOf: url) else { return nil }
+            return (try? JSONDecoder().decode(Info.self, from: data))?.revision
+        } catch {
+            // None published yet, offline, or a build that can't use Apple-hosted packs: the
+            // built-in engine carries on.
+            Log.engine.notice("engine pack not updated: \(error.localizedDescription, privacy: .public)")
+            return nil
         }
     }
 }

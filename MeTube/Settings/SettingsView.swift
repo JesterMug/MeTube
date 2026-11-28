@@ -531,7 +531,7 @@ private struct EngineSection: View {
             }
             HStack {
                 Button(updater.isChecking ? "Checking…" : "Check for Update") {
-                    Task { await updater.check() }
+                    Task { await updater.checkEverything() }
                 }
                 .disabled(updater.isChecking)
                 if updater.isChecking { ProgressView().controlSize(.small) }

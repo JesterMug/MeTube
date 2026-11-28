@@ -470,7 +470,9 @@ test pack first).
   Apple ID> -u <Apple Account email> --wait` and an app-specific password typed at the prompt.
 - First pack uploaded 29 Nov 2026 (test pack, revision 202611281310, `make-engine-pack.sh --test`):
   READY_FOR_TESTING on iOS, macOS and tvOS straight after processing, no review for internal
-  TestFlight. Still to see on a device: Settings › YouTube Engine saying it came from Apple.
+  TestFlight. Confirmed on a device the same night: Settings › YouTube Engine says "from Apple".
+  Phase 2 is done. (A check that finds nothing now retries within the hour, and Check for Update
+  asks for the pack too.)
 
 **Phase 3: other Apple features.**
 - On-device generated subtitles, for videos that have none (no translated subtitles).

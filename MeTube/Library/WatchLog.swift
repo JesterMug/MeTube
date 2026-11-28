@@ -110,7 +110,11 @@ enum WatchLog {
 /// tick; writes on the session's own save cadence, so it adds no saves of its own.
 @MainActor
 final class WatchTimeTracker {
-    private let details: VideoDetails
+    private let videoId: String
+    private let title: String
+    private let channelId: String?
+    private let channelName: String?
+    private let lengthSeconds: Int?
     private let profileId = Profiles.currentId
     private var entry: WatchSession?
     private var watched: Double = 0
@@ -118,8 +122,17 @@ final class WatchTimeTracker {
     private var lastTick: ContinuousClock.Instant?
     private var startedAt = Date.now
 
-    init(details: VideoDetails) {
-        self.details = details
+    init(videoId: String, title: String, channelId: String?, channelName: String?, lengthSeconds: Int?) {
+        self.videoId = videoId
+        self.title = title
+        self.channelId = channelId
+        self.channelName = channelName
+        self.lengthSeconds = lengthSeconds
+    }
+
+    convenience init(details: VideoDetails) {
+        self.init(videoId: details.id, title: details.title, channelId: details.channelId, channelName: details.author,
+                  lengthSeconds: details.lengthSeconds)
     }
 
     /// Called every quarter second. Counts wall-clock time while the video is really playing; a gap
@@ -154,13 +167,13 @@ final class WatchTimeTracker {
         // History cleared (or the entry merged away by iCloud) mid-video: start a fresh one.
         if let current = entry, current.isDeleted || current.modelContext == nil { entry = nil }
         let entry = entry ?? {
-            let new = WatchSession(videoId: details.id, title: details.title, channelId: details.channelId,
-                                   channelName: details.author, startedAt: startedAt, lengthSeconds: details.lengthSeconds)
+            let new = WatchSession(videoId: videoId, title: title, channelId: channelId,
+                                   channelName: channelName, startedAt: startedAt, lengthSeconds: lengthSeconds)
             context.insert(new)
             self.entry = new
             return new
         }()
-        if entry.kind == nil, let kind = VideoKinds.tag(for: details.id) { entry.kind = kind }
+        if entry.kind == nil, let kind = VideoKinds.tag(for: videoId) { entry.kind = kind }
         if entry.seconds != watched.rounded() { entry.seconds = watched.rounded() }
         if entry.skippedSeconds != skipped.rounded() { entry.skippedSeconds = skipped.rounded() }
     }

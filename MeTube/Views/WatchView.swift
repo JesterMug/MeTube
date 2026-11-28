@@ -20,6 +20,13 @@ final class WatchModel {
     func hide() {
         isVisible = false
         #if !os(tvOS)
+        if let embedded {
+            embedded.pause()
+            wasPlayingWhenHidden = false
+            return
+        }
+        #endif
+        #if !os(tvOS)
         // Leaving the page hands a loaded video to the mini player, which keeps it going.
         if PlaybackPreferences.keepsPlayingInMiniPlayer, NowPlaying.shared.model === self,
            let playback, !playback.isStopped {
@@ -104,6 +111,15 @@ final class WatchModel {
         [extras?.subscriberCount, known?.viewCount.map(compactViews), extras?.published].compactMap { $0 }.joined(separator: " · ")
     }
 
+    /// DEBUG `--demo-embedded`: every video in YouTube's embedded player.
+    private static var demoEmbedded: Bool {
+        #if DEBUG
+        CommandLine.arguments.contains("--demo-embedded")
+        #else
+        false
+        #endif
+    }
+
     /// DEBUG `--demo-route <name>`: play every video through that route only.
     private static var forcedRoute: String? {
         #if DEBUG
@@ -119,6 +135,58 @@ final class WatchModel {
     /// Playback routes that failed for this video (YouTube refused their streams); reloading avoids them.
     private var failedRoutes: [String] = []
     @ObservationIgnored private var loadContext: ModelContext?
+
+    /// KoTube's own player, on the streams the engine found.
+    private func startSession(_ details: VideoDetails, context: ModelContext, autoplay: Bool, package: URL? = nil) throws {
+        let quality = PlaybackPreferences.quality
+        let source = try HLSSource(details: details, startHeight: quality == .auto ? 1080 : quality.rawValue)
+        #if !os(tvOS)
+        source.localPackage = package
+        #endif
+        self.details = details
+        playback = PlaybackSession(source: source, details: details, context: context, autoplay: autoplay && isVisible)
+        playback?.onStreamFailed = { [weak self] in self?.streamFailed() }
+        #if DEBUG
+        NSLog("[playback] %@ via route %@", summary.id, details.route ?? "?")
+        if DemoLaunch.value("--demo-route") != nil,
+           let format = details.formats.first(where: { $0.hasVideo && !$0.hasAudio && $0.mimeType.contains("mp4") && $0.contentLength != nil }) {
+            print("[route-url] \(format.contentLength ?? 0) \(format.url)")
+        }
+        #endif
+        #if !os(tvOS)
+        playback?.setStoryboard(details.storyboard)
+        #endif
+    }
+
+    #if !os(tvOS)
+    /// YouTube's own player, for a video KoTube's can't play in full (see `EmbeddedPlayback`).
+    private(set) var embedded: EmbeddedPlayback?
+
+    private func startEmbedded(context: ModelContext, autoplay: Bool) {
+        let known = known
+        let player = EmbeddedPlayback(videoId: summary.id, title: known?.title ?? summary.title, author: known?.author ?? summary.author,
+                                      channelId: known?.channelId ?? summary.channelId, lengthSeconds: known?.lengthSeconds,
+                                      context: context, autoplay: autoplay && isVisible)
+        player.onFailed = { [weak self] in self?.embeddedFailed() }
+        embedded = player
+    }
+
+    /// YouTube's player refused it too (or never answered).
+    private func embeddedFailed() {
+        embedded = nil
+        errorMessage = "YouTube isn't letting KoTube play this video right now."
+    }
+    #endif
+
+    /// Try Again after it couldn't play: from the start, on every route.
+    func prepareRetry() {
+        errorMessage = nil
+        failedRoutes = []
+        details = nil
+        #if !os(tvOS)
+        embedded = nil
+        #endif
+    }
 
     /// Why the video can't play, in words for the page (the engine's own are for the log).
     private static func explain(_ error: Error, afterStreamFailure: Bool) -> String {
@@ -150,6 +218,9 @@ final class WatchModel {
 
     func load(context: ModelContext, autoplay: Bool) async {
         guard details == nil else { return }
+        #if !os(tvOS)
+        guard embedded == nil else { return }  // already playing in YouTube's player
+        #endif
         loadContext = context
         // Once per video: a reload (another stream route, a SharePlay hand-off) isn't the video being opened again.
         if !announcedOpening {
@@ -179,33 +250,38 @@ final class WatchModel {
             #else
             details = try await YouTubeEngine.shared.video(summary.id, avoid: failedRoutes, route: Self.forcedRoute)
             #endif
-            let quality = PlaybackPreferences.quality
-            let source = try HLSSource(details: details, startHeight: quality == .auto ? 1080 : quality.rawValue)
             #if !os(tvOS)
-            source.localPackage = package
-            #endif
-            self.details = details
-            playback = PlaybackSession(source: source, details: details, context: context, autoplay: autoplay && isVisible)
-            playback?.onStreamFailed = { [weak self] in self?.streamFailed() }
-            #if DEBUG
-            NSLog("[playback] %@ via route %@", summary.id, details.route ?? "?")
-            if DemoLaunch.value("--demo-route") != nil,
-               let format = details.formats.first(where: { $0.hasVideo && !$0.hasAudio && $0.mimeType.contains("mp4") && $0.contentLength != nil }) {
-                print("[route-url] \(format.contentLength ?? 0) \(format.url)")
+            if !isOffline, Self.forcedRoute == nil, Self.demoEmbedded || ["ios", "tv"].contains(details.route ?? "") {
+                // These streams stop about a minute in (YouTube serves them in full only to its own
+                // apps, as with videos made for children): YouTube's own player plays it instead.
+                self.details = details
+                startEmbedded(context: context, autoplay: autoplay)
+            } else {
+                try startSession(details, context: context, autoplay: autoplay, package: package)
             }
-            #endif
-            #if !os(tvOS)
-            playback?.setStoryboard(details.storyboard)
+            #else
+            try startSession(details, context: context, autoplay: autoplay)
             #endif
             PlayQueue.shared.started(summary.id)
             // With its real title and channel (a video opened from a link arrives with neither).
             AutoplayMemory.shared.note(VideoSummary(id: summary.id, title: details.title, author: details.author, channelId: details.channelId,
                                                     duration: nil, thumbnail: nil, views: nil, published: nil), music: isMusic)
             #if !os(tvOS)
-            if isVisible { NowPlaying.shared.adopt(self) }
+            if isVisible, playback != nil { NowPlaying.shared.adopt(self) }
             #endif
         } catch {
+            #if !os(tvOS)
+            // Refused (the bot check, a video YouTube won't serve to other players): YouTube's own
+            // player is tried before giving up. Offline it fails too, and says so.
+            if !isOffline {
+                startEmbedded(context: context, autoplay: autoplay)
+                PlayQueue.shared.started(summary.id)
+            } else {
+                errorMessage = Self.explain(error, afterStreamFailure: !failedRoutes.isEmpty)
+            }
+            #else
             errorMessage = Self.explain(error, afterStreamFailure: !failedRoutes.isEmpty)
+            #endif
         }
         extras = await extrasTask
         // What YouTube says this is (a song, a podcast episode, its category), for the watch log.
@@ -536,6 +612,10 @@ struct WatchView: View {
             guard (count ?? 0) > 0, model.upNext != nil else { return }
             withAnimation(.smooth) { showUpNext = true }
         }
+        .onChange(of: model.embedded?.endedCount) { _, count in
+            guard (count ?? 0) > 0, model.upNext != nil else { return }
+            withAnimation(.smooth) { showUpNext = true }
+        }
         // The card goes when there's nothing to go to, or when you start watching again.
         .onChange(of: model.upNext?.id) { _, next in if next == nil { showUpNext = false } }
         // The lock screen's or mini player's Next changed the video while this page is showing: follow it.
@@ -732,6 +812,7 @@ struct WatchView: View {
 
     private var infoColumn: some View {
             VStack(alignment: .leading, spacing: 16) {
+                if model.embedded != nil { embeddedNotice }
                 VStack(alignment: .leading, spacing: 5) {
                     if model.title.isEmpty, isLoadingDetails {
                         // Opened from a link, the page knows only the video's ID until its details
@@ -765,7 +846,7 @@ struct WatchView: View {
                 #if os(iOS)
                 actionPills
                 #else
-                shortcutHints
+                if model.embedded == nil { shortcutHints }
                 #endif
                 if let playback = model.playback { ChaptersRow(session: playback) }
                 if !isCompact {
@@ -794,8 +875,29 @@ struct WatchView: View {
 
     private var description: String? { model.extras?.description ?? model.details?.description }
 
+    /// Says why this video is in YouTube's player rather than KoTube's, and what that leaves out.
+    private var embeddedNotice: some View {
+        Label {
+            Text("Playing in YouTube's player: YouTube only lets its own player show this video in full. Skipping sponsors and KoTube's quality and playback controls aren't available for it.")
+        } icon: {
+            Image(systemName: "info.circle.fill").foregroundStyle(.secondary)
+        }
+        .font(.footnote)
+        .foregroundStyle(.muted)
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 14, style: .continuous))
+        .transition(.opacity)
+    }
+
     /// The video's details haven't arrived yet (and haven't failed).
-    private var isLoadingDetails: Bool { model.details == nil && model.errorMessage == nil }
+    private var isLoadingDetails: Bool {
+        #if os(tvOS)
+        model.details == nil && model.errorMessage == nil
+        #else
+        model.details == nil && model.errorMessage == nil && model.embedded == nil
+        #endif
+    }
 
     /// The channel row's shape while the page doesn't know the channel yet.
     private var channelPlaceholder: some View {
@@ -873,6 +975,17 @@ struct WatchView: View {
                             video: model.shareSummary, onClose: isCompact ? { if let minimizeVideo { minimizeVideo() } else { dismiss() } } : nil,
                             onToggleFullScreen: { setPhoneFullScreen(true) }, onNext: skipToNext, onBack: goBack, onForward: goForward)
                 #endif
+            } else if let embedded = model.embedded {
+                EmbeddedPlayerView(playback: embedded)
+                    #if os(iOS)
+                    .overlay(alignment: .topLeading) {
+                        if isCompact {
+                            VideoStepBar(onClose: { if let minimizeVideo { minimizeVideo() } else { dismiss() } },
+                                         onBack: goBack, onForward: goForward)
+                                .padding(12)
+                        }
+                    }
+                    #endif
             } else {
                 // The artwork fills the box without shaping it: placed beside the other layers, a 4:3
                 // thumbnail made the player open too tall and then shrink once the video loaded.
@@ -890,6 +1003,12 @@ struct WatchView: View {
                     } description: {
                         Text(error)
                     } actions: {
+                        Button("Try Again") {
+                            model.prepareRetry()
+                            reloads += 1
+                        }
+                        .buttonStyle(.glass)
+                        .controlSize(.small)
                         if let youTube = URL(string: "https://www.youtube.com/watch?v=\(model.summary.id)") {
                             Link(destination: youTube) { Label("Open in YouTube", systemImage: "arrow.up.forward.app") }
                                 .buttonStyle(.glass)

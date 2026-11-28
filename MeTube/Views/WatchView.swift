@@ -549,8 +549,13 @@ struct WatchView: View {
             page
             #endif
         }
-        // The video showing is what "this" means to Siri while the page is up.
+        // The video showing is what "this" means to Siri while the page is up, and (iPhone, iPad and
+        // Mac) what Handoff offers your other devices.
+        #if os(tvOS)
         .onScreen(VideoEntity.self, id: summary.id, title: model.title)
+        #else
+        .background { WatchingActivity(model: model) }
+        #endif
         // A time written in the description or a comment jumps there.
         .environment(\.seekInVideo, SeekInVideo(videoId: summary.id) { [model] seconds in model.playback?.seek(to: seconds) })
         #if os(iOS)

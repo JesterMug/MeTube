@@ -41,7 +41,46 @@ extension View {
 
 enum SiriContext {
     static let viewingActivity = "dev.metube.app.viewing"
+    /// The video page: Siri's "this", and Handoff to your other devices.
+    static let watchingActivity = "dev.metube.app.watching"
 }
+
+#if !os(tvOS)
+/// The video page's activity: what Siri reads as "this" (as `onScreen` does for other pages), and what
+/// Handoff offers your other devices, at the moment the video is at. A device without KoTube is given
+/// the same moment on YouTube. Its own small view, so following the time redraws only this.
+struct WatchingActivity: View {
+    let model: WatchModel
+
+    var body: some View {
+        let id = model.summary.id, title = model.title
+        let identifier = EntityIdentifier(for: VideoEntity.self, identifier: id)
+        // A fresh moment every 15 seconds of playing, and on pause or play: not every tick.
+        let moment = Int((model.playback?.time ?? 0) / 15)
+        let playing = model.playback?.isPlaying ?? model.embedded?.isPlaying ?? false
+        Color.clear
+            .accessibilityHidden(true)
+            .appEntityIdentifier(identifier)
+            .userActivity(SiriContext.watchingActivity, element: "\(id)|\(title)|\(moment)|\(playing)") { _, activity in
+                let position = model.playback?.time ?? model.embedded?.position ?? 0
+                activity.title = title
+                activity.appEntityIdentifier = identifier
+                // KoTube's own index covers search.
+                activity.isEligibleForSearch = false
+                activity.isEligibleForHandoff = true
+                var info: [String: Any] = ["videoId": id, "title": title, "position": position]
+                if !model.author.isEmpty { info["author"] = model.author }
+                if let channel = model.channelId { info["channelId"] = channel }
+                if let length = model.details?.lengthSeconds { info["length"] = length }
+                activity.userInfo = info
+                activity.requiredUserInfoKeys = ["videoId"]
+                var components = URLComponents(string: "https://www.youtube.com/watch")
+                components?.queryItems = [URLQueryItem(name: "v", value: id)] + (position >= 5 ? [URLQueryItem(name: "t", value: "\(Int(position))s")] : [])
+                activity.webpageURL = components?.url
+            }
+    }
+}
+#endif
 
 /// Opens a playlist's page (Spotlight, Siri, Shortcuts). Playing one is `PlayPlaylistIntent`.
 struct OpenPlaylistIntent: OpenIntent {

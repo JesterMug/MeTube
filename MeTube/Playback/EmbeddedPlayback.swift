@@ -24,7 +24,8 @@ final class EmbeddedPlayback {
     @ObservationIgnored private let context: ModelContext
     @ObservationIgnored private var record: WatchRecord
     @ObservationIgnored private let watchTime: WatchTimeTracker
-    @ObservationIgnored private var position: Double = 0
+    /// Where it is (for Handoff); not observed, as it changes every second.
+    @ObservationIgnored private(set) var position: Double = 0
     @ObservationIgnored private var lastSaved: Double = 0
     /// The player has reported in; if it never does (offline, blocked), the page says it can't play.
     @ObservationIgnored private var heard = false

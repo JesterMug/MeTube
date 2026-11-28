@@ -185,6 +185,10 @@ struct RootView: View {
             if let link = DeepLink(url: url) { DeepLinkRouter.shared.open(link) }
         }
         .onChange(of: DeepLinkRouter.shared.serial, initial: true) { handleDeepLink() }
+        #if !os(tvOS)
+        // Handoff: the video another of your devices was playing, from the moment it was at.
+        .onContinueUserActivity(SiriContext.watchingActivity) { activity in continueWatching(activity) }
+        #endif
         // A profile deleted on another device while showing here: back to the main profile.
         .onChange(of: profiles.map(\.profileId)) { ProfileState.shared.checkStillExists(in: profiles) }
         // The app wears the colour of the profile showing (chosen when it was made, or since).
@@ -203,6 +207,36 @@ struct RootView: View {
     }
 
     /// Acts on a request from a widget, a link, Siri or Shortcuts.
+    #if !os(tvOS)
+    /// A video handed over from another device: its moment is written into history (as if watched
+    /// here, which in a sense it was), so the page resumes there; then it's opened.
+    private func continueWatching(_ activity: NSUserActivity) {
+        guard let info = activity.userInfo, let id = info["videoId"] as? String, DeepLink.isVideoId(id) else { return }
+        let title = (info["title"] as? String).map { String($0.prefix(200)) }
+        let position = (info["position"] as? Double).map { $0.isFinite ? max(0, $0) : 0 } ?? 0
+        #if os(iOS)
+        // Already playing here: it just moves to that moment.
+        if let playing = NowPlaying.shared.model, playing.summary.id == id, let session = playing.playback {
+            if position >= 5 { session.seek(to: position) }
+            DeepLinkRouter.shared.open(.video(id: id, title: title))
+            return
+        }
+        #endif
+        if position >= 5 {
+            let record = context.watchRecord(for: id) ?? {
+                let new = WatchRecord(videoId: id, title: title ?? "", author: info["author"] as? String,
+                                      channelId: info["channelId"] as? String, lengthSeconds: info["length"] as? Int)
+                context.insert(new)
+                return new
+            }()
+            record.position = position
+            record.lastWatched = .now
+            try? context.save()
+        }
+        DeepLinkRouter.shared.open(.video(id: id, title: title))
+    }
+    #endif
+
     private func handleDeepLink() {
         guard let link = DeepLinkRouter.shared.take() else { return }
         switch link {

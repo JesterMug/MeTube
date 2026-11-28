@@ -814,6 +814,11 @@ final class PlaybackSession {
     // MARK: Apple TV transport bar
 
     #if os(tvOS)
+    /// Back and Forward through the videos played (set by the video's page): the first buttons in the
+    /// transport bar, the one with nowhere to go dimmed. Neither while there's no history either way.
+    @ObservationIgnored var stepBack: (() -> Void)? { didSet { refreshTVControls() } }
+    @ObservationIgnored var stepForward: (() -> Void)? { didSet { refreshTVControls() } }
+
     /// Quality and chapter menus live in the player's transport bar; "Undo Skip" is a contextual action.
     func attach(_ controller: AVPlayerViewController) {
         self.controller = controller
@@ -824,6 +829,12 @@ final class PlaybackSession {
     private func refreshTVControls() {
         guard let controller else { return }
         var items: [UIMenuElement] = []
+        if stepBack != nil || stepForward != nil {
+            items.append(UIAction(title: "Back", subtitle: "The video before this one", image: UIImage(systemName: "chevron.backward"),
+                                  attributes: stepBack == nil ? .disabled : []) { [weak self] _ in self?.stepBack?() })
+            items.append(UIAction(title: "Forward", subtitle: "The video you went back from", image: UIImage(systemName: "chevron.forward"),
+                                  attributes: stepForward == nil ? .disabled : []) { [weak self] _ in self?.stepForward?() })
+        }
         let auto = UIAction(title: "Auto", subtitle: autoNote.map { $0.prefix(1).uppercased() + $0.dropFirst() },
                             state: !isAudioOnly && qualityCap == 0 ? .on : .off) { [weak self] _ in self?.setQualityCap(0) }
         let audioOnly = UIAction(title: "Audio Only", image: UIImage(systemName: "headphones"),

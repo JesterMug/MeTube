@@ -468,13 +468,37 @@ struct WatchView: View {
         }
         .task(id: model.summary.id) { await model.load(context: context, autoplay: true) }
         .onChange(of: model.playback?.finishedCount) { _, count in
-            // Straight on to the queue (or Up Next with Autoplay), as the system player expects.
+            // Straight on to the queue (or Up Next with Autoplay), as the system player expects; the one
+            // that ended is where Back goes.
             guard (count ?? 0) > 0, let next = model.upNext else { return }
-            model.playback?.stop()
-            model = WatchModel(summary: next)
+            NowPlaying.shared.played(from: model.shareSummary, to: next)
+            step(to: next)
         }
+        // Back and Forward in the player's bar, for the video playing and as the lists change.
+        .onChange(of: stepsKey, initial: true) { attachSteps() }
         // Presenting the player covers this page (which fires onDisappear): only leave for real.
         .onDisappear { if !showPlayer, model.playback?.isInPictureInPicture != true { model.playback?.leave() } }
+    }
+
+    /// Changes when the video playing does, or whether there's anywhere to go back or forward to.
+    private var stepsKey: String {
+        "\(model.playback.map { ObjectIdentifier($0).hashValue } ?? 0)|\(NowPlaying.shared.backVideos.isEmpty)|\(NowPlaying.shared.forwardVideos.isEmpty)"
+    }
+
+    private func attachSteps() {
+        guard let session = model.playback else { return }
+        session.stepBack = NowPlaying.shared.backVideos.isEmpty ? nil : {
+            if let video = NowPlaying.shared.takeBack(from: model.shareSummary) { step(to: video) }
+        }
+        session.stepForward = NowPlaying.shared.forwardVideos.isEmpty ? nil : {
+            if let video = NowPlaying.shared.takeForward(from: model.shareSummary) { step(to: video) }
+        }
+    }
+
+    /// Another video in the same player: this one stops (keeping its place) and that one loads.
+    private func step(to video: VideoSummary) {
+        model.playback?.stop()
+        model = WatchModel(summary: video)
     }
 
     private static var instant: Transaction {
@@ -550,7 +574,8 @@ struct WatchView: View {
                 GeometryReader { geo in
                     GlassPlayer(session: playback, channelName: model.author, isFullScreen: true, title: model.title,
                                 safeInsets: geo.safeAreaInsets,
-                                onExitFullScreen: { setFullScreen(false) }, onToggleFullScreen: { setFullScreen(false) }, onNext: skipToNext)
+                                onExitFullScreen: { setFullScreen(false) }, onToggleFullScreen: { setFullScreen(false) }, onNext: skipToNext,
+                                onBack: goBack, onForward: goForward)
                         .overlay { upNextOverlay }
                         .ignoresSafeArea()
                 }
@@ -711,9 +736,7 @@ struct WatchView: View {
     /// Plays `video` on this same page (queue, autoplay, Play Now): no pile of pages. The video it
     /// replaces is where Back goes (unless this is Back or Forward itself, which keep their own lists).
     private func play(_ video: VideoSummary, stepping: Bool = false) {
-        #if os(iOS)
         if !stepping { NowPlaying.shared.played(from: model.shareSummary, to: video) }
-        #endif
         showUpNext = false
         model.playback?.stop()
         withAnimation(.smooth(duration: 0.35)) { model = WatchModel(summary: video) }
@@ -991,7 +1014,8 @@ struct WatchView: View {
             if let playback = model.playback {
                 #if os(macOS)
                 GlassPlayer(session: playback, channelName: model.author, cornerRadius: isTheatre ? 0 : 26,
-                            isTheatre: isTheatre, onToggleTheatre: { toggleTheatre() }, onToggleFullScreen: { setFullScreen(true) }, onNext: skipToNext)
+                            isTheatre: isTheatre, onToggleTheatre: { toggleTheatre() }, onToggleFullScreen: { setFullScreen(true) }, onNext: skipToNext,
+                            onBack: goBack, onForward: goForward)
                 #else
                 GlassPlayer(session: playback, channelName: model.author, cornerRadius: isCompact ? 0 : 26,
                             video: model.shareSummary, onClose: isCompact ? { if let minimizeVideo { minimizeVideo() } else { dismiss() } } : nil,
@@ -1027,18 +1051,20 @@ struct WatchView: View {
                 } else {
                     ProgressView().controlSize(.large).tint(.white)
                 }
-                #if os(iOS)
                 // Still loading, or it can't play: minimise, Back and Forward are there all the same.
                 VStack {
                     HStack {
+                        #if os(iOS)
                         VideoStepBar(onClose: isCompact ? { if let minimizeVideo { minimizeVideo() } else { dismiss() } } : nil,
                                      onBack: goBack, onForward: goForward)
+                        #else
+                        VideoStepBar(onBack: goBack, onForward: goForward)
+                        #endif
                         Spacer()
                     }
                     Spacer()
                 }
                 .padding(12)
-                #endif
             }
         }
         .overlay { upNextOverlay }
@@ -1218,7 +1244,6 @@ struct WatchView: View {
         return { play(next) }
     }
 
-    #if os(iOS)
     /// The player's Back and Forward: through the videos played on this page, each where you left
     /// it. Nil, and so that arrow dimmed or gone, when there's nowhere to go.
     private var goBack: (() -> Void)? {
@@ -1229,7 +1254,6 @@ struct WatchView: View {
         guard !NowPlaying.shared.forwardVideos.isEmpty else { return nil }
         return { if let video = NowPlaying.shared.takeForward(from: model.shareSummary) { play(video, stepping: true) } }
     }
-    #endif
 
     @ViewBuilder private var upNextOverlay: some View {
         if showUpNext, let next = model.upNext {

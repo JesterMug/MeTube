@@ -377,7 +377,14 @@ struct PlayerView: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
-        if controller.player !== session.player { controller.player = session.player }
+        if controller.player !== session.player {
+            controller.player = session.player
+            #if os(tvOS)
+            // Another video in the same player (the next one, Back, Forward): its menus take over the bar.
+            context.coordinator.session = session
+            session.attach(controller)
+            #endif
+        }
         #if os(tvOS)
         context.coordinator.onClose = onClose
         #endif

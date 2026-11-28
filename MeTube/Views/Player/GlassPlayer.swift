@@ -366,11 +366,14 @@ struct GlassPlayer: View {
                     // screen the transport is big in the middle, so it leads the bar instead.)
                     if let onNext { iconButton("forward.end.fill", "Next Video", action: onNext) }
                     if onBack != nil || onForward != nil {
+                        // Both once there's somewhere to go; the one that can't be used dimmed.
                         iconButton("chevron.backward", "Back") { onBack?() }
                             .disabled(onBack == nil)
+                            .opacity(onBack == nil ? 0.35 : 1)
                             .accessibilityHint("Plays the video you watched before this one")
                         iconButton("chevron.forward", "Forward") { onForward?() }
                             .disabled(onForward == nil)
+                            .opacity(onForward == nil ? 0.35 : 1)
                             .accessibilityHint("Plays the video you went back from")
                     }
                     VolumeControl(session: session, onChange: revealControls)
@@ -425,9 +428,7 @@ struct GlassPlayer: View {
             }
             VStack {
                 HStack(spacing: 8) {
-                    #if os(iOS)
                     VideoStepBar(onClose: onClose, onBack: onBack, onForward: onForward, onUse: revealControls)
-                    #endif
                     Spacer()
                     if showsAirPlay {
                         AirPlayButton(player: session.player)
@@ -1130,8 +1131,8 @@ final class ScrubTicks {
 }
 #endif
 
-#if os(iOS)
-/// The player's top left on iPhone and iPad: minimise (iPhone), then Back and Forward through the
+#if !os(tvOS)
+/// The player's top left on iPhone, iPad and Mac: minimise (iPhone), then Back and Forward through the
 /// videos played, as in a browser. Both arrows show once there's somewhere to go, the one that can't
 /// be used dimmed. Also over a video that's loading or can't play, so there's always a way on.
 struct VideoStepBar: View {

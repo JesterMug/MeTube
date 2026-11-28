@@ -584,7 +584,13 @@ struct MacContinueHero: View {
     @Environment(\.modelContext) private var context
 
     var body: some View {
-        let record = records[min(index, records.count - 1)]
+        // Empty for a moment while the card animates away (its last video removed).
+        if let record = records.indices.contains(index) ? records[index] : records.first {
+            card(record)
+        }
+    }
+
+    private func card(_ record: WatchRecord) -> some View {
         HStack(alignment: .center, spacing: 28) {
             NavigationLink(value: Route.video(record.summary)) {
                 VideoThumbnail(video: record.summary, progress: record.progress, cornerRadius: 16, maxPixels: 1200)

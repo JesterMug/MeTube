@@ -40,12 +40,10 @@ final class YouTubeEngine: @unchecked Sendable {
     private var calls: [Int: CheckedContinuation<String, Error>] = [:]
     private var nextCallId = 1
     private let session: URLSession = {
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 30
         // No cookies: the engine identifies itself only by the visitor ID it sends, which is what
         // proof-of-origin tokens are bound to (a cookie could tie requests to a different visitor).
-        config.httpCookieStorage = nil
-        config.httpShouldSetCookies = false
+        let config = PrivateNetwork.configuration()
+        config.timeoutIntervalForRequest = 30
         return URLSession(configuration: config)
     }()
 

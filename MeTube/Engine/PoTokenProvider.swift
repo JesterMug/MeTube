@@ -120,7 +120,7 @@ final class PoTokenProvider: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
         if let text = body["body"] as? String { request.httpBody = Data(text.utf8) }
         Task {
             do {
-                let (data, response) = try await URLSession.shared.data(for: request)
+                let (data, response) = try await PrivateNetwork.session.data(for: request)
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                 let reply: [String: Any] = ["status": status, "text": String(decoding: data, as: UTF8.self)]
                 await MainActor.run { replyHandler(reply, nil) }

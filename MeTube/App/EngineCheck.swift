@@ -90,16 +90,16 @@ enum EngineCheck {
                 let details = try await engine.video(video.id)
                 let source = try HLSSource(details: details)
                 guard let manifest = source.manifestURL else { throw URLError(.resourceUnavailable) }
-                let master = String(decoding: try await URLSession.shared.data(from: manifest).0, as: UTF8.self)
+                let master = String(decoding: try await PrivateNetwork.session.data(from: manifest).0, as: UTF8.self)
                 let adjusted = HLSSource.preferOriginalAudio(master)
                 let variants = master.components(separatedBy: "\n").filter { $0.hasPrefix("#EXT-X-STREAM-INF") }
                 // Seeking used to fail: googlevideo rejected anything past the first minute.
                 guard let media = master.components(separatedBy: "\n").last(where: { $0.hasPrefix("https://") }),
                       let mediaURL = URL(string: media) else { throw URLError(.badURL) }
-                let playlist = String(decoding: try await URLSession.shared.data(from: mediaURL).0, as: UTF8.self)
+                let playlist = String(decoding: try await PrivateNetwork.session.data(from: mediaURL).0, as: UTF8.self)
                 let segments = playlist.components(separatedBy: "\n").filter { $0.hasPrefix("https://") }
                 let late = segments[segments.count * 9 / 10]
-                let (_, response) = try await URLSession.shared.data(from: URL(string: late)!)
+                let (_, response) = try await PrivateNetwork.session.data(from: URL(string: late)!)
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                 guard status == 200 else { throw URLError(.badServerResponse, userInfo: [NSLocalizedDescriptionKey: "segment at 90% returned \(status)"]) }
                 let defaults = adjusted.components(separatedBy: "\n").filter { $0.contains("TYPE=AUDIO") && $0.contains("DEFAULT=YES") }.count
@@ -250,13 +250,13 @@ enum EngineCheck {
             do {
                 let details = try await YouTubeEngine.shared.video(id)
                 guard let master = details.hlsManifestUrl.flatMap(URL.init(string:)) else { print("no HLS"); finished = true; return }
-                let text = String(decoding: try await URLSession.shared.data(from: master).0, as: UTF8.self)
+                let text = String(decoding: try await PrivateNetwork.session.data(from: master).0, as: UTF8.self)
                 print("=== MASTER\n" + text.split(separator: "\n").map { String($0.prefix(220)) }.joined(separator: "\n"))
                 for prefix in ["#EXT-X-MEDIA", "https://"] {
                     guard let line = text.split(separator: "\n").first(where: { $0.hasPrefix(prefix) }) else { continue }
                     let urlText = prefix == "https://" ? String(line) : (line.components(separatedBy: "URI=\"").last?.components(separatedBy: "\"").first ?? "")
                     guard let url = URL(string: urlText) else { continue }
-                    let media = String(decoding: try await URLSession.shared.data(from: url).0, as: UTF8.self)
+                    let media = String(decoding: try await PrivateNetwork.session.data(from: url).0, as: UTF8.self)
                     let lines = media.split(separator: "\n")
                     print("=== MEDIA (\(prefix)) \(lines.count) lines\n" + lines.prefix(14).map { String($0.prefix(200)) }.joined(separator: "\n"))
                     print("... last: " + lines.suffix(3).map { String($0.prefix(120)) }.joined(separator: " | "))

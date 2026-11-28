@@ -21,7 +21,7 @@ final class DeArrow {
     private var queue: [String] = []
     private var inFlight = 0
     private let session: URLSession = {
-        let config = URLSessionConfiguration.default
+        let config = PrivateNetwork.configuration(.default)
         config.timeoutIntervalForRequest = 8
         config.httpMaximumConnectionsPerHost = 6
         return URLSession(configuration: config)

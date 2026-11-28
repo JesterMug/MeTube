@@ -99,7 +99,7 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
 
     private func masterPlaylist() async throws -> Data {
         guard let manifestURL else { return try fallbackMasterPlaylist() }
-        let (data, response) = try await URLSession.shared.data(from: manifestURL)
+        let (data, response) = try await PrivateNetwork.session.data(from: manifestURL)
         if let http = response as? HTTPURLResponse, http.statusCode != 200 { throw URLError(.badServerResponse) }
         var master = Self.preferOriginalAudio(String(decoding: data, as: UTF8.self))
         #if os(iOS)
@@ -127,7 +127,7 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
                          mediaURL(audioFormat)]
             return Data((lines.joined(separator: "\n") + "\n").utf8)
         }
-        let (data, response) = try await URLSession.shared.data(from: manifestURL)
+        let (data, response) = try await PrivateNetwork.session.data(from: manifestURL)
         if let http = response as? HTTPURLResponse, http.statusCode != 200 { throw URLError(.badServerResponse) }
         let master = Self.preferOriginalAudio(String(decoding: data, as: UTF8.self))
         guard let audioOnly = Self.audioOnlyMaster(from: master, relativeTo: manifestURL) else { throw SourceError.noPlayableStreams }
@@ -273,7 +273,7 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
         guard var components = URLComponents(string: track.url) else { throw URLError(.badURL) }
         components.queryItems = (components.queryItems ?? []).filter { $0.name != "fmt" } + [URLQueryItem(name: "fmt", value: "json3")]
         guard let url = components.url else { throw URLError(.badURL) }
-        let (data, _) = try await URLSession.shared.data(from: url)
+        let (data, _) = try await PrivateNetwork.session.data(from: url)
         return data
     }
 
@@ -288,12 +288,12 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
     private func streamStartTimestamp() async -> UInt64? {
         if let cached = queue.sync(execute: { cachedStartTimestamp }) { return cached }
         guard let variant = queue.sync(execute: { firstVariantURL }),
-              let (playlist, _) = try? await URLSession.shared.data(from: variant),
+              let (playlist, _) = try? await PrivateNetwork.session.data(from: variant),
               let line = String(decoding: playlist, as: UTF8.self).split(separator: "\n").first(where: { $0.hasPrefix("https://") }),
               let segment = URL(string: String(line)) else { return nil }
         var request = URLRequest(url: segment)
         request.setValue("bytes=0-4095", forHTTPHeaderField: "Range")
-        guard let (head, _) = try? await URLSession.shared.data(for: request),
+        guard let (head, _) = try? await PrivateNetwork.session.data(for: request),
               let pts = Self.firstPTS(inTransportStream: head) else { return nil }
         queue.sync { cachedStartTimestamp = pts }
         return pts
@@ -469,7 +469,7 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
         guard let url = URL(string: format.url) else { throw SourceError.badIndex }
         var request = URLRequest(url: url)
         request.setValue("bytes=\(indexRange.start)-\(indexRange.end)", forHTTPHeaderField: "Range")
-        let (data, _) = try await URLSession.shared.data(for: request)
+        let (data, _) = try await PrivateNetwork.session.data(for: request)
         let index = try SegmentIndex(sidx: data, boxStart: indexRange.start)
 
         let target = Int((index.segments.map(\.duration).max() ?? 10).rounded(.up))

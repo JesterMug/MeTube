@@ -28,7 +28,7 @@ final class DownloadTest: NSObject, AVAssetDownloadDelegate {
             let configuration: AVAssetDownloadConfiguration
             if height == 0 {
                 // `0`: the sound alone, as the app's Audio Only download fetches it.
-                let text = String(decoding: try await URLSession.shared.data(from: master).0, as: UTF8.self)
+                let text = String(decoding: try await PrivateNetwork.session.data(from: master).0, as: UTF8.self)
                 guard let best = HLSSource.bestAudio(in: HLSSource.preferOriginalAudio(text), relativeTo: master) else { print("no audio"); done = true; return }
                 print("audio group \(best.group), codec \(best.codec)")
                 configuration = AVAssetDownloadConfiguration(asset: AVURLAsset(url: best.url), title: details.title)

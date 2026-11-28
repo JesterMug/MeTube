@@ -203,7 +203,7 @@ final class UploadNotifier: NSObject {
     /// The video's thumbnail beside the notification.
     private func thumbnailAttachment(for videoId: String) async -> UNNotificationAttachment? {
         guard let url = URL(string: thumbnailURL(for: videoId)),
-              let (data, response) = try? await URLSession.shared.data(from: url),
+              let (data, response) = try? await PrivateNetwork.session.data(from: url),
               (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         let file = URL.temporaryDirectory.appending(path: "\(videoId).jpg")
         guard (try? data.write(to: file)) != nil else { return nil }

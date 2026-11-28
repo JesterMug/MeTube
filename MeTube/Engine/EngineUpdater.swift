@@ -182,13 +182,13 @@ enum EngineSelfTest {
             let source = try HLSSource(details: details)
             guard let manifest = source.manifestURL else { throw URLError(.resourceUnavailable) }
             // The stream must keep working past the first minute (seeking).
-            let master = String(decoding: try await URLSession.shared.data(from: manifest).0, as: UTF8.self)
+            let master = String(decoding: try await PrivateNetwork.session.data(from: manifest).0, as: UTF8.self)
             guard let media = master.split(separator: "\n").last(where: { $0.hasPrefix("https://") }).flatMap({ URL(string: String($0)) })
             else { throw URLError(.badURL) }
-            let playlist = String(decoding: try await URLSession.shared.data(from: media).0, as: UTF8.self)
+            let playlist = String(decoding: try await PrivateNetwork.session.data(from: media).0, as: UTF8.self)
             let segments = playlist.split(separator: "\n").filter { $0.hasPrefix("https://") }
             guard segments.count > 2, let late = URL(string: String(segments[segments.count * 9 / 10])) else { throw URLError(.cannotParseResponse) }
-            let (_, response) = try await URLSession.shared.data(from: late)
+            let (_, response) = try await PrivateNetwork.session.data(from: late)
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
         }
         await check("watch page") {

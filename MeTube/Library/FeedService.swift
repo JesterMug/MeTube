@@ -160,7 +160,7 @@ enum RSSFeed {
             do {
                 var request = URLRequest(url: url)
                 request.cachePolicy = .reloadIgnoringLocalCacheData
-                let (data, response) = try await URLSession.shared.data(for: request)
+                let (data, response) = try await PrivateNetwork.session.data(for: request)
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                 guard status == 200 else { throw URLError(.badServerResponse, userInfo: ["status": status]) }
                 return RSSParser(channelId: channelId).parse(data)

@@ -33,7 +33,7 @@ enum SponsorBlock {
         var request = URLRequest(url: components.url!)
         request.timeoutInterval = 10
         do {
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await PrivateNetwork.session.data(for: request)
             // 404 means no segments for any video with this prefix.
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { return [] }
             let videos = try JSONDecoder().decode([Response].self, from: data)

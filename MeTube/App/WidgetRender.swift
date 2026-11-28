@@ -23,7 +23,7 @@ extension EngineCheck {
             var thumbnails: [String: PlatformImage] = [:]
             for sample in samples {
                 guard let url = URL(string: "https://i.ytimg.com/vi/\(sample.id)/mqdefault.jpg"),
-                      let (data, _) = try? await URLSession.shared.data(from: url) else { continue }
+                      let (data, _) = try? await PrivateNetwork.session.data(from: url) else { continue }
                 thumbnails[sample.id] = PlatformImage(data: data)
             }
             func content(_ list: WidgetList, count: Int) -> ShelfContent {

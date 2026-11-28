@@ -684,7 +684,7 @@ enum TakeoutBackfill {
             var components = URLComponents(string: "https://www.youtube.com/oembed")!
             components.queryItems = [URLQueryItem(name: "url", value: "https://www.youtube.com/watch?v=\(videoId)"),
                                      URLQueryItem(name: "format", value: "json")]
-            guard let url = components.url, let (data, response) = try? await URLSession.shared.data(from: url),
+            guard let url = components.url, let (data, response) = try? await PrivateNetwork.session.data(from: url),
                   (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
             return try? JSONDecoder().decode(OEmbed.self, from: data)
         }

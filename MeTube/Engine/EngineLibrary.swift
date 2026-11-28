@@ -101,14 +101,14 @@ struct EngineLibrary: Equatable {
         var request = URLRequest(url: url)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.timeoutInterval = 20
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await PrivateNetwork.session.data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
         return try JSONDecoder().decode(Release.self, from: data)
     }
 
     /// Downloads a release, checks npm's SHA-512 integrity, and returns its browser bundle as a classic script.
     static func download(_ release: Release) async throws -> String {
-        let (archive, _) = try await URLSession.shared.data(from: release.dist.tarball)
+        let (archive, _) = try await PrivateNetwork.session.data(from: release.dist.tarball)
         let expected = release.dist.integrity
         guard expected.hasPrefix("sha512-"),
               Data(SHA512.hash(data: archive)).base64EncodedString() == expected.dropFirst("sha512-".count) else {

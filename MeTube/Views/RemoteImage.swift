@@ -27,7 +27,8 @@ final class ImageCache: @unchecked Sendable {
 
     private init() {
         urlCache = URLCache(memoryCapacity: 32 * 1024 * 1024, diskCapacity: 512 * 1024 * 1024)
-        let config = URLSessionConfiguration.default
+        // Pictures are kept on disk (scrolling back is instant), but with no cookies.
+        let config = PrivateNetwork.configuration(.default)
         config.urlCache = urlCache
         config.requestCachePolicy = .returnCacheDataElseLoad
         config.httpMaximumConnectionsPerHost = 8

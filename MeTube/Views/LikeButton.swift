@@ -15,7 +15,7 @@ enum ReturnYouTubeDislike {
         guard PlaybackPreferences.showDislikes else { return nil }
         if let known = cache[id] { return known }
         guard let url = URL(string: "https://returnyoutubedislikeapi.com/votes?videoId=\(id)"),
-              let (data, response) = try? await URLSession.shared.data(from: url),
+              let (data, response) = try? await PrivateNetwork.session.data(from: url),
               (response as? HTTPURLResponse)?.statusCode == 200,
               let votes = try? JSONDecoder().decode(Votes.self, from: data) else { return nil }
         cache[id] = votes

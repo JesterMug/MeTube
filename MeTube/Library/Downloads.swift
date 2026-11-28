@@ -31,7 +31,7 @@ enum VideoLicense: Equatable, Sendable {
                          forHTTPHeaderField: "User-Agent")
         request.setValue("CONSENT=YES+1; SOCS=CAI", forHTTPHeaderField: "Cookie")
         request.setValue("en-US,en;q=0.9", forHTTPHeaderField: "Accept-Language")
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
+        guard let (data, response) = try? await PrivateNetwork.session.data(for: request),
               (response as? HTTPURLResponse)?.statusCode == 200 else { return .unknown }
         let page = String(decoding: data, as: UTF8.self)
         // The page must have loaded as a real watch page, or "no licence row" would wrongly mean Standard.
@@ -173,7 +173,7 @@ final class DownloadManager: NSObject {
             if height == Self.audio {
                 // Sound alone: the best audio stream's own playlist (the original language's), with no
                 // picture fetched at all.
-                let (data, _) = try await URLSession.shared.data(from: master)
+                let (data, _) = try await PrivateNetwork.session.data(from: master)
                 let original = HLSSource.preferOriginalAudio(String(decoding: data, as: UTF8.self))
                 guard let best = HLSSource.bestAudio(in: original, relativeTo: master) else { throw DownloadError.noStream }
                 guard item(video.id) != nil else { return }
@@ -263,7 +263,7 @@ final class DownloadManager: NSObject {
     /// Roughly how big each quality would be for this video, from the stream's bitrates.
     static func estimatedSizes(for details: VideoDetails) async -> [Int: Int64] {
         guard let url = details.hlsManifestUrl.flatMap(URL.init(string:)), let seconds = details.lengthSeconds,
-              let (data, _) = try? await URLSession.shared.data(from: url) else { return [:] }
+              let (data, _) = try? await PrivateNetwork.session.data(from: url) else { return [:] }
         var bandwidth: [Int: Int] = [:]  // height → best bandwidth (bits/s, includes audio)
         for line in String(decoding: data, as: UTF8.self).split(separator: "\n") where line.hasPrefix("#EXT-X-STREAM-INF:") {
             guard let res = line.range(of: #"RESOLUTION=\d+x(\d+)"#, options: .regularExpression),
@@ -354,7 +354,7 @@ final class DownloadManager: NSObject {
         let folder = sideFolder(for: details.id)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         if let thumb = URL(string: "https://i.ytimg.com/vi/\(details.id)/hqdefault.jpg"),
-           let (data, _) = try? await URLSession.shared.data(from: thumb) {
+           let (data, _) = try? await PrivateNetwork.session.data(from: thumb) {
             try? data.write(to: folder.appending(path: "thumbnail.jpg"))
         }
         for track in details.captions {

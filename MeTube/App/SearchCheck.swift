@@ -66,7 +66,8 @@ extension EngineCheck {
     /// `MeTube --autoplay-check <video id> [steps]`: what Autoplay would play after a video, and after
     /// that, and so on, from YouTube's real related lists (nothing is played, nothing is saved, and
     /// the library isn't read: this is the choice with no history to lean on). Prints each step's
-    /// candidates and the one chosen.
+    /// candidates and the one chosen. With `--with-library`, this profile's library, topics and saved
+    /// feed are leant on as in the app, and the first video's whole Up Next is listed.
     static func autoplayCheckAndExit() -> Never {
         setvbuf(stdout, nil, _IONBF, 0)
         let args = CommandLine.arguments
@@ -76,18 +77,27 @@ extension EngineCheck {
         let startTitle = at + 3 < args.count ? args[at + 3] : "", startChannel = at + 4 < args.count ? args[at + 4] : nil
         Task { @MainActor in
             // ("search:<words>" in place of an ID: the first video YouTube finds for them.)
+            var library = Autoplay.Library()
+            if args.contains("--with-library") {
+                let profile = Profiles.currentId
+                library = await LibraryMaintenance.background().autoplayLibrary(profile: profile)
+                library.interests = Interests.saved(profile: profile)
+                library.feed = FeedModel().videos
+                print("library: \(library.taste.channels.count) channels, \(library.taste.watched.count) watched, \(library.unfinished.count) unfinished, "
+                      + "topics \(library.interests.map(\.name)), feed \(library.feed.count)")
+            }
             if args[at + 1].hasPrefix("search:"), let found = try? await YouTubeEngine.shared.search(String(args[at + 1].dropFirst(7))).videos.first(where: { $0.isShort != true }) {
-                await chain(from: found, steps: steps)
+                await chain(from: found, steps: steps, library: library)
                 exit(0)
             }
-            await chain(from: VideoSummary(id: args[at + 1], title: startTitle, author: startChannel, channelId: nil, duration: nil, thumbnail: nil, views: nil, published: nil), steps: steps)
+            await chain(from: VideoSummary(id: args[at + 1], title: startTitle, author: startChannel, channelId: nil, duration: nil, thumbnail: nil, views: nil, published: nil), steps: steps, library: library)
             exit(0)
         }
         dispatchMain()
     }
 
     @MainActor
-    private static func chain(from start: VideoSummary, steps: Int) async {
+    private static func chain(from start: VideoSummary, steps: Int, library: Autoplay.Library) async {
         do {
             var current = VideoSummary(id: start.id, title: start.title, author: start.author, channelId: start.channelId, duration: start.duration, thumbnail: nil, views: nil, published: nil)
             var played: [Autoplay.Played] = []
@@ -97,8 +107,16 @@ extension EngineCheck {
                 let music = extras.category == "Music"
                 if step == 1 { print("START \(current.id)  \(current.title.prefix(60))  [\(extras.category ?? "?"), \(current.duration ?? "?")]") }
                 let old = extras.related.first { $0.id != current.id }
-                guard let next = Autoplay.pick(after: current, isMusic: music, length: current.duration.flatMap(parseDuration), related: extras.related, played: played, library: Autoplay.Library(), reserve: reserve) else { print("nothing to play"); break }
-                let lined = Autoplay.lineup(after: current, isMusic: music, length: nil, related: extras.related, played: played, library: Autoplay.Library())
+                guard let next = Autoplay.pick(after: current, isMusic: music, length: current.duration.flatMap(parseDuration), related: extras.related, played: played, library: library, reserve: reserve) else { print("nothing to play"); break }
+                let lined = Autoplay.lineup(after: current, isMusic: music, length: nil, related: extras.related, played: played, library: library)
+                if step == 1 {
+                    let fromYouTube = Set(extras.related.map(\.id))
+                    print("UP NEXT (YouTube's order → KoTube's):")
+                    for (index, video) in lined.prefix(12).enumerated() {
+                        let was = extras.related.firstIndex { $0.id == video.id }.map { "#\($0 + 1)" } ?? "feed"
+                        print("  \(index + 1). [\(was)\(fromYouTube.contains(video.id) ? "" : ", new from your channels")] \(video.title.prefix(60)) — \(video.author ?? "?")")
+                    }
+                }
                 if music, lined.count >= 3, lined.allSatisfy(Autoplay.isSong) { reserve = lined }
                 print("\(step). \(next.title.prefix(70))  —  \(next.author ?? "?")  [\(next.duration ?? "?")]"
                       + (old?.id == next.id ? "" : "\n      (before: \((old?.title ?? "-").prefix(60)) — \(old?.author ?? "?"))"))

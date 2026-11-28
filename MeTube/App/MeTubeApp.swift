@@ -60,6 +60,8 @@ struct MeTubeApp: App {
                 #endif
                 .environment(feed)
                 .environment(appState)
+                // Up Next adds new uploads from your channels on what's playing.
+                .onChange(of: feed.videos, initial: true) { _, videos in AutoplayMemory.shared.feed = videos }
                 .task { await watchForSyncedChanges() }
                 .task {
                     // The library couldn't be opened as it was: say so, once, now the window is up.

@@ -1,5 +1,8 @@
 import BackgroundAssets
 import Foundation
+#if os(macOS)
+import Security
+#endif
 import System
 
 /// The YouTube engine as an Apple-hosted asset pack ("engine"): newer engine files that reach every
@@ -45,6 +48,13 @@ enum EnginePack {
     /// container is really there.
     static let isAvailable: Bool = {
         guard let group = Bundle.main.object(forInfoDictionaryKey: "BAAppGroupID") as? String, !group.isEmpty else { return false }
+        #if os(macOS)
+        // The Mac hands any app a group folder, signed or not: what counts is the app being signed
+        // into the group (an unsigned build isn't, and Background Assets stops it outright).
+        guard let task = SecTaskCreateFromSelf(nil),
+              let groups = SecTaskCopyValueForEntitlement(task, "com.apple.security.application-groups" as CFString, nil) as? [String],
+              groups.contains(group) else { return false }
+        #endif
         return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) != nil
     }()
 

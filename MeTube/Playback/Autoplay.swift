@@ -4,11 +4,13 @@ import SwiftData
 /// What plays when a video ends and nothing is queued: chosen from the videos YouTube relates to the
 /// one that just played, the way a person would choose from that list. Never the same thing again
 /// (the same song comes back from a lyrics channel, a re-upload, a "remastered" copy), and of what's
-/// left, the one that is most yours: channels you watch and like, videos you've saved, things you
-/// haven't seen.
+/// left, the one that is most yours: closest to what you're watching and to your topics, from
+/// channels you watch and like, videos you've saved, things you haven't seen (or left part way).
+/// A few new uploads from the channels you follow on the same subject join the list.
 ///
 /// Rules over a list of about twenty titles, worked out when the list arrives. No model, no request
-/// of its own to YouTube (the list is the one the watch page already has), nothing in the background.
+/// of its own to YouTube (the list is the one the watch page already has, the uploads are Home's
+/// feed), nothing in the background.
 enum Autoplay {
     /// A video that has played in this run of the app: what it was, in the words that identify it.
     struct Played: Sendable, Hashable {
@@ -24,6 +26,69 @@ enum Autoplay {
         var taste = Taste()
         /// Every video in a playlist, Watch Later or Liked.
         var saved: Set<String> = []
+        /// Started and left part way: worth coming back to, unlike something seen to the end.
+        var unfinished: Set<String> = []
+        /// The profile's topics (see `Interests`).
+        var interests: [Interest] = []
+        /// Recent uploads from the channels followed (Home's feed).
+        var feed: [VideoSummary] = []
+    }
+
+    // MARK: What it's about
+
+    /// The words of a title that say what it's about (plurals folded, the everyday ones left out).
+    static func keywords(of title: String) -> Set<String> {
+        // Two letters can say a lot ("PC", "AI", "VR"), but not these.
+        Set(TitleWords.of(title).filter { word in
+            word.count >= 2 && !TitleWords.common.contains(word) && !shortWords.contains(word) && word.contains(where: \.isLetter)
+        })
+    }
+
+    private static let shortWords: Set<String> = ["us", "we", "he", "so", "no", "up", "go", "if", "as", "am", "im", "ok", "oh", "my", "ya", "yo"]
+
+    /// Whether a video is in one of your topics: by its channel or title (`Interest.fits`), or by its
+    /// channel's name ("Mayhem Chess" is chess, whatever the video is called).
+    static func isIn(_ interest: Interest, _ video: VideoSummary) -> Bool {
+        if interest.fits(video) { return true }
+        guard let author = video.author else { return false }
+        let named = Set(TitleWords.of(author))
+        return !named.isDisjoint(with: interest.keywords) || !named.isDisjoint(with: TitleWords.of(interest.name).filter { $0.count >= 4 })
+    }
+
+    /// How old an upload is, in days: from its date where the feed gave one, otherwise from
+    /// YouTube's "3 days ago" (or "3d ago", "Streamed 2 weeks ago").
+    static func ageInDays(_ video: VideoSummary, now: Date = .now) -> Double? {
+        if let date = video.publishedDate { return max(0, now.timeIntervalSince(date)) / 86_400 }
+        guard let text = video.published?.lowercased(), let match = text.firstMatch(of: /(\d+)\s*([a-z]+)/),
+              let number = Double(match.1) else { return nil }
+        let unit = String(match.2)
+        if unit.hasPrefix("mo") { return number * 30 }
+        if unit.hasPrefix("y") { return number * 365 }
+        if unit.hasPrefix("w") { return number * 7 }
+        if unit.hasPrefix("d") { return number }
+        if unit.hasPrefix("h") { return number / 24 }
+        if unit.hasPrefix("m") || unit.hasPrefix("s") { return 0 }
+        return nil
+    }
+
+    /// New uploads from the channels you follow on what's playing (its topic, or a couple of its
+    /// words): the few that join Up Next, closest first. Not after music.
+    static func fromFeed(after current: VideoSummary, related: [VideoSummary], skipping: Set<String>, library: Library, now: Date = .now) -> [VideoSummary] {
+        let relatedIds = Set(related.map(\.id))
+        let currentKeys = keywords(of: current.title)
+        let topics = library.interests.filter { isIn($0, current) }
+        return library.feed
+            .compactMap { video -> (video: VideoSummary, closeness: Int, date: Date)? in
+                guard video.isShort != true, video.id != current.id, !relatedIds.contains(video.id), !skipping.contains(video.id),
+                      !library.taste.watched.contains(video.id), let date = video.publishedDate,
+                      now.timeIntervalSince(date) < 21 * 86_400, !isSong(video), Clickbait.score(video.title) < Clickbait.limit else { return nil }
+                let shared = currentKeys.intersection(keywords(of: video.title)).count
+                let closeness = shared + (topics.contains { isIn($0, video) } ? 2 : 0)
+                return closeness >= 2 ? (video, closeness, date) : nil
+            }
+            .sorted { ($0.closeness, $0.date) > ($1.closeness, $1.date) }
+            .prefix(3)
+            .map(\.video)
     }
 
     // MARK: The same thing again?
@@ -130,8 +195,17 @@ enum Autoplay {
         // own kind, not by three-minute singles.
         let longForm = isMusic && (length ?? 0) >= 20 * 60
         let currentWords = words(of: current.title, channel: nil)
+        // What the video playing is about: its own words, and which of your topics it's in.
+        let currentKeys = keywords(of: current.title)
+        let currentTopics = library.interests.filter { isIn($0, current) }
+        // YouTube's list, then (not after music) a few new uploads from your channels on the same
+        // subject, placed as if half way down YouTube's list.
+        var candidates = Array(related.enumerated())
+        if !listening, !longForm {
+            candidates += fromFeed(after: current, related: related, skipping: playedIds, library: library).map { (8, $0) }
+        }
         var scored: [(video: VideoSummary, score: Double, index: Int, song: Bool)] = []
-        for (index, video) in related.enumerated() {
+        for (index, video) in candidates {
             guard video.isShort != true, !playedIds.contains(video.id) else { continue }
             let identity = words(of: video.title, channel: video.author)
             guard !playedWords.contains(where: { isSame($0, identity, music: listening) }) else { continue }
@@ -140,8 +214,9 @@ enum Autoplay {
             var score = 1 - Double(index) * 0.035
             score += library.taste.affinity(video.channelId) * 0.45
             if library.saved.contains(video.id) { score += 0.2 }
-            // Seen before: a song is welcome again now and then, a video much less so.
-            if library.taste.watched.contains(video.id) { score -= isMusic ? 0.1 : 0.45 }
+            // Seen before: a song is welcome again now and then, a video much less so (unless it was
+            // left part way).
+            if library.taste.watched.contains(video.id) { score -= isMusic || library.unfinished.contains(video.id) ? 0.1 : 0.45 }
             let seconds = video.duration.flatMap(parseDuration)
             let title = video.title.lowercased()
             let song = isSong(video)
@@ -165,6 +240,16 @@ enum Autoplay {
             } else {
                 if let seconds, seconds < 90 { score -= 0.5 }
                 if let seconds, let length, length > 0, Double(seconds) < Double(length) * 0.2 { score -= 0.2 }
+                // Closest to what's playing first: the words it shares, and your topic it's in. (YouTube's
+                // list mixes in things merely popular with people like you.)
+                score += min(0.3, 0.1 * Double(currentKeys.intersection(keywords(of: video.title)).count))
+                if currentTopics.contains(where: { isIn($0, video) }) {
+                    score += 0.2
+                } else if library.interests.contains(where: { isIn($0, video) }) {
+                    score += 0.08
+                }
+                // New from a channel you watch.
+                if let age = ageInDays(video), age <= 7, library.taste.affinity(video.channelId) >= 0.2 { score += 0.1 }
                 // A two-hour compilation after a ten-minute video is a different kind of evening.
                 if let seconds, seconds > max((length ?? 600) * 4, 40 * 60) { score -= 0.5 }
                 score -= Clickbait.score(video.title) * 0.25
@@ -213,6 +298,9 @@ final class AutoplayMemory {
 
     private(set) var played: [Autoplay.Played] = []
     private var library = Autoplay.Library()
+    /// Home's feed of uploads from the channels followed (set by the app as it changes). Used from the
+    /// next video on, so a refresh never reshuffles the list on screen.
+    var feed: [VideoSummary] = []
     private var libraryFor: (profile: String, at: Date)?
     private var reading: Task<Void, Never>?
     /// The last choice, kept while nothing it was made from has changed (the watch page asks often).
@@ -242,6 +330,7 @@ final class AutoplayMemory {
             reading = nil
             guard profile == Profiles.currentId else { return }
             library = found
+            library.interests = Interests.saved(profile: profile)
             libraryFor = (profile, .now)
             stamp += 1
         }
@@ -264,7 +353,8 @@ final class AutoplayMemory {
         let key = "\(current.id)|\(isMusic)|\(related.count)|\(related.first?.id ?? "")|\(stamp)"
         if let last, last.key == key { return (last.lineup, last.video) }
         // Another profile's history says nothing about this one.
-        let known = libraryFor?.profile == Profiles.currentId ? library : Autoplay.Library()
+        var known = libraryFor?.profile == Profiles.currentId ? library : Autoplay.Library()
+        known.feed = feed
         let heard = played.filter { $0.id != current.id }
         let lineup = Autoplay.lineup(after: current, isMusic: isMusic, length: length, related: related, played: heard, library: known, reserve: reserve)
         let video = lineup.first ?? Autoplay.pick(after: current, isMusic: isMusic, length: length, related: related, played: heard, library: known)
@@ -288,6 +378,14 @@ extension LibraryMaintenance {
     func autoplayLibrary(profile: String) -> Autoplay.Library {
         var saved = FetchDescriptor<PlaylistItem>(predicate: #Predicate { $0.profileId == profile })
         saved.propertiesToFetch = [\.videoId]
-        return Autoplay.Library(taste: taste(profile: profile), saved: Set(((try? modelContext.fetch(saved)) ?? []).map(\.videoId)))
+        // Left part way: a minute or more in, and not near the end.
+        var started = FetchDescriptor<WatchRecord>(predicate: #Predicate { $0.profileId == profile && $0.position > 60 })
+        started.propertiesToFetch = [\.videoId, \.position, \.lengthSeconds]
+        let unfinished = ((try? modelContext.fetch(started)) ?? []).filter { record in
+            guard let length = record.lengthSeconds, length > 0 else { return false }
+            return !Watched.isFinished(position: record.position, length: Double(length))
+        }
+        return Autoplay.Library(taste: taste(profile: profile), saved: Set(((try? modelContext.fetch(saved)) ?? []).map(\.videoId)),
+                                unfinished: Set(unfinished.map(\.videoId)))
     }
 }

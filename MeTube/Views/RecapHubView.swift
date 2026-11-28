@@ -103,7 +103,7 @@ struct RecapHubView: View {
         }
         // Saves while this page is up (a video finishing in the mini player, iCloud) refresh the figures.
         // Not while another page is over this one (a video playing saves as it goes): once, on return.
-        .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave).debounce(for: .seconds(2), scheduler: RunLoop.main)) { _ in
+        .onReceive(NotificationCenter.libraryChanged.debounce(for: .seconds(2), scheduler: RunLoop.main)) {
             if isShowing { Task { await load() } } else { isStale = true }
         }
         .onAppear {

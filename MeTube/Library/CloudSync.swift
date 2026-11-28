@@ -1,5 +1,7 @@
+import Combine
 import CoreData
 import Foundation
+import SwiftData
 
 /// Whether iCloud has finished bringing in what other devices saved, since this launch. For
 /// questions that depend on it: a profile that looks blank at launch may have been set up on another
@@ -10,6 +12,8 @@ import Foundation
 @MainActor
 final class CloudSync {
     static let shared = CloudSync()
+    /// iCloud has brought another device's changes into the library (posted once per import).
+    nonisolated static let didImport = Notification.Name("CloudSync.didImport")
 
     private var watching: Task<Void, Never>?
     /// Imports under way, by the event's identifier.
@@ -37,7 +41,11 @@ final class CloudSync {
                     self.running.remove(event.id)
                     // Only an import that worked says anything: one that failed (no connection yet)
                     // delivered nothing, and the library is no more complete than before it.
-                    if event.delivered { self.finishedAny = true }
+                    if event.delivered {
+                        self.finishedAny = true
+                        // What iCloud brought in is in the library now: one signal for the whole batch.
+                        NotificationCenter.default.post(name: CloudSync.didImport, object: nil)
+                    }
                 } else {
                     self.running.insert(event.id)
                 }
@@ -69,5 +77,16 @@ final class CloudSync {
             if waited >= limit { return }
             try? await Task.sleep(for: .milliseconds(250))
         }
+    }
+}
+
+extension NotificationCenter {
+    /// The library changed: saved on this device, or brought in from another one by iCloud. What's
+    /// worked out from the library (progress bars, counts, the sidebar's dots) follows both; views
+    /// showing it through a query follow both by themselves.
+    static var libraryChanged: AnyPublisher<Void, Never> {
+        Publishers.Merge(NotificationCenter.default.publisher(for: ModelContext.didSave).map { _ in () },
+                         NotificationCenter.default.publisher(for: CloudSync.didImport).map { _ in () })
+            .eraseToAnyPublisher()
     }
 }

@@ -22,6 +22,7 @@ struct MacSplitView: View {
     /// Each playlist's newest video, for the little cover beside its name.
     @State private var covers: [String: String] = [:]
     @AppStorage("sidebar.channelsExpanded") private var channelsExpanded = true
+    @State private var recountQueued = false
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columns) {
@@ -72,9 +73,16 @@ struct MacSplitView: View {
         .onChange(of: feed.videos.count) { refreshFresh() }
         .onChange(of: playlists.count) { refreshCounts() }
         // Saves (adding to a playlist, watching something, iCloud merges) can change both.
-        .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { _ in
-            refreshCounts()
-            refreshFresh()
+        // Several saves in the same instant (an iCloud merge) share one recount, on the next turn of the
+        // main loop: no waiting, just no repeats.
+        .onReceive(NotificationCenter.libraryChanged) {
+            guard !recountQueued else { return }
+            recountQueued = true
+            Task { @MainActor in
+                recountQueued = false
+                refreshCounts()
+                refreshFresh()
+            }
         }
         .onChange(of: appState.hidesSidebar) { _, hide in
             withAnimation(.smooth(duration: 0.3)) { columns = hide ? .detailOnly : .all }

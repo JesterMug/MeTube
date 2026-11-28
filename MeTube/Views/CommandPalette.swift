@@ -18,7 +18,10 @@ struct CommandPalette: View {
     @Query(filter: Subscription.inProfile, sort: \Subscription.name) private var subscriptions: [Subscription]
     @Query(filter: Playlist.inProfile, sort: \Playlist.name) private var playlists: [Playlist]
     @Query(filter: ChannelGroup.inProfile, sort: \ChannelGroup.name) private var groups: [ChannelGroup]
-    @Query(filter: WatchRecord.inProfile, sort: \WatchRecord.lastWatched, order: .reverse) private var history: [WatchRecord]
+    @Environment(\.modelContext) private var context
+    /// The few recent videos that match what's typed, asked of the library as you type (not the whole
+    /// history loaded to filter here).
+    @State private var recentVideos: [WatchRecord] = []
     @State private var query = ""
     @State private var selection = 0
     @FocusState private var fieldFocused: Bool
@@ -72,8 +75,7 @@ struct CommandPalette: View {
             #endif
             result.append(Item(id: "ch-\(sub.channelId)", title: sub.name, subtitle: "Channel", symbol: "person.crop.circle", action: action))
         }
-        let recent = q.isEmpty ? Array(history.prefix(5)) : Array(history.lazy.filter { matches($0.title) }.prefix(8))
-        for record in recent {
+        for record in recentVideos {
             result.append(Item(id: "v-\(record.videoId)", title: record.title, subtitle: record.author, symbol: "play.rectangle", action: .route(.video(record.summary))))
         }
         return Array(result.prefix(40))
@@ -115,9 +117,22 @@ struct CommandPalette: View {
             #endif
         }
         .onChange(of: query) { selection = 0 }
+        .task(id: query) { recentVideos = fetchRecent() }
         .onKeyPress(.downArrow) { selection = min(selection + 1, max(list.count - 1, 0)); return .handled }
         .onKeyPress(.upArrow) { selection = max(selection - 1, 0); return .handled }
         .onKeyPress(.escape) { dismiss(); return .handled }
+    }
+
+    /// The five videos watched last, or the eight most recent whose titles match what's typed.
+    private func fetchRecent() -> [WatchRecord] {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        let profile = Profiles.currentId
+        var descriptor = FetchDescriptor<WatchRecord>(
+            predicate: q.isEmpty ? #Predicate { $0.profileId == profile }
+                                 : #Predicate { $0.profileId == profile && $0.title.localizedStandardContains(q) },
+            sortBy: [SortDescriptor(\.lastWatched, order: .reverse)])
+        descriptor.fetchLimit = q.isEmpty ? 5 : 8
+        return (try? context.fetch(descriptor)) ?? []
     }
 
     private func row(_ item: Item, selected: Bool) -> some View {

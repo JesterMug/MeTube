@@ -306,7 +306,8 @@ struct HistoryView: View {
     /// Started this week and not finished, newest first.
     private var unfinishedThisWeek: [WatchRecord] {
         let start = Calendar.current.dateInterval(of: .weekOfYear, for: .now)?.start ?? .now.addingTimeInterval(-7 * 86_400)
-        return Array(records.lazy.filter { $0.lastWatched >= start && $0.isInProgress }.prefix(50))
+        // Newest first: stop at the start of the week instead of reading the whole history.
+        return Array(records.prefix { $0.lastWatched >= start }.lazy.filter(\.isInProgress).prefix(50))
     }
     #endif
 
@@ -327,14 +328,26 @@ struct HistoryView: View {
         #if os(tvOS)
         return records
         #else
-        return records.filter { ListSearch.matches(query, title: $0.title, author: $0.author) }
+        return query.isEmpty ? records : records.filter { ListSearch.matches(query, title: $0.title, author: $0.author) }
         #endif
     }
 
+    /// The days, newest first. The records come newest first, so one pass does it, working out where
+    /// a day starts once per day rather than once per record (a long history redraws while a video
+    /// saves its place).
     private var groupedByDay: [(day: Date, records: [WatchRecord])] {
         let calendar = Calendar.current
-        let groups = Dictionary(grouping: visibleRecords) { calendar.startOfDay(for: $0.lastWatched) }
-        return groups.sorted { $0.key > $1.key }.map { ($0.key, $0.value) }
+        var groups: [(day: Date, records: [WatchRecord])] = []
+        var dayStart = Date.distantFuture
+        for record in visibleRecords {
+            if record.lastWatched < dayStart || groups.isEmpty {
+                dayStart = calendar.startOfDay(for: record.lastWatched)
+                groups.append((dayStart, [record]))
+            } else {
+                groups[groups.count - 1].records.append(record)
+            }
+        }
+        return groups
     }
 
     private func dayTitle(_ day: Date) -> String {

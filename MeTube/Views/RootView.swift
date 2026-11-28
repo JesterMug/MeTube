@@ -89,7 +89,7 @@ struct RootView: View {
         .overlay(alignment: .bottom) { DoneNotice() }
         #endif
         .firstLaunchWelcome()
-        .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { _ in
+        .onReceive(NotificationCenter.libraryChanged) {
             scheduleProgressRefresh()
             KoTubeShortcuts.namesMayHaveChanged()
             // The playlist being played follows its own changes (a video added or removed, a rename,
@@ -467,7 +467,8 @@ struct RootView: View {
     private func scheduleProgressRefresh() {
         progressRefresh?.cancel()
         progressRefresh = Task {
-            try? await Task.sleep(for: .milliseconds(400))
+            // Long enough to take a burst of saves as one, short enough that bars move at once.
+            try? await Task.sleep(for: .milliseconds(200))
             guard !Task.isCancelled else { return }
             await refreshProgress()
             #if !os(tvOS)

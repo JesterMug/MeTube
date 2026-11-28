@@ -776,7 +776,7 @@ struct LibraryView: View {
         .task { await refreshStats() }
         .task { await SharedPlaylists.shared.refresh() }
         .fillsInPlaylistLengths()
-        .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { _ in scheduleStatsRefresh() }
+        .onReceive(NotificationCenter.libraryChanged) { scheduleStatsRefresh() }
         #if os(iOS)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {

@@ -165,6 +165,7 @@ struct SettingsView: View {
                                           @ViewBuilder page: @escaping () -> Page) -> some View {
         NavigationLink {
             Form { page() }
+                .environment(\.settingsPageTitle, title)
                 .navigationTitle(title)
                 .navigationBarTitleDisplayMode(.inline)
         } label: {
@@ -235,7 +236,7 @@ struct SettingsView: View {
                 }
             }
         } header: {
-            Text("Playback")
+            SettingsHeading("Playback")
         }
     }
 
@@ -375,7 +376,7 @@ struct SettingsView: View {
                 }
             }
         } header: {
-            Text("Import and Backup")
+            SettingsHeading("Import and Backup")
         } footer: {
             Text(Self.takeoutHint)
         }
@@ -500,7 +501,7 @@ private struct AppleIntelligenceSection: View {
             }
             .disabled(status != .ready)
         } header: {
-            Text("Apple Intelligence")
+            SettingsHeading("Apple Intelligence")
         } footer: {
             // Only when there's something to say: why it can't be used here.
             if status != .ready { Text(AppleIntelligence.statusDescription) }
@@ -536,7 +537,7 @@ private struct EngineSection: View {
                 }
             }
         } header: {
-            Text("YouTube Engine")
+            SettingsHeading("YouTube Engine")
         }
         .task { await updater.refreshRunning() }
     }
@@ -609,3 +610,20 @@ private struct NotificationsSection: View {
     }
 }
 #endif
+
+extension EnvironmentValues {
+    /// The Settings page these sections are on (iPhone and iPad give each part a page of its own).
+    @Entry var settingsPageTitle: String? = nil
+}
+
+/// A section's heading, left out on a page of the same name ("Playback" under "Playback").
+struct SettingsHeading: View {
+    let title: String
+    @Environment(\.settingsPageTitle) private var page
+
+    init(_ title: String) { self.title = title }
+
+    var body: some View {
+        if page != title { Text(title) }
+    }
+}

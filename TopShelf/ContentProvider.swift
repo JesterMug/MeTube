@@ -6,19 +6,43 @@ import TVServices
 final class ContentProvider: TVTopShelfContentProvider {
     override func loadTopShelfContent(completionHandler: @escaping (TVTopShelfContent?) -> Void) {
         guard let shelf = WidgetShelf.load() else { return completionHandler(nil) }
-        var sections: [TVTopShelfItemCollection<TVTopShelfSectionedItem>] = []
-        if !shelf.continueWatching.isEmpty { sections.append(section("Continue Watching", shelf.continueWatching)) }
-        if !shelf.watchLater.isEmpty { sections.append(section("Watch Later", shelf.watchLater)) }
-        // Nothing started or saved: the system shows KoTube's own Top Shelf picture instead.
-        completionHandler(sections.isEmpty ? nil : TVTopShelfSectionedContent(sections: sections))
+        let watching = Array(shelf.continueWatching.prefix(10)), later = Array(shelf.watchLater.prefix(10))
+        Task {
+            let pictures = await Self.pictures(for: watching + later)
+            var sections: [TVTopShelfItemCollection<TVTopShelfSectionedItem>] = []
+            if !watching.isEmpty { sections.append(Self.section("Continue Watching", watching, pictures)) }
+            if !later.isEmpty { sections.append(Self.section("Watch Later", later, pictures)) }
+            // Nothing started or saved: the system shows KoTube's own Top Shelf picture instead.
+            completionHandler(sections.isEmpty ? nil : TVTopShelfSectionedContent(sections: sections))
+        }
     }
 
-    private func section(_ title: String, _ videos: [WidgetShelf.Video]) -> TVTopShelfItemCollection<TVTopShelfSectionedItem> {
+    /// Each video's picture: YouTube's 1280×720 one where it has it, otherwise the 320×180 one every
+    /// video has (older videos have no large size, and the shelf can't fall back by itself: it would
+    /// show an empty card). Asked for all at once, each given two seconds.
+    private static func pictures(for videos: [WidgetShelf.Video]) async -> [String: URL] {
+        await withTaskGroup(of: (String, URL?).self) { group in
+            for video in videos {
+                group.addTask {
+                    guard let sharp = video.sharpThumbnailURL else { return (video.id, video.thumbnailURL) }
+                    var request = URLRequest(url: sharp, timeoutInterval: 2)
+                    request.httpMethod = "HEAD"
+                    let found = (try? await PrivateNetwork.session.data(for: request).1 as? HTTPURLResponse)?.statusCode == 200
+                    return (video.id, found ? sharp : video.thumbnailURL)
+                }
+            }
+            var pictures: [String: URL] = [:]
+            for await (id, url) in group { pictures[id] = url }
+            return pictures
+        }
+    }
+
+    private static func section(_ title: String, _ videos: [WidgetShelf.Video], _ pictures: [String: URL]) -> TVTopShelfItemCollection<TVTopShelfSectionedItem> {
         let items = videos.map { video in
             let item = TVTopShelfSectionedItem(identifier: video.id)
             item.title = video.title
             item.imageShape = .hdtv
-            if let image = video.sharpThumbnailURL {
+            if let image = pictures[video.id] ?? video.thumbnailURL {
                 item.setImageURL(image, for: .screenScale1x)
                 item.setImageURL(image, for: .screenScale2x)
             }

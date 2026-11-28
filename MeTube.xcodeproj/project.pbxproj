@@ -255,7 +255,7 @@
 			);
 			productName = KoTubeTopShelf;
 			productReference = 7E0000000000000000000040 /* KoTubeTopShelf.appex */;
-			productType = "com.apple.product-type.tv-app-extension";
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 

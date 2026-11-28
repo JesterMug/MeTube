@@ -58,7 +58,17 @@ struct RecapReading: Codable, Sendable, Hashable {
     var topChannelTopic: String?
     /// What most of the watching was about: "chess and pc building".
     var mainTopic: String?
-    var isEmpty: Bool { theme == nil && topChannelTopic == nil && mainTopic == nil }
+    /// What each top channel is about, by channel ID: "chess" for ChessCorner.
+    var channelTopics: [String: String]? = nil
+    var isEmpty: Bool { theme == nil && topChannelTopic == nil && mainTopic == nil && (channelTopics ?? [:]).isEmpty }
+
+    /// Topics without the ones another already says ("building", beside "PC building"), in order.
+    static func withoutRepeats(_ topics: [String]) -> [String] {
+        func words(_ topic: String) -> Set<String> { Set(topic.lowercased().split(separator: " ").map(String.init)) }
+        return topics.filter { topic in
+            !topics.contains { other in other != topic && words(topic).isSubset(of: words(other)) }
+        }
+    }
 }
 
 /// Every card's caption in its two parts, written from rules. With a reading from Apple Intelligence
@@ -77,10 +87,10 @@ struct RecapLines: Sendable, Hashable {
     }
 
     static func rules(for recap: Recap, reading: RecapReading? = nil) -> RecapLines {
-        RecapLines(intro: intro(recap, reading), time: time(recap, reading), topChannel: topChannel(recap, reading), channels: channels(recap),
+        RecapLines(intro: intro(recap, reading), time: time(recap, reading), topChannel: topChannel(recap, reading), channels: channels(recap, reading),
                    videos: videos(recap), music: music(recap), podcasts: podcasts(recap), listening: listening(recap),
-                   clock: clock(recap), rhythm: rhythm(recap),
-                   binge: binge(recap), finish: finish(recap), koTube: koTube(recap), discoveries: discoveries(recap),
+                   clock: clock(recap, reading), rhythm: rhythm(recap),
+                   binge: binge(recap, reading), finish: finish(recap), koTube: koTube(recap), discoveries: discoveries(recap),
                    personality: personality(recap, reading))
     }
 
@@ -131,7 +141,7 @@ struct RecapLines: Sendable, Hashable {
         let share = recap.totalWeight > 0 ? top.weight / recap.totalWeight : 0
         // With the channel's subject known, the remark is about that; otherwise about the habit.
         let aboutTopic = reading?.topChannelTopic.map { topic in
-            one(of: ["That is a lot of \(topic), even for \(topic).", "You could teach \(topic) by now.",
+            one(of: ["That is a great deal of \(topic).", "You could teach \(topic) by now.",
                      "At this point \(topic) should be paying you."], for: recap, card: 2)
         }
         if share >= 0.15 {
@@ -147,13 +157,43 @@ struct RecapLines: Sendable, Hashable {
         return RecapLine("Out of \(RecapFormat.count(recap.channelCount, "channel")), this one came out on top.", "Narrowly, but a win is a win.")
     }
 
-    private static func channels(_ recap: Recap) -> RecapLine {
+    private static func channels(_ recap: Recap, _ reading: RecapReading?) -> RecapLine {
         guard recap.topChannels.count >= 2 else { return none }
         let topFive = recap.topChannels.reduce(0) { $0 + $1.weight }
         let share = recap.totalWeight > 0 ? topFive / recap.totalWeight : 0
-        return share >= 0.5
+        var line = share >= 0.5
             ? RecapLine("These \(recap.topChannels.count) made up \(RecapFormat.percent(share)) of your watching.", "The rest never stood a chance.")
             : RecapLine("Your favourites, out of \(RecapFormat.count(recap.channelCount, "channel")) you watched.", "You do get around.")
+        if let newcomer = recap.newcomer {
+            let day = newcomer.since.formatted(.dateTime.month(.wide).day())
+            line.fact += newcomer.name == recap.topChannels.first?.name
+                ? " \(newcomer.name) only turned up on \(day), and went straight to the top."
+                : " \(newcomer.name) only turned up on \(day), and still made it in."
+        }
+        // What they're each about, in their order: "Chess, PC building and physics, in that order."
+        var subjects: [String] = []
+        for channel in recap.topChannels {
+            if let topic = reading?.channelTopics?[channel.id], !subjects.contains(topic) { subjects.append(topic) }
+        }
+        // "building" says nothing "PC building" hasn't.
+        subjects = RecapReading.withoutRepeats(subjects)
+        let named = recap.topChannels.filter { reading?.channelTopics?[$0.id] != nil }.count
+        if subjects.count >= 2 {
+            line.aside = capitalizedFirst(Array(subjects.prefix(3)).formatted(.list(type: .and))) + ", in that order."
+        } else if let only = subjects.first, named >= 3 {
+            line.aside = "\(capitalizedFirst(only)), from every angle."
+        }
+        return line
+    }
+
+    /// "PC building" stays as it is; "chess" becomes "Chess".
+    private static func capitalizedFirst(_ text: String) -> String {
+        text.prefix(1).uppercased() + text.dropFirst()
+    }
+
+    /// What a channel among the top five is about, by its name.
+    private static func topic(ofChannelNamed name: String, in recap: Recap, _ reading: RecapReading?) -> String? {
+        recap.topChannels.first { $0.name == name }.flatMap { reading?.channelTopics?[$0.id] }
     }
 
     private static func videos(_ recap: Recap) -> RecapLine {
@@ -198,13 +238,24 @@ struct RecapLines: Sendable, Hashable {
     }
 
     /// The card's headline already names the day and hour; this says what kind of watcher that makes you.
-    private static func clock(_ recap: Recap) -> RecapLine {
+    private static func clock(_ recap: Recap, _ reading: RecapReading?) -> RecapLine {
         guard recap.peakHour != nil else { return none }
         let night = recap.share(hours: Recap.nightHours), morning = recap.share(hours: Recap.morningHours)
         let weekend = recap.share(hours: Array(0..<24), weekdays: Recap.weekend)
-        if night >= 0.3 { return RecapLine("\(RecapFormat.percent(night)) of your videos started after \(RecapFormat.hour(22)).", one(of: ["Sleep is for other people.", "Tomorrow can look after itself."], for: recap, card: 7)) }
-        if morning >= 0.25 { return RecapLine("\(RecapFormat.percent(morning)) started before \(RecapFormat.hour(9)).", "Videos before breakfast: bold.") }
-        if weekend >= 0.45 { return RecapLine("\(RecapFormat.percent(weekend)) of your watching was at the weekend.", "Big plans, clearly.") }
+        // Who those hours went on, when one channel clearly had them: by subject where it's known.
+        func who(_ moment: String, _ fallback: String) -> String {
+            guard let name = recap.momentChannels[moment] else { return fallback }
+            if let topic = topic(ofChannelNamed: name, in: recap, reading) { return "Mostly \(topic), courtesy of \(name)." }
+            return "Mostly \(name), at that hour."
+        }
+        if night >= 0.3 { return RecapLine("\(RecapFormat.percent(night)) of your videos started after \(RecapFormat.hour(22)).", who("night", one(of: ["Sleep is for other people.", "Tomorrow can look after itself."], for: recap, card: 7))) }
+        if morning >= 0.25 { return RecapLine("\(RecapFormat.percent(morning)) started before \(RecapFormat.hour(9)).", who("morning", "Videos before breakfast: bold.")) }
+        if weekend >= 0.45 {
+            let aside = recap.momentChannels["weekend"].map { name in
+                topic(ofChannelNamed: name, in: recap, reading).map { "Mostly \($0), with \(name)." } ?? "\(name) had most of them."
+            }
+            return RecapLine("\(RecapFormat.percent(weekend)) of your watching was at the weekend.", aside ?? "Big plans, clearly.")
+        }
         return RecapLine("Your favourite time to press play.", "Very consistent of you.")
     }
 
@@ -217,15 +268,21 @@ struct RecapLines: Sendable, Hashable {
         if recap.longestStreak >= 3 {
             parts.append("Your longest run was \(recap.longestStreak) days in a row.")
         }
+        // A year that began on one channel and ended on another says so, in place of the streak.
+        if let shift = recap.shift {
+            if parts.count > 1 { parts.removeLast() }
+            parts.append("You began the year on \(shift.from) and ended it on \(shift.to).")
+        }
         parts.append("You watched on \(recap.daysWatched) of \(RecapFormat.count(recap.daysInPeriod, "day")).")
         let everyDay = recap.daysInPeriod >= 7 && Double(recap.daysWatched) >= Double(recap.daysInPeriod) * 0.8
         return RecapLine(parts.joined(separator: " "), everyDay ? "Days off are clearly not your style." : "")
     }
 
-    private static func binge(_ recap: Recap) -> RecapLine {
+    private static func binge(_ recap: Recap, _ reading: RecapReading?) -> RecapLine {
         guard let binge = recap.binge else { return none }
+        let topic = reading?.channelTopics?[binge.channel.id]
         return RecapLine("\(RecapFormat.count(binge.videos, "video")) from \(binge.channel.name) in one day.",
-                         "“Just one more” has a lot to answer for.")
+                         topic.map { "That's a lot of \($0) for one day." } ?? "“Just one more” has a lot to answer for.")
     }
 
     private static func finish(_ recap: Recap) -> RecapLine {

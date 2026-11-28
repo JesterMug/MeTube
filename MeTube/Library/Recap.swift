@@ -87,6 +87,8 @@ struct RecapChannel: Sendable, Hashable, Identifiable {
     var days: Int = 0
     /// Its most-watched video in the period (what the story plays under this channel's card).
     var topVideo: RecapVideo? = nil
+    /// The titles of its most-watched videos, a few (for saying what the channel is about).
+    var titles: [String] = []
 }
 
 struct RecapVideo: Sendable, Hashable, Identifiable {
@@ -156,6 +158,19 @@ struct RecapBinge: Sendable, Hashable {
     let seconds: Double
 }
 
+/// A top-five channel that only turned up part way through the period.
+struct RecapNewcomer: Sendable, Hashable {
+    let name: String
+    /// The first day it was watched in the period.
+    let since: Date
+}
+
+/// A year that began on one channel and ended on another.
+struct RecapShift: Sendable, Hashable {
+    let from: String
+    let to: String
+}
+
 /// What a period looked like. Everything a story card shows, precomputed.
 struct Recap: Sendable {
     let period: RecapPeriod
@@ -222,6 +237,13 @@ struct Recap: Sendable {
     var categories: [String: Double] = [:]
     /// The measurements the personality was read from, for showing why (see `RecapPersonalityDetails`).
     var traits: RecapTraits? = nil
+    /// The channel that clearly led the late nights, the early mornings and the weekends, by name
+    /// ("night", "morning", "weekend"), where one did.
+    var momentChannels: [String: String] = [:]
+    /// The top-five channel that arrived last, when that was well into the period.
+    var newcomer: RecapNewcomer? = nil
+    /// A year: the channel its first months went on, and a different one its last months did.
+    var shift: RecapShift? = nil
 
     /// The personality as shown: the strongest trait, described by the second ("The Late-Night
     /// Gamer"). Thirty traits, one about what you watch paired with one about how, make several
@@ -585,6 +607,16 @@ extension LibraryMaintenance {
         // viewing; the two are different numbers.
         var watchedSoFar: [String: Double] = [:]
         var rewatches = 0
+        // Who the late nights, early mornings and weekends went on; and (a year) each month's channels.
+        typealias Share = (weight: Double, sittings: Int)
+        var moments: [String: [String: Share]] = [:]
+        var months: [Int: [String: Share]] = [:]
+        func tally(_ channel: String, _ weight: Double, into shares: inout [String: Share]) {
+            var share = shares[channel] ?? (0, 0)
+            share.weight += weight
+            share.sittings += 1
+            shares[channel] = share
+        }
         for (session, kind) in zip(sessions, kinds) {
             let seconds = session.countedSeconds
             if session.isEstimated { estimated += seconds }
@@ -662,8 +694,15 @@ extension LibraryMaintenance {
             dayTotal.seconds += seconds
             dayTotal.videos.insert(session.videoId)
             days[day] = dayTotal
-            let parts = calendar.dateComponents([.weekday, .hour], from: session.startedAt)
+            let parts = calendar.dateComponents([.weekday, .hour, .month], from: session.startedAt)
             if let weekday = parts.weekday, let hour = parts.hour { clock[(weekday - 1) * 24 + hour] += 1 }
+            if !isMusic, let channelId = session.channelId, hasChannel, let weekday = parts.weekday, let hour = parts.hour {
+                let counted = max(weight, 1)
+                if Recap.nightHours.contains(hour) { tally(channelId, counted, into: &moments["night", default: [:]]) }
+                if Recap.morningHours.contains(hour) { tally(channelId, counted, into: &moments["morning", default: [:]]) }
+                if Recap.weekend.contains(weekday) { tally(channelId, counted, into: &moments["weekend", default: [:]]) }
+                if period.isYear, let month = parts.month { tally(channelId, counted, into: &months[month, default: [:]]) }
+            }
             if seconds > (longest?.seconds ?? 0) { longest = session }
         }
 
@@ -683,11 +722,17 @@ extension LibraryMaintenance {
                 .filter { !$0.name.isEmpty }
                 .sorted { ($0.weight, $0.videos, $1.name) > ($1.weight, $1.videos, $0.name) }
         }
-        /// The first few, each with its most-watched video (looked up only for those shown).
+        /// The first few, each with its most-watched video and titles (looked up only for those shown).
         func top(_ channels: [RecapChannel], _ count: Int) -> [RecapChannel] {
             channels.prefix(count).map { channel in
                 var channel = channel
                 channel.topVideo = topVideo(of: channel.id)
+                var titles: [String] = []
+                for id in (channelVideos[channel.id] ?? [:]).sorted(by: { ($0.value, $1.key) > ($1.value, $0.key) }).map(\.key) {
+                    guard titles.count < 3 else { break }
+                    if let title = video(id)?.title, !titles.contains(title) { titles.append(title) }
+                }
+                channel.titles = titles
                 return channel
             }
         }
@@ -794,6 +839,40 @@ extension LibraryMaintenance {
                      alsoTrait: personalities.dropFirst(2).first, repeatShare: repeatShare,
                      music: music, podcasts: podcasts, binge: binge, categories: categories, traits: traits)
         recap.estimatedSeconds = estimated.rounded()
+
+        // The channel that clearly led a stretch: a third of it or more, and a few viewings, not one long one.
+        func leader(of shares: [String: Share]?) -> String? {
+            guard let shares, let best = shares.max(by: { ($0.value.weight, $1.key) < ($1.value.weight, $0.key) }) else { return nil }
+            let all = shares.values.reduce(0) { $0 + $1.weight }
+            guard best.value.sittings >= 3, all > 0, best.value.weight / all >= 0.34,
+                  let name = channels[best.key]?.name, !name.isEmpty else { return nil }
+            return name
+        }
+        recap.momentChannels = moments.compactMapValues { leader(of: $0) }
+
+        // The newest arrival in the top five, when it came in the later part of what's gone of the period.
+        let span = elapsedEnd.timeIntervalSince(interval.start)
+        if span >= 28 * 86_400,
+           let arrival = recap.topChannels.compactMap({ channel in channels[channel.id]?.days.min().map { (channel.name, $0) } }).max(by: { $0.1 < $1.1 }),
+           arrival.1.timeIntervalSince(interval.start) >= span * 0.4 {
+            recap.newcomer = RecapNewcomer(name: arrival.0, since: arrival.1)
+        }
+
+        // A year: the first two months watched against the last two, each led by a different channel.
+        let active = months.keys.sorted()
+        if active.count >= 4 {
+            func merged(_ keys: ArraySlice<Int>) -> [String: Share] {
+                keys.reduce(into: [:]) { result, month in
+                    for (channel, share) in months[month] ?? [:] {
+                        let sum = result[channel] ?? (0, 0)
+                        result[channel] = (sum.weight + share.weight, sum.sittings + share.sittings)
+                    }
+                }
+            }
+            if let from = leader(of: merged(active.prefix(2))), let to = leader(of: merged(active.suffix(2))), from != to {
+                recap.shift = RecapShift(from: from, to: to)
+            }
+        }
         return recap
     }
 

@@ -37,6 +37,14 @@ extension EngineCheck {
                     log("song0", "Bohemian Rhapsody", "Queen - Topic", month: month, day: day + 4, hour: 8, seconds: 0, length: nil, kind: WatchKind.music, source: "takeout")
                     if week % 5 == 0 { log("pod\(week)", "The Deep Dive Podcast #\(40 + week / 5): Why everything takes longer", "The Deep Dive Podcast", month: month, day: day + 5, hour: 18, seconds: 3600, length: 4800) }
                 }
+                // A late find that climbs into the top five (and has the last months to itself).
+                for week in 0..<14 {
+                    let month = 8 + week / 4, day = 2 + (week % 4) * 7
+                    for part in 0..<3 {
+                        log("zip\(week)-\(part)", ["Fixing my 3D printer's warped bed", "The best 3D printing upgrades", "Printing a working gearbox"][part],
+                            "Zip Tie Tech", month: month, day: day, hour: 19 + part, seconds: 1100, length: 1200)
+                    }
+                }
                 for part in 0..<6 { log("desk\(part)", "Building a Desk, Part \(part + 1)", "Slow Workshop", month: 3, day: 14, hour: 10 + part, seconds: 1200, length: 1320) }
                 try context.save()
 
@@ -50,7 +58,8 @@ extension EngineCheck {
                     let start = Date.now
                     let reading = await RecapWriter.read(recap, interests: interests)
                     print("\nRUN \(run) (\(Int(Date.now.timeIntervalSince(start))) s): title \(reading?.theme ?? "–"), "
-                          + "top channel about \(reading?.topChannelTopic ?? "–"), mostly \(reading?.mainTopic ?? "–")")
+                          + "top channel about \(reading?.topChannelTopic ?? "–"), mostly \(reading?.mainTopic ?? "–"), channels "
+                          + recap.topChannels.map { "\($0.name): \(reading?.channelTopics?[$0.id] ?? "–")" }.joined(separator: ", "))
                     let captions = RecapCaptions.rules(for: recap, reading: reading)
                     for (name, text) in rows(captions) where rows(.rules(for: recap)).first(where: { $0.0 == name })?.1 != text {
                         print("  \(name): \(text)")

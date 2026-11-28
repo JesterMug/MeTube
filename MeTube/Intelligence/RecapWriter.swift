@@ -42,7 +42,7 @@ extension Recap {
     /// `v2`: KoTube viewing told apart from imported history (captions written before then may count
     /// YouTube's ads, or an imported subscription list as new finds). `v3`: music, podcasts and the
     /// binge day have captions, and the wording is drier. `v4`: the top channel's topic is taken from
-    /// that channel alone.
+    /// that channel alone. `v7`/`v8`: each top channel's topic, from its own titles.
     var fingerprint: String {
         // Totals in coarse steps (the captions name no figures): watching one more video must not
         // have Apple Intelligence write the whole year again.
@@ -51,7 +51,7 @@ extension Recap {
         let named: [String] = [topChannels.first?.id ?? "", topVideos.first?.id ?? "", personality.rawValue + (runnerUp?.rawValue ?? ""),
                                music?.topSongs.first?.id ?? "", music?.topArtists.first?.id ?? "", podcasts?.topShows.first?.id ?? "",
                                binge.map { "\($0.channel.id)\($0.videos)" } ?? ""]
-        return (["v6"] + totals + named).joined(separator: "/")
+        return (["v8"] + totals + named).joined(separator: "/")
     }
 }
 
@@ -160,9 +160,17 @@ final class RecapWriter {
     }
 
     @Generable
+    struct ChannelTopic {
+        @Guide(description: "The channel's name, exactly as its Channel line gives it.")
+        var channel: String
+        @Guide(description: "What this one channel is about, in one to three plain lowercase words taken from its own Channel line (its name and its video titles), like chess or 3d printing. Empty if its line doesn't say.")
+        var topic: String
+    }
+
+    @Generable
     struct Reading {
-        @Guide(description: "What the number one channel is about, in one to three plain lowercase words taken from the facts, like chess or pc building. Empty if the facts don't say.")
-        var topChannelTopic: String
+        @Guide(description: "One entry for each Channel line in the facts, in order, each read from that line alone.", .maximumCount(5))
+        var channelTopics: [ChannelTopic]
         @Guide(description: "What most of the watching was about, in one to four plain lowercase words taken from the facts, like chess and pc building. Empty if the facts don't say.")
         var mainTopic: String
     }
@@ -181,9 +189,15 @@ final class RecapWriter {
             let language = "\n\nWrite in \(AppleIntelligence.outputLanguage)."
             let topics = try await LanguageModelSession(instructions: instructions + language)
                 .respond(to: "Facts:\n\(facts)", generating: Reading.self, options: GenerationOptions(temperature: 0.2))
-            var reading = accepted(topics.content, facts: facts)
+            #if DEBUG
+            if CommandLine.arguments.contains("--recap-write-check") { print("  model: \(topics.content.channelTopics.map { "\($0.channel)=\($0.topic)" }) / \(topics.content.mainTopic)") }
+            #endif
+            var reading = accepted(topics.content, recap: recap, facts: facts)
+            // The title hints at what the checks found it was about, not at anything the facts merely mention.
+            let found = recap.topChannels.compactMap { reading.channelTopics?[$0.id] }.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+            let about = found.isEmpty ? "" : "\n\nIt was mostly about: \(found.prefix(3).joined(separator: ", "))."
             if let title = try? await LanguageModelSession(instructions: instructions + language)
-                .respond(to: "Facts:\n\(facts)\n\nGive this stretch of viewing a title.", generating: Title.self, options: GenerationOptions(temperature: 0.8)) {
+                .respond(to: "Facts:\n\(facts)\(about)\n\nGive this stretch of viewing a title.", generating: Title.self, options: GenerationOptions(temperature: 0.8)) {
                 reading.theme = theme(title.content.title)
             }
             return reading.isEmpty ? nil : reading
@@ -194,19 +208,45 @@ final class RecapWriter {
     }
 
     /// What passes the checks; the rest is left out, and the captions do without it.
-    static func accepted(_ reading: Reading, facts: String) -> RecapReading {
+    static func accepted(_ reading: Reading, recap: Recap, facts: String) -> RecapReading {
         // "chess, pc building, physics": the first two, each checked on its own.
         let main = reading.mainTopic
             .replacingOccurrences(of: " and ", with: ",").replacingOccurrences(of: "&", with: ",")
             .split(separator: ",").compactMap { topic(String($0), maxWords: 3, in: facts) }
-        // The number-one channel's subject must come from that channel's own name and titles (the
-        // first line of the facts): a topic borrowed from the rest described a podcast as PC building.
-        let channelLine = facts.split(separator: "\n").first.map(String.init) ?? ""
-        return RecapReading(theme: nil, topChannelTopic: topic(reading.topChannelTopic, maxWords: 3, in: channelLine),
-                            mainTopic: main.isEmpty ? nil : main.prefix(2).joined(separator: " and "))
+        // Each channel's subject must come from that channel's own name and titles: a topic borrowed
+        // from the rest described a podcast as PC building. A list that's out of step fails this too.
+        var topics: [String: String] = [:]
+        let lines = channelLines(for: recap)
+        for answer in reading.channelTopics {
+            let name = answer.channel.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard let line = lines.first(where: { $0.name.lowercased() == name }), topics[line.id] == nil else { continue }
+            if let found = channelTopic(answer.topic, line: line) { topics[line.id] = found }
+        }
+        return RecapReading(theme: nil, topChannelTopic: recap.topChannels.first.flatMap { topics[$0.id] },
+                            mainTopic: mainTopic(of: recap, topics: topics) ?? (main.isEmpty ? nil : main.prefix(2).joined(separator: " and ")),
+                            channelTopics: topics.isEmpty ? nil : topics)
     }
 
     #endif
+
+    /// What most of the watching was about, from the top channels' own topics by the time each had:
+    /// the leading one, and the next when it had at least half as much ("chess and PC building").
+    /// Nil when the named channels hold too little of the watching to say "mostly".
+    nonisolated static func mainTopic(of recap: Recap, topics: [String: String]) -> String? {
+        var weights: [String: Double] = [:]
+        let kept = RecapReading.withoutRepeats(Array(Set(topics.values)).sorted())
+        for channel in recap.topChannels {
+            guard let topic = topics[channel.id] else { continue }
+            // A topic folded into a fuller one counts for that one ("building" for "PC building").
+            let words = Set(topic.lowercased().split(separator: " "))
+            let into = kept.contains(topic) ? topic : kept.first { words.isSubset(of: Set($0.lowercased().split(separator: " "))) } ?? topic
+            weights[into, default: 0] += channel.weight
+        }
+        let ranked = weights.sorted { ($0.value, $1.key) > ($1.value, $0.key) }
+        guard let first = ranked.first, recap.totalWeight > 0, first.value / recap.totalWeight >= 0.2 else { return nil }
+        if ranked.count > 1, ranked[1].value >= first.value * 0.5 { return "\(first.key) and \(ranked[1].key)" }
+        return first.key
+    }
 
     /// A title fit to show: a few words, no figures, in Title Case however the model cased it.
     nonisolated static func theme(_ written: String) -> String? {
@@ -244,11 +284,13 @@ final class RecapWriter {
         let text = written.trimmingCharacters(in: CharacterSet(charactersIn: " .\n\"“”'‘’")).lowercased()
         let words = text.split(separator: " ").map(String.init)
         guard !words.isEmpty, words.count <= maxWords, text.count <= 40,
-              text.allSatisfy({ $0.isLetter || $0 == " " || $0 == "-" || $0 == "&" }) else { return nil }
+              text.allSatisfy({ $0.isLetter || $0.isNumber || $0 == " " || $0 == "-" || $0 == "&" }),
+              words.allSatisfy({ $0.contains(where: \.isLetter) || $0 == "&" }) else { return nil }
         let known = facts.lowercased()
         let joiners: Set<String> = ["and", "&", "the", "of"]
         let content = words.filter { !joiners.contains($0) }
-        guard !content.isEmpty, content.allSatisfy({ $0.count >= 2 && known.contains($0) }), !vagueTopics.contains(text),
+        // A word the facts use, or its stem ("3d printing" from "3D printer's").
+        guard !content.isEmpty, content.allSatisfy({ $0.count >= 2 && isWord($0, in: known) }), !vagueTopics.contains(text),
               words.first.map({ !joiners.contains($0) }) == true, words.last.map({ !joiners.contains($0) }) == true else { return nil }
         // Abbreviations keep the capitals the facts give them: "PC building", not "pc building".
         return words.map { word in
@@ -268,19 +310,72 @@ final class RecapWriter {
         String(title.replacingOccurrences(of: "“", with: "'").replacingOccurrences(of: "”", with: "'").prefix(80))
     }
 
+    /// Each top channel's line of the facts: its name and the titles of its videos watched most.
+    nonisolated static func channelLines(for recap: Recap) -> [ChannelLine] {
+        recap.topChannels.prefix(5).enumerated().map { index, channel in
+            var titles: [String] = []
+            for title in channel.titles + [channel.topVideo?.title].compactMap({ $0 }) + recap.topVideos.filter({ $0.channelName == channel.name }).map(\.title) {
+                if !title.isEmpty, !titles.contains(title), titles.count < 3 { titles.append(title) }
+            }
+            let quoted = titles.map { "“\(clipped($0))”" }
+            return ChannelLine(id: channel.id, name: clipped(channel.name), titles: titles.map(clipped),
+                               text: "Channel \(index + 1): \(clipped(channel.name))" + (quoted.isEmpty ? "" : ", with videos such as " + quoted.joined(separator: ", ")))
+        }
+    }
+
+    struct ChannelLine: Sendable {
+        let id: String
+        let name: String
+        let titles: [String]
+        let text: String
+    }
+
+    /// A channel's subject, or nil: a topic from its line whose every word is in at least two of its
+    /// name and titles (so a channel, not one of its videos: "planning fallacy" was one podcast
+    /// episode). Failing that, the first of its words that is ("chess traps" → "chess").
+    nonisolated static func channelTopic(_ written: String, line: ChannelLine) -> String? {
+        let sources = ([line.name] + line.titles).map { $0.lowercased() }
+        let needed = min(2, sources.count)
+        func isWellFounded(_ candidate: String) -> String? {
+            guard let found = topic(candidate, maxWords: 3, in: line.text) else { return nil }
+            let words = found.lowercased().split(separator: " ").map(String.init).filter { !["and", "&", "the", "of"].contains($0) }
+            guard words.allSatisfy({ word in !formatWords.contains(word) && sources.filter { isWord(word, in: $0) }.count >= needed }) else { return nil }
+            return found
+        }
+        if let whole = isWellFounded(written) { return whole }
+        for word in written.split(separator: " ") where word.count >= 3 {
+            if let single = isWellFounded(String(word)) { return single }
+        }
+        return nil
+    }
+
+    /// Words that say how a video was made or published, not what it's about.
+    private nonisolated static let formatWords: Set<String> = [
+        "4k", "8k", "hd", "uhd", "hdr", "60fps", "30fps", "120fps", "1080p", "720p", "2160p", "official", "trailer", "teaser",
+        "episode", "episodes", "podcast", "part", "full", "live", "stream", "highlights", "recap", "recaps", "shorts", "vlog", "update",
+    ]
+
+    /// A word, or its stem, in a piece of text ("printing" in "3D printer's").
+    nonisolated static func isWord(_ word: String, in text: String) -> Bool {
+        // Short ones whole ("pc", never the middle of "epic").
+        if word.count <= 3 {
+            return text.range(of: "\\b\(NSRegularExpression.escapedPattern(for: word))\\b", options: [.regularExpression, .caseInsensitive]) != nil
+        }
+        if text.contains(word) { return true }
+        for suffix in ["ing", "ers", "er", "es", "ed", "s"] where word.hasSuffix(suffix) && word.count - suffix.count >= 4 {
+            if text.contains(String(word.dropLast(suffix.count))) { return true }
+        }
+        return false
+    }
+
     /// What the model reads: who they watched, what those channels' videos were called, and the topics
     /// already found in what the profile watches lately. Names and titles only, nothing to count.
     nonisolated static func facts(for recap: Recap, interests: [String]) -> String {
-        var lines: [String] = []
-        if let top = recap.topChannels.first {
-            let titles = recap.topVideos.filter { $0.channelName == top.name }.prefix(3).map { "“\(clipped($0.title))”" }
-            lines.append("Number one channel: \(clipped(top.name))" + (titles.isEmpty ? "" : ", with videos such as " + titles.joined(separator: ", ")))
-        }
-        if recap.topChannels.count > 1 {
-            lines.append("Other top channels: " + recap.topChannels.dropFirst().map { clipped($0.name) }.joined(separator: ", "))
-        }
+        var lines = channelLines(for: recap).map(\.text)
         if !recap.topVideos.isEmpty {
-            lines.append("Most watched videos: " + recap.topVideos.prefix(5).map { video in
+            var seen: Set<String> = []
+            let distinct = recap.topVideos.filter { seen.insert($0.title).inserted }
+            lines.append("Most watched videos: " + distinct.prefix(5).map { video in
                 "“\(clipped(video.title))”" + (video.channelName.map { " by \(clipped($0))" } ?? "")
             }.joined(separator: "; "))
         }

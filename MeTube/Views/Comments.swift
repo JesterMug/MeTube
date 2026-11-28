@@ -518,17 +518,21 @@ private struct CommentsSheet: View {
 /// A shelf of focusable comment cards. Selecting one opens it in full with its replies.
 struct TVCommentsShelf: View {
     let videoId: String
+    /// In the player's info panel, whose tab already says Comments.
+    var showsHeader = true
     @State private var feed: CommentsFeed?
     @State private var selected: Comment?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
-            HStack(alignment: .firstTextBaseline, spacing: 14) {
-                Text("Comments").font(.title3.weight(.semibold))
-                if let count = feed?.count { Text(count).font(.title3).foregroundStyle(.muted) }
+            if showsHeader {
+                HStack(alignment: .firstTextBaseline, spacing: 14) {
+                    Text("Comments").font(.title3.weight(.semibold))
+                    if let count = feed?.count { Text(count).font(.title3).foregroundStyle(.muted) }
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isHeader)
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
 
             if let feed, !feed.comments.isEmpty {
                 ScrollView(.horizontal) {

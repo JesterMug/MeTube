@@ -41,6 +41,22 @@ final class NowPlaying {
     // MARK: Pages
 
     /// The model a new watch page for `summary` should use: the playing one if it's this video.
+    #if os(tvOS)
+    /// Apple TV: the video playing in Picture in Picture (its page has gone), for full screen to reopen.
+    private(set) var pictureInPictureModel: WatchModel?
+
+    func keepForPictureInPicture(_ model: WatchModel) { pictureInPictureModel = model }
+
+    /// Picture in Picture ended: brought back to full screen (its page has the model again), or closed.
+    func pictureInPictureEnded(restored: Bool) { pictureInPictureModel = nil }
+
+    /// The page for a video takes over the one playing in Picture in Picture, if it's that video.
+    func tvModel(for summary: VideoSummary) -> WatchModel {
+        if let kept = pictureInPictureModel, kept.summary.id == summary.id { return kept }
+        return WatchModel(summary: summary)
+    }
+    #endif
+
     func model(for summary: VideoSummary) -> WatchModel {
         if let model, model.summary.id == summary.id { return model }
         return WatchModel(summary: summary)

@@ -258,7 +258,8 @@ struct WatchView: View {
 
     init(summary: VideoSummary) {
         self.summary = summary
-        _model = State(initialValue: WatchModel(summary: summary))
+        // Full screen from Picture in Picture: the same video, same player.
+        _model = State(initialValue: NowPlaying.shared.tvModel(for: summary))
     }
 
     var body: some View {
@@ -320,7 +321,12 @@ struct WatchView: View {
         // Leaving the player (Back, or the system closing it) leaves this page too: Back returns to where
         // the video was started from, in one step.
         .fullScreenCover(isPresented: $showPlayer, onDismiss: {
-            model.playback?.pause()
+            if model.playback?.isInPictureInPicture == true {
+                // Shrunk into the corner: it keeps playing there while you browse.
+                NowPlaying.shared.keepForPictureInPicture(model)
+            } else {
+                model.playback?.pause()
+            }
             #if DEBUG
             if CommandLine.arguments.contains("--demo-detail") { return }
             #endif
@@ -354,7 +360,7 @@ struct WatchView: View {
             model = WatchModel(summary: next)
         }
         // Presenting the player covers this page (which fires onDisappear): only leave for real.
-        .onDisappear { if !showPlayer { model.playback?.leave() } }
+        .onDisappear { if !showPlayer, model.playback?.isInPictureInPicture != true { model.playback?.leave() } }
     }
 
     private static var instant: Transaction {

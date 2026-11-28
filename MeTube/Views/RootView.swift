@@ -119,6 +119,11 @@ struct RootView: View {
             #if os(iOS)
             if minimizeAction == nil { minimizeAction = MinimizeVideoAction(run: minimizeVideo) }
             NowPlaying.shared.restoreFromPictureInPicture = { openNowPlaying() }
+            #elseif os(tvOS)
+            // Full screen from Picture in Picture: the video's page again, on Home.
+            NowPlaying.shared.restoreFromPictureInPicture = {
+                if let model = NowPlaying.shared.pictureInPictureModel { show(.video(model.summary)) }
+            }
             #endif
         }
         .environment(\.channelAvatars, avatarsByChannel)

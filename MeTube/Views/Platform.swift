@@ -316,6 +316,15 @@ struct PlayerView: UIViewControllerRepresentable {
         // video, out of it and back to the app. YouTube's videos are almost all SDR; the TV's own mode
         // shows them as they are.
         controller.appliesPreferredDisplayCriteriaAutomatically = false
+        // Swipe down while playing: the system's Info, and the video's comments beside it.
+        if session.details.isLive != true {
+            let comments = UIHostingController(rootView: TVCommentsShelf(videoId: session.details.id, showsHeader: false)
+                .padding(.horizontal, 80))
+            comments.title = "Comments"
+            comments.preferredContentSize = CGSize(width: 1920, height: 520)
+            controller.customInfoViewControllers = [comments]
+        }
+        context.coordinator.session = session
         #endif
         session.attach(controller)
         return controller
@@ -331,14 +340,44 @@ struct PlayerView: UIViewControllerRepresentable {
     #if os(tvOS)
     func makeCoordinator() -> Coordinator { Coordinator(onClose: onClose) }
 
-    final class Coordinator: NSObject, AVPlayerViewControllerDelegate {
+    @MainActor final class Coordinator: NSObject, @preconcurrency AVPlayerViewControllerDelegate {
         var onClose: (() -> Void)?
+        weak var session: PlaybackSession?
+        /// The player, kept while it plays in Picture in Picture (the page that showed it is gone).
+        private var kept: AVPlayerViewController?
+        /// Full screen was chosen from Picture in Picture: the video's page is coming back.
+        private var restoring = false
         init(onClose: (() -> Void)?) { self.onClose = onClose }
 
         func playerViewControllerShouldDismiss(_ playerViewController: AVPlayerViewController) -> Bool {
             guard let onClose else { return true }
             onClose()
             return false
+        }
+
+        // Picture in Picture: the video carries on in the corner while you browse.
+        func playerViewControllerWillStartPictureInPicture(_ playerViewController: AVPlayerViewController) {
+            kept = playerViewController
+            session?.setPictureInPicture(true, keeping: self)
+        }
+
+        /// Full screen from Picture in Picture: the video's page opens again with the same player.
+        func playerViewController(_ playerViewController: AVPlayerViewController,
+                                  restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completion: @escaping (Bool) -> Void) {
+            restoring = true
+            NowPlaying.shared.restoreFromPictureInPicture?()
+            // Once the page and its player are up.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { completion(true) }
+        }
+
+        func playerViewControllerDidStopPictureInPicture(_ playerViewController: AVPlayerViewController) {
+            let session = session
+            session?.setPictureInPicture(false, keeping: self)
+            // Closed from the corner rather than brought back: it stops there, remembered where it was.
+            if !restoring { session?.leave() }
+            NowPlaying.shared.pictureInPictureEnded(restored: restoring)
+            restoring = false
+            kept = nil
         }
     }
     #endif

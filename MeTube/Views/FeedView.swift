@@ -94,10 +94,11 @@ struct FeedView: View {
         .navigationSubtitle(macSubtitle)
         .toolbar { macToolbar }
         #endif
-        // iPhone: Groups, Unwatched and Edit Groups are the chips under the title; the toolbar only has
-        // the profile switcher, once there's more than one profile.
+        // iPhone and iPad: the filter menu and the profile switcher.
         #if os(iOS)
         .toolbar {
+            ToolbarItem(placement: .topBarTrailing) { filterMenu }
+            ToolbarSpacer(.fixed, placement: .topBarTrailing)
             // Just the avatar, not a glass button around it.
             ToolbarItem(placement: .topBarTrailing) { ProfileMenu(size: 34) }
                 .sharedBackgroundVisibility(.hidden)
@@ -128,8 +129,12 @@ struct FeedView: View {
     private var content: some View {
         ScrollView {
             #if os(tvOS)
-            // Full-bleed artwork under the tab bar, as on the Apple TV home screen.
+            // Full-bleed artwork under the sidebar's pill.
             if let record = inProgress.first { TVHomeHero(record: record) }
+            #elseif os(iOS)
+            // What you were watching, full width under the title. (Drawn up under the title bar, the
+            // page was left shifted into the status bar after a video closed.)
+            if showsHero { ContinueWatchingHero(records: inProgress) }
             #endif
             // Not a lazy stack: the rows above are few, and the videos are one grid (see `VideoSections`).
             VStack(alignment: .leading, spacing: Layout.sectionSpacing) {
@@ -150,15 +155,21 @@ struct FeedView: View {
                 if showsTopPicks { TopPicksRow(picks: TopPicksModel.shared.picks).focusSection() }
                 FeedFilterBar(groupId: $groupId, hideWatched: $hideWatched) { editingGroups = true }
                 #else
-                // Your channels first, then what's picked for you.
-                ChannelStrip(subscriptions: subscriptions, videos: feed.videos, watched: watchedIds)
+                // Your channels first, then what's picked for you. Unwatched and the groups' editor are in
+                // the toolbar's filter menu; the group chips stay here, one tap from the timeline.
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("New from Your Channels").font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
+                    ChannelStrip(subscriptions: subscriptions, videos: feed.videos, watched: watchedIds)
+                }
                 if showsTopPicks { TopPicksRow(picks: TopPicksModel.shared.picks) }
-                FeedFilterBar(groupId: $groupId, hideWatched: $hideWatched) { editingGroups = true }
+                FeedFilterBar(groupId: $groupId, hideWatched: $hideWatched, compact: true) { editingGroups = true }
                 #endif
-                #if !os(tvOS)
+                #if os(macOS)
                 if !inProgress.isEmpty && activeGroup == nil {
                     ContinueWatchingRow(records: inProgress)
                 }
+                #endif
+                #if !os(tvOS)
                 if !listening.isEmpty && activeGroup == nil {
                     ContinueListeningRow(records: listening)
                 }
@@ -188,6 +199,32 @@ struct FeedView: View {
         #endif
         .refreshable { await feed.refresh(channels: channels) }
     }
+
+    #if os(iOS)
+    /// The Continue Watching hero heads Home when something's started (not while a group is picked).
+    private var showsHero: Bool { !inProgress.isEmpty && activeGroup == nil }
+
+    /// Unwatched, the group, and the groups' editor, in one menu; filled while a filter is on.
+    private var filterMenu: some View {
+        Menu {
+            Toggle("Unwatched Only", systemImage: "eye.slash", isOn: $hideWatched)
+                .toggleStyle(.automatic)  // a menu's checkmark, not the app's red switch
+            if !groupList.isEmpty {
+                Picker("Group", selection: $groupId) {
+                    Text("All Channels").tag("")
+                    ForEach(groupList.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) { group in
+                        Text(group.name).tag(group.groupId)
+                    }
+                }
+            }
+            Divider()
+            Button(groupList.isEmpty ? "New Group…" : "Edit Groups…", systemImage: "folder.badge.plus") { editingGroups = true }
+        } label: {
+            Label("Filter", systemImage: hideWatched || activeGroup != nil ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
+        }
+        .accessibilityValue([hideWatched ? "Unwatched only" : nil, activeGroup?.name].compactMap { $0 }.joined(separator: ", "))
+    }
+    #endif
 
     /// Top Picks belong to the whole feed, not to one group of channels.
     private var showsTopPicks: Bool { activeGroup == nil && TopPicksModel.shared.picks.count >= 3 }
@@ -400,6 +437,163 @@ struct ContinueWatchingRow: View {
     }
 
     private func remaining(_ record: WatchRecord) -> String? {
+        guard let length = record.lengthSeconds else { return nil }
+        let minutes = max(1, Int((Double(length) - record.position) / 60))
+        return "\(minutes) min left"
+    }
+}
+#endif
+
+// MARK: - Continue Watching hero (iPhone and iPad)
+
+#if os(iOS)
+/// The top of Home: the videos you started, one at a time across the full width, paged sideways.
+/// Resume, and a button to keep it in Watch Later.
+struct ContinueWatchingHero: View {
+    let records: [WatchRecord]
+    @State private var shown: String?
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    private var height: CGFloat { sizeClass == .regular ? 520 : 480 }
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            LazyHStack(spacing: 0) {
+                ForEach(records) { record in
+                    HeroPage(record: record)
+                        .containerRelativeFrame(.horizontal)
+                        .id(record.videoId)
+                }
+            }
+            .scrollTargetLayout()
+        }
+        .scrollTargetBehavior(.paging)
+        .scrollPosition(id: $shown)
+        .scrollIndicators(.hidden)
+        .frame(height: height)
+        .overlay(alignment: .bottom) {
+            if records.count > 1 { dots.padding(.bottom, 14) }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Continue Watching")
+    }
+
+    /// Which page is showing, and how many there are.
+    private var dots: some View {
+        let current = records.firstIndex { $0.videoId == shown } ?? 0
+        return HStack(spacing: 7) {
+            ForEach(records.indices, id: \.self) { index in
+                Circle()
+                    .fill(.white.opacity(index == current ? 1 : 0.35))
+                    .frame(width: 6, height: 6)
+            }
+        }
+        .animation(.smooth(duration: 0.2), value: current)
+        .accessibilityHidden(true)
+    }
+}
+
+/// One video of the hero: its picture under the title and the words over a darkened foot.
+private struct HeroPage: View {
+    let record: WatchRecord
+    @Environment(\.channelAvatars) private var avatars
+    @Environment(\.modelContext) private var context
+    /// The page's own appearance (the hero itself is always dark).
+    @Environment(\.colorScheme) private var pageScheme
+
+    var body: some View {
+        // The page's own size decides; the picture fills it, cropped (filling must not widen the page).
+        Color.clear
+            .overlay {
+                RemoteImage(url: URL(string: "https://i.ytimg.com/vi/\(record.videoId)/maxresdefault.jpg"), maxPixels: 1600,
+                            fallback: URL(string: "https://i.ytimg.com/vi/\(record.videoId)/hqdefault.jpg")) {
+                    Rectangle().fill(.quaternary)
+                }
+                .scaledToFill()
+            }
+            .clipped()
+            // Dark at the foot, for the words.
+            .overlay {
+                LinearGradient(stops: [.init(color: .clear, location: 0),
+                                       .init(color: .clear, location: 0.32),
+                                       .init(color: .black.opacity(0.65), location: 0.6),
+                                       .init(color: .black.opacity(0.92), location: 1)],
+                               startPoint: .top, endPoint: .bottom)
+            }
+            // Into the page below, in either appearance, rather than a hard edge.
+            .overlay(alignment: .bottom) {
+                LinearGradient(colors: [.clear, Color(uiColor: .systemBackground)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 28)
+                    .environment(\.colorScheme, pageScheme)
+            }
+            .accessibilityHidden(true)
+            .overlay(alignment: .bottomLeading) {
+                words
+                    .padding(.horizontal, Layout.pagePadding)
+                    .padding(.bottom, 40)
+            }
+        .environment(\.colorScheme, .dark)  // white words on the darkened picture, in either appearance
+        .contextMenu {
+            // Back to the start: it stays in History, and no longer counts as started.
+            Button("Remove from Continue Watching", systemImage: "minus.circle") {
+                withAnimation(.smooth(duration: 0.3)) {
+                    record.position = 0
+                    try? context.save()
+                }
+            }
+        } preview: {
+            // The video itself (the page's picture and words are layers a preview can't lift).
+            VideoThumbnail(video: record.summary, progress: record.progress, cornerRadius: 0, maxPixels: 900)
+                .frame(width: 360)
+        }
+    }
+
+    private var words: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                AvatarView(url: record.channelId.flatMap { avatars[$0] }, name: record.author ?? "", size: 24)
+                Text([record.author, "Continue Watching"].compactMap { $0 }.joined(separator: " · "))
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .lineLimit(1)
+            }
+            Text(record.summary.displayTitle)
+                .font(.title.weight(.heavy))
+                .foregroundStyle(.white)
+                .lineLimit(2)
+            if let progress = record.progress {
+                HStack(spacing: 10) {
+                    ProgressView(value: progress)
+                        .tint(.white)
+                        .frame(width: 90)
+                    if let left = remaining {
+                        Text(left).font(.footnote).foregroundStyle(.white.opacity(0.75))
+                    }
+                }
+                .accessibilityElement(children: .combine)
+            }
+            HStack(spacing: 10) {
+                NavigationLink(value: Route.video(record.summary)) {
+                    Label("Resume", systemImage: "play.fill")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.glassProminent)
+                .tint(.white)
+                .foregroundStyle(.black)
+                .controlSize(.large)
+                WatchLaterButton(video: record.summary)
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.glass)
+                    .controlSize(.large)
+                    .buttonBorderShape(.circle)
+            }
+            .padding(.top, 6)
+        }
+        .frame(maxWidth: 560, alignment: .leading)
+    }
+
+    private var remaining: String? {
         guard let length = record.lengthSeconds else { return nil }
         let minutes = max(1, Int((Double(length) - record.position) / 60))
         return "\(minutes) min left"

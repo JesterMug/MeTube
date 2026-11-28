@@ -16,8 +16,9 @@ final class EmbeddedPlayback {
     private(set) var isPlaying = false
     /// Bumped each time it plays to the end (the page offers Up Next).
     private(set) var endedCount = 0
-    /// YouTube's player refused it too (embedding turned off, private, removed).
-    var onFailed: (() -> Void)?
+    /// YouTube's player refused it too (embedding turned off, private, removed), with its error code
+    /// (nil when it never answered).
+    var onFailed: ((Int?) -> Void)?
 
     @ObservationIgnored weak var webView: WKWebView?
     @ObservationIgnored private let context: ModelContext
@@ -63,7 +64,7 @@ final class EmbeddedPlayback {
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(20))
             guard let self, !self.heard else { return }
-            self.onFailed?()
+            self.onFailed?(nil)
         }
     }
 
@@ -83,7 +84,7 @@ final class EmbeddedPlayback {
             endedCount += 1
         case "error":
             save(force: true)
-            onFailed?()
+            onFailed?(message["code"] as? Int)
         default:
             break
         }

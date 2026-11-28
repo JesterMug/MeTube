@@ -186,6 +186,8 @@ struct VideoThumbnail: View {
             #if !os(tvOS)
             .overlay(alignment: .topTrailing) { DownloadedBadge(id: video.id) }
             #endif
+            // Found private or removed when it was opened: dimmed, and said so in the corner.
+            .overlay(alignment: .topLeading) { UnavailableBadge(videoId: video.id, small: maxPixels < 300) }
             .overlay(alignment: .bottomTrailing) {
                 if showsDuration, let duration = video.duration ?? DurationStore.shared.text(for: video.id) {
                     // A small picture (a list row's) gets a smaller badge, tucked into its corner.
@@ -568,3 +570,31 @@ struct ChannelAvatarLink: View {
     }
 }
 #endif
+
+/// Over a video's picture once it was found private or removed (see `UnavailableVideos`).
+private struct UnavailableBadge: View {
+    let videoId: String
+    let small: Bool
+
+    var body: some View {
+        if let label = UnavailableVideos.shared.label(for: videoId) {
+            ZStack(alignment: .topLeading) {
+                Color.black.opacity(0.5)
+                // Symbol and word side by side, as written (a Label can drop its word in a list row).
+                HStack(spacing: 4) {
+                    Image(systemName: label == "Private" ? "lock.fill" : "video.slash.fill")
+                    Text(label).lineLimit(1)
+                }
+                .font(.system(size: small ? 10 : 12, weight: .semibold))
+                .foregroundStyle(.white)
+                .fixedSize()
+                .accessibilityElement(children: .combine)
+                    .padding(.horizontal, small ? 6 : 7)
+                    .padding(.vertical, 3)
+                    .background(.black.opacity(0.6), in: .capsule)
+                    .padding(small ? 4 : 8)
+            }
+            .allowsHitTesting(false)
+        }
+    }
+}

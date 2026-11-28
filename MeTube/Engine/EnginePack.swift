@@ -40,7 +40,16 @@ enum EnginePack {
         return try? JSONDecoder().decode(Info.self, from: data)
     }()
 
+    /// Asset packs live in the app's App Group container, and Apple's manager stops the app outright if
+    /// it's used without one (a build that isn't signed with the group). So it's only used when the
+    /// container is really there.
+    static let isAvailable: Bool = {
+        guard let group = Bundle.main.object(forInfoDictionaryKey: "BAAppGroupID") as? String, !group.isEmpty else { return false }
+        return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) != nil
+    }()
+
     private static func resolve() -> Files? {
+        guard isAvailable else { return nil }
         let manager = AssetPackManager.shared
         guard manager.assetPackIsAvailableLocally(withID: id) else { return nil }
         func file(_ name: String) -> URL? { try? manager.url(for: FilePath("\(folder)/\(name)")) }
@@ -79,6 +88,7 @@ enum EnginePack {
     /// at low priority, so it's here (and used) from the next launch. The system also updates the pack
     /// by itself; this covers a device that hasn't been given the new one yet.
     static func refreshInBackground() {
+        guard isAvailable else { return }
         let now = Date.now.timeIntervalSince1970
         guard now - UserDefaults.standard.double(forKey: checkedKey) > 12 * 3600 else { return }
         UserDefaults.standard.set(now, forKey: checkedKey)

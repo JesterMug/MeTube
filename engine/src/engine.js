@@ -372,6 +372,9 @@ async function potTube() {
 async function infoFor(id, route) {
   if (route === 'hls') {
     const info = await (await yt()).getBasicInfo(id, { client: 'VISIONOS' });
+    // YouTube's own reason first (a private video says so), not just the missing stream.
+    const status = info.playability_status;
+    if (status?.status && status.status !== 'OK' && status.reason) throw new Error(status.reason);
     if (!info.streaming_data?.hls_manifest_url) throw new Error('no HLS manifest');
     return info;
   }
@@ -388,6 +391,11 @@ async function infoFor(id, route) {
   return info;
 }
 
+// Answers that are the same on every route, so the rest aren't tried and the reason reaches the app:
+// private, removed or unavailable, age-restricted, members only, not started yet. ("Not available",
+// which videos made for children get on some routes, isn't one: other routes play them.)
+const DEFINITIVE = /\bprivate\b|\bunavailable\b|been removed|no longer available|terminated|confirm your age|inappropriate for some users|members|join this channel|premier|will begin|scheduled/i;
+
 /// `avoid`: routes that already failed for this video (the app retries with the rest).
 async function video({ id, avoid = [], route: only }) {
   const routes = only ? [only] : ROUTES.filter((r) => !avoid.includes(r));
@@ -398,6 +406,7 @@ async function video({ id, avoid = [], route: only }) {
       const status = candidate.playability_status;
       if (status?.status && status.status !== 'OK') {
         lastError = new Error(status.reason || `Video is not playable (${status.status})`);
+        if (DEFINITIVE.test(lastError.message)) throw lastError;
         continue;
       }
       const sd = candidate.streaming_data;
@@ -407,7 +416,10 @@ async function video({ id, avoid = [], route: only }) {
       }
       info = candidate; route = r;
       break;
-    } catch (e) { lastError = e; }
+    } catch (e) {
+      lastError = e;
+      if (DEFINITIVE.test(e?.message ?? '')) break;
+    }
   }
   if (!info) throw lastError ?? new Error('This video can\'t be played right now.');
   const b = info.basic_info;

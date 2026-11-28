@@ -9,7 +9,8 @@ final class WatchModel {
     private(set) var details: VideoDetails?
     private(set) var extras: WatchExtras?
     private(set) var playback: PlaybackSession?
-    private(set) var errorMessage: String?
+    /// Why it can't play (nil while it can, or while it's loading).
+    private(set) var problem: PlaybackProblem?
     /// False once the page is covered or gone: a video that finishes loading then must not start.
     var isVisible = true
     /// Playing when the page was covered, so coming back picks it up again.
@@ -167,20 +168,20 @@ final class WatchModel {
         let player = EmbeddedPlayback(videoId: summary.id, title: known?.title ?? summary.title, author: known?.author ?? summary.author,
                                       channelId: known?.channelId ?? summary.channelId, lengthSeconds: known?.lengthSeconds,
                                       context: context, autoplay: autoplay && isVisible)
-        player.onFailed = { [weak self] in self?.embeddedFailed() }
+        player.onFailed = { [weak self] code in self?.embeddedFailed(code: code) }
         embedded = player
     }
 
-    /// YouTube's player refused it too (or never answered).
-    private func embeddedFailed() {
+    /// YouTube's player refused it too, or never answered. Its code 100 means removed or private.
+    private func embeddedFailed(code: Int?) {
         embedded = nil
-        errorMessage = "YouTube isn't letting KoTube play this video right now."
+        fail(code == 100 ? .unavailable : .refused)
     }
     #endif
 
     /// Try Again after it couldn't play: from the start, on every route.
     func prepareRetry() {
-        errorMessage = nil
+        problem = nil
         failedRoutes = []
         details = nil
         #if !os(tvOS)
@@ -188,19 +189,10 @@ final class WatchModel {
         #endif
     }
 
-    /// Why the video can't play, in words for the page (the engine's own are for the log).
-    private static func explain(_ error: Error, afterStreamFailure: Bool) -> String {
-        // It started, then YouTube refused the rest on every route: what happens to videos made for
-        // children, which YouTube only serves in full to its own apps.
-        if afterStreamFailure {
-            return "YouTube stopped this video part way. Some videos, like ones made for children, only play in full on YouTube."
-        }
-        let text = error.localizedDescription
-        let refusals = ["no HLS manifest", "No playable streams", "not available", "page needs to be reloaded"]
-        if refusals.contains(where: { text.localizedCaseInsensitiveContains($0) }) {
-            return "YouTube isn't letting KoTube play this video right now."
-        }
-        return text
+    /// It can't play: said on the page, and a private or removed video is remembered for History.
+    private func fail(_ problem: PlaybackProblem) {
+        self.problem = problem
+        UnavailableVideos.shared.note(problem, for: summary.id)
     }
 
     /// The stream failed while playing: reload on the next route, carrying on from the same point.
@@ -269,18 +261,20 @@ final class WatchModel {
             #if !os(tvOS)
             if isVisible, playback != nil { NowPlaying.shared.adopt(self) }
             #endif
+            UnavailableVideos.shared.cleared(summary.id)
         } catch {
             #if !os(tvOS)
             // Refused (the bot check, a video YouTube won't serve to other players): YouTube's own
             // player is tried before giving up. Offline it fails too, and says so.
-            if !isOffline {
+            let problem = PlaybackProblem(error, afterStreamFailure: !failedRoutes.isEmpty)
+            if problem.triesYouTubePlayer, !isOffline {
                 startEmbedded(context: context, autoplay: autoplay)
                 PlayQueue.shared.started(summary.id)
             } else {
-                errorMessage = Self.explain(error, afterStreamFailure: !failedRoutes.isEmpty)
+                fail(problem)
             }
             #else
-            errorMessage = Self.explain(error, afterStreamFailure: !failedRoutes.isEmpty)
+            fail(PlaybackProblem(error, afterStreamFailure: !failedRoutes.isEmpty))
             #endif
         }
         extras = await extrasTask
@@ -452,8 +446,8 @@ struct WatchView: View {
                         // page go in the same instant, rather than one sliding away after the other.
                         withTransaction(Self.instant) { showPlayer = false }
                     }).ignoresSafeArea()
-                } else if let error = model.errorMessage {
-                    ContentUnavailableView("Can't Play This Video", systemImage: "exclamationmark.triangle", description: Text(error))
+                } else if let problem = model.problem {
+                    ContentUnavailableView(problem.title, systemImage: problem.symbol, description: Text(problem.message))
                 } else {
                     ProgressView()  // black screen + centered spinner (HIG)
                 }
@@ -859,8 +853,8 @@ struct WatchView: View {
                     AppleMusicRow(song: song).transition(.opacity)
                 }
                 #endif
-                // Live streams have live chat instead of comments.
-                if model.details?.isLive == true {
+                // Live streams have live chat instead of comments; a private or removed video has none to show.
+                if model.details?.isLive == true || isGone {
                     EmptyView()
                 } else if isCompact {
                     CommentsPreview(videoId: model.summary.id).id(model.summary.id)
@@ -893,9 +887,9 @@ struct WatchView: View {
     /// The video's details haven't arrived yet (and haven't failed).
     private var isLoadingDetails: Bool {
         #if os(tvOS)
-        model.details == nil && model.errorMessage == nil
+        model.details == nil && model.problem == nil
         #else
-        model.details == nil && model.errorMessage == nil && model.embedded == nil
+        model.details == nil && model.problem == nil && model.embedded == nil
         #endif
     }
 
@@ -994,28 +988,14 @@ struct WatchView: View {
                         RemoteImage(url: model.summary.thumbnail.flatMap(URL.init(string:)) ?? URL(string: "https://i.ytimg.com/vi/\(model.summary.id)/hqdefault.jpg"),
                                     maxPixels: 720) { Color.black }
                             .scaledToFill()
-                            .opacity(model.errorMessage == nil ? 1 : 0.25)
+                            .opacity(model.problem == nil ? 1 : 0.25)
                     }
                     .clipped()
-                if let error = model.errorMessage {
-                    ContentUnavailableView {
-                        Label("Can't Play This Video", systemImage: "exclamationmark.triangle")
-                    } description: {
-                        Text(error)
-                    } actions: {
-                        Button("Try Again") {
-                            model.prepareRetry()
-                            reloads += 1
-                        }
-                        .buttonStyle(.glass)
-                        .controlSize(.small)
-                        if let youTube = URL(string: "https://www.youtube.com/watch?v=\(model.summary.id)") {
-                            Link(destination: youTube) { Label("Open in YouTube", systemImage: "arrow.up.forward.app") }
-                                .buttonStyle(.glass)
-                                .controlSize(.small)
-                        }
+                if let problem = model.problem {
+                    PlaybackProblemView(problem: problem, videoId: model.summary.id) {
+                        model.prepareRetry()
+                        reloads += 1
                     }
-                    .foregroundStyle(.white)
                 } else {
                     ProgressView().controlSize(.large).tint(.white)
                 }
@@ -1185,7 +1165,14 @@ struct WatchView: View {
         }
     }
 
-    private var relatedColumn: some View {
+    /// Private or removed, with nothing came back for it: Up Next and Comments are left out.
+    private var isGone: Bool { model.problem?.isLasting == true && model.extras == nil }
+
+    @ViewBuilder private var relatedColumn: some View {
+        if !isGone { relatedList }
+    }
+
+    private var relatedList: some View {
         @Bindable var queue = queue
         return VStack(alignment: .leading, spacing: 18) {
             if queue.list != nil {

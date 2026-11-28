@@ -120,6 +120,21 @@ final class WatchModel {
     private var failedRoutes: [String] = []
     @ObservationIgnored private var loadContext: ModelContext?
 
+    /// Why the video can't play, in words for the page (the engine's own are for the log).
+    private static func explain(_ error: Error, afterStreamFailure: Bool) -> String {
+        // It started, then YouTube refused the rest on every route: what happens to videos made for
+        // children, which YouTube only serves in full to its own apps.
+        if afterStreamFailure {
+            return "YouTube stopped this video part way. Some videos, like ones made for children, only play in full on YouTube."
+        }
+        let text = error.localizedDescription
+        let refusals = ["no HLS manifest", "No playable streams", "not available", "page needs to be reloaded"]
+        if refusals.contains(where: { text.localizedCaseInsensitiveContains($0) }) {
+            return "YouTube isn't letting KoTube play this video right now."
+        }
+        return text
+    }
+
     /// The stream failed while playing: reload on the next route, carrying on from the same point.
     private func streamFailed() {
         guard !isOffline, let route = details?.route, !failedRoutes.contains(route), let context = loadContext else { return }
@@ -190,7 +205,7 @@ final class WatchModel {
             if isVisible { NowPlaying.shared.adopt(self) }
             #endif
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = Self.explain(error, afterStreamFailure: !failedRoutes.isEmpty)
         }
         extras = await extrasTask
         // What YouTube says this is (a song, a podcast episode, its category), for the watch log.
@@ -870,8 +885,18 @@ struct WatchView: View {
                     }
                     .clipped()
                 if let error = model.errorMessage {
-                    ContentUnavailableView("Can't Play This Video", systemImage: "exclamationmark.triangle", description: Text(error))
-                        .foregroundStyle(.white)
+                    ContentUnavailableView {
+                        Label("Can't Play This Video", systemImage: "exclamationmark.triangle")
+                    } description: {
+                        Text(error)
+                    } actions: {
+                        if let youTube = URL(string: "https://www.youtube.com/watch?v=\(model.summary.id)") {
+                            Link(destination: youTube) { Label("Open in YouTube", systemImage: "arrow.up.forward.app") }
+                                .buttonStyle(.glass)
+                                .controlSize(.small)
+                        }
+                    }
+                    .foregroundStyle(.white)
                 } else {
                     ProgressView().controlSize(.large).tint(.white)
                 }

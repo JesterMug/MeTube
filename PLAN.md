@@ -446,3 +446,33 @@ Waiting on Xcode with the iOS 27.3 SDK (not installed; checked in the 27.2 SDK's
 Sources: developer.apple.com/documentation/appintents (app-schema-domains, app-schema-domain-video,
 siri-ai-developer-preview, making-app-entities-available-in-spotlight,
 providing-contextual-cues-to-apple-intelligence-and-siri).
+
+## Next phases (decided 28 Nov 2026)
+
+**Phase 2: engine updates as Apple-hosted asset packs.** Engine fixes ship as a pack version you
+upload with Transporter, without an app build. Internal TestFlight needs no App Review; packs only
+go through review for the App Store or external testers (confirm with a small test pack first).
+
+**Phase 3: other Apple features.**
+- On-device generated subtitles, for videos that have none (no translated subtitles).
+- Apple TV Top Shelf: Continue Watching and Watch Later on the Home Screen.
+- Handoff of the playing video between devices.
+- Control Center controls: Play Watch Later, Pick for Me.
+- Downloads Live Activity.
+- Apple Intelligence reading thumbnails (images) for topics, Pick for Me and Recap.
+- Siri on-screen awareness.
+- Dropped: CarPlay, Private Cloud Compute, translated subtitles.
+
+**When iOS 27.3 is released (reminder):** the Siri video domain and Siri AI features above only
+compile with the 27.3 SDK and only run on 27.3. Once Xcode 27.3 is out of beta and builds are made
+with it, update What's New (WelcomeView `newest`) with what then works with Siri, and check each
+item on a 27.3 device first.
+
+## Videos made for children (28 Nov 2026)
+
+YouTube's visionOS client says they're "not available", so there's no HLS stream; only the iOS
+client answers, with direct streams that YouTube refuses past the first minute without a
+proof-of-origin token. Tokens minted in the app's hidden web view are rejected (the token itself,
+checked in Node). BotGuard accepts jsdom's environment but not the web view's; passing it by
+faking a browser environment is not something we build. The app plays what it can, then says why
+it stopped and offers Open in YouTube.

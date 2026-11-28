@@ -361,7 +361,8 @@ struct PlaylistView: View {
                 .padding(.horizontal, Layout.pagePadding)
                 .padding(.top, 8)
                 .padding(.bottom, 18)
-            Table(macRows, selection: $tableSelection, sortOrder: $sortOrder) {
+            let rows = macRows
+            Table(of: PlaylistRow.self, selection: $tableSelection, sortOrder: $sortOrder) {
                 TableColumn("#", value: \.position) { row in
                     Text(row.position.formatted())
                         .font(.callout.monospacedDigit())
@@ -396,6 +397,15 @@ struct PlaylistView: View {
                     Text(Self.addedText(row.added)).foregroundStyle(.muted).lineLimit(1)
                 }
                 .width(min: 70, ideal: 96, max: 130)
+            } rows: {
+                // Each row drags as its YouTube link (so it can go to Messages or a browser too); dropped
+                // between rows of this list, it moves there.
+                ForEach(rows) { row in
+                    TableRow(row).draggable(row.item.summary.watchURL)
+                }
+                .dropDestination(for: URL.self) { index, urls in
+                    reorder(urls.compactMap(Self.videoId(in:)), toRow: index, of: rows)
+                }
             }
             .tableStyle(.inset)
             .alternatingRowBackgrounds(.enabled)
@@ -479,6 +489,41 @@ struct PlaylistView: View {
         }
         if !sortOrder.isEmpty { rows.sort(using: sortOrder) }
         return rows
+    }
+
+    /// The video a dragged link is to, if it's a YouTube watch link.
+    private static func videoId(in url: URL) -> String? {
+        URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "v" }?.value
+    }
+
+    /// Moves the dropped videos (those of this list; a link from elsewhere is left alone) to just before
+    /// the row they were dropped on, in the order they're shown. The list is newest first, so they take
+    /// dates between their new neighbours'. Liked Videos keeps the order things were liked in.
+    private func reorder(_ ids: [String], toRow index: Int, of rows: [PlaylistRow]) {
+        guard !isLiked else { return }
+        let dropped = Set(ids)
+        let moving = rows.map(\.item).filter { dropped.contains($0.videoId) }
+        guard !moving.isEmpty else { return }
+        // Placed before the first row at the drop that isn't moving, else after the last one above it.
+        let order = items.filter { !dropped.contains($0.videoId) }
+        let before = rows.dropFirst(index).first { !dropped.contains($0.id) }
+        let after = rows.prefix(index).last { !dropped.contains($0.id) }
+        let at: Int
+        if let before, let position = order.firstIndex(where: { $0.videoId == before.id }) {
+            at = position
+        } else if let after, let position = order.firstIndex(where: { $0.videoId == after.id }) {
+            at = position + 1
+        } else {
+            at = 0
+        }
+        withAnimation(.smooth) {
+            PlaylistOrder.place(moving, at: at, among: order)
+            playlist?.updatedAt = .now
+            try? context.save()
+            // Moved by hand: the list shows in its own order again.
+            sortOrder = []
+        }
+        tableSelection = Set(moving.map(\.videoId))
     }
 
     private func removeSelected() {
@@ -643,25 +688,9 @@ struct PlaylistView: View {
 
     /// The list is newest first, so a moved video takes a date between its new neighbours'.
     private func move(from source: IndexSet, to destination: Int) {
-        guard let first = source.first else { return }
-        var order = items
-        let moved = order[first]
-        order.move(fromOffsets: source, toOffset: destination)
-        guard let index = order.firstIndex(where: { $0.persistentModelID == moved.persistentModelID }) else { return }
-        let newer = index > 0 ? order[index - 1].addedAt : nil
-        let older = index < order.count - 1 ? order[index + 1].addedAt : nil
-        switch (newer, older) {
-        case let (newer?, older?) where newer.timeIntervalSince(older) > 0.002:
-            moved.addedAt = older.addingTimeInterval(newer.timeIntervalSince(older) / 2)
-        case (nil, let older?):
-            moved.addedAt = max(.now, older.addingTimeInterval(1))
-        case (let newer?, nil):
-            moved.addedAt = newer.addingTimeInterval(-1)
-        default:
-            // Neighbours added at the same moment: space the whole list out, keeping this order.
-            let top = order.first?.addedAt ?? .now
-            for (offset, item) in order.enumerated() { item.addedAt = top.addingTimeInterval(-Double(offset)) }
-        }
+        let moving = source.map { items[$0] }
+        let rest = items.enumerated().filter { !source.contains($0.offset) }.map(\.element)
+        PlaylistOrder.place(moving, at: destination - source.count(where: { $0 < destination }), among: rest)
         playlist?.updatedAt = .now
         try? context.save()
         swiped += 1
@@ -1039,9 +1068,7 @@ struct PlaylistRow: Identifiable {
         title = item.summary.displayTitle
         channel = item.author ?? ""
         // The stored length, or the one written on the picture ("1:02:03").
-        length = item.lengthSeconds ?? item.summary.duration.map { clock in
-            clock.split(separator: ":").reduce(0) { $0 * 60 + (Int($1) ?? 0) }
-        } ?? 0
+        length = item.lengthSeconds ?? item.summary.duration.flatMap(parseDuration) ?? 0
         added = item.addedAt
     }
 

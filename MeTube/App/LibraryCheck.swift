@@ -583,6 +583,33 @@ extension EngineCheck {
                         WhatsNew.isDue(seen: "0.40.0"), WhatsNew.isDue(seen: "0.40.1")],
                        [true, true, true, true, true, true, true, false, false])
 
+                // Moving videos in a playlist by hand: the new order is the order of their dates.
+                func orderCheck(_ dates: [TimeInterval], moving: [String], at index: Int) -> [String] {
+                    let base = Date(timeIntervalSince1970: 1_800_000_000)
+                    let list = zip(["a", "b", "c", "d", "e"], dates).map { id, offset in
+                        PlaylistItem(playlistId: "check", video: VideoSummary(id: id, title: id, author: nil, channelId: nil, duration: nil,
+                                                                             thumbnail: nil, views: nil, published: nil),
+                                     addedAt: base.addingTimeInterval(offset))
+                    }
+                    let moved = moving.compactMap { id in list.first { $0.videoId == id } }
+                    let placed = PlaylistOrder.place(moved, at: index, among: list.filter { !moving.contains($0.videoId) }, now: base)
+                    let byDate = list.sorted { $0.addedAt > $1.addedAt }.map(\.videoId)
+                    // The dates must give the same order as the one returned.
+                    return byDate == placed.map(\.videoId) ? byDate : ["dates disagree"] + byDate
+                }
+                let spaced: [TimeInterval] = [0, -60, -120, -180, -240]
+                expect("playlist order: moved by hand",
+                       [orderCheck(spaced, moving: ["d"], at: 0),
+                        orderCheck(spaced, moving: ["a", "e"], at: 1),
+                        orderCheck(spaced, moving: ["b"], at: 4),
+                        orderCheck([0, 0, 0, 0, 0], moving: ["e"], at: 1),
+                        orderCheck([0, -0.001, -0.002, -0.003, -0.004], moving: ["a", "b"], at: 2)],
+                       [["d", "a", "b", "c", "e"],
+                        ["b", "a", "e", "c", "d"],
+                        ["a", "c", "d", "e", "b"],
+                        ["a", "e", "b", "c", "d"],
+                        ["c", "d", "a", "b", "e"]])
+
                 // Backup and restore into an empty library, twice.
                 expect("backup covers every model", LibraryBackup.coverageProblems(), [String]())
                 let data = try await library.makeBackup()

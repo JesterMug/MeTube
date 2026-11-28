@@ -66,6 +66,38 @@ final class PlaylistItem {
     }
 }
 
+/// Putting videos somewhere else in a playlist by hand. A playlist is newest first, so its order is
+/// the videos' `addedAt` dates: the moved ones take dates between their new neighbours'.
+enum PlaylistOrder {
+    /// `moving` goes in at `index` of `rest` (the list without them). Returns the new order.
+    @discardableResult
+    static func place(_ moving: [PlaylistItem], at index: Int, among rest: [PlaylistItem], now: Date = .now) -> [PlaylistItem] {
+        guard !moving.isEmpty else { return rest }
+        let at = min(max(index, 0), rest.count)
+        var order = rest
+        order.insert(contentsOf: moving, at: at)
+        let count = moving.count
+        let newer = at > 0 ? order[at - 1].addedAt : nil
+        let older = at + count < order.count ? order[at + count].addedAt : nil
+        switch (newer, older) {
+        case let (newer?, older?) where newer.timeIntervalSince(older) > 0.002 * Double(count + 1):
+            let step = newer.timeIntervalSince(older) / Double(count + 1)
+            for (offset, item) in moving.enumerated() { item.addedAt = newer.addingTimeInterval(-step * Double(offset + 1)) }
+        case (nil, let older?):
+            let top = max(now, older.addingTimeInterval(Double(count)))
+            for (offset, item) in moving.enumerated() { item.addedAt = top.addingTimeInterval(-Double(offset)) }
+        case (let newer?, nil):
+            for (offset, item) in moving.enumerated() { item.addedAt = newer.addingTimeInterval(-Double(offset + 1)) }
+        default:
+            // No room between the neighbours (or nothing else in the list): space the whole list out,
+            // keeping the new order.
+            let top = order.first?.addedAt ?? now
+            for (offset, item) in order.enumerated() { item.addedAt = top.addingTimeInterval(-Double(offset)) }
+        }
+        return order
+    }
+}
+
 /// A named set of subscribed channels, used to filter the subscription feed.
 @Model
 final class ChannelGroup {

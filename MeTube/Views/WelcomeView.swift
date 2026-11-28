@@ -180,7 +180,7 @@ struct WelcomeView: View {
                             detail: "The video you started last is at the top of Home, with new uploads from your channels just below.",
                             since: "0.40.0"))
         list.append(Feature(symbol: "list.bullet.rectangle.portrait.fill", color: .orange, title: "Playlists as a list",
-                            detail: "Sort Watch Later and your playlists by title, channel, length or date added, and act on many videos at once.",
+                            detail: "Drag videos in Watch Later and your playlists into the order you want, or sort them by title, channel, length or date added.",
                             since: "0.40.0"))
         list.append(Feature(symbol: "chart.bar.fill", color: .cyan, title: "Your week in History",
                             detail: "Beside your History: how long you've watched this week, day by day, and what you left unfinished.",

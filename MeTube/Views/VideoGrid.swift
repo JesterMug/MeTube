@@ -334,7 +334,7 @@ func copyToPasteboard(_ string: String) {
 #endif
 
 /// The one prominent action on channel and watch pages. Not subscribed: a red "Subscribe" (HIG: one
-/// primary action, tinted for focus). Subscribed: "🔔 Subscribed ⌄" in regular glass, as on YouTube: the
+/// primary action, tinted for focus). Subscribed: "🔔 Subscribed ⌄" in regular glass: the
 /// bell says whether new videos are announced, and the menu turns that on or off, or unsubscribes.
 struct SubscribeButton: View {
     let channelId: String

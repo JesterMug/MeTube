@@ -2,7 +2,7 @@ import Foundation
 
 /// For You (the Search page's first browse tile): the newest uploads from your subscriptions you'd most
 /// likely want, ranked by how much you watch each channel and whether a video's title fits your
-/// interests. Worked out on the device.
+/// interests.
 enum ForYou {
     /// Only the last two weeks' uploads you haven't watched; at most two per channel, so one channel
     /// can't take over.

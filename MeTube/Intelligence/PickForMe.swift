@@ -179,7 +179,7 @@ struct PickForMeView: View {
                     } header: {
                         Label("In the Mood For", systemImage: "apple.intelligence")
                     } footer: {
-                        Text("Optional. Apple Intelligence works out what to look for in your saved videos, on this device.")
+                        Text("Optional. Apple Intelligence works out what to look for in your saved videos.")
                     }
                 }
                 #endif

@@ -36,11 +36,11 @@ struct GlassPlayer: View {
     @State private var showingShortcuts = false
     /// The control bar is too short for everything (small window): drop the total time and PiP.
     @State private var narrowBar = false
-    /// The big play/pause (or ±10) symbol that pops in the middle after a click, like YouTube.
+    /// The big play/pause (or ±10) symbol that pops in the middle after a click.
     @State private var flash: Flash?
     @FocusState private var focused: Bool
     @Environment(\.horizontalSizeClass) private var sizeClass
-    /// Full screen, pinched out: the picture fills the screen (cropped), as YouTube's "zoom to fill".
+    /// Full screen, pinched out: the picture fills the screen (cropped).
     @State private var fillsScreen = false
     #if os(iOS)
     /// The vertical drag on the video, in points (negative is up).
@@ -101,8 +101,8 @@ struct GlassPlayer: View {
             VideoSurface(host: host, player: session.player)
                 .opacity(session.hasEnded ? 0 : 1)
                 // Full screen: the whole picture clear of the notch or Dynamic Island, unless pinched out to
-                // fill the screen. Only that edge: the home indicator sits over the picture, as in Apple's
-                // player, rather than leaving a black band below it.
+                // fill the screen. Only that edge: the home indicator sits over the picture rather than
+                // leaving a black band below it.
                 .padding(isFullScreen && !fillsScreen ? pictureInsets : EdgeInsets())
                 .animation(.smooth(duration: 0.3), value: fillsScreen)
                 .opacity(session.isAudioOnly ? 0 : 1)

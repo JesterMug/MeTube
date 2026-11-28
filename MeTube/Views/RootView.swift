@@ -130,7 +130,7 @@ struct RootView: View {
         #if os(tvOS)
         .tint(.white)  // Apple TV controls are white; focus does the highlighting
         #else
-        // Neutral controls (white in dark mode, black in light), as in Apple's TV app: red is kept for
+        // Neutral controls (white in dark mode, black in light): red is kept for
         // the moments that are KoTube's own (the selected tab, Play All, Subscribe, progress, switches).
         .tint(.primary)
         #if os(iOS)
@@ -310,7 +310,7 @@ struct RootView: View {
     #endif
 
     #if !os(macOS)
-    /// The search tab stands apart from the others, as in Apple Music: iOS 27 does that with `.prominent`.
+    /// The search tab stands apart from the others: iOS 27 does that with `.prominent`.
     private static var searchRole: TabRole {
         #if os(iOS)
         .prominent
@@ -359,7 +359,7 @@ struct RootView: View {
         // search button sits at the bar's right end.
         .background(TabBarTapWatcher { fraction in
             if selection == .search, fraction > 0.78 {
-                // Tapped again: back to an empty search page (as in Apple's apps), keyboard up.
+                // Tapped again: back to an empty search page, keyboard up.
                 searchPath = []
                 appState.resetSearch()
             }

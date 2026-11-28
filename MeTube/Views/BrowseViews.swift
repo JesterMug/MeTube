@@ -8,8 +8,8 @@ enum BrowseDestination: Hashable {
     case topic(Interest)
 }
 
-/// The Search page before you search, as in Apple Music: big tiles to browse, picked from what you
-/// watch. Worked out on the device; Apple Intelligence names the interests when it can.
+/// The Search page before you search: big tiles to browse, picked from what you watch. Apple
+/// Intelligence names the interests when it can.
 @MainActor @Observable
 final class BrowseModel {
     static let shared = BrowseModel()
@@ -130,7 +130,7 @@ struct BrowseGrid: View {
     #endif
 }
 
-/// A tile: the artwork in one colour (Apple Music's duotone), its name over the bottom.
+/// A tile: the artwork in one colour (a duotone), its name over the bottom.
 struct BrowseTileView: View {
     let tile: BrowseModel.Tile
 

@@ -4,8 +4,7 @@ import os
 import FoundationModels
 #endif
 
-/// Apple Intelligence in KoTube: everything runs in Apple's on-device model, so nothing about what you
-/// watch leaves the device. Optional throughout: without it (an older device, Apple TV, or switched
+/// Apple Intelligence in KoTube, through Apple's on-device model (Foundation Models). Optional throughout: without it (an older device, Apple TV, or switched
 /// off) every feature falls back to its plain version.
 enum AppleIntelligence {
     static let enabledKey = "intelligence.enabled"
@@ -61,7 +60,7 @@ enum AppleIntelligence {
     /// The line under the Settings switch.
     static var statusDescription: String {
         switch status {
-        case .ready: "Runs on device."
+        case .ready: "Ready to use."
         case .notSupported: "This device doesn't support Apple Intelligence. Recaps use their standard captions."
         case .turnedOff: "Turn on Apple Intelligence in System Settings to use it in KoTube."
         case .preparing: "Apple Intelligence is still getting ready on this device. Try again soon."

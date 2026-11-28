@@ -560,7 +560,7 @@ struct WatchView: View {
         model.hide()
     }
 
-    /// Plays `video` on this same page (queue, autoplay, Play Now), like YouTube: no pile of pages.
+    /// Plays `video` on this same page (queue, autoplay, Play Now): no pile of pages.
     private func play(_ video: VideoSummary) {
         showUpNext = false
         model.playback?.stop()
@@ -569,7 +569,7 @@ struct WatchView: View {
 
     @ViewBuilder private var page: some View {
         if isCompact {
-            // iPhone (like YouTube): the player stays pinned under the status bar and only the page
+            // iPhone: the player stays pinned under the status bar and only the page
             // below it scrolls, so the video never slides away or under the clock.
             VStack(spacing: 0) {
                 player
@@ -786,7 +786,7 @@ struct WatchView: View {
                 }
                 .buttonStyle(.plain)
                 #if os(macOS)
-                // As on YouTube: Subscribe right by the channel, and Like at the other end of the row.
+                // Subscribe right by the channel, and Like at the other end of the row.
                 SubscribeButton(channelId: channelId, name: model.author, avatarURL: model.channelAvatar)
                     .padding(.leading, 6)
                 Spacer(minLength: 8)
@@ -935,7 +935,7 @@ struct DescriptionBox: View {
             if !stats.isEmpty { Text(stats).font(.subheadline.weight(.semibold)) }
             if let text = text.map(RichText.tidied), !text.isEmpty {
                 #if !os(tvOS)
-                // The video's hashtags up front, as on YouTube: each searches for itself.
+                // The video's hashtags up front: each searches for itself.
                 let tags = RichText.hashtags(in: text)
                 if !tags.isEmpty {
                     ScrollView(.horizontal) {
@@ -977,7 +977,7 @@ struct DescriptionBox: View {
 
 struct RelatedRow: View {
     let video: VideoSummary
-    /// iPhone and iPad: play in place on the same page (like YouTube's app) instead of pushing a page.
+    /// iPhone and iPad: play in place on the same page instead of pushing a page.
     var onPlay: ((VideoSummary) -> Void)? = nil
 
     var body: some View {

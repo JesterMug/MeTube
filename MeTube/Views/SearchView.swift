@@ -190,7 +190,7 @@ struct SearchView: View {
     }
 
     /// Recent searches and the browse tiles: before any search, and (iPhone) whenever the field is open
-    /// and empty, as in Apple Music.
+    /// and empty.
     private var showsStartPage: Bool {
         guard query.isEmpty else { return false }
         #if os(iOS)
@@ -270,7 +270,7 @@ struct SearchView: View {
         }
     }
 
-    /// Before searching, as in Apple Music: the browse tiles; on iPhone, while the field is open and
+    /// Before searching: the browse tiles; on iPhone, while the field is open and
     /// empty, your recent searches instead (tap to search again, swipe to remove). Mac and Apple TV
     /// offer recent searches in the field's suggestions.
     @ViewBuilder private var startPage: some View {

@@ -6,7 +6,7 @@ import FoundationModels
 #endif
 
 /// What a profile likes, from its own library: how much of each channel it has watched lately, and
-/// the topics in what it watches. Read by For You, library search and Pick for Me. Never leaves the device.
+/// the topics in what it watches. Read by For You, library search and Pick for Me. Kept per device, not synced.
 struct Taste: Sendable {
     /// 0...1 per channel ID, from the last three months of watching (1 = the most watched).
     var channels: [String: Double] = [:]

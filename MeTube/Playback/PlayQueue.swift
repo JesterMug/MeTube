@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// What plays after the current video, like YouTube's queue: "Play Next" puts a video at the front,
+/// What plays after the current video: "Play Next" puts a video at the front,
 /// "Add to Queue" at the back. When the queue is empty and Autoplay is on, the first Up Next video
 /// follows instead. Kept per device for the session (not synced: it's about what's on screen now).
 ///

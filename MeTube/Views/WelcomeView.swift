@@ -1,8 +1,8 @@
 import SwiftData
 import SwiftUI
 
-/// Shown once, on first launch: what MeTube is, in the style of Apple's own welcome screens
-/// (icon, large title, a few features with symbols, one prominent Continue). After an update that
+/// Shown once, on first launch: what KoTube is (icon, large title, a few features with symbols, one
+/// prominent Continue). After an update that
 /// brings something new, the same screen says what's new instead (`kind: .whatsNew`).
 struct WelcomeView: View {
     enum Kind: Identifiable { case welcome, whatsNew; var id: Self { self } }
@@ -201,8 +201,8 @@ struct WelcomeView: View {
         if kind == .whatsNew { return whatsNew }
         var list = [
             Feature(symbol: "play.rectangle.fill", color: .metubeRed, title: "Just the videos",
-                    detail: "No ads, no Shorts and no tracking. Sponsor segments are skipped for you."),
-            Feature(symbol: "person.2.fill", color: Color(red: 0.25, green: 0.55, blue: 1), title: "Your subscriptions, privately",
+                    detail: "No ads and no Shorts. Sponsor segments are skipped for you."),
+            Feature(symbol: "person.2.fill", color: Color(red: 0.25, green: 0.55, blue: 1), title: "Your subscriptions, no account needed",
                     detail: "Follow channels without a Google account. Your library syncs through iCloud."),
             Feature(symbol: "shareplay", color: .green, title: "Watch together",
                     detail: "Start SharePlay in FaceTime to watch in sync with friends."),

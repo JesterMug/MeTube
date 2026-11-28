@@ -582,7 +582,7 @@ final class PlaybackSession {
         if !isMuted && volume < 0.02 { setVolume(0.5) }
     }
 
-    /// Dragging the volume slider also unmutes (and dragging to zero mutes), like YouTube.
+    /// Dragging the volume slider also unmutes (and dragging to zero mutes).
     func setVolume(_ value: Float) {
         let clamped = min(max(value, 0), 1)
         volume = clamped

@@ -71,7 +71,7 @@ struct LikeButton: View {
             }
             .pillStyle()
             #else
-            // A glass capsule like YouTube's: like and its count, a hairline, then the dislike count.
+            // A glass capsule: like and its count, a hairline, then the dislike count.
             HStack(spacing: 10) {
                 likeButton.buttonStyle(.plain)
                 if let votes {

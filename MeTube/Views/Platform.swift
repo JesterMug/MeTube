@@ -98,8 +98,8 @@ struct AccentSwitch: ToggleStyle {
 #endif
 
 #if os(tvOS)
-/// A whole row as one focusable item on Apple TV: when focused it lifts onto a soft plate, like rows
-/// in the system's own apps, instead of the default effect landing on one image inside it.
+/// A whole row as one focusable item on Apple TV: when focused it lifts onto a soft plate, instead of
+/// the default effect landing on one image inside it.
 struct TVRowButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         TVRow(label: configuration.label, pressed: configuration.isPressed)
@@ -427,7 +427,7 @@ extension ButtonStyle where Self == PressableButtonStyle {
 #if os(iOS)
 extension View {
     /// The title of a tab's own page: large, on the leading side, in the navigation bar itself, on the
-    /// same row as its buttons (as in Apple Music), rather than in a band of its own below them.
+    /// same row as its buttons, rather than in a band of its own below them.
     func tabPageTitle() -> some View {
         toolbarTitleDisplayMode(.inlineLarge)
     }

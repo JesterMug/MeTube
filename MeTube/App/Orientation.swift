@@ -1,7 +1,7 @@
 #if os(iOS)
 import UIKit
 
-/// iPhone orientation, like YouTube: the app is portrait, and the full-screen player turns it to
+/// iPhone orientation: the app is portrait, and the full-screen player turns it to
 /// landscape (and back when it closes). iPad rotates freely.
 @MainActor
 enum Orientation {

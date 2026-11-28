@@ -77,6 +77,8 @@ struct RootView: View {
     /// Where the page zooms from (the tapped thumbnail), then back to (the mini player, once its
     /// video is the one playing).
     @State private var coverSourceID = ""
+    /// The video layer's page is loading: it isn't pulled closed until it's playing (or can't).
+    @State private var coverLoading = false
     private static let zoomsWatchPage = UIDevice.current.userInterfaceIdiom == .phone
     #endif
 
@@ -383,7 +385,18 @@ struct RootView: View {
                 .environment(\.videoTransition, nil)
                 // Apple's zoom: out of the thumbnail or mini player, and a drag down zooms it back.
                 .navigationTransition(.zoom(sourceID: coverSourceID, in: videoTransition))
+                // While the video loads, the page closes with its minimise button rather than a pull:
+                // when it starts playing, the zoom's target moves to the mini player, and a pull
+                // under way at that moment lost hold of the page, which flew off across the screen.
+                .interactiveDismissDisabled(coverLoading)
             }
+        }
+        // Held a moment after it starts too, so the zoom's move to the mini player has settled before
+        // a pull can begin.
+        .task(id: NowPlaying.shared.pageLoading) {
+            let loading = NowPlaying.shared.pageLoading
+            if !loading, coverLoading { try? await Task.sleep(for: .milliseconds(400)) }
+            if !Task.isCancelled { coverLoading = loading }
         }
         // A soft tap as a video opens or tucks into the mini player.
         .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.6), trigger: coverOpen)

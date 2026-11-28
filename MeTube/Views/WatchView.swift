@@ -600,6 +600,11 @@ struct WatchView: View {
         .onKeyPress(phases: .down) { press in model.playback?.handle(press) ?? .ignored }
         .onAppear { pageAppeared() }
         .onDisappear { pageDisappeared() }
+        #if os(iOS)
+        // Told to the video layer, which can't be pulled closed while it's so (see RootView).
+        .onChange(of: isLoadingVideo, initial: true) { _, loading in NowPlaying.shared.pageLoading = loading }
+        .onDisappear { NowPlaying.shared.pageLoading = false }
+        #endif
         .background(alignment: .top) { ambientGlow }
         .task(id: "\(model.summary.id)#\(reloads)") { await model.load(context: context, autoplay: true) }
         .onChange(of: model.playback?.finishedCount) { _, count in
@@ -883,6 +888,11 @@ struct WatchView: View {
         .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 14, style: .continuous))
         .transition(.opacity)
     }
+
+    #if os(iOS)
+    /// Nothing playing yet in either player, and nothing gone wrong: the video is still on its way.
+    private var isLoadingVideo: Bool { model.playback == nil && model.embedded == nil && model.problem == nil }
+    #endif
 
     /// The video's details haven't arrived yet (and haven't failed).
     private var isLoadingDetails: Bool {

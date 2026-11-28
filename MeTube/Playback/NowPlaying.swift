@@ -28,6 +28,8 @@ final class NowPlaying {
     /// The tab bar has collapsed (the list is being scrolled down): the mini player moves into it, between
     /// the current tab and the search button, as the tab bar's accessory. Tracked from the lists' scrolling.
     var tabBarCollapsed = false
+    /// The video page in front is still loading its video (iPhone: it can't be pulled closed then).
+    var pageLoading = false
 
     /// A page has put a bar of its own along the bottom (History's Select All / Remove): the mini
     /// player steps aside for it, and comes back when the bar goes. Playback carries on.

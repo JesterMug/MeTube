@@ -6,13 +6,16 @@
 #
 #   scripts/make-engine-pack.sh            build the engine (npm run build), then the pack
 #   scripts/make-engine-pack.sh --no-build package the engine files as they are
+#   scripts/make-engine-pack.sh --test     the engine as it is, under a newer revision (the pack's
+#                                          copy only; the app's own is untouched): checks that
+#                                          installed builds pick up an Apple-hosted pack
 #
 # The pack lands in build/asset-packs/engine-<revision>.aar.
 set -euo pipefail
 ROOT="${0:A:h:h}"
 export PATH="$HOME/.local/node/bin:$PATH"
 
-if [[ "${1:-}" != "--no-build" ]]; then
+if [[ "${1:-}" != "--no-build" && "${1:-}" != "--test" ]]; then
   (cd "$ROOT/engine" && npm run -s build)
 fi
 
@@ -25,6 +28,11 @@ mkdir -p "$STAGE/KoTubeEngine" "$OUT"
 for file in engine.js youtubei.js potoken.js engine-info.json; do
   cp "$RES/$file" "$STAGE/KoTubeEngine/$file"
 done
+if [[ "${1:-}" == "--test" ]]; then
+  REVISION=$(date -u +%Y%m%d%H%M)
+  python3 -c "import json,sys; info=json.load(open(sys.argv[1])); info['revision']=int(sys.argv[2]); open(sys.argv[1],'w').write(json.dumps(info, separators=(',', ':'))+'\n')" \
+    "$STAGE/KoTubeEngine/engine-info.json" "$REVISION"
+fi
 
 # Downloaded with the app (and its updates) where it can be, and kept current by the system after.
 cat > "$STAGE/manifest.json" <<JSON

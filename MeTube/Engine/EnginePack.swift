@@ -107,7 +107,7 @@ enum EnginePack {
         // Held off meanwhile, so launches in quick succession don't each ask.
         UserDefaults.standard.set(now + 3600, forKey: nextCheckKey)
         Task.detached(priority: .background) {
-            try? await Task.sleep(for: .seconds(30))
+            try? await Task.sleep(for: .seconds(15))
             _ = await fetchLatest()
         }
     }

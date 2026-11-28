@@ -76,6 +76,7 @@ struct WidgetShelf: Codable, Equatable {
     static let appGroup = "group.dev.metube.app"
     #endif
 
+    #if !os(tvOS)
     private static var fileURL: URL? {
         // Inside Library: macOS doesn't let apps write at the top of a group container.
         guard let base = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup) else { return nil }
@@ -83,6 +84,7 @@ struct WidgetShelf: Codable, Equatable {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return directory.appending(path: "WidgetShelf.json")
     }
+    #endif
 
     /// Thumbnails the widget has downloaded, kept in the shared container between timeline reloads.
     static var thumbnailDirectory: URL? {
@@ -92,6 +94,25 @@ struct WidgetShelf: Codable, Equatable {
         return directory
     }
 
+    #if os(tvOS)
+    /// Apple TV keeps no files outside caches (a write anywhere else fails on the device, though the
+    /// simulator allows it), so the shelf, a few KB, lives in the group's own settings, which last.
+    private static let defaultsKey = "WidgetShelf"
+
+    static func load() -> WidgetShelf? {
+        guard let data = UserDefaults(suiteName: appGroup)?.data(forKey: defaultsKey) else { return nil }
+        return try? JSONDecoder().decode(WidgetShelf.self, from: data)
+    }
+
+    /// Writes the shelf; returns false when nothing changed (so the Top Shelf isn't asked again for nothing).
+    @discardableResult
+    func save() -> Bool {
+        guard let defaults = UserDefaults(suiteName: Self.appGroup), Self.load() != self,
+              let data = try? JSONEncoder().encode(self) else { return false }
+        defaults.set(data, forKey: Self.defaultsKey)
+        return true
+    }
+    #else
     static func load() -> WidgetShelf? {
         guard let url = fileURL, let data = try? Data(contentsOf: url) else { return nil }
         return try? JSONDecoder().decode(WidgetShelf.self, from: data)
@@ -105,6 +126,7 @@ struct WidgetShelf: Codable, Equatable {
         guard let data = try? JSONEncoder().encode(self) else { return false }
         return (try? data.write(to: url, options: .atomic)) != nil
     }
+    #endif
 
     /// Widget kinds, for reloading one at a time.
     enum Kind {

@@ -148,7 +148,7 @@ struct BrowseTileView: View {
                             .blendMode(.luminosity)
                             .opacity(0.9)
                     }
-                    LinearGradient(colors: [.clear, .black.opacity(0.35)], startPoint: .center, endPoint: .bottom)
+                    LinearGradient(colors: [.clear, .black.opacity(0.5)], startPoint: .center, endPoint: .bottom)
                 }
                 .compositingGroup()
             }

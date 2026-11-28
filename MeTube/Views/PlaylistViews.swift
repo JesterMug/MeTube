@@ -1071,7 +1071,8 @@ struct PlaylistRow: Identifiable {
         title = item.summary.displayTitle
         channel = item.author ?? ""
         // The stored length, or the one written on the picture ("1:02:03").
-        length = item.lengthSeconds ?? item.summary.duration.flatMap(parseDuration) ?? 0
+        // The stored length, else the one the picture's badge shows (learnt since it was saved).
+        length = item.lengthSeconds ?? DurationStore.shared.seconds(for: item.videoId) ?? 0
         added = item.addedAt
     }
 

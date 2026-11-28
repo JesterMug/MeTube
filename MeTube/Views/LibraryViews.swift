@@ -633,15 +633,24 @@ private struct HistoryUnfinishedCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            // Laid out as This Week's card above it: heading, the figure, a line under it.
             VStack(alignment: .leading, spacing: 2) {
                 Text("Left Unfinished")
                     .font(.caption.weight(.semibold))
                     .textCase(.uppercase)
                     .foregroundStyle(.muted)
-                Text(records.isEmpty ? "Everything you started this week is finished."
-                     : records.count == 1 ? "1 video you started this week." : "\(records.count) videos you started this week.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                if records.isEmpty {
+                    Text("Everything you started this week is finished.")
+                        .font(.caption)
+                        .foregroundStyle(.muted)
+                } else {
+                    Text(records.count == 1 ? "1 video" : "\(records.count) videos")
+                        .font(.title.weight(.heavy))
+                        .contentTransition(.numericText())
+                    Text("Started this week and not finished")
+                        .font(.caption)
+                        .foregroundStyle(.muted)
+                }
             }
             ForEach(records.prefix(4)) { record in
                 NavigationLink(value: Route.video(record.summary)) {
@@ -662,8 +671,14 @@ private struct HistoryUnfinishedCard: View {
                 .hoverLift()
                 .help("Resume")
             }
+            if records.count > 4 {
+                Text("and \(records.count - 4) more in the list")
+                    .font(.caption)
+                    .foregroundStyle(.muted)
+            }
         }
-        .padding(16)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.primary.opacity(0.06), in: .rect(cornerRadius: 18, style: .continuous))
     }
@@ -832,6 +847,7 @@ struct ChannelView: View {
     let channelId: String
     let fallbackName: String?
     @Environment(AppState.self) private var appState
+    @Environment(\.modelContext) private var context
 
     @State private var page: ChannelPage?
     @State private var videos: [VideoSummary] = []
@@ -1088,9 +1104,23 @@ struct ChannelView: View {
             if showingSaved || next == nil { next = fresh.next }
             loaded["false|Latest"] = (fresh.videos, fresh.next)
             ChannelCache.save(fresh)
+            keepPicture(fresh.avatar)
         } catch {
             if page == nil { errorMessage = error.localizedDescription }
         }
+    }
+
+    /// A followed channel's picture, kept with the subscription when it has none, so the sidebar, Home
+    /// and the channel lists show it on every device. (Only a missing one: the address can differ
+    /// from visit to visit, and each change would be a save and a sync.)
+    private func keepPicture(_ avatar: String?) {
+        guard let avatar, !avatar.isEmpty else { return }
+        let id = channelId, profile = Profiles.currentId
+        var descriptor = FetchDescriptor<Subscription>(predicate: #Predicate { $0.channelId == id && $0.profileId == profile })
+        descriptor.fetchLimit = 1
+        guard let sub = try? context.fetch(descriptor).first, sub.avatarURL?.isEmpty ?? true else { return }
+        sub.avatarURL = avatar
+        try? context.save()
     }
 
     private var listKey: String { "\(showingShorts)|\(sort.rawValue)" }

@@ -296,7 +296,12 @@ struct TopPicksRow: View {
                 LazyHStack(alignment: .top, spacing: Self.spacing) {
                     ForEach(picks) { pick in
                         TopPickCard(pick: pick, progress: progress[pick.id])
+                            #if os(macOS)
+                            // Four exactly across the page (the rest a scroll away), in any window width.
+                            .containerRelativeFrame(.horizontal, count: 4, spacing: Self.spacing)
+                            #else
                             .frame(width: Self.cardWidth)
+                            #endif
                     }
                 }
                 .scrollTargetLayout()
@@ -344,7 +349,11 @@ private struct TopPickCard: View {
                 VStack(alignment: .leading, spacing: 10) {
                     // Sized outright, so every card's picture is the same whatever its image or title.
                     VideoThumbnail(video: pick.video, progress: progress, cornerRadius: 16, maxPixels: 800)
+                        #if os(macOS)
+                        .frame(maxWidth: .infinity)  // as wide as the card (a quarter of the page)
+                        #else
                         .frame(width: TopPicksRow.cardWidth, height: TopPicksRow.cardWidth * 9 / 16)
+                        #endif
                         .shadow(color: .black.opacity(0.3), radius: 14, y: 8)
                     captions
                         .frame(height: TopPicksRow.captionHeight, alignment: .top)

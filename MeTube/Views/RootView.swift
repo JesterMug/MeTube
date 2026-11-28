@@ -822,7 +822,7 @@ struct ChannelListView: View {
                                 }
                             Text(sub.name)
                                 .font(.callout.weight(.medium))
-                                .lineLimit(2)
+                                .lineLimit(2, reservesSpace: true)  // every row the same height
                                 .multilineTextAlignment(.center)
                         }
                         .frame(maxWidth: .infinity)

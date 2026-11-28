@@ -701,6 +701,9 @@ struct ChannelStrip: View {
     #if os(tvOS)
     private let size: CGFloat = 120
     private var strideSpacing: CGFloat { 56 }
+    #elseif os(macOS)
+    private let size: CGFloat = 62
+    private var strideSpacing: CGFloat { 28 }
     #else
     private let size: CGFloat = 62
     private var strideSpacing: CGFloat { size * 0.28 }
@@ -727,6 +730,11 @@ struct ChannelStrip: View {
                                 .lineLimit(1)
                                 .multilineTextAlignment(.center)
                                 .frame(width: size + 70)
+                                #elseif os(macOS)
+                                // The Mac has room: names get the gap between pictures too.
+                                .font(.system(size: 11.5))
+                                .lineLimit(1)
+                                .frame(width: size + strideSpacing - 4)
                                 #else
                                 .font(.system(size: 11.5))
                                 .lineLimit(1)

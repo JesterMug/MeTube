@@ -287,7 +287,8 @@ enum DemoLaunch {
         descriptor.fetchLimit = count
         for (index, item) in ((try? context.fetch(descriptor)) ?? []).enumerated() {
             let id = item.videoId
-            let length = item.lengthSeconds ?? 1_200
+            // The video's real length where known (as its picture's badge shows), so pages agree.
+            let length = item.lengthSeconds ?? DurationStore.shared.seconds(for: id) ?? 1_200
             let position = Double(length) * (0.3 + 0.1 * Double(index % 4))
             let watchedAt = Date.now.addingTimeInterval(-Double(index) * 1_800)
             if let record = try? context.fetch(FetchDescriptor<WatchRecord>(predicate: #Predicate { $0.videoId == id })).first {

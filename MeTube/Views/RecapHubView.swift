@@ -439,7 +439,7 @@ private struct RecapYearCard: View {
         let time = RecapFormat.headline(entry.seconds)
         return HStack(alignment: .bottom, spacing: 32) {
             VStack(alignment: .leading, spacing: 0) {
-                Text("Your \(entry.period.title) on KoTube")
+                Text("Your Year on KoTube")
                     .font(.footnote.weight(.bold))
                     .textCase(.uppercase)
                     .tracking(1)
@@ -489,7 +489,7 @@ private struct RecapYearCard: View {
     private var tall: some View {
         let time = RecapFormat.headline(entry.seconds)
         return VStack(alignment: .leading, spacing: 0) {
-            Text("Your \(entry.period.title) on KoTube")
+            Text("Your Year on KoTube")
                 .font(.footnote.weight(.bold))
                 .textCase(.uppercase)
                 .tracking(1)

@@ -187,19 +187,21 @@ struct VideoThumbnail: View {
             #endif
             .overlay(alignment: .bottomTrailing) {
                 if showsDuration, let duration = video.duration ?? DurationStore.shared.text(for: video.id) {
+                    // A small picture (a list row's) gets a smaller badge, tucked into its corner.
+                    let small = maxPixels < 300
                     Text(duration)
                         #if os(iOS)
-                        .font(.system(size: 12, weight: .semibold).monospacedDigit())
-                        .padding(.horizontal, 8).padding(.vertical, 3)
-                        .background(.black.opacity(0.55), in: .rect(cornerRadius: 9, style: .continuous))
+                        .font(.system(size: small ? 10 : 12, weight: .semibold).monospacedDigit())
+                        .padding(.horizontal, small ? 5 : 8).padding(.vertical, small ? 1.5 : 3)
+                        .background(.black.opacity(0.55), in: .rect(cornerRadius: small ? 6 : 9, style: .continuous))
                         #else
-                        .font(.caption.monospacedDigit().weight(.semibold))
-                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .font((small ? Font.caption2 : .caption).monospacedDigit().weight(.semibold))
+                        .padding(.horizontal, small ? 4 : 7).padding(.vertical, small ? 1.5 : 3)
                         .background(.black.opacity(0.6), in: .capsule)
                         #endif
                         .foregroundStyle(.white)
-                        .padding(10)
-                        .padding(.bottom, (progress ?? 0) > 0.01 ? 4 : 0)
+                        .padding(small ? 4 : 10)
+                        .padding(.bottom, (progress ?? 0) > 0.01 ? (small ? 2 : 4) : 0)
                 }
             }
             .overlay(alignment: .bottom) {

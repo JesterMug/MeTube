@@ -83,10 +83,10 @@ struct SettingsView: View {
                 }
             }
             Tab("Notifications", systemImage: "bell.badge", value: "notifications") {
-                macPage { NotificationsSection() }
+                macPage(height: 320) { NotificationsSection() }
             }
             Tab("Apple Intelligence", systemImage: "apple.intelligence", value: "intelligence") {
-                macPage { AppleIntelligenceSection() }
+                macPage(height: 300) { AppleIntelligenceSection() }
             }
             Tab("Advanced", systemImage: "gearshape.2", value: "advanced") {
                 macPage {
@@ -98,10 +98,12 @@ struct SettingsView: View {
         .frame(width: 560)
     }
 
-    private func macPage(@ViewBuilder _ content: () -> some View) -> some View {
+    /// A tab's form, the window as tall as the tab needs (it changes height from tab to tab, as Mac
+    /// settings windows do; a longer tab scrolls).
+    private func macPage(height: CGFloat = 560, @ViewBuilder _ content: () -> some View) -> some View {
         Form { content() }
             .formStyle(.grouped)
-            .frame(minHeight: 420, idealHeight: 560)
+            .frame(height: height)
     }
     #endif
 
@@ -186,6 +188,19 @@ struct SettingsView: View {
     #if !os(tvOS)
     /// Light, dark or the system's.
     @ViewBuilder private var appearanceSection: some View {
+        #if os(macOS)
+        // A labelled row like the others, its choices on the right.
+        Section {
+            LabeledContent("Appearance") {
+                Picker("Appearance", selection: $appearance) {
+                    ForEach(AppAppearance.allCases) { Text($0.label).tag($0.rawValue) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+            }
+        }
+        #else
         Section("Appearance") {
             Picker("Appearance", selection: $appearance) {
                 ForEach(AppAppearance.allCases) { Text($0.label).tag($0.rawValue) }
@@ -193,6 +208,7 @@ struct SettingsView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
         }
+        #endif
     }
 
     #endif
@@ -332,7 +348,7 @@ struct SettingsView: View {
             Button("Import from YouTube…", systemImage: "square.and.arrow.down") { pick(.takeout) }
                 .disabled(appState.libraryWork != nil)
             #if os(macOS)
-            Button("Import from FreeTube…", systemImage: "square.and.arrow.down.on.square") { appState.importFromFreeTube(into: context) }
+            Button("Import from FreeTube…", systemImage: "tray.and.arrow.down") { appState.importFromFreeTube(into: context) }
                 .disabled(appState.libraryWork != nil)
             #endif
             Button("Back Up Library…", systemImage: "externaldrive") { Task { await backUp() } }

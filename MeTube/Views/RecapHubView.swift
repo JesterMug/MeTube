@@ -378,7 +378,7 @@ private struct RecapHero: View {
     private var detail: String {
         entry.seconds >= 60
             ? "\(RecapFormat.duration(entry.seconds)) watched"
-            : RecapFormat.count(entry.viewings, "video")
+            : RecapFormat.count(entry.videos, "video")
     }
 }
 
@@ -394,7 +394,7 @@ private struct RecapTile: View {
             } else {
                 Text(entry.period.title).font(RecapMetrics.font(30, .black, rounded: true))
             }
-            Text(entry.seconds >= 60 ? RecapFormat.duration(entry.seconds) : RecapFormat.count(entry.viewings, "video"))
+            Text(entry.seconds >= 60 ? RecapFormat.duration(entry.seconds) : RecapFormat.count(entry.videos, "video"))
                 .font(RecapMetrics.font(13, .semibold))
                 .opacity(0.85)
         }
@@ -404,7 +404,7 @@ private struct RecapTile: View {
         .background(theme.linear, in: .rect(cornerRadius: 22, style: .continuous))
         .accessibilityElement(children: .combine)
         // With its year, which the tile itself no longer repeats under the year's heading.
-        .accessibilityLabel("\(entry.period.title), \(entry.seconds >= 60 ? RecapFormat.duration(entry.seconds) : RecapFormat.count(entry.viewings, "video"))")
+        .accessibilityLabel("\(entry.period.title), \(entry.seconds >= 60 ? RecapFormat.duration(entry.seconds) : RecapFormat.count(entry.videos, "video"))")
     }
 
     private var theme: RecapTheme { Self.theme(for: entry.period) }
@@ -463,7 +463,7 @@ private struct RecapYearCard: View {
             VStack(spacing: 12) {
                 HStack(spacing: 8) {
                     stat(time.value.formatted(.number.precision(.fractionLength(time.digits))), "\(time.unit) watched")
-                    stat(entry.viewings.formatted(), entry.viewings == 1 ? "video" : "videos")
+                    stat(entry.videos.formatted(), entry.videos == 1 ? "video" : "videos")
                     if entry.channels > 0 { stat(entry.channels.formatted(), entry.channels == 1 ? "channel" : "channels") }
                 }
                 Label("Play Your Recap", systemImage: "play.fill")
@@ -481,7 +481,7 @@ private struct RecapYearCard: View {
         .background { RecapBackground(theme: RecapCard.intro.theme, animated: false) }
         .clipShape(.rect(cornerRadius: 28, style: .continuous))
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Your \(entry.period.title) Recap. \(RecapFormat.duration(entry.seconds)) watched, \(RecapFormat.count(entry.viewings, "video")).")
+        .accessibilityLabel("Your \(entry.period.title) Recap. \(RecapFormat.duration(entry.seconds)) watched, \(RecapFormat.count(entry.videos, "video")).")
         .accessibilityHint("Plays the story")
     }
     #endif
@@ -504,7 +504,7 @@ private struct RecapYearCard: View {
             Spacer(minLength: 32)
             HStack(spacing: 8) {
                 stat(time.value.formatted(.number.precision(.fractionLength(time.digits))), "\(time.unit) watched")
-                stat(entry.viewings.formatted(), entry.viewings == 1 ? "video" : "videos")
+                stat(entry.videos.formatted(), entry.videos == 1 ? "video" : "videos")
                 if entry.channels > 0 { stat(entry.channels.formatted(), entry.channels == 1 ? "channel" : "channels") }
             }
             Label("Play Your Recap", systemImage: "play.fill")
@@ -521,7 +521,7 @@ private struct RecapYearCard: View {
         .background { RecapBackground(theme: RecapCard.intro.theme, animated: false) }
         .clipShape(.rect(cornerRadius: 28, style: .continuous))
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Your \(entry.period.title) Recap. \(RecapFormat.duration(entry.seconds)) watched, \(RecapFormat.count(entry.viewings, "video")).")
+        .accessibilityLabel("Your \(entry.period.title) Recap. \(RecapFormat.duration(entry.seconds)) watched, \(RecapFormat.count(entry.videos, "video")).")
         .accessibilityHint("Plays the story")
     }
 
@@ -545,7 +545,7 @@ private struct RecapMonthCard: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(entry.period.shortTitle).font(.subheadline.weight(.bold))
             Spacer(minLength: 12)
-            Text(entry.seconds >= 60 ? RecapFormat.duration(entry.seconds) : RecapFormat.count(entry.viewings, "video"))
+            Text(entry.seconds >= 60 ? RecapFormat.duration(entry.seconds) : RecapFormat.count(entry.videos, "video"))
                 .font(.title3.weight(.heavy))
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)

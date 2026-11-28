@@ -397,6 +397,9 @@ struct WatchView: View {
     @State private var model: WatchModel
     @State private var showUpNext = false
     @State private var counted = false
+    /// The page's own sizes, grown and shrunk with the reader's text size.
+    @ScaledMetric(relativeTo: .title2) private var titleScale: CGFloat = 1
+    @ScaledMetric(relativeTo: .subheadline) private var detailScale: CGFloat = 1
     #if os(iOS)
     /// How far the page has been pulled down past its top (iPhone), for pull-down-to-minimise.
     @State private var pullDistance: CGFloat = 0
@@ -700,7 +703,7 @@ struct WatchView: View {
             VStack(alignment: .leading, spacing: 16) {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(model.title)
-                        .font(.system(size: isCompact ? 21 : 24, weight: .bold))
+                        .font(.system(size: (isCompact ? 21 : 24) * titleScale, weight: .bold))
                         .selectableText()
                     #if os(iOS)
                     if isCompact { moreLine }
@@ -855,10 +858,10 @@ struct WatchView: View {
                     HStack(spacing: 14) {
                         AvatarView(url: model.channelAvatar, name: model.author, size: isCompact ? 38 : 44)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(model.author).font(.system(size: 15, weight: .semibold)).lineLimit(2)
+                            Text(model.author).font(.system(size: 15 * detailScale, weight: .semibold)).lineLimit(2)
                             if !model.channelMeta.isEmpty {
                                 Text(isCompact ? (model.extras?.subscriberCount ?? "") : model.channelMeta)
-                                    .font(.system(size: isCompact ? 12.5 : 13)).foregroundStyle(.muted).lineLimit(2)
+                                    .font(.system(size: (isCompact ? 12.5 : 13) * detailScale)).foregroundStyle(.muted).lineLimit(2)
                             }
                         }
                     }
@@ -970,7 +973,7 @@ struct WatchView: View {
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
             HStack {
-                Text("Up Next").font(.system(size: 19, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                Text("Up Next").font(.system(size: 19 * titleScale, weight: .semibold)).accessibilityAddTraits(.isHeader)
                 Spacer()
                 #if os(macOS)
                 Toggle("Autoplay", isOn: $queue.autoplay)

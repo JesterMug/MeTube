@@ -29,7 +29,10 @@ struct SaveMenuItems: View {
         }
         Menu("Add to Playlist", systemImage: "text.badge.plus") {
             ForEach(playlists.filter { !$0.isBuiltIn }) { list in
-                Button(list.name) { context.add(video, to: list) }
+                Button(list.name) {
+                    context.add(video, to: list)
+                    appState.announce("Added to \(list.name)")
+                }
             }
             if playlists.contains(where: { !$0.isBuiltIn }) { Divider() }
             Button("New Playlist…", systemImage: "plus") { appState.requestNewPlaylist(adding: video) }
@@ -47,6 +50,7 @@ struct SaveMenuItems: View {
 struct PlaylistView: View {
     let playlistId: String
     @Environment(\.modelContext) private var context
+    @Environment(AppState.self) private var appState
     @Query(filter: Playlist.inProfile) private var lists: [Playlist]
     @Query(filter: PlaylistItem.inProfile) private var items: [PlaylistItem]
     @Environment(\.watchProgress) private var progress
@@ -247,8 +251,9 @@ struct PlaylistView: View {
             #endif
             ToolbarItem(placement: .primaryAction) {
                 Menu {
-                    Button("Add All to Queue", systemImage: "text.badge.plus.ltr") {
+                    Button("Add All to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") {
                         for item in items.reversed() { PlayQueue.shared.add(item.summary) }
+                        appState.announce(items.count == 1 ? "1 Video Queued" : "\(items.count) Videos Queued")
                     }
                     .disabled(items.isEmpty)
                     #if !os(tvOS)
@@ -299,8 +304,11 @@ struct PlaylistView: View {
                 }
                 .confirmationDialog("Remove videos you've finished?", isPresented: $confirmRemoveWatched, titleVisibility: .visible) {
                     Button("Remove Watched Videos", role: .destructive) {
-                        for item in items where watchedIds.contains(item.videoId) { context.delete(item) }
+                        let watched = items.filter { watchedIds.contains($0.videoId) }
+                        withAnimation(.smooth) { for item in watched { context.delete(item) } }
                         try? context.save()
+                        appState.announce(watched.isEmpty ? "Nothing Watched to Remove"
+                                          : watched.count == 1 ? "1 Watched Video Removed" : "\(watched.count) Watched Videos Removed")
                     }
                 }
             }

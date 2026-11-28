@@ -303,6 +303,8 @@ struct RecapAvailability: Sendable, Hashable, Identifiable {
     let period: RecapPeriod
     let seconds: Double
     let viewings: Int
+    /// Different videos (a video watched twice counts once, as in the story).
+    var videos = 0
     /// How many channels it took in, and the one watched longest.
     var channels = 0
     var topChannel: String?
@@ -830,10 +832,12 @@ extension LibraryMaintenance {
     /// Every year and month with anything logged for the profile, newest first.
     func recapAvailability(profile: String) -> [RecapAvailability] {
         var descriptor = FetchDescriptor<WatchSession>(predicate: #Predicate { $0.profileId == profile })
-        descriptor.propertiesToFetch = [\.sessionId, \.startedAt, \.seconds, \.lengthSeconds, \.source, \.channelId, \.channelName]
+        descriptor.propertiesToFetch = [\.sessionId, \.startedAt, \.seconds, \.lengthSeconds, \.source, \.channelId, \.channelName, \.videoId]
         let sessions = Self.unique((try? modelContext.fetch(descriptor)) ?? [])
         let calendar = Calendar.current
         var totals: [RecapPeriod: (seconds: Double, viewings: Int)] = [:]
+        // Different videos, as the story counts them (a video watched twice is one video).
+        var videos: [RecapPeriod: Set<String>] = [:]
         // Per period, each channel's time (by ID, with a name to show).
         var channelTime: [RecapPeriod: [String: (name: String?, seconds: Double)]] = [:]
         for session in sessions {
@@ -843,6 +847,7 @@ extension LibraryMaintenance {
                 entry.seconds += session.countedSeconds
                 entry.viewings += 1
                 totals[period] = entry
+                videos[period, default: []].insert(session.videoId)
                 if let channel {
                     var time = channelTime[period, default: [:]][channel] ?? (session.channelName, 0)
                     time.seconds += session.countedSeconds
@@ -855,6 +860,7 @@ extension LibraryMaintenance {
             let channels = channelTime[period] ?? [:]
             let top = channels.values.filter { $0.name != nil && $0.seconds > 0 }.max { $0.seconds < $1.seconds }
             return RecapAvailability(period: period, seconds: total.seconds, viewings: total.viewings,
+                                     videos: videos[period]?.count ?? total.viewings,
                                      channels: channels.count, topChannel: top?.name)
         }
         .sorted { $0.period > $1.period }

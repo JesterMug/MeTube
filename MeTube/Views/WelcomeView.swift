@@ -376,6 +376,15 @@ struct WelcomeView: View {
                 .frame(maxWidth: .infinity)
             }
             .scrollBounceBehavior(.basedOnSize)
+            // The last rows fade into the buttons rather than being cut off, which also says there's
+            // more below; and the last one can scroll clear of the fade.
+            .contentMargins(.bottom, 28, for: .scrollContent)
+            .mask {
+                VStack(spacing: 0) {
+                    Color.black
+                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 28)
+                }
+            }
 
             VStack(spacing: 14) {
                 if kind == .welcome {

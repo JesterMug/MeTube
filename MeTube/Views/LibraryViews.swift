@@ -489,7 +489,9 @@ private struct HistoryRow: View {
                     Text(record.lastWatched, format: .dateTime.hour().minute())
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.muted)
-                        .frame(width: 44, alignment: .leading)
+                        .lineLimit(1)
+                        .fixedSize()  // never broken mid-time at large text sizes
+                        .frame(minWidth: 44, alignment: .leading)
                 }
                 VideoThumbnail(video: video, progress: record.progress, cornerRadius: 10, maxPixels: 400)
                     .frame(width: typeSize.isAccessibilitySize ? 110 : 124)

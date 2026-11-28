@@ -482,18 +482,34 @@ extension EngineCheck {
                 await LibraryMaintenance(modelContainer: profileBox).mergeDuplicates()
                 let merged = try ModelContext(profileBox).fetch(FetchDescriptor<Profile>())
                 expect("profile: duplicates merge into the one that was set up", merged.map { "\($0.name) \($0.colorIndex) \($0.isSetUp)" }, ["Sam 3 true"])
-                // Two copies that say exactly the same thing: neither device can tell which to keep,
-                // so neither deletes (each deleting the other's would lose the profile everywhere).
-                let twinBox = try ModelContainer(for: LibraryStore.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
-                for _ in 0..<2 {
-                    let twin = Profile(profileId: Profiles.mainId, name: "May", colorIndex: 2)
-                    twin.createdAt = .distantPast
-                    twinBox.mainContext.insert(twin)
+                // Two copies that say exactly the same thing (two devices moved the same records into
+                // the encrypted types at once): every device keeps the same one, by its own ID, so
+                // they don't each delete the other's.
+                @MainActor func keptCopy(_ copies: [(String, String)], subscription: Bool) async throws -> [String] {
+                    let box = try ModelContainer(for: LibraryStore.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+                    for (copy, name) in copies {
+                        if subscription {
+                            let sub = Subscription(channelId: "UCsame", name: name, subscribedAt: .distantPast)
+                            sub.copyId = copy
+                            box.mainContext.insert(sub)
+                        } else {
+                            let twin = Profile(profileId: Profiles.mainId, name: name, colorIndex: 2)
+                            twin.createdAt = .distantPast
+                            twin.copyId = copy
+                            box.mainContext.insert(twin)
+                        }
+                    }
+                    try box.mainContext.save()
+                    await LibraryMaintenance(modelContainer: box).mergeDuplicates()
+                    return subscription ? try ModelContext(box).fetch(FetchDescriptor<Subscription>()).map(\.copyId)
+                                        : try ModelContext(box).fetch(FetchDescriptor<Profile>()).map(\.copyId)
                 }
-                try twinBox.mainContext.save()
-                await LibraryMaintenance(modelContainer: twinBox).mergeDuplicates()
-                let twins = try ModelContext(twinBox).fetch(FetchDescriptor<Profile>())
-                expect("profile: identical copies are both left (and one is shown)", ["\(twins.count)", "\(twins.distinct.count)"], ["2", "1"])
+                expect("identical copies: every device keeps the same one",
+                       [try await keptCopy([("A", "May"), ("B", "May")], subscription: false), try await keptCopy([("B", "May"), ("A", "May")], subscription: false),
+                        try await keptCopy([("A", "Sub"), ("B", "Sub")], subscription: true), try await keptCopy([("B", "Sub"), ("A", "Sub")], subscription: true)],
+                       [["B"], ["B"], ["A"], ["A"]])
+                expect("each new copy has its own ID",
+                       Set((0..<3).map { _ in Subscription(channelId: "UCx", name: "x").copyId }).count, 3)
                 // A blank copy and a set-up copy of one profile, before they're merged: the set-up one shows.
                 let twoCopies = [Profile(profileId: Profiles.mainId, name: Profiles.mainDefaultName, colorIndex: 0),
                                  Profile(profileId: Profiles.mainId, name: "Sam", colorIndex: 3), Profile(profileId: "kid", name: "Kid", colorIndex: 1)]
@@ -642,6 +658,67 @@ extension EngineCheck {
                        [kept(1080), kept(720), kept(900), kept(144), kept(2160)],
                        [["https://x/1080a.m3u8", "https://x/1080v.m3u8"], ["https://x/720.m3u8"], ["https://x/720.m3u8"], ["https://x/360.m3u8"],
                         ["https://x/1080a.m3u8", "https://x/1080v.m3u8"]])
+
+                // Encryption: the records stored before it move into the encrypted types unchanged.
+                func encryptedFields(_ model: any PersistentModel.Type) -> [String] {
+                    (Schema([model]).entities.first?.attributes ?? []).filter { $0.options.contains(.allowsCloudEncryption) }.map(\.name).sorted()
+                }
+                func fields(_ model: any PersistentModel.Type) -> [String] {
+                    (Schema([model]).entities.first?.attributes ?? []).map(\.name).filter { $0 != "copyId" }.sorted()
+                }
+                expect("encrypted fields",
+                       LibraryStore.models.map { "\($0): \(encryptedFields($0).joined(separator: ","))" },
+                       ["SealedSubscription: avatarURL,channelId,name", "SealedWatchRecord: author,channelId,title,videoId",
+                        "SealedChannelSettings: channelId", "SealedPlaylist: details,name,playlistId",
+                        "SealedPlaylistItem: author,channelId,playlistId,title,videoId", "SealedChannelGroup: channelIds,name",
+                        "SealedProfile: name", "SealedWatchSession: channelId,channelName,title,videoId",
+                        "SealedRecapNote: fingerprint,payload"])
+                func pairs(_ model: any LegacyRecord.Type) -> String {
+                    func sealedType<L: LegacyRecord>(_: L.Type) -> any PersistentModel.Type { L.Sealed.self }
+                    let sealed = sealedType(model)
+                    let name = Schema([model]).entities.first?.name ?? "?"
+                    return "\(name)→\(sealed) \(fields(model) == fields(sealed) ? "same fields" : "fields differ: \(fields(model)) vs \(fields(sealed))")"
+                }
+                expect("old types keep their names and every field",
+                       Legacy.models.map(pairs),
+                       ["Profile→SealedProfile same fields", "Subscription→SealedSubscription same fields",
+                        "ChannelSettings→SealedChannelSettings same fields", "Playlist→SealedPlaylist same fields",
+                        "PlaylistItem→SealedPlaylistItem same fields", "ChannelGroup→SealedChannelGroup same fields",
+                        "WatchRecord→SealedWatchRecord same fields", "WatchSession→SealedWatchSession same fields",
+                        "RecapNote→SealedRecapNote same fields"])
+                do {
+                    let sealing = try ModelContainer(for: LibraryStore.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+                    let ctx = sealing.mainContext
+                    let when = Date(timeIntervalSince1970: 1_700_000_000.25)
+                    let sub = Legacy.Subscription(); sub.channelId = "UCold"; sub.name = "Old"; sub.avatarURL = "https://a/b.jpg"; sub.subscribedAt = when; sub.profileId = "p"; sub.origin = "import"
+                    let rec = Legacy.WatchRecord(); rec.videoId = "oldvideo001"; rec.title = "T"; rec.author = "A"; rec.channelId = "UCold"; rec.lengthSeconds = 300; rec.position = 120.5; rec.lastWatched = when; rec.profileId = "p"
+                    let set = Legacy.ChannelSettings(); set.channelId = "UCold"; set.speed = 1.5; set.notifies = true; set.profileId = "p"
+                    let list = Legacy.Playlist(); list.playlistId = "pl1"; list.name = "Mix"; list.details = "d"; list.createdAt = when; list.updatedAt = when + 5; list.profileId = "p"
+                    let item = Legacy.PlaylistItem(); item.playlistId = "pl1"; item.videoId = "oldvideo001"; item.title = "T"; item.author = "A"; item.channelId = "UCold"; item.lengthSeconds = 300; item.addedAt = when; item.profileId = "p"; item.origin = "youtube"
+                    let group = Legacy.ChannelGroup(); group.groupId = "g1"; group.name = "News"; group.channelIds = ["UCa", "UCb"]; group.createdAt = when; group.profileId = "p"
+                    let profile = Legacy.Profile(); profile.profileId = "p"; profile.name = "Sam"; profile.colorIndex = 3; profile.createdAt = when; profile.photo = Data([1, 2, 3])
+                    let sitting = Legacy.WatchSession(); sitting.sessionId = "s1"; sitting.profileId = "p"; sitting.videoId = "oldvideo001"; sitting.title = "T"; sitting.channelId = "UCold"; sitting.channelName = "Old"; sitting.startedAt = when; sitting.seconds = 90; sitting.skippedSeconds = 4; sitting.lengthSeconds = 300; sitting.source = "estimated"; sitting.kind = "video"
+                    let note = Legacy.RecapNote(); note.noteId = "n1"; note.profileId = "p"; note.periodId = "2026-11"; note.fingerprint = "f"; note.payload = Data("{}".utf8); note.writtenAt = when
+                    let old: [any PersistentModel] = [sub, rec, set, list, item, group, profile, sitting, note]
+                    old.forEach { ctx.insert($0) }
+                    // Another device already moved this video's history, from an earlier viewing: the later one wins.
+                    let moved = WatchRecord(videoId: "oldvideo001", title: "T", author: "A", channelId: "UCold", lengthSeconds: 300, position: 10, lastWatched: when - 100)
+                    moved.profileId = "p"
+                    ctx.insert(moved)
+                    try ctx.save()
+                    let encoder = JSONEncoder()
+                    encoder.outputFormatting = .sortedKeys
+                    func json<T: Encodable>(_ value: T) -> String { String(decoding: (try? encoder.encode(value)) ?? Data(), as: UTF8.self) }
+                    func before<L: LegacyRecord>(_ type: L.Type) -> [String] { ((try? ctx.fetch(FetchDescriptor<L>())) ?? []).map { json($0.sealed) } }
+                    func after<L: LegacyRecord>(_ type: L.Type) -> [String] { ((try? ctx.fetch(FetchDescriptor<L.Sealed>())) ?? []).map { json($0.backup) } }
+                    func oldCount<L: LegacyRecord>(of type: L.Type, in ctx: ModelContext) throws -> Int { try ctx.fetchCount(FetchDescriptor<L>()) }
+                    let expected = Legacy.models.map { before($0) }
+                    let movedCount = Legacy.seal(in: ctx)
+                    expect("old records all moved, unchanged", ["\(movedCount) moved"] + Legacy.models.map { after($0).joined() },
+                           ["9 moved"] + expected.map { $0.joined() })
+                    expect("no old records left", try Legacy.models.map { try oldCount(of: $0, in: ctx) }, Array(repeating: 0, count: 9))
+                    expect("moving again finds nothing", Legacy.seal(in: ctx), 0)
+                }
 
                 // Backup and restore into an empty library, twice.
                 expect("backup covers every model", LibraryBackup.coverageProblems(), [String]())

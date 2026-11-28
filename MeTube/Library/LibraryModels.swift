@@ -7,11 +7,18 @@ import Security
 /// A channel the user follows. Stored locally and synced through the user's private iCloud database;
 /// no YouTube account involved. CloudKit can't enforce uniqueness or required values, so every
 /// attribute has a default and `LibraryStore.mergeDuplicates` folds together copies from other devices.
+/// Synced with its personal fields end-to-end encrypted in iCloud (see `Legacy` for the records
+/// from before, which are moved into these).
+typealias Subscription = SealedSubscription
+
 @Model
-final class Subscription {
-    var channelId: String = ""
-    var name: String = ""
-    var avatarURL: String?
+final class SealedSubscription: LibraryCopy {
+    /// This copy's own ID, the same on every device: picks which of two identical copies stays (see
+    /// `LibraryStore.mergeDuplicates`).
+    var copyId: String = UUID().uuidString
+    @Attribute(.allowsCloudEncryption) var channelId: String = ""
+    @Attribute(.allowsCloudEncryption) var name: String = ""
+    @Attribute(.allowsCloudEncryption) var avatarURL: String?
     var subscribedAt: Date = Date.now
     /// Whose (see `Profiles`).
     var profileId: String = ""
@@ -36,12 +43,19 @@ enum ImportOrigin {
 }
 
 /// One entry per watched video: powers History and "resume where you left off".
+/// Synced with its personal fields end-to-end encrypted in iCloud (see `Legacy` for the records
+/// from before, which are moved into these).
+typealias WatchRecord = SealedWatchRecord
+
 @Model
-final class WatchRecord {
-    var videoId: String = ""
-    var title: String = ""
-    var author: String?
-    var channelId: String?
+final class SealedWatchRecord: LibraryCopy {
+    /// This copy's own ID, the same on every device: picks which of two identical copies stays (see
+    /// `LibraryStore.mergeDuplicates`).
+    var copyId: String = UUID().uuidString
+    @Attribute(.allowsCloudEncryption) var videoId: String = ""
+    @Attribute(.allowsCloudEncryption) var title: String = ""
+    @Attribute(.allowsCloudEncryption) var author: String?
+    @Attribute(.allowsCloudEncryption) var channelId: String?
     var lengthSeconds: Int?
     /// Playback position in seconds.
     var position: Double = 0
@@ -74,9 +88,16 @@ final class WatchRecord {
 }
 
 /// Per-channel playback preferences (currently the speed you last chose for that channel).
+/// Synced with its personal fields end-to-end encrypted in iCloud (see `Legacy` for the records
+/// from before, which are moved into these).
+typealias ChannelSettings = SealedChannelSettings
+
 @Model
-final class ChannelSettings {
-    var channelId: String = ""
+final class SealedChannelSettings: LibraryCopy {
+    /// This copy's own ID, the same on every device: picks which of two identical copies stays (see
+    /// `LibraryStore.mergeDuplicates`).
+    var copyId: String = UUID().uuidString
+    @Attribute(.allowsCloudEncryption) var channelId: String = ""
     var speed: Double = 1
     /// Notify about this channel's new videos.
     var notifies: Bool = false
@@ -96,7 +117,11 @@ enum LibraryStore {
                                                Playlist.self, PlaylistItem.self, ChannelGroup.self, Profile.self,
                                                WatchSession.self, RecapNote.self]
 
-    static var schema: Schema { Schema(models.map { $0 as any PersistentModel.Type }) }
+    /// The models, and their records from before encryption (moved across when found; see `Legacy`).
+    static var schema: Schema { Schema(allModels) }
+    static var allModels: [any PersistentModel.Type] {
+        models.map { $0 as any PersistentModel.Type } + Legacy.models.map { $0 as any PersistentModel.Type }
+    }
 
     static let cloudContainer = "iCloud.dev.metube.app"
 
@@ -125,7 +150,10 @@ enum LibraryStore {
 
         func open(at url: URL, cloud: Bool) throws -> ModelContainer {
             let database: ModelConfiguration.CloudKitDatabase = cloud ? .private(cloudContainer) : .none
-            return try ModelContainer(for: schema, configurations: ModelConfiguration(url: url, cloudKitDatabase: database))
+            let container = try ModelContainer(for: schema, configurations: ModelConfiguration(url: url, cloudKitDatabase: database))
+            // Once, after the update that encrypted the library: before anything shows it.
+            Legacy.seal(in: ModelContext(container))
+            return container
         }
         // In order: with iCloud; the same file without it; then, if the file itself can't be opened
         // (damaged, or left by a newer version), it's set aside and a new one started, which iCloud
@@ -285,9 +313,23 @@ enum LibraryStore {
     /// the earliest subscription (with any avatar we know) and the most recently watched record.
     /// Runs on `LibraryMaintenance`'s background context, never on the main thread: it reads the
     /// whole library, which would freeze the UI.
+    /// Every copy of a model, in the order duplicates are kept by (the first of each stays): by
+    /// `value`, then by each copy's own ID, so that two devices merging the same copies always keep the
+    /// same one. Were each to keep its own, both deletions would sync and the record would be gone
+    /// everywhere (copies moved into the encrypted types on two devices at once say exactly the same).
+    private static func ordered<M: LibraryCopy, V: Comparable>(_: M.Type, in context: ModelContext, by value: (M) -> V,
+                                                               newestFirst: Bool = false) -> [M]? {
+        guard let all = try? context.fetch(FetchDescriptor<M>()) else { return nil }
+        return all.sorted { a, b in
+            let x = value(a), y = value(b)
+            if x != y { return newestFirst ? x > y : x < y }
+            return a.copyId < b.copyId
+        }
+    }
+
     static func mergeDuplicates(in context: ModelContext) {
         var changed = false
-        if let subs = try? context.fetch(FetchDescriptor<Subscription>(sortBy: [SortDescriptor(\.subscribedAt)])) {
+        if let subs = ordered(Subscription.self, in: context, by: \.subscribedAt) {
             var kept: [String: Subscription] = [:]
             for sub in subs {
                 let key = sub.profileId + "/" + sub.channelId
@@ -300,7 +342,7 @@ enum LibraryStore {
                 }
             }
         }
-        if let records = try? context.fetch(FetchDescriptor<WatchRecord>(sortBy: [SortDescriptor(\.lastWatched, order: .reverse)])) {
+        if let records = ordered(WatchRecord.self, in: context, by: \.lastWatched, newestFirst: true) {
             var kept: Set<String> = []
             for record in records {
                 if kept.insert(record.profileId + "/" + record.videoId).inserted { continue }
@@ -308,7 +350,7 @@ enum LibraryStore {
                 changed = true
             }
         }
-        if let settings = try? context.fetch(FetchDescriptor<ChannelSettings>()) {
+        if let settings = ordered(ChannelSettings.self, in: context, by: \.copyId) {
             var kept: Set<String> = []
             for item in settings where !kept.insert(item.profileId + "/" + item.channelId).inserted {
                 context.delete(item)
@@ -316,21 +358,21 @@ enum LibraryStore {
             }
         }
         // Playlists and groups: keep the earliest copy of each ID; groups merge their channel lists.
-        if let lists = try? context.fetch(FetchDescriptor<Playlist>(sortBy: [SortDescriptor(\.createdAt)])) {
+        if let lists = ordered(Playlist.self, in: context, by: \.createdAt) {
             var kept: Set<String> = []
             for list in lists where !kept.insert(list.profileId + "/" + list.playlistId).inserted {
                 context.delete(list)
                 changed = true
             }
         }
-        if let items = try? context.fetch(FetchDescriptor<PlaylistItem>(sortBy: [SortDescriptor(\.addedAt)])) {
+        if let items = ordered(PlaylistItem.self, in: context, by: \.addedAt) {
             var kept: Set<String> = []
             for item in items where !kept.insert(item.profileId + "/" + item.playlistId + "/" + item.videoId).inserted {
                 context.delete(item)
                 changed = true
             }
         }
-        if let groups = try? context.fetch(FetchDescriptor<ChannelGroup>(sortBy: [SortDescriptor(\.createdAt)])) {
+        if let groups = ordered(ChannelGroup.self, in: context, by: \.createdAt) {
             var kept: [String: ChannelGroup] = [:]
             for group in groups {
                 if let keeper = kept[group.groupId] {
@@ -343,7 +385,7 @@ enum LibraryStore {
             }
         }
         // The watch log: one of each sitting.
-        if let sessions = try? context.fetch(FetchDescriptor<WatchSession>(sortBy: [SortDescriptor(\.seconds, order: .reverse)])) {
+        if let sessions = ordered(WatchSession.self, in: context, by: \.seconds, newestFirst: true) {
             var kept: Set<String> = []
             for session in sessions where !kept.insert(session.sessionId).inserted {
                 context.delete(session)
@@ -351,7 +393,7 @@ enum LibraryStore {
             }
         }
         // Recap captions: the newest of each (two devices can write the same recap's).
-        if let notes = try? context.fetch(FetchDescriptor<RecapNote>(sortBy: [SortDescriptor(\.writtenAt, order: .reverse)])) {
+        if let notes = ordered(RecapNote.self, in: context, by: \.writtenAt, newestFirst: true) {
             var kept: Set<String> = []
             for note in notes where !kept.insert(note.noteId).inserted {
                 context.delete(note)
@@ -366,18 +408,17 @@ enum LibraryStore {
             func rank(_ profile: Profile) -> Int { profile.setUpRank }
             for copies in Dictionary(grouping: profiles, by: \.profileId).values where copies.count > 1 {
                 // The same choice on every device: by what the copy holds, then by its own values.
-                func key(_ profile: Profile) -> (Int, Double, String, Int, Int) {
-                    (rank(profile), -profile.createdAt.timeIntervalSinceReferenceDate, profile.name, profile.colorIndex, profile.photo?.count ?? 0)
+                func key(_ profile: Profile) -> (Int, Double, String, Int, Int, String) {
+                    (rank(profile), -profile.createdAt.timeIntervalSinceReferenceDate, profile.name, profile.colorIndex, profile.photo?.count ?? 0,
+                     profile.copyId)
                 }
                 let ordered = copies.sorted { key($0) > key($1) }
                 let keeper = ordered[0]
                 for other in ordered.dropFirst() {
-                    // Two copies that say exactly the same thing can't be told apart on any device:
-                    // each device would keep its own and delete the other's, and once both deletions
-                    // had synced the profile would be gone everywhere. They're left alone (only one
-                    // is ever shown, see `[Profile].profile(_:)`); the next edit to either makes them
-                    // differ, and then every device agrees which one stays.
-                    if key(other) == key(keeper), other.photo == keeper.photo { continue }
+                    // Copies are told apart by their own ID last, so every device keeps the same one
+                    // (were each to keep its own, both deletions would sync and the profile would be
+                    // gone everywhere).
+                    if key(other) == key(keeper) { continue }
                     if keeper.photo == nil, let photo = other.photo { keeper.photo = photo }
                     if keeper.name.isEmpty || keeper.name == Profiles.mainDefaultName, other.isSetUp, !other.name.isEmpty {
                         keeper.name = other.name
@@ -397,6 +438,8 @@ enum LibraryStore {
 @ModelActor
 actor LibraryMaintenance {
     func mergeDuplicates() {
+        // Records iCloud brought from a device that hasn't been updated yet are encrypted first.
+        Legacy.seal(in: modelContext)
         LibraryStore.mergeDuplicates(in: modelContext)
     }
 

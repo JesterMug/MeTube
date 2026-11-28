@@ -4,11 +4,18 @@ import SwiftData
 /// A list of videos. Watch Later is a playlist with the fixed ID `Playlist.watchLaterId`.
 /// IDs are strings chosen by us (UUIDs, or `freetube:<id>` for imports) so copies that arrive from
 /// another device through iCloud can be recognised and merged.
+/// Synced with its personal fields end-to-end encrypted in iCloud (see `Legacy` for the records
+/// from before, which are moved into these).
+typealias Playlist = SealedPlaylist
+
 @Model
-final class Playlist {
-    var playlistId: String = ""
-    var name: String = ""
-    var details: String?
+final class SealedPlaylist: LibraryCopy {
+    /// This copy's own ID, the same on every device: picks which of two identical copies stays (see
+    /// `LibraryStore.mergeDuplicates`).
+    var copyId: String = UUID().uuidString
+    @Attribute(.allowsCloudEncryption) var playlistId: String = ""
+    @Attribute(.allowsCloudEncryption) var name: String = ""
+    @Attribute(.allowsCloudEncryption) var details: String?
     var createdAt: Date = Date.now
     var updatedAt: Date = Date.now
     var profileId: String = ""
@@ -35,13 +42,20 @@ final class Playlist {
 }
 
 /// One video in a playlist. Kept flat (no SwiftData relationship) so CloudKit sync stays simple.
+/// Synced with its personal fields end-to-end encrypted in iCloud (see `Legacy` for the records
+/// from before, which are moved into these).
+typealias PlaylistItem = SealedPlaylistItem
+
 @Model
-final class PlaylistItem {
-    var playlistId: String = ""
-    var videoId: String = ""
-    var title: String = ""
-    var author: String?
-    var channelId: String?
+final class SealedPlaylistItem: LibraryCopy {
+    /// This copy's own ID, the same on every device: picks which of two identical copies stays (see
+    /// `LibraryStore.mergeDuplicates`).
+    var copyId: String = UUID().uuidString
+    @Attribute(.allowsCloudEncryption) var playlistId: String = ""
+    @Attribute(.allowsCloudEncryption) var videoId: String = ""
+    @Attribute(.allowsCloudEncryption) var title: String = ""
+    @Attribute(.allowsCloudEncryption) var author: String?
+    @Attribute(.allowsCloudEncryption) var channelId: String?
     var lengthSeconds: Int?
     var addedAt: Date = Date.now
     var profileId: String = ""
@@ -99,11 +113,18 @@ enum PlaylistOrder {
 }
 
 /// A named set of subscribed channels, used to filter the subscription feed.
+/// Synced with its personal fields end-to-end encrypted in iCloud (see `Legacy` for the records
+/// from before, which are moved into these).
+typealias ChannelGroup = SealedChannelGroup
+
 @Model
-final class ChannelGroup {
+final class SealedChannelGroup: LibraryCopy {
+    /// This copy's own ID, the same on every device: picks which of two identical copies stays (see
+    /// `LibraryStore.mergeDuplicates`).
+    var copyId: String = UUID().uuidString
     var groupId: String = ""
-    var name: String = ""
-    var channelIds: [String] = []
+    @Attribute(.allowsCloudEncryption) var name: String = ""
+    @Attribute(.allowsCloudEncryption) var channelIds: [String] = []
     var createdAt: Date = Date.now
     var profileId: String = ""
 

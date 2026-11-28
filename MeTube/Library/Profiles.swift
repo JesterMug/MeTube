@@ -10,10 +10,17 @@ import SwiftUI
 /// Every library record carries the `profileId` it belongs to. "" is the main profile: everything
 /// saved before profiles existed (and anything an older version of the app saves) belongs to it, so
 /// nothing needs migrating.
+/// Synced with its personal fields end-to-end encrypted in iCloud (see `Legacy` for the records
+/// from before, which are moved into these).
+typealias Profile = SealedProfile
+
 @Model
-final class Profile {
+final class SealedProfile: LibraryCopy {
+    /// This copy's own ID, the same on every device: picks which of two identical copies stays (see
+    /// `LibraryStore.mergeDuplicates`).
+    var copyId: String = UUID().uuidString
     var profileId: String = ""
-    var name: String = ""
+    @Attribute(.allowsCloudEncryption) var name: String = ""
     var colorIndex: Int = 0
     var createdAt: Date = Date.now
     /// A square JPEG (`ProfilePhoto.side` pixels), synced as an iCloud asset. Nil: the colour and initial.

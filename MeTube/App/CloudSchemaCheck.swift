@@ -19,7 +19,7 @@ extension EngineCheck {
         guard LibraryStore.hasCloudEntitlement else {
             print("✗ This build has no iCloud entitlement (it has to be signed for development, not unsigned)."); exit(2)
         }
-        guard let model = NSManagedObjectModel.makeManagedObjectModel(for: LibraryStore.models.map { $0 as any PersistentModel.Type }) else {
+        guard let model = NSManagedObjectModel.makeManagedObjectModel(for: LibraryStore.allModels) else {
             print("✗ Couldn't make the data model."); exit(1)
         }
         let folder = URL.temporaryDirectory.appending(path: "KoTubeSchema-\(UUID().uuidString)", directoryHint: .isDirectory)

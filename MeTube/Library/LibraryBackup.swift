@@ -287,7 +287,8 @@ extension Backupable {
 
     static func coverageProblems() -> [String] {
         guard let entity = Schema([Self.self as any PersistentModel.Type]).entities.first else { return ["\(Self.self): not in the schema"] }
-        let stored = Set(entity.attributes.map(\.name))
+        // (Each copy's own ID isn't backed up: a restored record is a new copy.)
+        let stored = Set(entity.attributes.map(\.name)).subtracting(["copyId"])
         let backedUp = Set(Backup.Fields.allCases.map(\.stringValue))
         return stored.subtracting(backedUp).sorted().map { "\(Self.self).\($0) isn't backed up" }
             + backedUp.subtracting(stored).sorted().map { "\(Self.self) backup has \($0), which the model doesn't" }

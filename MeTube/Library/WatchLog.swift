@@ -9,14 +9,21 @@ import SwiftData
 /// can't enforce that, so `LibraryStore.mergeDuplicates` folds copies together); entries estimated
 /// from history or an import use IDs built from what they describe, so two devices backfilling the
 /// same history end up with one copy.
+/// Synced with its personal fields end-to-end encrypted in iCloud (see `Legacy` for the records
+/// from before, which are moved into these).
+typealias WatchSession = SealedWatchSession
+
 @Model
-final class WatchSession {
+final class SealedWatchSession: LibraryCopy {
+    /// This copy's own ID, the same on every device: picks which of two identical copies stays (see
+    /// `LibraryStore.mergeDuplicates`).
+    var copyId: String = UUID().uuidString
     var sessionId: String = ""
     var profileId: String = ""
-    var videoId: String = ""
-    var title: String = ""
-    var channelId: String?
-    var channelName: String?
+    @Attribute(.allowsCloudEncryption) var videoId: String = ""
+    @Attribute(.allowsCloudEncryption) var title: String = ""
+    @Attribute(.allowsCloudEncryption) var channelId: String?
+    @Attribute(.allowsCloudEncryption) var channelName: String?
     var startedAt: Date = Date.now
     /// Time actually spent watching, in seconds (only while playing: not paused, not buffering).
     var seconds: Double = 0

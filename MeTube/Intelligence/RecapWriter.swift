@@ -8,17 +8,24 @@ import FoundationModels
 /// Apple Intelligence's captions for one profile's recap of one period. Written once on an iPhone, iPad
 /// or Mac that has Apple Intelligence and synced through iCloud, so Apple TV (and older devices) show
 /// them too. Only used while the recap's figures still match what they were written for.
+/// Synced with its personal fields end-to-end encrypted in iCloud (see `Legacy` for the records
+/// from before, which are moved into these).
+typealias RecapNote = SealedRecapNote
+
 @Model
-final class RecapNote {
+final class SealedRecapNote: LibraryCopy {
+    /// This copy's own ID, the same on every device: picks which of two identical copies stays (see
+    /// `LibraryStore.mergeDuplicates`).
+    var copyId: String = UUID().uuidString
     /// "<profile>/<period>": one note per profile and period (`LibraryStore.mergeDuplicates` keeps the newest).
     var noteId: String = ""
     var profileId: String = ""
     var periodId: String = ""
     /// The figures the captions were written from (`Recap.fingerprint`).
-    var fingerprint: String = ""
+    @Attribute(.allowsCloudEncryption) var fingerprint: String = ""
     /// `WrittenCaptions`, as JSON: only what Apple Intelligence wrote. Each device fills the rest with
     /// its own standard captions (its own clock format and language).
-    var payload: Data = Data()
+    @Attribute(.allowsCloudEncryption) var payload: Data = Data()
     var writtenAt: Date = Date.now
 
     init(profileId: String, periodId: String, fingerprint: String, payload: Data) {

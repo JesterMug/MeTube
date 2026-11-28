@@ -155,7 +155,7 @@ struct WelcomeView: View {
         return list
     }
 
-    /// 0.40.0: the redesign, on iPhone, iPad, Mac and Apple TV.
+    /// 0.40.0, at most six on each device (the screen shows no more).
     private static var newest: [Feature] {
         var list: [Feature] = []
         #if os(iOS)
@@ -165,14 +165,8 @@ struct WelcomeView: View {
         list.append(Feature(symbol: "chart.bar.fill", color: .cyan, title: "Your week in History",
                             detail: "See how long you've watched this week, day by day, and swipe away anything you'd rather forget.",
                             since: "0.40.0"))
-        list.append(Feature(symbol: "wand.and.stars", color: .purple, title: "Pick for Me, from Search",
-                            detail: "Choose a length or a mood on the Search page and get something from Watch Later straight away.",
-                            since: "0.40.0"))
         list.append(Feature(symbol: "sparkles", color: .orange, title: "Your year at a glance",
-                            detail: "Recap shows your time, videos and channels for the year, then each month and the channel you watched most.",
-                            since: "0.40.0"))
-        list.append(Feature(symbol: "gearshape.fill", color: .gray, title: "Settings, in order",
-                            detail: "Your profiles sit at the top, and each part of Settings has a page of its own. Open it from your picture too.",
+                            detail: "Recap shows your year, then each month and the channel you watched most. What you watched on YouTube before KoTube counts too.",
                             since: "0.40.0"))
         #endif
         #if os(macOS)
@@ -180,39 +174,32 @@ struct WelcomeView: View {
                             detail: "The video you started last is at the top of Home, with new uploads from your channels just below.",
                             since: "0.40.0"))
         list.append(Feature(symbol: "list.bullet.rectangle.portrait.fill", color: .orange, title: "Playlists as a list",
-                            detail: "Drag videos in Watch Later and your playlists into the order you want, or sort them by title, channel, length or date added.",
+                            detail: "Drag videos into the order you want, or sort them by title, channel, length or date added.",
                             since: "0.40.0"))
-        list.append(Feature(symbol: "chart.bar.fill", color: .cyan, title: "Your week in History",
-                            detail: "Beside your History: how long you've watched this week, day by day, and what you left unfinished.",
-                            since: "0.40.0"))
-        list.append(Feature(symbol: "sparkles", color: .purple, title: "Your year at a glance",
-                            detail: "Recap shows one year at a time, with each month and the channel you watched most.",
-                            since: "0.40.0"))
-        list.append(Feature(symbol: "gearshape.fill", color: .gray, title: "Settings in tabs",
-                            detail: "Each part of Settings has a tab of its own, and All Channels in the sidebar shows every channel you follow.",
+        list.append(Feature(symbol: "sparkles", color: .purple, title: "Your week and your year",
+                            detail: "History shows this week's watching and what you left unfinished. Recap shows a year at a time, month by month.",
                             since: "0.40.0"))
         #endif
         #if os(tvOS)
         list.append(Feature(symbol: "sidebar.left", color: .metubeRed, title: "A new look on Apple TV",
                             detail: "Press left to open the sidebar: who's watching is at the top, and each part of your library is a click away.",
                             since: "0.40.0"))
-        #endif
-        list.append(Feature(symbol: "magnifyingglass", color: .indigo, title: "Search for channels and playlists",
-                            detail: "Pick Videos, Channels or Playlists for your results, and add a playlist you find to your library.",
-                            since: "0.40.0"))
         list.append(Feature(symbol: "sparkles", color: .orange, title: "A fuller Recap",
                             detail: "What you watched on YouTube before KoTube now counts, timed from each video's length.",
                             since: "0.40.0"))
-        #if !os(tvOS)
-        list.append(Feature(symbol: "rectangle.stack.fill", color: .blue, title: "Open anything in your Recap",
-                            detail: "Tap a video or a channel to see it, then carry on with your Recap where you left off.",
-                            since: "0.40.0"))
         #endif
+        list.append(Feature(symbol: "magnifyingglass", color: .indigo, title: "Search for channels and playlists",
+                            detail: "Choose Videos, Channels or Playlists for your results, and add a playlist you find to your library.",
+                            since: "0.40.0"))
         #if os(iOS)
-        list.append(Feature(symbol: "person.crop.circle", color: .teal, title: "Channels open where you are",
-                            detail: "Tap a channel's picture on any video to open it, with your video carrying on in the mini player.",
-                            since: "0.40.0"))
+        let quality = "Choose a quality in the player and the video plays at it. Auto says when it's holding back, as in Low Power Mode."
+        #else
+        let quality = "Choose a quality in the player and the video plays at it all the way through."
         #endif
+        list.append(Feature(symbol: "4k.tv.fill", color: .blue, title: "The quality you pick stays", detail: quality, since: "0.40.0"))
+        list.append(Feature(symbol: "lock.icloud.fill", color: .green, title: "Private in iCloud",
+                            detail: "Your library's titles, channels and names are end-to-end encrypted in iCloud. Encrypted DNS is in Settings too.",
+                            since: "0.40.0"))
         return list
     }
 

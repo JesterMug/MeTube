@@ -121,3 +121,28 @@ extension AppleIntelligence {
     }
 }
 #endif
+
+#if !os(tvOS)
+/// One-question sessions with the on-device model, warmed up ahead of time: the model starts loading
+/// while the person is still choosing or typing, so the answer comes back sooner when they ask.
+enum WarmSessions {
+    private static let waiting = OSAllocatedUnfairLock<[String: LanguageModelSession]>(initialState: [:])
+
+    /// Gets a session with these instructions ready (once; nothing without Apple Intelligence).
+    static func prepare(_ instructions: String) {
+        guard AppleIntelligence.isReady else { return }
+        let session: LanguageModelSession? = waiting.withLock { sessions in
+            guard sessions[instructions] == nil else { return nil }
+            let session = LanguageModelSession(instructions: instructions)
+            sessions[instructions] = session
+            return session
+        }
+        session?.prewarm()
+    }
+
+    /// A session for one question: the warmed one when there is one, otherwise a new one.
+    static func take(_ instructions: String) -> LanguageModelSession {
+        waiting.withLock { $0.removeValue(forKey: instructions) } ?? LanguageModelSession(instructions: instructions)
+    }
+}
+#endif

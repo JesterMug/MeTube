@@ -143,16 +143,8 @@ struct MiniPlayer: View {
 
     /// The thin red line along the bottom edge.
     private func progress(_ session: PlaybackSession) -> some View {
-        GeometryReader { geo in
-            let fraction = session.isLive ? 1 : min(max(session.time / max(session.duration ?? 1, 1), 0), 1)
-            Capsule().fill(Color.metubeRed)
-                .frame(width: geo.size.width * fraction, height: 2)
-                .frame(maxHeight: .infinity, alignment: .bottom)
-        }
-        .frame(height: 2)
-        .padding(.horizontal, 14)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+        PlaybackLine(session: session)
+            .padding(.horizontal, 14)
     }
 }
 
@@ -199,13 +191,8 @@ struct MacMiniPlayerBar: View {
             .frame(height: 80)
             .clipShape(.rect(cornerRadius: 18, style: .continuous))
             .overlay(alignment: .bottom) {
-                GeometryReader { geo in
-                    let fraction = session.isLive ? 1 : min(max(session.time / max(session.duration ?? 1, 1), 0), 1)
-                    Capsule().fill(Color.metubeRed).frame(width: geo.size.width * fraction, height: 2)
-                }
-                .frame(height: 2)
-                .padding(.horizontal, 18)
-                .allowsHitTesting(false)
+                PlaybackLine(session: session)
+                    .padding(.horizontal, 18)
             }
             .glassEffect(.regular, in: .rect(cornerRadius: 18, style: .continuous))
             .contentShape(Rectangle())
@@ -232,6 +219,22 @@ struct MacMiniPlayerBar: View {
 
 /// A small live view of the player: a second layer on the same AVPlayer, with its own Picture in
 /// Picture, so going home with a video minimised carries on in PiP, and expanding PiP comes back.
+/// The thin red line of how far the video has got, on its own so the player's four ticks a second
+/// redraw just the line, not the mini player around it.
+struct PlaybackLine: View {
+    let session: PlaybackSession
+
+    var body: some View {
+        let fraction = session.isLive ? 1 : min(max(session.time / max(session.duration ?? 1, 1), 0), 1)
+        Capsule().fill(Color.metubeRed)
+            .frame(height: 2)
+            .scaleEffect(x: fraction, anchor: .leading)
+            .frame(height: 2)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
 /// The bar's clock, on its own so each tick of it redraws nothing else in the bar.
 private struct MiniTime: View {
     let session: PlaybackSession

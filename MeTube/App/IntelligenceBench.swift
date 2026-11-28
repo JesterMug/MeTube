@@ -69,6 +69,23 @@ extension EngineCheck {
         dispatchMain()
     }
 
+    /// `MeTube --mood-bench`: how long Pick for Me waits for a mood's words: asked cold, asked after
+    /// the sheet's warm-up, and asked again (remembered). Forgets the remembered words first.
+    static func moodBenchAndExit() -> Never {
+        Task { @MainActor in
+            guard AppleIntelligence.isReady else { print("Apple Intelligence isn't available here: \(AppleIntelligence.status)"); exit(0) }
+            UserDefaults.standard.removeObject(forKey: "pickForMe.moodWords")
+            UserDefaults.standard.removeObject(forKey: "pickForMe.moodWords.order")
+            await timed("cold: “something calm”") { _ = try? await PickForMe.words(for: "something calm") }
+            PickForMe.prepareForMood()
+            try? await Task.sleep(for: .seconds(3))  // choosing a length meanwhile
+            await timed("warmed up: “something to learn”") { _ = try? await PickForMe.words(for: "something to learn") }
+            await timed("remembered: “something calm”") { _ = try? await PickForMe.words(for: "something calm") }
+            exit(0)
+        }
+        dispatchMain()
+    }
+
     /// Wall-clock time, and the processor time this process used meanwhile (the model itself runs in a
     /// system process, so its work shows in the first figure, not the second).
     @MainActor

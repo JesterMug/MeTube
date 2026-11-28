@@ -154,6 +154,9 @@ final class ImageCache: @unchecked Sendable {
     }
 
     private func noteFailure(_ url: URL) {
+        #if DEBUG
+        if DemoLaunch.debugRedraws { print("pictures: failed \(url.absoluteString)") }
+        #endif
         let start = lock.withLock {
             failedSinceLastLoad = true
             guard !probing else { return false }
@@ -228,7 +231,12 @@ final class ImageCache: @unchecked Sendable {
 final class ImageRetry {
     static let shared = ImageRetry()
     private(set) var round = 0
-    func connectionBack() { round += 1 }
+    func connectionBack() {
+        round += 1
+        #if DEBUG
+        if DemoLaunch.debugRedraws { print("pictures: connection back, every picture asked again (round \(round))") }
+        #endif
+    }
 }
 
 /// What a picture's loading follows: its address, and each time the connection comes back.

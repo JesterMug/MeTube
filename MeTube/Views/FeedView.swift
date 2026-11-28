@@ -35,11 +35,28 @@ struct FeedView: View {
     /// Which of the recent history is music (see `musicVideos`), for Continue Listening. Kept
     /// between visits and launches of the page (`FeedView.knownMusic`), so the rows are right on the
     /// first frame instead of songs showing under Continue Watching and then moving.
-    @State private var musicIds: Set<String> = FeedView.knownMusic
-    @MainActor private static var knownMusic: Set<String> = []
-    /// The first answer of this launch has arrived: until then neither row is shown, rather than
-    /// shown wrongly and then rearranged.
-    @State private var musicKnown = !FeedView.knownMusic.isEmpty
+    @State private var musicIds: Set<String> = FeedView.knownMusic ?? []
+    /// Nil until known: kept on the device between launches (a few dozen IDs), so Continue Watching
+    /// and Continue Listening are there in the first frame instead of arriving a moment later and
+    /// pushing the page down under you.
+    @MainActor private static var knownMusic: Set<String>? = savedMusic()
+    /// The first answer has arrived (this launch or the last): until then neither row is shown,
+    /// rather than shown wrongly and then rearranged.
+    @State private var musicKnown = FeedView.knownMusic != nil
+
+    private static let musicKey = "home.music"
+
+    @MainActor private static func savedMusic() -> Set<String>? {
+        guard let saved = UserDefaults.standard.dictionary(forKey: musicKey), saved["profile"] as? String == Profiles.currentId,
+              let ids = saved["ids"] as? [String] else { return nil }
+        return Set(ids)
+    }
+
+    @MainActor private static func remember(music: Set<String>) {
+        guard music != knownMusic else { return }
+        knownMusic = music
+        UserDefaults.standard.set(["profile": Profiles.currentId, "ids": Array(music)] as [String: Any], forKey: musicKey)
+    }
 
     /// Started but not finished, most recent first. Songs have their own row.
     private var inProgress: [WatchRecord] {
@@ -53,9 +70,23 @@ struct FeedView: View {
         Array(records.lazy.filter { musicIds.contains($0.videoId) }.prefix(12))
     }
 
+    #if !os(tvOS)
+    /// How far down the page is (read by the New Videos button and the feed's updates, not by the
+    /// page itself, so scrolling never redraws it).
+    @State private var scrollPlace = HomeScrollPlace()
+    /// The timeline as it was when new videos arrived while you were further down: kept, rather than
+    /// the page moving under you, until you go back up or ask for them.
+    @State private var heldVideos: [VideoSummary]?
+    private static let topID = "home.top"
+    #endif
+
     /// The feed after the group and Hide Watched filters.
     private var visibleVideos: [VideoSummary] {
+        #if os(tvOS)
         var videos = feed.videos
+        #else
+        var videos = heldVideos ?? feed.videos
+        #endif
         if let group = activeGroup {
             let ids = Set(group.channelIds)
             videos = videos.filter { $0.channelId.map(ids.contains) ?? false }
@@ -68,6 +99,9 @@ struct FeedView: View {
     }
 
     var body: some View {
+        #if DEBUG
+        let _ = DemoLaunch.debugRedraws ? Self._printChanges() : ()
+        #endif
         Group {
             if subscriptions.isEmpty {
                 emptyState
@@ -120,7 +154,7 @@ struct FeedView: View {
         .task(id: records.map(\.videoId)) {
             let found = await LibraryMaintenance.background().musicVideos(among: records.map(\.videoId), profile: Profiles.currentId)
             guard !Task.isCancelled else { return }
-            FeedView.knownMusic = found
+            FeedView.remember(music: found)
             if !musicKnown {
                 // The first answer: the rows simply appear, as they are.
                 musicIds = found
@@ -139,7 +173,49 @@ struct FeedView: View {
     }
 
     private var content: some View {
+        #if os(tvOS)
+        page
+        #else
+        ScrollViewReader { proxy in
+            page
+                // New videos waiting while you were down the page: up to them, and they're in.
+                .overlay(alignment: .top) {
+                    if let held = heldVideos {
+                        let count = Set(feed.videos.map(\.id)).subtracting(held.map(\.id)).count
+                        if count > 0 {
+                            Button {
+                                withAnimation(.smooth) { heldVideos = nil }
+                                withAnimation(.smooth) { proxy.scrollTo(Self.topID, anchor: .top) }
+                            } label: {
+                                Label(count == 1 ? "1 New Video" : "\(count) New Videos", systemImage: "arrow.up")
+                                    .font(.subheadline.weight(.semibold))
+                            }
+                            .buttonStyle(.glassProminent)
+                            .tint(.metubeRed)
+                            .padding(.top, 10)
+                            .transition(.move(edge: .top).combined(with: .opacity))
+                        }
+                    }
+                }
+                .animation(.smooth, value: heldVideos == nil)
+        }
+        // While you're down the page, what arrives waits (see `heldVideos`); at the top it's shown at once.
+        .onChange(of: feed.videos) { old, new in
+            guard scrollPlace.isDown, !old.isEmpty else { heldVideos = nil; return }
+            let known = Set((heldVideos ?? old).map(\.id))
+            if heldVideos == nil, new.contains(where: { !known.contains($0.id) }) { heldVideos = old }
+            #if DEBUG
+            if DemoLaunch.debugRedraws { print("home: feed changed while down; holding \(heldVideos != nil), new \(new.filter { !known.contains($0.id) }.count)") }
+            #endif
+        }
+        #endif
+    }
+
+    private var page: some View {
         ScrollView {
+            #if !os(tvOS)
+            Color.clear.frame(height: 0).id(Self.topID)
+            #endif
             #if os(tvOS)
             // Full-bleed artwork under the sidebar's pill.
             if let record = inProgress.first { TVHomeHero(record: record) }
@@ -209,6 +285,20 @@ struct FeedView: View {
             .padding(.vertical, Layout.pagePadding / 2)
         }
         .scrollClipDisabled()
+        #if !os(tvOS)
+        // Three places, so this fires only on crossing one: at the top, near it, further down.
+        .onScrollGeometryChange(for: Int.self) { geometry in
+            let offset = geometry.contentOffset.y + geometry.contentInsets.top
+            return offset < 40 ? 0 : offset < 400 ? 1 : 2
+        } action: { _, place in
+            #if DEBUG
+            if DemoLaunch.debugRedraws { print("home: scroll place \(place)") }
+            #endif
+            scrollPlace.isDown = place == 2
+            // Back at the top: what was waiting comes in.
+            if place == 0, heldVideos != nil { withAnimation(.smooth) { heldVideos = nil } }
+        }
+        #endif
         #if os(tvOS)
         .ignoresSafeArea(edges: [.top, .horizontal])
         #elseif os(iOS)
@@ -609,6 +699,15 @@ private struct HeroPage: View {
         let minutes = max(1, Int((Double(length) - record.position) / 60))
         return "\(minutes) min left"
     }
+}
+#endif
+
+#if !os(tvOS)
+/// Whether Home is scrolled well down (see `FeedView.heldVideos`). A class, so setting it as the
+/// page scrolls redraws nothing.
+@MainActor
+final class HomeScrollPlace {
+    var isDown = false
 }
 #endif
 

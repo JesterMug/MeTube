@@ -39,6 +39,14 @@ final class FeedModel {
            let saved = try? JSONDecoder().decode(Saved.self, from: data) {
             videos = saved.videos
             cachedAt = saved.date
+            #if DEBUG
+            // `--demo-feed-behind <n>`: the saved feed without its newest n videos, so the next refresh
+            // brings them in (to see what Home does with new videos while you're down the page).
+            if let behind = DemoLaunch.value("--demo-feed-behind").flatMap(Int.init), behind > 0 {
+                videos = Array(saved.videos.sorted { ($0.publishedDate ?? .distantPast) > ($1.publishedDate ?? .distantPast) }.dropFirst(behind))
+                cachedAt = .distantPast
+            }
+            #endif
             // Not `lastRefresh`: the saved feed is shown, but still refreshed on launch.
         }
     }
@@ -132,7 +140,11 @@ final class FeedModel {
         }
         // The profile changed while this ran: these are someone else's channels.
         guard profile == profileId else { return }
-        let sorted = collected.sorted { ($0.publishedDate ?? .distantPast) > ($1.publishedDate ?? .distantPast) }
+        var sorted = collected.sorted { ($0.publishedDate ?? .distantPast) > ($1.publishedDate ?? .distantPast) }
+        #if DEBUG
+        // (`--demo-feed-behind`: the first refresh is kept behind too; Refresh brings the new ones in.)
+        if let behind = DemoLaunch.value("--demo-feed-behind").flatMap(Int.init), lastRefresh == nil { sorted = Array(sorted.dropFirst(behind)) }
+        #endif
         if sorted != videos { videos = sorted }
         failedChannels = failed.sorted()
         lastRefresh = .now

@@ -27,6 +27,9 @@ import SwiftData
 ///   --window-shot <png>    Mac: after --window-shot-after seconds (default 10), save the window as a
 ///                          picture and quit (works with the display asleep, unlike screencapture)
 enum DemoLaunch {
+    /// `--debug-redraws`: pages print what made them draw again (debugging scroll jumps).
+    static let debugRedraws = CommandLine.arguments.contains("--debug-redraws")
+
     /// `--hang-log`: prints every time the main thread goes unanswered for over a quarter of a second
     /// (what a frozen screen is), and for how long. For checking that long jobs don't freeze the app.
     static func logHangs() {

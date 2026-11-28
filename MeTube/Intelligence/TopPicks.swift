@@ -190,6 +190,8 @@ final class TopPicksModel {
     static let shared = TopPicksModel()
 
     private(set) var picks: [TopPick] = []
+    /// Whose picks are showing.
+    private var picksProfile: String?
     private var builtFor: (profile: String, feed: Int)?
     private var builtAt = Date.distantPast
     private var generation = 0
@@ -199,6 +201,20 @@ final class TopPicksModel {
     private struct SavedOutside: Codable {
         let picks: [TopPick]
         let foundAt: Date
+    }
+
+    /// The row as last shown, so the next launch draws it in the first frame instead of it arriving a
+    /// moment later and pushing Home down.
+    private static func shownFile(_ profile: String) -> URL {
+        URL.cachesDirectory.appending(path: profile.isEmpty ? "MeTube/top-picks-shown.json" : "MeTube/top-picks-shown-\(profile).json")
+    }
+
+    init() {
+        let profile = Profiles.currentId
+        if let data = try? Data(contentsOf: Self.shownFile(profile)), let saved = try? JSONDecoder().decode([TopPick].self, from: data) {
+            picks = saved
+            picksProfile = profile
+        }
     }
 
     private static func outsideFile(_ profile: String) -> URL {
@@ -219,7 +235,7 @@ final class TopPicksModel {
         let profile = Profiles.currentId
         let key = (profile, feed.count)
         if let builtFor, builtFor == key, Date.now.timeIntervalSince(builtAt) < Self.maxAge { return }
-        if builtFor?.profile != profile, !picks.isEmpty { picks = [] }
+        if picksProfile != profile, !picks.isEmpty { picks = [] }
         generation += 1
         let mine = generation
         let maintenance = await LibraryMaintenance.background()
@@ -259,8 +275,16 @@ final class TopPicksModel {
     }
 
     private func publish(_ new: [TopPick]) {
-        guard new != picks else { return }
+        let profile = Profiles.currentId
+        guard new != picks || picksProfile != profile else { return }
         withAnimation(.smooth(duration: 0.35)) { picks = new }
+        picksProfile = profile
+        let file = Self.shownFile(profile)
+        Task.detached(priority: .utility) {
+            guard let data = try? JSONEncoder().encode(new) else { return }
+            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: file, options: .atomic)
+        }
         #if !os(tvOS)
         WidgetShelfWriter.setTopPicks(new)
         #endif

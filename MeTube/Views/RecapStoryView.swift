@@ -16,7 +16,7 @@ struct RecapOwner {
 
 /// The cards of a recap, in the order they're told. Cards with nothing to say are left out.
 enum RecapCard: Int, CaseIterable, Identifiable {
-    case intro, time, topChannel, channels, videos, music, podcasts, noListening, clock, rhythm, binge, finish, koTube, discoveries, personality, summary
+    case intro, time, topChannel, channels, videos, music, podcasts, noListening, clock, rhythm, binge, finish, koTube, discoveries, moments, personality, summary
 
     var id: Int { rawValue }
 
@@ -35,6 +35,8 @@ enum RecapCard: Int, CaseIterable, Identifiable {
             case .rhythm: recap.totalSeconds > 0
             case .finish: recap.finishRate != nil || recap.longestSitting != nil
             case .discoveries: !recap.newChannels.isEmpty || recap.likes > 0 || recap.watchLaterAdded > 0
+            // Two moments at least, or it's not much of a card.
+            case .moments: RecapLines.moments(recap).count >= 2
             // What KoTube spared you, so only when something was watched in it.
             case .koTube: recap.appViewings > 0
             default: true
@@ -46,7 +48,7 @@ enum RecapCard: Int, CaseIterable, Identifiable {
     var duration: TimeInterval {
         switch self {
         case .intro, .noListening: 5
-        case .channels, .videos, .music, .podcasts, .clock, .personality: 9
+        case .channels, .videos, .music, .podcasts, .clock, .moments, .personality: 9
         default: 7
         }
     }
@@ -78,6 +80,7 @@ enum RecapCard: Int, CaseIterable, Identifiable {
         case .finish: RecapTheme(0.1, 0.6, 0.8, 0.2, 0.35, 0.9, 0.04, 0.12, 0.3)
         case .koTube: RecapTheme(1, 0.27, 0.23, 0.45, 0.05, 0.08, 0.08, 0.02, 0.04)
         case .discoveries: RecapTheme(0.95, 0.35, 0.65, 0.6, 0.25, 0.9, 0.2, 0.05, 0.3)
+        case .moments: RecapTheme(0.25, 0.55, 0.95, 0.85, 0.45, 0.25, 0.05, 0.1, 0.25)
         case .personality: RecapTheme(1, 0.75, 0.2, 0.95, 0.35, 0.3, 0.4, 0.1, 0.35)
         case .summary: RecapTheme(0.3, 0.12, 0.35, 0.12, 0.12, 0.3, 0.05, 0.03, 0.1)
         }
@@ -377,7 +380,9 @@ struct RecapStoryView: View {
         captions = .rules(for: built)
         cards = RecapCard.cards(for: built)
         #if DEBUG
-        if let card = DemoLaunch.value("--demo-recap-card").flatMap(Int.init) {
+        // (A number, or a card's name: `--demo-recap-card moments`.)
+        let named = DemoLaunch.value("--demo-recap-card").flatMap { name in cards.firstIndex { String(describing: $0) == name } }
+        if let card = named ?? DemoLaunch.value("--demo-recap-card").flatMap(Int.init) {
             index = min(max(card, 0), cards.count - 1)
             // Held still for a screenshot, unless `--demo-recap-run` lets it play on.
             pausedByUser = !CommandLine.arguments.contains("--demo-recap-run")
@@ -1171,6 +1176,7 @@ private struct RecapCardView: View {
         case .finish: FinishCard(recap: recap, caption: captions.finish, onPlay: onPlay)
         case .koTube: KoTubeCard(recap: recap, caption: captions.koTube)
         case .discoveries: DiscoveriesCard(recap: recap, caption: captions.discoveries)
+        case .moments: MomentsCard(recap: recap)
         case .personality: PersonalityCard(recap: recap, caption: captions.personality, onDetails: onPersonality)
         case .summary: SummaryCard(recap: recap, captions: captions, owner: owner, onPlay: onPlay, onReplay: onReplay, onDone: onDone)
         }
@@ -1847,6 +1853,32 @@ private struct DiscoveriesCard: View {
             }
         }
         .fixedSize()
+    }
+}
+
+/// Moments from the wider history: where the period began, a favourite from long before, the period
+/// before's favourite, and the longest video seen through.
+private struct MomentsCard: View {
+    let recap: Recap
+
+    var body: some View {
+        let lines = RecapLines.moments(recap)
+        CardLayout(eyebrow: "Moments", caption: RecapLines.momentsCaption(recap)) {
+            VStack(alignment: .leading, spacing: 22 * RecapMetrics.scale) {
+                ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
+                    HStack(alignment: .firstTextBaseline, spacing: 16 * RecapMetrics.scale) {
+                        Image(systemName: line.symbol)
+                            .font(RecapMetrics.font(20, .bold))
+                            .frame(width: 30 * RecapMetrics.scale)
+                            .accessibilityHidden(true)
+                        Text(line.text)
+                            .font(RecapMetrics.font(21, .semibold))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .entrance(index + 1)
+                }
+            }
+        }
     }
 }
 

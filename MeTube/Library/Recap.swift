@@ -165,6 +165,18 @@ struct RecapNewcomer: Sendable, Hashable {
     let since: Date
 }
 
+/// The first thing watched in the period, and when.
+struct RecapFirst: Sendable, Hashable {
+    let video: RecapVideo
+    let date: Date
+}
+
+/// A top channel watched since long before the period.
+struct RecapLongtime: Sendable, Hashable {
+    let name: String
+    let since: Date
+}
+
 /// A year that began on one channel and ended on another.
 struct RecapShift: Sendable, Hashable {
     let from: String
@@ -244,6 +256,13 @@ struct Recap: Sendable {
     var newcomer: RecapNewcomer? = nil
     /// A year: the channel its first months went on, and a different one its last months did.
     var shift: RecapShift? = nil
+    /// Moments from the wider history (the Moments card): where the period began, a favourite from
+    /// long before it, the period before's top channel when it was another, and the longest video
+    /// seen through to the end.
+    var first: RecapFirst? = nil
+    var longtime: RecapLongtime? = nil
+    var previousTop: String? = nil
+    var longestFinished: RecapVideo? = nil
 
     /// The personality as shown: the strongest trait, described by the second ("The Late-Night
     /// Gamer"). Thirty traits, one about what you watch paired with one about how, make several
@@ -857,6 +876,41 @@ extension LibraryMaintenance {
            arrival.1.timeIntervalSince(interval.start) >= span * 0.4 {
             recap.newcomer = RecapNewcomer(name: arrival.0, since: arrival.1)
         }
+
+        // Where it began: the first video (not a song) of the period.
+        if let opening = zip(sessions, kinds).first(where: { $0.1 != WatchKind.music && !$0.0.title.isEmpty })?.0 {
+            recap.first = RecapFirst(video: RecapVideo(id: opening.videoId, title: opening.title, channelName: opening.channelName,
+                                                       seconds: opening.seconds, sittings: 1, lengthSeconds: opening.lengthSeconds),
+                                     date: opening.startedAt)
+        }
+        // The longest video watched to the end (twenty minutes or more: anything shorter isn't a feat).
+        if let (id, _) = videos.filter({ ($0.value.length ?? 0) >= 1200 && $0.value.seconds >= Double($0.value.length ?? 0) * 0.9 })
+            .max(by: { (($0.value.length ?? 0), $1.key) < (($1.value.length ?? 0), $0.key) }) {
+            recap.longestFinished = video(id)
+        }
+        // The period before, led by another channel ("Last year belonged to …"): with enough of it to say.
+        if previous.count >= 15 {
+            var before: [String: Double] = [:]
+            var names: [String: String] = [:]
+            for session in previous {
+                guard let channel = session.channelId, !channel.isEmpty, let name = session.channelName, !name.isEmpty else { continue }
+                before[channel, default: 0] += max(0, session.countedSeconds) + 120
+                names[channel] = name
+            }
+            if let top = before.max(by: { ($0.value, $1.key) < ($1.value, $0.key) }), top.key != recap.topChannels.first?.id {
+                recap.previousTop = names[top.key]
+            }
+        }
+        // A favourite from long before: the top channel watched longest ago (a few small reads, one each).
+        let longAgo = interval.start.addingTimeInterval(period.isYear ? -300 * 86_400 : -180 * 86_400)
+        recap.longtime = recap.topChannels.compactMap { channel -> RecapLongtime? in
+            let id = channel.id
+            var earliest = FetchDescriptor<WatchSession>(predicate: #Predicate { $0.profileId == profile && $0.channelId == id },
+                                                         sortBy: [SortDescriptor(\.startedAt)])
+            earliest.fetchLimit = 1
+            guard let date = (try? modelContext.fetch(earliest))?.first?.startedAt, date < longAgo else { return nil }
+            return RecapLongtime(name: channel.name, since: date)
+        }.min { $0.since < $1.since }
 
         // A year: the first two months watched against the last two, each led by a different channel.
         let active = months.keys.sorted()

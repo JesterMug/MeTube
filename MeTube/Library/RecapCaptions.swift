@@ -322,6 +322,38 @@ struct RecapLines: Sendable, Hashable {
         return RecapLine(fact, aside)
     }
 
+    // MARK: Moments
+
+    /// The Moments card's lines: from the wider history, each only where it holds.
+    static func moments(_ recap: Recap) -> [(symbol: String, text: String)] {
+        var lines: [(symbol: String, text: String)] = []
+        let thisPeriod = recap.period.isYear ? "This year" : "This month"
+        if let first = recap.first {
+            let day = first.date.formatted(.dateTime.day().month(.wide))
+            let from = first.video.channelName.map { ", from \($0)" } ?? ""
+            lines.append(("flag.fill", "\(recap.period.isYear ? "Your year" : "It") began on \(day) with “\(first.video.title)”\(from)."))
+        }
+        if let longtime = recap.longtime {
+            let calendar = Calendar.current
+            let since = calendar.component(.year, from: longtime.since) < recap.period.year
+                ? String(calendar.component(.year, from: longtime.since))
+                : longtime.since.formatted(.dateTime.month(.wide))
+            lines.append(("heart.fill", "You've been watching \(longtime.name) since \(since)."))
+        }
+        if let before = recap.previousTop, let now = recap.topChannels.first?.name {
+            lines.append(("arrow.triangle.2.circlepath", "\(recap.period.isYear ? "Last year" : "Last month") belonged to \(before). \(thisPeriod), \(now)."))
+        }
+        if let long = recap.longestFinished, let length = long.lengthSeconds {
+            lines.append(("checkmark.seal.fill", "You saw all \(RecapFormat.duration(Double(length))) of “\(long.title)” through to the end."))
+        }
+        return lines
+    }
+
+    /// Under the Moments: a line on what they add up to.
+    static func momentsCaption(_ recap: Recap) -> String {
+        recap.longtime != nil ? "Some things stay. Some things change." : "The details that made it yours."
+    }
+
     /// The figure behind a trait, whether or not it's the one in the title: one plain sentence.
     static func evidence(for trait: RecapPersonality, in recap: Recap) -> String {
         let percent = RecapFormat.percent

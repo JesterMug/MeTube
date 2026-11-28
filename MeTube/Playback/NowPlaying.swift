@@ -72,6 +72,47 @@ final class NowPlaying {
 
     }
 
+    /// Back and Forward through the videos played in this sitting (iPhone and iPad play the next
+    /// video on the same page, so this is what the player's arrows go through), each latest last.
+    /// Playing something new clears Forward, as in a browser. Kept until the player is closed.
+    private(set) var backVideos: [VideoSummary] = []
+    private(set) var forwardVideos: [VideoSummary] = []
+
+    /// `new` is replacing `old` (Up Next, the queue, Autoplay, Next): `old` is where Back goes.
+    func played(from old: VideoSummary, to new: VideoSummary) {
+        guard old.id != new.id else { return }
+        remember(old, onBack: true, leaving: new)
+        forwardVideos = []
+    }
+
+    /// The video before `current`, to go back to (`current` is then where Forward goes).
+    func takeBack(from current: VideoSummary) -> VideoSummary? {
+        guard let video = backVideos.popLast() else { return nil }
+        remember(current, onBack: false, leaving: video)
+        return video
+    }
+
+    /// The video gone back from, to go forward to again (`current` is then where Back goes).
+    func takeForward(from current: VideoSummary) -> VideoSummary? {
+        guard let video = forwardVideos.popLast() else { return nil }
+        remember(current, onBack: true, leaving: video)
+        return video
+    }
+
+    /// Puts `video` last on Back's list (or Forward's), each video once on either list and never the
+    /// one being opened.
+    private func remember(_ video: VideoSummary, onBack: Bool, leaving opened: VideoSummary) {
+        let gone: Set = [video.id, opened.id]
+        backVideos.removeAll { gone.contains($0.id) }
+        forwardVideos.removeAll { gone.contains($0.id) }
+        if onBack {
+            backVideos.append(video)
+            if backVideos.count > 50 { backVideos.removeFirst() }
+        } else {
+            forwardVideos.append(video)
+        }
+    }
+
     /// `model` is now the video: whatever was playing before is stopped for good.
     func adopt(_ new: WatchModel) {
         guard model !== new else { return }
@@ -83,6 +124,7 @@ final class NowPlaying {
 
     /// Plays `video` in the now-playing slot (mini player Next, remote Next, autoplay while minimised).
     func play(_ video: VideoSummary) {
+        if let current = model?.shareSummary { played(from: current, to: video) }
         let new = WatchModel(summary: video)
         new.isVisible = true  // it should start playing even with no page on screen
         adopt(new)
@@ -100,6 +142,8 @@ final class NowPlaying {
     func stop() {
         model?.playback?.stop()
         model = nil
+        backVideos = []
+        forwardVideos = []
         #if !os(tvOS)
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         MPNowPlayingInfoCenter.default().playbackState = .stopped

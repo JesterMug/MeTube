@@ -531,7 +531,8 @@ struct WatchView: View {
                 if let playback = model.playback {
                     GlassPlayer(session: playback, channelName: model.author, isFullScreen: true, title: model.title,
                                 safeInsets: geo.safeAreaInsets,
-                                onExitFullScreen: { setPhoneFullScreen(false) }, onToggleFullScreen: { setPhoneFullScreen(false) }, onNext: skipToNext)
+                                onExitFullScreen: { setPhoneFullScreen(false) }, onToggleFullScreen: { setPhoneFullScreen(false) }, onNext: skipToNext,
+                                onBack: goBack, onForward: goForward)
                         .overlay { upNextOverlay }
                         .opacity(fullScreenTurned ? 1 : 0)
                         .animation(.easeOut(duration: 0.18), value: fullScreenTurned)
@@ -588,8 +589,12 @@ struct WatchView: View {
         model.hide()
     }
 
-    /// Plays `video` on this same page (queue, autoplay, Play Now): no pile of pages.
-    private func play(_ video: VideoSummary) {
+    /// Plays `video` on this same page (queue, autoplay, Play Now): no pile of pages. The video it
+    /// replaces is where Back goes (unless this is Back or Forward itself, which keep their own lists).
+    private func play(_ video: VideoSummary, stepping: Bool = false) {
+        #if os(iOS)
+        if !stepping { NowPlaying.shared.played(from: model.shareSummary, to: video) }
+        #endif
         showUpNext = false
         model.playback?.stop()
         withAnimation(.smooth(duration: 0.35)) { model = WatchModel(summary: video) }
@@ -806,7 +811,7 @@ struct WatchView: View {
                 #else
                 GlassPlayer(session: playback, channelName: model.author, cornerRadius: isCompact ? 0 : 26,
                             video: model.shareSummary, onClose: isCompact ? { if let minimizeVideo { minimizeVideo() } else { dismiss() } } : nil,
-                            onToggleFullScreen: { setPhoneFullScreen(true) }, onNext: skipToNext)
+                            onToggleFullScreen: { setPhoneFullScreen(true) }, onNext: skipToNext, onBack: goBack, onForward: goForward)
                 #endif
             } else {
                 // The artwork fills the box without shaping it: placed beside the other layers, a 4:3
@@ -825,6 +830,18 @@ struct WatchView: View {
                 } else {
                     ProgressView().controlSize(.large).tint(.white)
                 }
+                #if os(iOS)
+                // Still loading, or it can't play: minimise, Back and Forward are there all the same.
+                VStack {
+                    HStack {
+                        VideoStepBar(onClose: isCompact ? { if let minimizeVideo { minimizeVideo() } else { dismiss() } } : nil,
+                                     onBack: goBack, onForward: goForward)
+                        Spacer()
+                    }
+                    Spacer()
+                }
+                .padding(12)
+                #endif
             }
         }
         .overlay { upNextOverlay }
@@ -959,6 +976,19 @@ struct WatchView: View {
         return { play(next) }
     }
 
+    #if os(iOS)
+    /// The player's Back and Forward: through the videos played on this page, each where you left
+    /// it. Nil, and so that arrow dimmed or gone, when there's nowhere to go.
+    private var goBack: (() -> Void)? {
+        guard !NowPlaying.shared.backVideos.isEmpty else { return nil }
+        return { if let video = NowPlaying.shared.takeBack(from: model.shareSummary) { play(video, stepping: true) } }
+    }
+    private var goForward: (() -> Void)? {
+        guard !NowPlaying.shared.forwardVideos.isEmpty else { return nil }
+        return { if let video = NowPlaying.shared.takeForward(from: model.shareSummary) { play(video, stepping: true) } }
+    }
+    #endif
+
     @ViewBuilder private var upNextOverlay: some View {
         if showUpNext, let next = model.upNext {
             UpNextOverlay(video: next, compact: isCompact, onPlay: { play(next) },
@@ -970,11 +1000,11 @@ struct WatchView: View {
         @Bindable var queue = queue
         return VStack(alignment: .leading, spacing: 18) {
             if queue.list != nil {
-                PlayingListSection(current: model.summary.id, onPlay: play)
+                PlayingListSection(current: model.summary.id, onPlay: { play($0) })
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
             if !queue.isEmpty {
-                QueueSection(onPlay: play)
+                QueueSection(onPlay: { play($0) })
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
             HStack {

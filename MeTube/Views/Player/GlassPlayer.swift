@@ -28,6 +28,10 @@ struct GlassPlayer: View {
     /// Skips to what plays next (the queue, the playlist, or Autoplay's choice). Nil when nothing
     /// would follow this video: then there is no Next button.
     var onNext: (() -> Void)?
+    /// Back and Forward through the videos played (iPhone and iPad, which play the next video on the
+    /// same page). Nil when there's nowhere to go: then that arrow isn't shown.
+    var onBack: (() -> Void)?
+    var onForward: (() -> Void)?
 
     @State private var host = PlayerLayerHost()
     @State private var controlsVisible = true
@@ -358,6 +362,14 @@ struct GlassPlayer: View {
                     // Next sits with the transport, where every player keeps it. (On iPhone in full
                     // screen the transport is big in the middle, so it leads the bar instead.)
                     if let onNext { iconButton("forward.end.fill", "Next Video", action: onNext) }
+                    if onBack != nil || onForward != nil {
+                        iconButton("chevron.backward", "Back") { onBack?() }
+                            .disabled(onBack == nil)
+                            .accessibilityHint("Plays the video you watched before this one")
+                        iconButton("chevron.forward", "Forward") { onForward?() }
+                            .disabled(onForward == nil)
+                            .accessibilityHint("Plays the video you went back from")
+                    }
                     VolumeControl(session: session, onChange: revealControls)
                     Group {
                         if session.isLive { liveBadge } else { PlayerTimeLabel(session: session, short: narrowBar && !(isFullScreen && Self.isPhone), active: showControls) }
@@ -409,9 +421,9 @@ struct GlassPlayer: View {
             }
             VStack {
                 HStack(spacing: 8) {
-                    if let onClose {
-                        circleButton("chevron.down", "Close", size: 36, action: onClose)
-                    }
+                    #if os(iOS)
+                    VideoStepBar(onClose: onClose, onBack: onBack, onForward: onForward, onUse: revealControls)
+                    #endif
                     Spacer()
                     if !session.captionTracks.isEmpty {
                         // On/off at a glance: filled and red when captions are showing.
@@ -1103,5 +1115,59 @@ final class ScrubTicks {
     }
 
     func reset() { lastStep = nil; lastChapter = nil }
+}
+#endif
+
+#if os(iOS)
+/// The player's top left on iPhone and iPad: minimise (iPhone), then Back and Forward through the
+/// videos played, as in a browser. Both arrows show once there's somewhere to go, the one that can't
+/// be used dimmed. Also over a video that's loading or can't play, so there's always a way on.
+struct VideoStepBar: View {
+    var onClose: (() -> Void)?
+    var onBack: (() -> Void)?
+    var onForward: (() -> Void)?
+    /// Any button used (the player keeps its controls up a little longer).
+    var onUse: () -> Void = {}
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if let onClose {
+                Button { onClose(); onUse() } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 14.4, weight: .semibold))
+                        .frame(width: 36, height: 36)
+                }
+                .buttonStyle(.bouncy)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .accessibilityLabel("Close")
+            }
+            if onBack != nil || onForward != nil {
+                HStack(spacing: 0) {
+                    arrow("chevron.backward", "Back", hint: "Plays the video you watched before this one", action: onBack)
+                    arrow("chevron.forward", "Forward", hint: "Plays the video you went back from", action: onForward)
+                }
+                .frame(height: 36)
+                .glassEffect(.regular.interactive(), in: .capsule)
+                .transition(.scale.combined(with: .opacity))
+            }
+        }
+        .foregroundStyle(.white)
+        .animation(.smooth(duration: 0.25), value: onBack == nil)
+        .animation(.smooth(duration: 0.25), value: onForward == nil)
+    }
+
+    private func arrow(_ symbol: String, _ label: String, hint: String, action: (() -> Void)?) -> some View {
+        Button { action?(); onUse() } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 14, weight: .semibold))
+                .frame(width: 36, height: 36)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.bouncy)
+        .disabled(action == nil)
+        .opacity(action == nil ? 0.35 : 1)
+        .accessibilityLabel(label)
+        .accessibilityHint(hint)
+    }
 }
 #endif

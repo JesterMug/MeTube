@@ -131,9 +131,11 @@ struct TVActionButtonStyle: ButtonStyle {
     var fill: Color?
     /// A chip (the feed's filters): smaller, in the label's own font.
     var compact = false
+    /// A round button: the symbol alone, in a circle the height of the others.
+    var round = false
 
     func makeBody(configuration: Configuration) -> some View {
-        Plate(label: configuration.label, pressed: configuration.isPressed, fill: fill, compact: compact)
+        Plate(label: configuration.label, pressed: configuration.isPressed, fill: fill, compact: compact, round: round)
     }
 
     private struct Plate<Label: View>: View {
@@ -141,6 +143,7 @@ struct TVActionButtonStyle: ButtonStyle {
         let pressed: Bool
         let fill: Color?
         let compact: Bool
+        let round: Bool
         @Environment(\.isFocused) private var focused
         @Environment(\.isEnabled) private var enabled
 
@@ -148,14 +151,27 @@ struct TVActionButtonStyle: ButtonStyle {
             label
                 .font(compact ? .callout.weight(.semibold) : .headline)
                 .foregroundStyle(focused || fill == .white ? Color.black : .white)
-                .padding(.horizontal, compact ? 28 : 36)
-                .padding(.vertical, compact ? 12 : 18)
+                .modifier(PlateShape(compact: compact, round: round))
                 .background(focused ? AnyShapeStyle(.white) : fill.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.white.opacity(0.16)), in: .capsule)
                 .scaleEffect(pressed ? 0.97 : focused ? 1.08 : 1)
                 .shadow(color: .black.opacity(focused ? 0.35 : 0), radius: 20, y: 10)
                 .opacity(enabled ? 1 : 0.45)
                 .animation(.smooth(duration: 0.2), value: focused)
                 .animation(.smooth(duration: 0.12), value: pressed)
+        }
+    }
+}
+
+/// The plate's size: padded around the label, or (round) a fixed circle.
+private struct PlateShape: ViewModifier {
+    let compact: Bool
+    let round: Bool
+
+    func body(content: Content) -> some View {
+        if round {
+            content.labelStyle(.iconOnly).frame(width: 74, height: 74)
+        } else {
+            content.padding(.horizontal, compact ? 28 : 36).padding(.vertical, compact ? 12 : 18)
         }
     }
 }

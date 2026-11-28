@@ -308,8 +308,28 @@ enum DemoLaunch {
         try? context.save()
     }
 
+    /// `--demo-continue`: four real videos started part way, for Continue Watching and the Apple TV hero.
+    @MainActor static func seedContinue(_ context: ModelContext) {
+        guard CommandLine.arguments.contains("--demo-continue") else { return }
+        let videos: [(id: String, title: String, channel: String, channelId: String, length: Int)] = [
+            ("WxfZkMm3wcg", "Tears of Steel - Blender VFX Open Movie", "Blender", "UCSMOQeBJ2RAnuFungnQOxLg", 734),
+            ("eRsGyueVLvQ", "Sintel - Open Movie by Blender Foundation", "Blender", "UCSMOQeBJ2RAnuFungnQOxLg", 888),
+            ("aqz-KE-bpKQ", "Big Buck Bunny 60fps 4K - Official Blender Foundation Short Film", "Blender", "UCSMOQeBJ2RAnuFungnQOxLg", 635),
+            ("jNQXAC9IVRw", "Me at the zoo", "jawed", "UC4QobU6STFB0P71PMvOGN5A", 19),
+        ]
+        for (index, video) in videos.enumerated() {
+            let id = video.id
+            guard ((try? context.fetchCount(FetchDescriptor<WatchRecord>(predicate: #Predicate { $0.videoId == id }))) ?? 0) == 0 else { continue }
+            context.insert(WatchRecord(videoId: video.id, title: video.title, author: video.channel, channelId: video.channelId,
+                                       lengthSeconds: video.length, position: Double(video.length) * (0.25 + 0.15 * Double(index)),
+                                       lastWatched: Date.now.addingTimeInterval(-Double(index) * 3_600)))
+        }
+        try? context.save()
+    }
+
     @MainActor
     static func seedIfNeeded(_ context: ModelContext) {
+        seedContinue(context)
         seedWatchLater(context)
         seedWatchLog(context)
         seedStarted(context)

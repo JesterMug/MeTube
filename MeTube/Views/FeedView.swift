@@ -218,7 +218,7 @@ struct FeedView: View {
             #endif
             #if os(tvOS)
             // Full-bleed artwork under the sidebar's pill.
-            if let record = inProgress.first { TVHomeHero(record: record) }
+            if !inProgress.isEmpty { TVHomeHero(records: inProgress) }
             #elseif os(iOS)
             // What you were watching, full width, its picture running up under the title and the
             // status bar.
@@ -301,6 +301,8 @@ struct FeedView: View {
         #endif
         #if os(tvOS)
         .ignoresSafeArea(edges: [.top, .horizontal])
+        // Black, so the hero's artwork fades straight into the page with no edge where it ends.
+        .background(Color.black.ignoresSafeArea())
         #elseif os(iOS)
         // The hero's picture runs up under the title and the status bar, clear of the bar's blur and
         // with a white title over it, until the page scrolls.
@@ -948,48 +950,133 @@ struct ChannelStrip: View {
 // MARK: - Apple TV hero
 
 #if os(tvOS)
-/// The top of the Apple TV home: the video you were watching, big, with Resume.
+/// The top of the Apple TV home, the whole screen: what you've started, one at a time, its artwork
+/// full bleed and the title over it, with Resume, Watch Later and the next one. It moves on by itself
+/// while you're elsewhere on the page, never while you're on its buttons. The first row of the page
+/// shows under it, so there's plainly more below.
 struct TVHomeHero: View {
-    let record: WatchRecord
+    let records: [WatchRecord]
+    @State private var index = 0
+    @FocusState private var focus: Control?
     @Environment(\.channelAvatars) private var avatars
+
+    private enum Control: Hashable { case resume, watchLater, next }
+
+    /// The screen less the top of the first row.
+    static let height: CGFloat = 860
+
+    private var record: WatchRecord { records[min(index, records.count - 1)] }
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
-            RemoteImage(url: URL(string: "https://i.ytimg.com/vi/\(record.videoId)/maxresdefault.jpg"), maxPixels: 1920,
-                        fallback: URL(string: "https://i.ytimg.com/vi/\(record.videoId)/hqdefault.jpg")) {
-                Color.black
-            }
-            // Softened, so lettering in the artwork never competes with the title over it.
-            .blur(radius: 8)
-            .frame(height: 700)
-            .frame(maxWidth: .infinity)
-            .clipped()
-            .overlay {
-                LinearGradient(colors: [.black.opacity(0.85), .black.opacity(0.35), .clear], startPoint: .leading, endPoint: .trailing)
-            }
-            .overlay {
-                LinearGradient(colors: [.clear, .black.opacity(0.9)], startPoint: .center, endPoint: .bottom)
-            }
-            VStack(alignment: .leading, spacing: 20) {
-                HStack(spacing: 14) {
-                    AvatarView(url: record.channelId.flatMap { avatars[$0] }, name: record.author ?? "", size: 44)
-                    Text([record.author, "Continue Watching"].compactMap { $0 }.joined(separator: " · "))
-                        .font(.headline).foregroundStyle(.white.opacity(0.85))
+            artwork
+            VStack(alignment: .leading, spacing: 22) {
+                // What changes from one video to the next; the buttons under it stay put, so focus
+                // stays on Next as you step through.
+                VStack(alignment: .leading, spacing: 22) {
+                    HStack(spacing: 14) {
+                        AvatarView(url: record.channelId.flatMap { avatars[$0] }, name: record.author ?? "", size: 44)
+                        Text([record.author, remaining].compactMap { $0 }.joined(separator: " · "))
+                            .font(.headline).foregroundStyle(.white.opacity(0.9))
+                    }
+                    Text(record.summary.displayTitle)
+                        .font(.system(size: 68, weight: .heavy))
+                        .lineLimit(3)
+                        .minimumScaleFactor(0.8)
+                        // Within the darkened side of the picture.
+                        .frame(maxWidth: 860, alignment: .leading)
+                        .shadow(color: .black.opacity(0.4), radius: 12, y: 4)
+                    if let progress = record.progress, progress > 0 {
+                        ProgressView(value: progress).tint(.white).frame(width: 420)
+                    }
                 }
-                Text(record.summary.displayTitle).font(.system(size: 76, weight: .heavy)).lineLimit(2).frame(maxWidth: 1100, alignment: .leading)
-                HStack(spacing: 24) {
+                .id(record.videoId)
+                .transition(.opacity)
+                HStack(spacing: 26) {
                     NavigationLink(value: Route.video(record.summary)) {
                         Label("Resume", systemImage: "play.fill")
                     }
-                    .actionButtonStyle(prominent: .white)
+                    .buttonStyle(TVActionButtonStyle(fill: .white))
+                    .focused($focus, equals: .resume)
                     WatchLaterButton(video: record.summary)
-                        .actionButtonStyle()
+                        .buttonStyle(TVActionButtonStyle(fill: nil, round: true))
+                        .focused($focus, equals: .watchLater)
+                    if records.count > 1 {
+                        Button { step() } label: { Label("Next", systemImage: "chevron.right") }
+                            .buttonStyle(TVActionButtonStyle(fill: nil, round: true))
+                            .focused($focus, equals: .next)
+                    }
                 }
+                .padding(.top, 6)
+                if records.count > 1 { dots }
             }
+            .foregroundStyle(.white)
             .padding(.horizontal, Layout.pagePadding)
-            .padding(.bottom, 60)
+            .padding(.bottom, 70)
         }
+        .frame(height: Self.height)
+        .frame(maxWidth: .infinity)
+        .animation(.easeInOut(duration: 0.6), value: index)
         .focusSection()
+        // On to the next while nobody's on the buttons; one timer at a time, for the one showing.
+        .task(id: index) {
+            guard records.count > 1 else { return }
+            try? await Task.sleep(for: .seconds(10))
+            guard !Task.isCancelled, focus == nil else { return }
+            step()
+        }
+        .onChange(of: records.map(\.videoId)) { if index >= records.count { index = 0 } }
+    }
+
+    /// The video's own artwork, sharp and full bleed, darkened on the left and towards the foot of the
+    /// screen so the title reads over it.
+    private var artwork: some View {
+        RemoteImage(url: URL(string: "https://i.ytimg.com/vi/\(record.videoId)/maxresdefault.jpg"), maxPixels: 1920,
+                    fallback: URL(string: "https://i.ytimg.com/vi/\(record.videoId)/hqdefault.jpg")) {
+            Color.black
+        }
+        .frame(height: Self.height + 220)
+        .frame(maxWidth: .infinity)
+        .clipped()
+        // YouTube artwork often has big lettering of its own: the side the title is on is kept well
+        // dark, the rest of the picture bright.
+        .overlay {
+            LinearGradient(stops: [.init(color: .black.opacity(0.92), location: 0), .init(color: .black.opacity(0.78), location: 0.42),
+                                   .init(color: .black.opacity(0.3), location: 0.62), .init(color: .clear, location: 0.8)],
+                           startPoint: .leading, endPoint: .trailing)
+        }
+        .overlay {
+            LinearGradient(stops: [.init(color: .clear, location: 0.4), .init(color: .black.opacity(0.7), location: 0.75), .init(color: .black, location: 1)],
+                           startPoint: .top, endPoint: .bottom)
+        }
+        // Running up under the sidebar's pill and down behind the first row.
+        .frame(height: Self.height, alignment: .top)
+        .ignoresSafeArea()
+        .id(record.videoId)
+        .transition(.opacity)
+        .accessibilityHidden(true)
+    }
+
+    private var dots: some View {
+        HStack(spacing: 10) {
+            ForEach(records.indices, id: \.self) { position in
+                Capsule()
+                    .fill(.white.opacity(position == index ? 0.95 : 0.4))
+                    .frame(width: position == index ? 26 : 10, height: 10)
+            }
+        }
+        .animation(.smooth, value: index)
+        .accessibilityHidden(true)
+    }
+
+    private var remaining: String? {
+        guard let length = record.lengthSeconds, length > 0 else { return "Continue Watching" }
+        let minutes = max(1, Int((Double(length) - record.position) / 60))
+        return "\(minutes) min left"
+    }
+
+    private func step() {
+        index = (index + 1) % records.count
     }
 }
 #endif

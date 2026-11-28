@@ -118,7 +118,7 @@ final class WatchModel {
     /// The stream failed while playing: reload on the next route, carrying on from the same point.
     private func streamFailed() {
         guard !isOffline, let route = details?.route, !failedRoutes.contains(route), let context = loadContext else { return }
-        NSLog("[playback] route %@ failed for %@; trying the next one", route, summary.id)
+        Log.playback.notice("route \(route, privacy: .public) failed for \(self.summary.id); trying the next one")
         failedRoutes.append(route)
         let wasPlaying = playback?.isPlaying ?? true
         playback?.stop()  // saves the position, which the new session resumes from

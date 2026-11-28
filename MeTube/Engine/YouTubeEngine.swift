@@ -222,10 +222,10 @@ final class YouTubeEngine: @unchecked Sendable {
             guard let body = message["body"] as? String, let data = Data(base64Encoded: body) else { throw URLError(.badURL) }
             let challenge = try JSONDecoder().decode(PoTokenProvider.Challenge.self, from: data)
             let token = try await PoTokenProvider.shared.token(for: challenge)
-            NSLog("[engine] proof-of-origin token minted (%d characters)", token.count)
+            Log.engine.debug("proof-of-origin token minted (\(token.count) characters)")
             return ["status": 200, "url": url, "headers": ["content-type": "text/plain"], "body": Data(token.utf8).base64EncodedString()]
         } catch {
-            NSLog("[engine] proof-of-origin token failed: %@", error.localizedDescription)
+            Log.engine.error("proof-of-origin token failed: \(error.localizedDescription, privacy: .public)")
             return ["status": 503, "url": url, "headers": [String: String](), "body": ""]
         }
         #endif

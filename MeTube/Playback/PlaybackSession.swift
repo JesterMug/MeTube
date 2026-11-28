@@ -207,8 +207,7 @@ final class PlaybackSession {
     private func observe(_ item: AVPlayerItem) {
         itemStatusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
             guard item.status == .failed else { return }
-            NSLog("[playback] stream failed: %@ %@", item.error?.localizedDescription ?? "?",
-                  (item.error as NSError?)?.userInfo.description ?? "")
+            Log.playback.error("stream failed: \(item.error?.localizedDescription ?? "?", privacy: .public) \((item.error as NSError?)?.userInfo.description ?? "")")
             Task { @MainActor in self?.onStreamFailed?() }
         }
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }

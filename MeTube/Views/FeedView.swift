@@ -132,8 +132,8 @@ struct FeedView: View {
             // Full-bleed artwork under the sidebar's pill.
             if let record = inProgress.first { TVHomeHero(record: record) }
             #elseif os(iOS)
-            // What you were watching, full width under the title. (Drawn up under the title bar, the
-            // page was left shifted into the status bar after a video closed.)
+            // What you were watching, full width, its picture running up under the title and the
+            // status bar.
             if showsHero { ContinueWatchingHero(records: inProgress) }
             #endif
             // Not a lazy stack: the rows above are few, and the videos are one grid (see `VideoSections`).
@@ -196,11 +196,23 @@ struct FeedView: View {
         .scrollClipDisabled()
         #if os(tvOS)
         .ignoresSafeArea(edges: [.top, .horizontal])
+        #elseif os(iOS)
+        // The hero's picture runs up under the title and the status bar, clear of the bar's blur and
+        // with a white title over it, until the page scrolls.
+        .ignoresSafeArea(edges: showsHero ? .top : [])
+        .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top < 12 } action: { _, atTop in
+            heroInView = atTop
+        }
+        .scrollEdgeEffectHidden(showsHero && heroInView, for: .top)
+        .toolbarColorScheme(showsHero && heroInView ? .dark : nil, for: .navigationBar)
         #endif
         .refreshable { await feed.refresh(channels: channels) }
     }
 
     #if os(iOS)
+    /// The page is at its top, the hero right under the bar.
+    @State private var heroInView = true
+
     /// The Continue Watching hero heads Home when something's started (not while a group is picked).
     private var showsHero: Bool { !inProgress.isEmpty && activeGroup == nil }
 
@@ -447,8 +459,8 @@ struct ContinueWatchingRow: View {
 // MARK: - Continue Watching hero (iPhone and iPad)
 
 #if os(iOS)
-/// The top of Home: the videos you started, one at a time across the full width, paged sideways.
-/// Resume, and a button to keep it in Watch Later.
+/// The top of Home: the videos you started, one at a time across the full width, paged sideways, with
+/// the picture running up under the title. Resume, and a button to keep it in Watch Later.
 struct ContinueWatchingHero: View {
     let records: [WatchRecord]
     @State private var shown: String?
@@ -512,9 +524,10 @@ private struct HeroPage: View {
                 .scaledToFill()
             }
             .clipped()
-            // Dark at the foot, for the words.
+            // Dark at the top for the title and status bar, and at the foot for the words.
             .overlay {
-                LinearGradient(stops: [.init(color: .clear, location: 0),
+                LinearGradient(stops: [.init(color: .black.opacity(0.55), location: 0),
+                                       .init(color: .clear, location: 0.25),
                                        .init(color: .clear, location: 0.32),
                                        .init(color: .black.opacity(0.65), location: 0.6),
                                        .init(color: .black.opacity(0.92), location: 1)],

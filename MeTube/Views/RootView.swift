@@ -386,10 +386,11 @@ struct RootView: View {
         }
         // A soft tap as a video opens or tucks into the mini player.
         .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.6), trigger: coverOpen)
-        // Once the video is playing, closing the page zooms it into the mini player (thumbnails of the
-        // playing video stop being zoom sources, so the mini player is the one left).
+        // Once the video is playing, closing the page zooms it into the mini player. (Zooming back into
+        // a card of the same video drawn before it started playing left the title bar stuck up in the
+        // status bar.)
         .onChange(of: NowPlaying.shared.model?.summary.id) { _, id in
-            if coverOpen, let id { coverSourceID = id }
+            if coverOpen, id != nil { coverSourceID = MiniPlayer.zoomID }
         }
         // The mini player is drawn by each tab (see `miniPlayerInset`), not the system accessory slot,
         // which is fixed at about 47 pt and too small to show the video properly.
@@ -517,7 +518,7 @@ struct RootView: View {
     /// (iPhone); on iPad the video pages are popped off the current tab's stack.
     private func minimizeVideo() {
         if coverOpen {
-            if let id = NowPlaying.shared.model?.summary.id { coverSourceID = id }
+            if NowPlaying.shared.model != nil { coverSourceID = MiniPlayer.zoomID }
             coverOpen = false
             return
         }
@@ -610,6 +611,7 @@ struct RootView: View {
         #if os(iOS)
         if Self.zoomsWatchPage {
             present(route)
+            coverSourceID = MiniPlayer.zoomID  // out of the mini player
             return
         }
         #endif

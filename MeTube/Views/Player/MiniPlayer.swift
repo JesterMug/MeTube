@@ -5,6 +5,8 @@ import SwiftUI
 /// The playing video, small: above the tab bar on iPhone and iPad (the tab view's bottom accessory),
 /// and a glass bar along the bottom of the Mac window. Tap to open the video, swipe sideways to stop.
 struct MiniPlayer: View {
+    /// The mini player's name as a zoom source (see `zoomSource`).
+    static let zoomID = "now-playing"
     /// Opens the video's page.
     let onOpen: () -> Void
     /// Drawn inside the tab bar's accessory, which supplies the glass and the shape.
@@ -20,8 +22,9 @@ struct MiniPlayer: View {
         if let model = nowPlaying.model, let session = model.playback {
             content(model, session)
                 #if os(iOS)
-                // The video page zooms out of the mini player, and swiping it down zooms back in.
-                .zoomSource(id: model.summary.id, in: transition)
+                // The video page zooms out of the mini player, and swiping it down zooms back in. A name
+                // of its own: a card of the same video still on the page must never be taken for it.
+                .zoomSource(id: MiniPlayer.zoomID, in: transition)
                 #endif
                 .offset(x: dragX)
                 .opacity(1 - min(abs(dragX) / 220, 0.6))

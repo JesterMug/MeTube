@@ -212,6 +212,10 @@ struct HistoryView: View {
                         }
                         .focusSection()
                         #endif
+                        #if os(iOS)
+                        // iPad: this week's watching heads the page, as on iPhone.
+                        if query.isEmpty, !isSelecting, WatchLog.isEnabled { HistoryWeekCard() }
+                        #endif
                         VideoSections(sections: groups.map { (dayTitle($0.day), $0.records) }) { record in
                             card(record)
                         }
@@ -876,6 +880,7 @@ struct ChannelView: View {
                                     ShortsGrid(videos: videos) { Task { await loadMore() } }
                                 } else {
                                     VideoGrid(videos: videos) { Task { await loadMore() } }
+                                        .environment(\.showsVideoChannel, false)
                                 }
                             }
                             .opacity(isSwitching ? 0.4 : 1)

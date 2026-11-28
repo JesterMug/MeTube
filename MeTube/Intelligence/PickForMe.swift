@@ -256,8 +256,9 @@ struct PickForMeView: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
+                // Closing without picking: Cancel, where Cancel goes.
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") { dismiss() }
+                    Button("Cancel", role: .cancel) { dismiss() }
                 }
             }
             .animation(.smooth, value: picks)

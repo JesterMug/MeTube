@@ -546,6 +546,9 @@ struct WatchView: View {
                 Task { try? await Task.sleep(for: .milliseconds(800)); fullScreenTurned = true }
             }
             .onDisappear { Orientation.setFullScreen(false) }
+            // Nothing over the picture: no clock or battery, and the home indicator dimmed.
+            .statusBarHidden()
+            .persistentSystemOverlays(.hidden)
         }
         #endif
         #if os(iOS)

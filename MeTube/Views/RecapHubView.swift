@@ -550,7 +550,8 @@ private struct RecapMonthCard: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
             if let top = entry.topChannel {
-                Text("Mostly \(top)").font(.caption).opacity(0.85).lineLimit(2)
+                // One line, so every card's figures sit at the same height.
+                Text("Mostly \(top)").font(.caption).opacity(0.85).lineLimit(1)
             }
         }
         .foregroundStyle(.white)

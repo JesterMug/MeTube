@@ -141,11 +141,16 @@ function mapLockup(l) {
   if (short && !includeShorts) return null;
   const id = l.content_id;
   if (!id) return null;
-  const rows = (l.metadata?.metadata?.metadata_rows || []).map((r) => (r.metadata_parts || []).map((p) => text(p.text)).filter(Boolean));
+  const parts = (l.metadata?.metadata?.metadata_rows || []).flatMap((r) => (r.metadata_parts || []).map((p) => text(p.text)).filter(Boolean));
   const channelId = l.metadata?.image?.renderer_context?.command_context?.on_tap?.payload?.browseId ?? null;
-  // Related cards: [[author], [views, age]]; channel tab cards: [[views, age]].
-  const hasAuthorRow = rows.length > 1;
-  const stats = rows[hasAuthorRow ? 1 : 0] || [];
+  // The parts come in different shapes: [[author], [views, age]] on related cards, [[views, age]] or
+  // just [[age], []] on a channel's tab, and [[author, "and 2 more", views, age]] for a video made
+  // with other channels. So each part is known by what it says, not by where it is.
+  const isViews = (p) => /view|watching/i.test(p) || /^[\d.,]+\s*[KMB]?$/i.test(p);
+  const isAge = (p) => /\bago$/i.test(p) || /^(streamed|premiered?|scheduled)\b/i.test(p);
+  const isOthers = (p) => /^and\s/i.test(p);
+  const author = parts.find((p) => !isViews(p) && !isAge(p) && !isOthers(p)) ?? null;
+  const viewsText = parts.find(isViews) ?? null;
   let duration = null;
   for (const o of l.content_image?.overlays || []) {
     const badge = o.badges?.map((b) => text(b.text)).find(Boolean);
@@ -154,13 +159,13 @@ function mapLockup(l) {
   return {
     id,
     title: text(l.metadata?.title) || '',
-    author: hasAuthorRow ? rows[0][0] ?? null : null,
+    author,
     channelId,
     duration,
     thumbnail: thumb(l.content_image?.image),
     // Channel tabs say just "1M"; everywhere else it's "1M views".
-    views: stats[0] ? (/view|watching/i.test(stats[0]) ? stats[0] : `${stats[0]} views`) : null,
-    published: stats[1] ?? null,
+    views: viewsText ? (/view|watching/i.test(viewsText) ? viewsText : `${viewsText} views`) : null,
+    published: parts.find(isAge) ?? null,
     ...(short ? { isShort: true } : {}),
   };
 }

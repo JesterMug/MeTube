@@ -26,6 +26,7 @@ struct VideoCard: View {
     let video: VideoSummary
     var progress: Double? = nil
     @Environment(\.channelAvatars) private var avatars
+    @Environment(\.showsVideoChannel) private var showsChannel
     #if os(iOS)
     @Environment(\.videoTransition) private var transition
     #endif
@@ -107,7 +108,7 @@ struct VideoCard: View {
 
     /// Videos listed on their own channel's page carry no channel; skip the avatar there.
     private var hasChannel: Bool {
-        video.channelId.flatMap { avatars[$0] } != nil || !(video.author ?? "").isEmpty
+        showsChannel && (video.channelId.flatMap { avatars[$0] } != nil || !(video.author ?? "").isEmpty)
     }
 
     private var captions: some View {
@@ -124,7 +125,7 @@ struct VideoCard: View {
                 .fixedSize(horizontal: false, vertical: true)
             // Channel, then views and age: each on one line, never broken mid-phrase.
             VStack(alignment: .leading, spacing: 1) {
-                if let author = video.author { Text(author).lineLimit(1) }
+                if showsChannel, let author = video.author { Text(author).lineLimit(1) }
                 let stats = [video.views, video.published].compactMap { $0 }.joined(separator: " · ")
                 if !stats.isEmpty { Text(stats).lineLimit(1) }
             }

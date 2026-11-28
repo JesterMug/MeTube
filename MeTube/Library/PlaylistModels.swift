@@ -225,6 +225,8 @@ struct PlaylistStats: Sendable, Equatable {
     var unknownLengths = 0
     /// The newest addition (the playlist's artwork).
     var newest: VideoSummary?
+    /// The newest four, for a cover of four pictures.
+    var covers: [VideoSummary] = []
 }
 
 extension LibraryMaintenance {
@@ -238,6 +240,7 @@ extension LibraryMaintenance {
         for item in items {
             var entry = stats[item.playlistId] ?? PlaylistStats()
             if entry.newest == nil { entry.newest = item.summary }
+            if entry.covers.count < 4 { entry.covers.append(item.summary) }
             entry.count += 1
             entry.seconds += item.lengthSeconds ?? 0
             if item.lengthSeconds == nil, !lengthless.contains(item.videoId) { entry.unknownLengths += 1 }

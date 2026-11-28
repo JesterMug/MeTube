@@ -330,8 +330,8 @@ struct PlaylistView: View {
     }
 }
 
-/// iPhone and iPad: Recap, then Watch Later, Liked, History and Downloads as large tiles, then playlists
-/// with artwork. The Mac and Apple TV list those in the sidebar, and this page is the playlists.
+/// iPhone and iPad: Recap, then Watch Later, Liked, History and Downloads in one list, then playlists
+/// as covers. The Mac and Apple TV list those in the sidebar, and this page is the playlists.
 struct LibraryView: View {
     @Environment(AppState.self) private var appState
     @Query(filter: Playlist.inProfile, sort: \Playlist.name) private var playlists: [Playlist]
@@ -351,21 +351,7 @@ struct LibraryView: View {
                 #if !os(tvOS)
                 NavigationLink(value: Route.recap) { RecapBanner() }
                     .buttonStyle(.pressable)
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: tileSpacing), GridItem(.flexible(), spacing: tileSpacing)],
-                          spacing: tileSpacing) {
-                    tile("Watch Later", "clock", detail: videoCount(count(Playlist.watchLaterId)),
-                         colors: [Color(red: 0.23, green: 0.17, blue: 0.42), Color(red: 0.11, green: 0.09, blue: 0.21)],
-                         route: .playlist(Playlist.watchLaterId))
-                    tile("Liked", "hand.thumbsup", detail: videoCount(count(Playlist.likedId)),
-                         colors: [Color(red: 0.42, green: 0.16, blue: 0.27), Color(red: 0.2, green: 0.08, blue: 0.13)],
-                         route: .playlist(Playlist.likedId))
-                    tile("History", "clock.arrow.circlepath", detail: hasHistory ? "Pick up again" : "Nothing yet",
-                         colors: [Color(red: 0.12, green: 0.29, blue: 0.35), Color(red: 0.07, green: 0.15, blue: 0.18)],
-                         route: .history)
-                    tile("Downloads", "arrow.down.circle", detail: downloadsDetail,
-                         colors: [Color(red: 0.36, green: 0.13, blue: 0.16), Color(red: 0.17, green: 0.07, blue: 0.09)],
-                         route: .downloads)
-                }
+                libraryRows
                 #endif
                 VStack(alignment: .leading, spacing: 14) {
                     HStack {
@@ -381,19 +367,29 @@ struct LibraryView: View {
                             .foregroundStyle(.muted)
                             .padding(.vertical, 8)
                     }
+                    #if os(tvOS)
                     ForEach(playlists.filter { !$0.isBuiltIn }) { list in
                         NavigationLink(value: Route.playlist(list.playlistId)) { playlistRow(list) }
-                            #if os(tvOS)
                             .buttonStyle(.tvRow)
-                            #else
-                            .buttonStyle(.plain)
-                            #endif
                     }
+                    #else
+                    // Covers in a grid, as albums are shown.
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 14, alignment: .top)], alignment: .leading, spacing: 18) {
+                        ForEach(playlists.filter { !$0.isBuiltIn }) { list in
+                            NavigationLink(value: Route.playlist(list.playlistId)) { playlistCard(list) }
+                                .buttonStyle(.pressable)
+                        }
+                    }
+                    #endif
                 }
                 SharedPlaylistRows()
             }
             .padding(Layout.pagePadding)
         }
+        #if os(iOS)
+        // Grouped, so the list's card stands out from the page in either appearance.
+        .background(Color(uiColor: .systemGroupedBackground))
+        #endif
         .navigationTitle("Library")
         #if os(tvOS)
         .toolbar(.hidden, for: .navigationBar)  // the tab bar already says where you are
@@ -413,12 +409,6 @@ struct LibraryView: View {
         }
         #endif
     }
-
-    #if !os(tvOS)
-    private let tileSpacing: CGFloat = 14
-    private let tileScale: CGFloat = 1
-    private let tileHeight: CGFloat = 120
-    #endif
 
     #if os(tvOS)
     private let rowThumbWidth: CGFloat = 224, rowThumbHeight: CGFloat = 126
@@ -476,21 +466,71 @@ struct LibraryView: View {
     }
 
     #if !os(tvOS)
-    private func tile(_ title: String, _ symbol: String, detail: String, colors: [Color], route: Route) -> some View {
-        NavigationLink(value: route) {
-            VStack(alignment: .leading) {
-                Image(systemName: symbol).font(.system(size: tileScale * 26, weight: .semibold))
-                Spacer(minLength: 24)
-                Text(title).font(.system(size: tileScale * 16, weight: .bold))
-                Text(detail).font(.system(size: tileScale * 13)).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
-            }
-            .foregroundStyle(.white)
-            .padding(16)
-            .frame(maxWidth: .infinity, minHeight: tileHeight, alignment: .leading)
-            .background(LinearGradient(colors: colors, startPoint: UnitPoint(x: 0.34, y: 0), endPoint: UnitPoint(x: 0.66, y: 1)),
-                        in: .rect(cornerRadius: 24, style: .continuous))
+    /// Watch Later, Liked, History and Downloads: one list, each with its symbol in its own colour and
+    /// how many there are.
+    private var libraryRows: some View {
+        VStack(spacing: 0) {
+            libraryRow("Watch Later", "clock", .indigo, detail: count(Playlist.watchLaterId).formatted(), route: .playlist(Playlist.watchLaterId))
+            Divider().padding(.leading, 58)
+            libraryRow("Liked", "hand.thumbsup", .pink, detail: count(Playlist.likedId).formatted(), route: .playlist(Playlist.likedId))
+            Divider().padding(.leading, 58)
+            libraryRow("History", "clock.arrow.circlepath", .cyan, detail: hasHistory ? nil : "Nothing yet", route: .history)
+            Divider().padding(.leading, 58)
+            libraryRow("Downloads", "arrow.down.circle", .green, detail: downloadsDetail, route: .downloads)
         }
-        .buttonStyle(.pressable)
+        .background(Self.rowsBackground, in: .rect(cornerRadius: 22, style: .continuous))
+    }
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    #if os(iOS)
+    private static let rowsBackground = Color(uiColor: .secondarySystemGroupedBackground)
+    #else
+    private static let rowsBackground = Color.primary.opacity(0.06)
+    #endif
+
+    private func libraryRow(_ title: String, _ symbol: String, _ color: Color, detail: String?, route: Route) -> some View {
+        NavigationLink(value: route) {
+            HStack(spacing: 14) {
+                Image(systemName: symbol)
+                    .font(.title3.weight(.medium))
+                    .foregroundStyle(color)
+                    .frame(width: 30)
+                if typeSize.isAccessibilitySize {
+                    // At the largest sizes the detail goes under the name rather than squeezing it.
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title).foregroundStyle(.primary)
+                        if let detail { Text(detail).font(.subheadline).foregroundStyle(.secondary) }
+                    }
+                    Spacer(minLength: 8)
+                } else {
+                    Text(title).foregroundStyle(.primary)
+                    Spacer(minLength: 8)
+                    if let detail { Text(detail).foregroundStyle(.secondary).lineLimit(1) }
+                }
+                Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .frame(minHeight: 52)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(detail ?? "")
+    }
+
+    /// A playlist as a square cover (its four newest videos, or the newest alone) over its name.
+    private func playlistCard(_ list: Playlist) -> some View {
+        let listStats = stats[list.playlistId] ?? PlaylistStats()
+        let total = listStats.seconds
+        return VStack(alignment: .leading, spacing: 6) {
+            PlaylistCover(videos: listStats.covers)
+            Text(list.name).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
+            Text(videoCount(listStats.count) + (total > 0 ? " · " + playlistLength(total, more: listStats.unknownLengths > 0) : ""))
+                .font(.footnote).foregroundStyle(.muted).lineLimit(2)
+        }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
     }
     #endif
 
@@ -595,3 +635,39 @@ func playlistLength(_ seconds: Int, more: Bool) -> String {
     let text = hours > 0 ? (minutes > 0 ? "\(hours) hr \(minutes) min" : "\(hours) hr") : "\(max(minutes, 1)) min"
     return more ? text + "+" : text
 }
+
+#if !os(tvOS)
+/// A playlist's square cover: four of its videos' pictures, or one filling it when there are fewer.
+struct PlaylistCover: View {
+    let videos: [VideoSummary]
+
+    var body: some View {
+        Color.clear
+            .aspectRatio(1, contentMode: .fit)
+            .overlay {
+                if videos.count >= 4 {
+                    Grid(horizontalSpacing: 0, verticalSpacing: 0) {
+                        GridRow { picture(videos[0]); picture(videos[1]) }
+                        GridRow { picture(videos[2]); picture(videos[3]) }
+                    }
+                } else if let first = videos.first {
+                    picture(first)
+                } else {
+                    Rectangle().fill(.quaternary)
+                        .overlay { Image(systemName: "list.and.film").font(.title).foregroundStyle(.muted) }
+                }
+            }
+            .clipShape(.rect(cornerRadius: 14, style: .continuous))
+            .accessibilityHidden(true)
+    }
+
+    private func picture(_ video: VideoSummary) -> some View {
+        Color.clear
+            .overlay {
+                RemoteImage(url: URL(string: thumbnailURL(for: video.id)), maxPixels: 480) { Rectangle().fill(.quaternary) }
+                    .scaledToFill()
+            }
+            .clipped()
+    }
+}
+#endif

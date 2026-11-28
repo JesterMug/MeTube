@@ -756,21 +756,56 @@ struct ChannelListView: View {
                 ContentUnavailableView("No Channels Yet", systemImage: "person.2",
                                        description: Text("Subscribe from any channel page."))
             } else {
-                List(subscriptions) { sub in
-                    NavigationLink(value: Route.channel(id: sub.channelId, name: sub.name)) {
-                        HStack(spacing: Self.avatarSize * 0.4) {
-                            AvatarView(url: sub.avatarURL, name: sub.name, size: Self.avatarSize)
-                            Text(sub.name)
+                #if os(iOS)
+                // By first letter, with the letters down the side to jump through a long list.
+                List {
+                    ForEach(sections, id: \.letter) { section in
+                        Section(section.letter) {
+                            ForEach(section.channels) { row($0) }
                         }
+                        .sectionIndexLabel(section.letter)
                     }
                 }
+                .listSectionIndexVisibility(.visible)
+                .overlay {
+                    if sections.isEmpty { ContentUnavailableView.search(text: query) }
+                }
+                #else
+                List(subscriptions) { row($0) }
+                #endif
             }
         }
         .navigationTitle(tvUntitled("Channels"))
         #if os(iOS)
         .tabPageTitle()
+        .searchable(text: $query, prompt: "Find a Channel")
         #endif
     }
+
+    private func row(_ sub: Subscription) -> some View {
+        NavigationLink(value: Route.channel(id: sub.channelId, name: sub.name)) {
+            HStack(spacing: Self.avatarSize * 0.4) {
+                AvatarView(url: sub.avatarURL, name: sub.name, size: Self.avatarSize)
+                Text(sub.name)
+            }
+        }
+    }
+
+    #if os(iOS)
+    @State private var query = ""
+
+    /// The channels (those matching the search) under their first letter; "#" for the rest.
+    private var sections: [(letter: String, channels: [Subscription])] {
+        let shown = query.isEmpty ? subscriptions : subscriptions.filter { $0.name.localizedStandardContains(query) }
+        let grouped = Dictionary(grouping: shown) { sub -> String in
+            guard let first = sub.name.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).first,
+                  first.isLetter, first.isASCII else { return "#" }
+            return String(first).uppercased()
+        }
+        return grouped.keys.sorted { a, b in a == "#" ? false : b == "#" ? true : a < b }
+            .map { ($0, grouped[$0] ?? []) }
+    }
+    #endif
 }
 #endif
 

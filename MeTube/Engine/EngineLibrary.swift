@@ -3,10 +3,12 @@ import Foundation
 
 /// Where the running youtubei.js comes from: the copy built into the app, or a newer release the app
 /// downloaded from npm itself and verified (see `EngineUpdater`).
-struct EngineLibrary: Equatable {
+struct EngineLibrary: Equatable, Sendable {
     let version: String
     let url: URL
     let isBuiltIn: Bool
+    /// From the Apple-hosted engine pack (see `EnginePack`).
+    var isPack = false
 
     // MARK: Locations
 
@@ -36,8 +38,16 @@ struct EngineLibrary: Equatable {
 
     static func downloadedURL(for version: String) -> URL { directory.appending(path: "youtubei-\(version).js") }
 
-    /// The newest usable library: a verified download if it's newer than the built-in copy, else the built-in one.
+    /// The newest usable library: the engine pack's or a verified download, whichever is newer than
+    /// the built-in copy (the pack's wins a tie: it was tested with the engine it came with).
     static func preferred(state: EngineUpdater.State) -> EngineLibrary? {
+        let downloaded = preferredDownload(state: state)
+        guard let pack = EnginePack.current?.library else { return downloaded }
+        if let downloaded, isNewer(downloaded.version, than: pack.version) { return downloaded }
+        return pack
+    }
+
+    private static func preferredDownload(state: EngineUpdater.State) -> EngineLibrary? {
         let builtIn = builtIn
         if let active = state.activeVersion, state.rejected[active] == nil,
            builtIn.map({ isNewer(active, than: $0.version) }) ?? true {

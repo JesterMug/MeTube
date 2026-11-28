@@ -65,7 +65,7 @@ final class PoTokenProvider: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
     /// A blank page on youtube.com's origin with potoken.js loaded.
     private func preparedWebView() async throws -> WKWebView {
         if let webView { return webView }
-        guard let url = Bundle.main.url(forResource: "potoken", withExtension: "js"),
+        guard let url = EnginePack.current?.potoken ?? Bundle.main.url(forResource: "potoken", withExtension: "js"),
               let script = try? String(contentsOf: url, encoding: .utf8) else { throw TokenError.noScript }
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()

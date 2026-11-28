@@ -231,6 +231,12 @@ struct Recap: Sendable {
         return "The \(runnerUp.adjective) \(personality.noun)"
     }
 
+    /// The same without "The", where space is short ("Binging Gamer").
+    var personalityName: String {
+        guard let runnerUp else { return personality.noun }
+        return "\(runnerUp.adjective) \(personality.noun)"
+    }
+
     /// "this year", "this month", or "in March 2025" for a period that's over.
     var periodPhrase: String {
         guard period.interval().contains(.now) else { return "in \(period.title)" }

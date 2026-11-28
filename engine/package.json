@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "esbuild src/engine.js --bundle --format=iife --platform=browser --target=safari17 --minify --legal-comments=none --outfile=../MeTube/Resources/engine.js && esbuild src/potoken.js --bundle --format=iife --platform=browser --target=safari17 --minify --legal-comments=none --outfile=../MeTube/Resources/potoken.js && node scripts/make-lib.mjs",
+    "build": "esbuild src/engine.js --bundle --format=iife --platform=browser --target=safari17 --minify --legal-comments=none --outfile=../MeTube/Resources/engine.js && esbuild src/potoken.js --bundle --format=iife --platform=browser --target=safari17 --minify --legal-comments=none --outfile=../MeTube/Resources/potoken.js && node scripts/make-lib.mjs && node scripts/make-info.mjs",
     "test": "node test/smoke.mjs"
   },
   "dependencies": {

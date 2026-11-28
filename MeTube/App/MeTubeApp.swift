@@ -69,7 +69,10 @@ struct MeTubeApp: App {
                     }
                 }
                 .task { await SharePlayModel.shared.observeSessions() }
-                .task { EngineUpdater.shared.start() }
+                .task {
+                    EngineUpdater.shared.start()
+                    EnginePack.refreshInBackground()
+                }
                 .task { HLSSource.prepare() }
         }
         .modelContainer(container)

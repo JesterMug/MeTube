@@ -2028,7 +2028,10 @@ struct RecapSummaryContent: View {
                         Text("\(RecapFormat.number(headline.value, digits: headline.digits)) \(headline.unit)")
                     }
                     tile("Personality") {
-                        Label(recap.personality.noun, systemImage: recap.personality.symbol)
+                        // Both traits ("Binging Gamer"), on two lines if it needs them.
+                        Label(recap.personalityName, systemImage: recap.personality.symbol)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.85)
                     }
                 }
                 GridRow {

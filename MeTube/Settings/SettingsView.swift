@@ -520,7 +520,7 @@ private struct EngineSection: View {
     var body: some View {
         Section {
             LabeledContent("youtubei.js") {
-                Text(updater.running.map { "\($0.version) · \($0.isBuiltIn ? "built in" : "downloaded")" } ?? "Loading…")
+                Text(updater.running.map { "\($0.version) · \($0.isBuiltIn ? "built in" : $0.isPack ? "from Apple" : "downloaded")" } ?? "Loading…")
                     .monospacedDigit()
             }
             LabeledContent("Last Checked") {
@@ -535,7 +535,7 @@ private struct EngineSection: View {
                 }
                 .disabled(updater.isChecking)
                 if updater.isChecking { ProgressView().controlSize(.small) }
-                if updater.running?.isBuiltIn == false {
+                if let running = updater.running, !running.isBuiltIn, !running.isPack {
                     Spacer()
                     Button("Use Built-In Version") { updater.useBuiltIn() }
                 }

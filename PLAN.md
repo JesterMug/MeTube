@@ -449,9 +449,21 @@ providing-contextual-cues-to-apple-intelligence-and-siri).
 
 ## Next phases (decided 28 Nov 2026)
 
-**Phase 2: engine updates as Apple-hosted asset packs.** Engine fixes ship as a pack version you
-upload with Transporter, without an app build. Internal TestFlight needs no App Review; packs only
-go through review for the App Store or external testers (confirm with a small test pack first).
+**Phase 2: engine updates as Apple-hosted asset packs (built 28 Nov 2026).** Engine fixes ship as
+a pack version you upload with Transporter, without an app build. Internal TestFlight needs no App
+Review; packs only go through review for the App Store or external testers (confirm with a small
+test pack first).
+- The pack "engine" holds engine.js, youtubei.js, potoken.js and engine-info.json (revision, and the
+  interface `api`). `scripts/make-engine-pack.sh` builds it into build/asset-packs/.
+- The app (EnginePack.swift) runs the pack's engine when it speaks the app's interface and is newer
+  than the built-in one; one that fails to load is rejected for good and the built-in engine runs.
+  The system downloads the pack with the app and keeps it current (EngineDownloader extension); the
+  app also asks at most twice a day. A new pack is used from the next launch.
+- To ship an engine fix: change the engine, `scripts/make-engine-pack.sh`, upload the .aar with
+  Transporter. Bump `API` in engine/scripts/make-info.mjs (and `EnginePack.api`) only when engine.js
+  changes in a way older apps can't follow; such packs reach only new app builds.
+- Tested in the simulator against Apple's ba-serve mock server: a newer pack is downloaded and run;
+  a broken one is rejected and the app carries on with the built-in engine.
 
 **Phase 3: other Apple features.**
 - On-device generated subtitles, for videos that have none (no translated subtitles).

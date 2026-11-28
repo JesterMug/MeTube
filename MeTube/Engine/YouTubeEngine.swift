@@ -37,6 +37,8 @@ final class YouTubeEngine: @unchecked Sendable {
     private var loaded: EngineLibrary?
     /// A test engine must run exactly the library it was given; only the app's engine falls back.
     private let fallbackAllowed: Bool
+    /// The engine pack's engine.js failed to load this launch: the built-in one is used.
+    private var packFailed = false
     private var calls: [Int: CheckedContinuation<String, Error>] = [:]
     private var nextCallId = 1
     private let session: URLSession = {
@@ -116,17 +118,25 @@ final class YouTubeEngine: @unchecked Sendable {
         do {
             guard let preferred else { throw EngineError.missingScript }
             return try makeContext(with: preferred)
+        } catch where fallbackAllowed && !packFailed && EnginePack.current != nil {
+            // The engine pack's files wouldn't load: set aside for good, and the built-in engine runs.
+            packFailed = true
+            if let revision = EnginePack.current?.revision { EnginePack.reject(revision, reason: error.localizedDescription) }
+            guard let builtIn = EngineLibrary.builtIn else { throw error }
+            return try makeContext(with: builtIn)
         } catch {
             // A downloaded library that won't load is set aside; the built-in copy always works.
             guard fallbackAllowed, let fallback = EngineLibrary.builtIn, preferred != fallback else { throw error }
             Log.engine.error("youtubei.js \(preferred?.version ?? "?", privacy: .public) failed to load (\(error.localizedDescription, privacy: .public)); using built-in \(fallback.version, privacy: .public)")
-            if let bad = preferred, !bad.isBuiltIn { EngineUpdater.State.reject(bad.version, reason: error.localizedDescription) }
+            if let bad = preferred, !bad.isBuiltIn, !bad.isPack { EngineUpdater.State.reject(bad.version, reason: error.localizedDescription) }
             return try makeContext(with: fallback)
         }
     }
 
     private func makeContext(with library: EngineLibrary) throws -> JSContext {
-        guard let url = Self.scriptURL(), let source = try? String(contentsOf: url, encoding: .utf8),
+        // The engine pack's engine.js, unless it already failed this launch.
+        let packEngine = packFailed ? nil : EnginePack.current?.engine
+        guard let url = packEngine ?? Self.scriptURL(), let source = try? String(contentsOf: url, encoding: .utf8),
               let librarySource = try? String(contentsOf: library.url, encoding: .utf8),
               let context = JSContext() else { throw EngineError.missingScript }
 
@@ -178,6 +188,7 @@ final class YouTubeEngine: @unchecked Sendable {
         context.evaluateScript("engine.configure({ shorts: \(PlaybackPreferences.showShorts) })")
         self.context = context
         loaded = library
+        Log.engine.notice("engine \(packEngine == nil ? "built in" : "from pack \(EnginePack.current?.revision ?? 0)", privacy: .public), youtubei.js \(library.version, privacy: .public)")
         return context
     }
 

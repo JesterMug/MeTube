@@ -965,7 +965,6 @@ private struct CardLayout<Content: View>: View {
     @State private var hintHeight: CGFloat = 0
     /// Where the words end, from the card's top.
     @State private var wordsEnd: CGFloat = 0
-    @Environment(RecapSoundtrack.self) private var soundtrack: RecapSoundtrack?
     private static var space: String { "recapCard" }
 
     /// The height free below the words for the story's floating picture: the rest of the card, the
@@ -975,16 +974,16 @@ private struct CardLayout<Content: View>: View {
         return room - wordsEnd + RecapMetrics.bottomPadding - RecapMetrics.miniPictureBottom - 10 * RecapMetrics.scale
     }
 
-    /// The picture floats in this card's corner (so the hint keeps to the other side).
-    private var pictureFloats: Bool {
-        soundtrack?.playing?.showsPicture == true && (pictureRoom ?? 0) >= RecapMiniPicture.minHeight
-    }
     private var spacing: CGFloat { 22 * RecapMetrics.scale }
 
     private var fit: CGFloat {
+        #if os(tvOS)
+        let available = room  // the hint is part of the content there
+        #else
         let available = room - (hint == nil ? 0 : hintHeight + spacing)
+        #endif
         guard natural > 0, available > 0, natural > available else { return 1 }
-        return max(0.6, available / natural)
+        return max(0.5, available / natural)
     }
 
     var body: some View {
@@ -1006,6 +1005,15 @@ private struct CardLayout<Content: View>: View {
                         .contentTransition(.opacity)
                         .entrance(6)
                 }
+                #if os(tvOS)
+                // Right under the words: the card's foot is at the screen's edge on a TV.
+                if let hint {
+                    Text(hint)
+                        .font(RecapMetrics.font(13, .medium))
+                        .opacity(0.75)
+                        .entrance(8)
+                }
+                #endif
             }
             .fixedSize(horizontal: false, vertical: true)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { natural = $0 }
@@ -1018,18 +1026,26 @@ private struct CardLayout<Content: View>: View {
             }
             .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.space)).maxY } action: { wordsEnd = $0 }
             Spacer(minLength: 0)
+            // The hint's room, kept clear at the foot (the hint itself is pinned there below, so tall
+            // content can never push it off the card).
+            #if !os(tvOS)
+            if hint != nil { Color.clear.frame(height: hintHeight) }
+            #endif
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .overlay(alignment: .bottomLeading) {
+            #if !os(tvOS)
             if let hint {
+                // Left-aligned like the rest of the card, so it's beside a picture floating in the
+                // trailing corner, never under it.
                 Text(hint)
                     .font(RecapMetrics.font(13, .medium))
-                    .opacity(0.6)
-                    // Beside the picture floating in the trailing corner, not under it.
-                    .frame(maxWidth: .infinity, alignment: pictureFloats ? .leading : .center)
-                    .animation(.smooth(duration: 0.3), value: pictureFloats)
+                    .opacity(0.75)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { hintHeight = $0 }
                     .entrance(8)
             }
+            #endif
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .coordinateSpace(.named(Self.space))
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room = $0 }
         .preference(key: RecapPictureRoom.self, value: pictureRoom)
@@ -1541,7 +1557,8 @@ private struct BingeCard: View {
                 HStack(spacing: 10) {
                     StatTile(value: binge.date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated)), label: "the day")
                     if binge.seconds >= 60 {
-                        StatTile(value: RecapFormat.duration(binge.seconds), label: "watched that day")
+                        // This channel's time that day (the day's whole time is on the month card).
+                        StatTile(value: RecapFormat.duration(binge.seconds), label: "on this channel")
                     }
                 }
                 .entrance(4)
@@ -1565,10 +1582,10 @@ private struct ClockCard: View {
     var body: some View {
         let most = Double(max(recap.clock.max() ?? 1, 1))
         CardLayout(eyebrow: "When you watch", caption: caption) {
-            if let hour = recap.peakHour, let weekday = recap.peakWeekday {
+            if let peak = recap.peakMoment {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(RecapFormat.weekdayPlural(weekday)).font(RecapMetrics.font(46, .black))
-                    Text("around \(RecapFormat.hour(hour))").font(RecapMetrics.font(30, .bold)).opacity(0.85)
+                    Text(RecapFormat.weekdayPlural(peak.weekday)).font(RecapMetrics.font(46, .black))
+                    Text("around \(RecapFormat.hour(peak.hour))").font(RecapMetrics.font(30, .bold)).opacity(0.85)
                 }
                 .entrance(1)
             }
@@ -2024,8 +2041,8 @@ struct RecapSummaryContent: View {
                         }
                     }
                     tile("Prime time") {
-                        if let weekday = recap.peakWeekday, let hour = recap.peakHour {
-                            Text("\(Calendar.current.shortWeekdaySymbols[(weekday - 1) % 7]) \(RecapFormat.hour(hour))")
+                        if let peak = recap.peakMoment {
+                            Text("\(Calendar.current.shortWeekdaySymbols[(peak.weekday - 1) % 7]) \(RecapFormat.hour(peak.hour))")
                         } else {
                             Text("—")
                         }

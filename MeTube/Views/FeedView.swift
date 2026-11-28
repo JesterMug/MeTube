@@ -158,7 +158,7 @@ struct FeedView: View {
                 #elseif os(tvOS)
                 VStack(alignment: .leading, spacing: 18) {
                     HStack(spacing: 16) {
-                        Text("New from your channels").font(.title3.weight(.bold)).accessibilityAddTraits(.isHeader)
+                        Text("New from Your Channels").font(.title3.weight(.bold)).accessibilityAddTraits(.isHeader)
                         if feed.isLoading { ProgressView() }
                     }
                     ChannelStrip(subscriptions: subscriptions, videos: feed.videos, watched: watchedIds)

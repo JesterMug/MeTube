@@ -256,6 +256,16 @@ struct Recap: Sendable {
         return best
     }
 
+    /// The busiest day of the week with its own busiest hour, for saying the two together ("Saturdays
+    /// around 17:00"): the hour busiest overall may be a different day's, and then the moment named
+    /// isn't one the heat map shows.
+    var peakMoment: (weekday: Int, hour: Int)? {
+        guard let weekday = peakWeekday else { return nil }
+        let row = clock[((weekday - 1) * 24)..<((weekday - 1) * 24 + 24)]
+        guard let best = row.indices.max(by: { row[$0] < row[$1] }), row[best] > 0 else { return nil }
+        return (weekday, best - (weekday - 1) * 24)
+    }
+
     /// The weekday viewings most often start on (1 = Sunday).
     var peakWeekday: Int? {
         let days = (0..<7).map { day in clock[(day * 24)..<(day * 24 + 24)].reduce(0, +) }

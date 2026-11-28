@@ -271,14 +271,19 @@ struct WatchView: View {
                     Text([model.author, model.stats].filter { !$0.isEmpty }.joined(separator: " · "))
                         .foregroundStyle(.muted)
                 }
+                // One row at TV sizes: Resume and Subscribe say what they do; the rest are round
+                // symbol buttons (their names are still read out).
                 HStack(spacing: 28) {
                     Button { play(fromStart: false) } label: { Label(resumeTitle, systemImage: "play.fill") }
                         .actionButtonStyle(prominent: .metubeRed)
                     Group {
                         Button { play(fromStart: true) } label: { Label("Play from Beginning", systemImage: "backward.end.fill") }
+                            .labelStyle(.iconOnly)
                         WatchLaterButton(video: model.shareSummary)
+                            .labelStyle(.iconOnly)
                         LikeButton(video: model.shareSummary, style: .tv)
                         SharePlayButton(video: model.shareSummary)
+                            .labelStyle(.iconOnly)
                     }
                     .actionButtonStyle()
                     .tint(.white)
@@ -286,6 +291,7 @@ struct WatchView: View {
                         SubscribeButton(channelId: channelId, name: model.author, avatarURL: model.channelAvatar)
                     }
                 }
+                .lineLimit(1)
                 if let description = model.extras?.description, !description.isEmpty {
                     Text(description).lineLimit(3).foregroundStyle(.muted).frame(maxWidth: 1200, alignment: .leading)
                 }

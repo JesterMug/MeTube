@@ -307,8 +307,12 @@ struct WelcomeView: View {
                     .padding(.vertical, 24)
                 }
                 .scrollIndicators(.hidden)
-                // Rows fade at the edges rather than being cut.
-                .scrollEdgeEffectStyle(.soft, for: .vertical)
+                // Rows fade at the edges rather than being cut off (which also says there's more).
+                .mask {
+                    LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.05),
+                                           .init(color: .black, location: 0.9), .init(color: .clear, location: 1)],
+                                   startPoint: .top, endPoint: .bottom)
+                }
                 Button { finish() } label: {
                     Text("Continue").font(.system(size: 36, weight: .semibold)).frame(minWidth: 360).padding(.vertical, 6)
                 }

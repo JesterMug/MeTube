@@ -1,7 +1,8 @@
 #!/bin/zsh
 # Packages the engine built into the app (engine.js, youtubei.js, potoken.js, engine-info.json) as
-# KoTube's Apple-hosted asset pack "engine". Upload the .aar it makes with Transporter (your App Store
-# Connect account); devices then download it themselves, with no app update, and KoTube runs it once
+# KoTube's Apple-hosted asset pack "engine". Upload the .aar it makes with `xcrun altool
+# --upload-asset-pack` (your App Store Connect account; the command is printed at the end); devices
+# then download it themselves, with no app update, and KoTube runs it once
 # it's newer than the engine it was built with (see MeTube/Engine/EnginePack.swift).
 #
 #   scripts/make-engine-pack.sh            build the engine (npm run build), then the pack
@@ -45,4 +46,5 @@ cat > "$STAGE/manifest.json" <<JSON
 JSON
 
 (cd "$STAGE" && xcrun ba-package package manifest.json --output-path "$OUT/engine-$REVISION.aar")
-echo "✓ build/asset-packs/engine-$REVISION.aar (engine revision $REVISION). Upload it with Transporter."
+echo "✓ build/asset-packs/engine-$REVISION.aar (engine revision $REVISION). Upload it (Transporter 1.4.5 freezes on asset packs):"
+echo "  xcrun altool --upload-asset-pack build/asset-packs/engine-$REVISION.aar --apple-id <KoTube's Apple ID> -u <Apple Account email> --wait"

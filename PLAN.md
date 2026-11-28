@@ -464,6 +464,13 @@ test pack first).
   changes in a way older apps can't follow; such packs reach only new app builds.
 - Tested in the simulator against Apple's ba-serve mock server: a newer pack is downloaded and run;
   a broken one is rejected and the app carries on with the built-in engine.
+- Uploading: Transporter 1.4.5 deadlocks as soon as an .aar is added (it fetches the account's
+  settings to show the pack's platform, on two threads that wait on each other), so packs go up with
+  `xcrun altool --upload-asset-pack build/asset-packs/engine-<rev>.aar --apple-id <KoTube's numeric
+  Apple ID> -u <Apple Account email> --wait` and an app-specific password typed at the prompt.
+- First pack uploaded 29 Nov 2026 (test pack, revision 202611281310, `make-engine-pack.sh --test`):
+  READY_FOR_TESTING on iOS, macOS and tvOS straight after processing, no review for internal
+  TestFlight. Still to see on a device: Settings › YouTube Engine saying it came from Apple.
 
 **Phase 3: other Apple features.**
 - On-device generated subtitles, for videos that have none (no translated subtitles).

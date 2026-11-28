@@ -344,6 +344,8 @@ struct WatchView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @State private var model: WatchModel
+    /// The player has drawn its first frame (see the artwork behind it).
+    @State private var firstFrameShown = false
     #if DEBUG
     /// `--demo-detail` opens the detail page without the player (for checking the page itself).
     @State private var showPlayer = !CommandLine.arguments.contains("--demo-detail")
@@ -409,6 +411,8 @@ struct WatchView: View {
             }
             .padding(.horizontal, Layout.pagePadding)
             .padding(.bottom, 60)
+            // Hidden while the player covers the page: its comments showed through at the screen's edge.
+            .opacity(showPlayer ? 0 : 1)
         }
         .background {
             // Content-layer backdrop: the video's artwork, softened so text stays legible.
@@ -434,17 +438,26 @@ struct WatchView: View {
             withTransaction(Self.instant) { dismiss() }
         }) {
             ZStack {
+                // Nothing of the page behind ever shows through.
+                Color.black.ignoresSafeArea()
                 // The video's artwork until its first frame is drawn (the player's own background is
                 // clear), rather than a black screen while the stream starts.
-                TVArtwork(videoId: model.summary.id)
-                    .overlay(Color.black.opacity(0.35))
-                    .blur(radius: 18)
-                    .ignoresSafeArea()
+                // Gone once the first frame is drawn: a picture that doesn't fill the screen then has
+                // black around it, as in Apple's own player, not the blurred artwork.
+                if !firstFrameShown {
+                    TVArtwork(videoId: model.summary.id)
+                        .overlay(Color.black.opacity(0.35))
+                        .blur(radius: 18)
+                        .ignoresSafeArea()
+                        .transition(.opacity)
+                }
                 if let playback = model.playback {
                     PlayerView(session: playback, onClose: {
                         // Back cuts straight to where the video was started from: the player and this
                         // page go in the same instant, rather than one sliding away after the other.
                         withTransaction(Self.instant) { showPlayer = false }
+                    }, onFirstFrame: {
+                        withAnimation(.easeOut(duration: 0.3)) { firstFrameShown = true }
                     }).ignoresSafeArea()
                 } else if let problem = model.problem {
                     ContentUnavailableView(problem.title, systemImage: problem.symbol, description: Text(problem.message))

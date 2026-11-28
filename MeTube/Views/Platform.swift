@@ -295,6 +295,25 @@ enum Layout {
 
 /// Apple TV plays through the system player (HIG: tvOS playback); Mac and iPhone use `GlassPlayer`.
 #if os(tvOS)
+/// A tab of the player's info panel, drawn only while it's on screen: the player keeps it laid out
+/// just below the picture, and its text showed through the blurred edge at the foot of the screen.
+final class TVInfoPanelHost<Content: View>: UIHostingController<Content> {
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.alpha = 0
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        view.alpha = 1
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        view.alpha = 0
+    }
+}
+
 struct PlayerView: UIViewControllerRepresentable {
     let session: PlaybackSession
     #if os(tvOS)
@@ -302,6 +321,9 @@ struct PlayerView: UIViewControllerRepresentable {
     /// is gone. (Left to itself, the player dismisses its own screen behind SwiftUI's back, which can
     /// leave an empty black cover in its place.)
     var onClose: (() -> Void)? = nil
+    /// The first frame is on screen (the page's artwork, shown until then, goes: black behind a
+    /// picture that doesn't fill the screen, not blurred artwork).
+    var onFirstFrame: (() -> Void)? = nil
     #endif
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
@@ -318,13 +340,21 @@ struct PlayerView: UIViewControllerRepresentable {
         controller.appliesPreferredDisplayCriteriaAutomatically = false
         // Swipe down while playing: the system's Info, and the video's comments beside it.
         if session.details.isLive != true {
-            let comments = UIHostingController(rootView: TVCommentsShelf(videoId: session.details.id, showsHeader: false)
+            let comments = TVInfoPanelHost(rootView: TVCommentsShelf(videoId: session.details.id, showsHeader: false, inPlayer: true)
                 .padding(.horizontal, 80))
             comments.title = "Comments"
-            comments.preferredContentSize = CGSize(width: 1920, height: 520)
+            // The cards' own height and their focus room: the panel sizes to its tallest tab, and a taller
+            // one lifted the whole panel (Info too) up the screen.
+            comments.preferredContentSize = CGSize(width: 1920, height: TVCommentsShelf.playerPanelHeight)
+            comments.view.backgroundColor = .clear
             controller.customInfoViewControllers = [comments]
         }
         context.coordinator.session = session
+        context.coordinator.onFirstFrame = onFirstFrame
+        context.coordinator.readiness = controller.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak coordinator = context.coordinator] controller, _ in
+            guard controller.isReadyForDisplay else { return }
+            Task { @MainActor in coordinator?.firstFrameShown() }
+        }
         #endif
         session.attach(controller)
         return controller
@@ -348,6 +378,16 @@ struct PlayerView: UIViewControllerRepresentable {
         /// Full screen was chosen from Picture in Picture: the video's page is coming back.
         private var restoring = false
         init(onClose: (() -> Void)?) { self.onClose = onClose }
+
+        var onFirstFrame: (() -> Void)?
+        var readiness: NSKeyValueObservation?
+
+        /// Once per player: the artwork behind it is no longer needed.
+        func firstFrameShown() {
+            guard let onFirstFrame else { return }
+            self.onFirstFrame = nil
+            onFirstFrame()
+        }
 
         func playerViewControllerShouldDismiss(_ playerViewController: AVPlayerViewController) -> Bool {
             guard let onClose else { return true }

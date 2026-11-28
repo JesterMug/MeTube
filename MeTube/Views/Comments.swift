@@ -527,6 +527,10 @@ struct TVCommentsShelf: View {
     let videoId: String
     /// In the player's info panel, whose tab already says Comments.
     var showsHeader = true
+    /// Over the playing video: the cards are shorter, to keep the panel low on the screen.
+    var inPlayer = false
+    /// The height the player's Comments tab asks for: a card and the room it grows into when focused.
+    static let playerPanelHeight: CGFloat = 370
     @State private var feed: CommentsFeed?
     @State private var selected: Comment?
 
@@ -545,7 +549,7 @@ struct TVCommentsShelf: View {
                 ScrollView(.horizontal) {
                     LazyHStack(alignment: .top, spacing: 40) {
                         ForEach(feed.comments) { comment in
-                            Button { selected = comment } label: { TVCommentCard(comment: comment) }
+                            Button { selected = comment } label: { TVCommentCard(comment: comment, height: inPlayer ? 290 : 300) }
                                 .buttonStyle(.card)
                                 .onAppear {
                                     if comment.id == feed.comments.last?.id { Task { await feed.loadMore() } }
@@ -555,7 +559,7 @@ struct TVCommentsShelf: View {
                             ProgressView().frame(width: 200, height: 260)
                         }
                     }
-                    .padding(.vertical, 30)
+                    .padding(.vertical, inPlayer ? 34 : 30)
                 }
                 .scrollClipDisabled()
             } else if feed?.turnedOff == true {
@@ -577,6 +581,7 @@ struct TVCommentsShelf: View {
 
 private struct TVCommentCard: View {
     let comment: Comment
+    var height: CGFloat = 300
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -586,7 +591,7 @@ private struct TVCommentCard: View {
             }
             Text(comment.text)
                 .font(.callout)
-                .lineLimit(4)
+                .lineLimit(height < 300 ? 3 : 4)
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
             Spacer(minLength: 0)
@@ -602,7 +607,11 @@ private struct TVCommentCard: View {
             .foregroundStyle(.muted)
         }
         .padding(28)
-        .frame(width: 560, height: 300, alignment: .topLeading)
+        .frame(width: 560, height: height, alignment: .topLeading)
+        // A dark frosted backing, so the text reads over a bright, moving video as well as on a page.
+        .background(.black.opacity(0.45))
+        .background(.ultraThinMaterial)
+        .environment(\.colorScheme, .dark)
     }
 }
 

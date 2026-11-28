@@ -393,12 +393,23 @@ struct SettingsView: View {
     #if os(macOS)
     /// The main player keys.
     @ViewBuilder private var shortcutsSection: some View {
-        Section("Keyboard Shortcuts") {
-            shortcut("Play or Pause", "Space or K")
-            shortcut("Back or Forward 10 Seconds", "J  L")
-            shortcut("Back or Forward 5 Seconds", "←  →")
-            shortcut("Slower or Faster", "<  >")
-            shortcut("Previous or Next Chapter", "[  ]")
+        Section {
+            shortcut("Play or Pause", "Space", "K")
+            shortcut("Back or Forward 10 Seconds", "J", "L")
+            shortcut("Back or Forward 5 Seconds", "←", "→")
+            shortcut("Slower or Faster", "<", ">")
+            shortcut("Previous or Next Chapter", "[", "]")
+            shortcut("Mute", "M")
+            shortcut("Captions", "C")
+            shortcut("Loop", "R")
+            shortcut("Theatre", "T")
+            shortcut("Full Screen", "F")
+            shortcut("Picture in Picture", "I")
+            shortcut("All Shortcuts", "?")
+        } header: {
+            Text("Keyboard Shortcuts")
+        } footer: {
+            Text("While a video is playing.")
         }
     }
 
@@ -439,8 +450,20 @@ struct SettingsView: View {
     }
     #endif
 
-    private func shortcut(_ title: String, _ keys: String) -> some View {
-        LabeledContent(title) { Text(keys).monospaced().foregroundStyle(.muted) }
+    /// A shortcut and its keys, each as a key cap (as under the player).
+    private func shortcut(_ title: String, _ keys: String...) -> some View {
+        LabeledContent(title) {
+            HStack(spacing: 4) {
+                ForEach(keys, id: \.self) { key in
+                    Text(key)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .padding(.horizontal, 7).padding(.vertical, 2)
+                        .background(.primary.opacity(0.1), in: .rect(cornerRadius: 6, style: .continuous))
+                        .foregroundStyle(.primary.opacity(0.85))
+                }
+            }
+            .accessibilityElement(children: .combine)
+        }
     }
 }
 

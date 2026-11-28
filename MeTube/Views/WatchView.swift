@@ -915,7 +915,7 @@ struct WatchView: View {
             hint(["←", "→"], "5s")
             hint(["F"], "full screen")
             hint(["<", ">"], "speed")
-            hint(["?"], "all")
+            hint(["?"], "all shortcuts")
         }
         .font(.system(size: 12.5))
         .foregroundStyle(.muted)

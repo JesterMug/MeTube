@@ -59,7 +59,8 @@ struct DownloadButton: View {
             }
         } label: {
             #if os(iOS)
-            if pill { label(item).pillStyle() } else { label(item) }
+            // The watch page's round button: the symbol alone (a ring while it downloads).
+            if pill { label(item).iconPillStyle() } else { label(item) }
             #else
             label(item)
             #endif

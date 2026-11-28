@@ -1057,48 +1057,93 @@ struct WatchView: View {
         .accessibilityHidden(true)
     }
 
+    /// The Mac's channel row keeps the channel's name and details to a line each.
+    private var macOneLine: Bool {
+        #if os(macOS)
+        true
+        #else
+        false
+        #endif
+    }
+
     @ViewBuilder private var channelRow: some View {
-        HStack(spacing: 14) {
-            if let channelId = model.channelId {
-                NavigationLink(value: Route.channel(id: channelId, name: model.author)) {
-                    HStack(spacing: 14) {
-                        AvatarView(url: model.channelAvatar, name: model.author, size: isCompact ? 38 : 44)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(model.author).font(.system(size: 15 * detailScale, weight: .semibold)).lineLimit(2)
-                            if !model.channelMeta.isEmpty {
-                                Text(isCompact ? (model.extras?.subscriberCount ?? "") : model.channelMeta)
-                                    .font(.system(size: (isCompact ? 12.5 : 13) * detailScale)).foregroundStyle(.muted).lineLimit(2)
-                            }
-                        }
-                    }
-                    .contentShape(Rectangle())
+        if let channelId = model.channelId {
+            #if os(macOS)
+            // All on one line when it fits with the channel's name and details in full; otherwise the
+            // channel and Subscribe, then Like and Watch Later under them. Nothing is squeezed.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 14) {
+                    channelLink(channelId)
+                    subscribe(channelId)
+                    Spacer(minLength: 8)
+                    macActions
                 }
-                .buttonStyle(.plain)
-                #if os(macOS)
-                // Subscribe right by the channel, and Like at the other end of the row.
-                SubscribeButton(channelId: channelId, name: model.author, avatarURL: model.channelAvatar)
-                    .padding(.leading, 6)
-                Spacer(minLength: 8)
-                LikeButton(video: model.shareSummary)
-                // The same glass capsule as Like beside it.
-                WatchLaterButton(video: model.shareSummary)
-                    .buttonStyle(.plain)
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .padding(.horizontal, 15)
-                    .frame(height: 36)
-                    .glassCapsule()
-                    .contentShape(.capsule)
-                    .help("Save to Watch Later, or take it out again")
-                #else
-                Spacer(minLength: 8)
-                SubscribeButton(channelId: channelId, name: model.author, avatarURL: model.channelAvatar)
-                #endif
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 14) {
+                        channelLink(channelId)
+                        subscribe(channelId)
+                        Spacer(minLength: 0)
+                    }
+                    macActions
+                }
             }
+            #else
+            HStack(spacing: 14) {
+                channelLink(channelId)
+                Spacer(minLength: 8)
+                SubscribeButton(channelId: channelId, name: model.author, avatarURL: model.channelAvatar)
+            }
+            #endif
         }
     }
 
+    /// The channel's picture, name and details, opening its page.
+    private func channelLink(_ channelId: String) -> some View {
+        NavigationLink(value: Route.channel(id: channelId, name: model.author)) {
+            HStack(spacing: 14) {
+                AvatarView(url: model.channelAvatar, name: model.author, size: isCompact ? 38 : 44)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(model.author).font(.system(size: 15 * detailScale, weight: .semibold)).lineLimit(macOneLine ? 1 : 2)
+                    if !model.channelMeta.isEmpty {
+                        Text(isCompact ? (model.extras?.subscriberCount ?? "") : model.channelMeta)
+                            .font(.system(size: (isCompact ? 12.5 : 13) * detailScale)).foregroundStyle(.muted).lineLimit(macOneLine ? 1 : 2)
+                    }
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    #if os(macOS)
+    private func subscribe(_ channelId: String) -> some View {
+        SubscribeButton(channelId: channelId, name: model.author, avatarURL: model.channelAvatar)
+            .fixedSize()
+            .padding(.leading, 6)
+    }
+
+    /// Like, and Watch Later in the same glass capsule, each on one line at its own size.
+    private var macActions: some View {
+        HStack(spacing: 10) {
+            LikeButton(video: model.shareSummary)
+                .fixedSize()
+            WatchLaterButton(video: model.shareSummary)
+                .buttonStyle(.plain)
+                .font(.system(size: 13.5, weight: .semibold))
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, 15)
+                .frame(height: 36)
+                .glassCapsule()
+                .contentShape(.capsule)
+                .help("Save to Watch Later, or take it out again")
+        }
+    }
+    #endif
+
     #if os(iOS)
-    /// Save, SharePlay and Share as pills under the channel (the iPhone page has no toolbar).
+    /// Like as a pill, then Save, Share, SharePlay and Download as round buttons, under the channel
+    /// (the iPhone page has no toolbar).
     private var actionPills: some View {
         ScrollView(.horizontal) {
             // One glass container so pressed pills share a lens, but with less blending distance than the
@@ -1107,11 +1152,11 @@ struct WatchView: View {
             HStack(spacing: 10) {
                 LikeButton(video: model.shareSummary)
                 SavePill(video: model.shareSummary)
+                ShareLink(item: model.summary.watchURL) { Label("Share", systemImage: "square.and.arrow.up") }
+                    .modifier(IconPill())
+                SharePlayButton(video: model.shareSummary).modifier(IconPill())
                 DownloadButton(video: model.shareSummary, details: model.details, pill: true)
                     .menuStyle(.button).buttonStyle(.plain)
-                ShareLink(item: model.summary.watchURL) { Label("Share", systemImage: "square.and.arrow.up") }
-                    .modifier(ActionPill())
-                SharePlayButton(video: model.shareSummary).modifier(ActionPill())
             }
             // Room for a pressed pill to grow without being cut off by the scroll view's edges.
             .padding(.vertical, 8)
@@ -1343,6 +1388,13 @@ private struct ActionPill: ViewModifier {
     }
 }
 
+/// A round action button: the symbol alone (its name is still read out by VoiceOver).
+private struct IconPill: ViewModifier {
+    func body(content: Content) -> some View {
+        content.iconPillStyle().buttonStyle(.plain)
+    }
+}
+
 extension View {
     /// The look of an action pill: 38 pt capsule on a quiet fill. For menus, apply it to the label.
     func pillStyle() -> some View {
@@ -1355,6 +1407,17 @@ extension View {
             .frame(height: 38)
             .glassCapsule()
             .contentShape(.capsule)
+    }
+
+    /// A round action button, the same height as the pills beside it: the symbol alone.
+    func iconPillStyle() -> some View {
+        self
+            .labelStyle(.iconOnly)
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(.primary)
+            .frame(width: 38, height: 38)
+            .glassCapsule()
+            .contentShape(.circle)
     }
 }
 #endif
@@ -1378,7 +1441,7 @@ private struct SavePill: View {
             Label(isSaved ? "Saved" : "Save", systemImage: isSaved ? "bookmark.fill" : "bookmark")
                 .contentTransition(.symbolEffect(.replace))
                 .symbolEffect(.bounce, value: isSaved)
-                .pillStyle()
+                .iconPillStyle()
         }
         .menuStyle(.button)
         .buttonStyle(.plain)

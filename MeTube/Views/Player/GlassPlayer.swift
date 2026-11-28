@@ -946,7 +946,7 @@ struct PlaybackSettingsPanel: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 6) {
                 header("Quality")
-                qualityRow("Auto", note: session.qualityCap == 0 && session.playingHeight > 0 ? "now \(session.qualityLabel)" : nil,
+                qualityRow("Auto", note: session.autoNote,
                            selected: !session.isAudioOnly && session.qualityCap == 0) { session.setQualityCap(0) }
                 ForEach(session.qualityOptions) { option in
                     qualityRow(option.label, note: option.height >= 1440 ? "VP9" : nil,

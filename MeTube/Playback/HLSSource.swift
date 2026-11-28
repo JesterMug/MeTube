@@ -1,4 +1,5 @@
 import AVFoundation
+import os
 import VideoToolbox
 
 /// Gives AVPlayer an HLS presentation for a video (seeking, quality switching, PiP, AirPlay).
@@ -37,6 +38,15 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
     var onQualitiesLoaded: (@MainActor ([QualityOption]) -> Void)?
 
     private let queue = DispatchQueue(label: "metube.hls")
+    private let locked = OSAllocatedUnfairLock<Int?>(initialState: nil)
+
+    /// A quality picked by hand: the player is offered only that resolution, so it plays that (as the
+    /// site does), rather than treating it as a ceiling and dropping lower on its own. Nil: every
+    /// resolution, the player choosing. Takes effect with the next player item.
+    var lockedHeight: Int? {
+        get { locked.withLock { $0 } }
+        set { locked.withLock { $0 = newValue } }
+    }
     private var playlistCache: [Int: Data] = [:]  // itag → media playlist
 
     /// - Parameter startHeight: the variant AVPlayer should start with (it then adapts to the connection).
@@ -98,7 +108,13 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
     // MARK: Playlists
 
     private func masterPlaylist() async throws -> Data {
-        guard let manifestURL else { return try fallbackMasterPlaylist() }
+        guard let manifestURL else {
+            // The direct streams, as a master of our own: its qualities are offered too, and a
+            // picked one is all the player gets.
+            let master = try fallbackMasterPlaylist()
+            if let onQualitiesLoaded { await onQualitiesLoaded(Self.qualityOptions(in: master)) }
+            return Data((lockedHeight.map { Self.onlyVariants(nearest: $0, in: master) } ?? master).utf8)
+        }
         let (data, response) = try await PrivateNetwork.session.data(from: manifestURL)
         if let http = response as? HTTPURLResponse, http.statusCode != 200 { throw URLError(.badServerResponse) }
         var master = Self.preferOriginalAudio(String(decoding: data, as: UTF8.self))
@@ -110,7 +126,9 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
         // Apple TV uses the system player, which shows subtitle groups natively; Mac and iPhone draw captions themselves.
         master = Self.addSubtitles(details.captions, videoId: details.id, to: master)
         #endif
+        // Every quality goes in the menu; a picked one is then all the player is given.
         let options = Self.qualityOptions(in: master)
+        if let lockedHeight { master = Self.onlyVariants(nearest: lockedHeight, in: master) }
         let firstVariant = master.split(separator: "\n").first { $0.hasPrefix("https://") }.flatMap { URL(string: String($0)) }
         queue.sync { firstVariantURL = firstVariant }
         if let onQualitiesLoaded { await onQualitiesLoaded(options) }
@@ -436,7 +454,7 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
         return lines.joined(separator: "\n")
     }
 
-    private func fallbackMasterPlaylist() throws -> Data {
+    private func fallbackMasterPlaylist() throws -> String {
         guard let audioFormat else { throw SourceError.noPlayableStreams }
         var lines = [
             "#EXTM3U",
@@ -455,7 +473,22 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
             lines.append("#EXT-X-STREAM-INF:" + attributes.joined(separator: ","))
             lines.append(mediaURL(f))
         }
-        return Data((lines.joined(separator: "\n") + "\n").utf8)
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    /// The master with only the variants at one resolution: `target`'s, or the nearest below it (the
+    /// lowest there is when nothing is that small). Everything else (audio, subtitles) is kept.
+    static func onlyVariants(nearest target: Int, in master: String) -> String {
+        var lines = master.components(separatedBy: "\n")
+        let variants = lines.indices.filter { lines[$0].hasPrefix("#EXT-X-STREAM-INF:") && $0 + 1 < lines.count }
+        func height(_ index: Int) -> Int {
+            guard let r = lines[index].range(of: #"RESOLUTION=\d+x(\d+)"#, options: .regularExpression) else { return 0 }
+            return Int(lines[index][r].split(separator: "x").last ?? "") ?? 0
+        }
+        let heights = Set(variants.map(height)).filter { $0 > 0 }
+        guard let keep = heights.filter({ $0 <= target }).max() ?? heights.min() else { return master }
+        for index in variants.reversed() where height(index) != keep { lines.removeSubrange(index...index + 1) }
+        return lines.joined(separator: "\n")
     }
 
     private func mediaURL(_ f: StreamFormat) -> String { "\(Self.scheme)://\(details.id)/media/\(f.itag).m3u8" }

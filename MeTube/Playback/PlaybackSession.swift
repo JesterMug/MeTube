@@ -191,6 +191,7 @@ final class PlaybackSession {
         item.preferredMaximumResolution = resolution(forCap: cap)
         observe(item)
         watchDeviceHeat()
+        updateAutoLimit()
         SharePlayModel.shared.register(player: player, videoId: details.id)
         source.onQualitiesLoaded = { [weak self] options in
             self?.qualityOptions = options
@@ -429,13 +430,26 @@ final class PlaybackSession {
 
     // MARK: Quality and speed
 
-    /// Allow resolutions up to `height` (0 = Auto). AVPlayer still drops lower on a slow connection.
-    /// Picking a resolution while audio only brings the video back.
+    /// A quality picked in the player: `height` plays as that (0 = Auto, the player choosing within
+    /// what Auto allows). Picking one while audio only brings the video back. In a SharePlay group, or
+    /// for a download, it's a ceiling instead (reloading would pull this device out of step).
     func setQualityCap(_ height: Int) {
-        if isAudioOnly { setAudioOnly(false) }
+        let lock = height == 0 ? nil : height
+        let canLock = source.localPackage == nil && !followsGroup
+        let reload = isAudioOnly || (canLock && source.lockedHeight != lock)
         qualityCap = height
-        player.currentItem?.preferredMaximumResolution = resolution(forCap: height)
+        if canLock { source.lockedHeight = lock }
+        if reload {
+            if isAudioOnly {
+                withAnimation(.smooth(duration: 0.3)) { isAudioOnly = false }
+            }
+            reloadItem()
+        } else {
+            player.currentItem?.preferredMaximumResolution = resolution(forCap: height)
+        }
+        updateAutoLimit()
         refreshTVControls()
+        onStateChange?()
     }
 
     private func resolution(forCap height: Int) -> CGSize {
@@ -474,8 +488,36 @@ final class PlaybackSession {
     }
 
     private func applyAutoCap() {
+        updateAutoLimit()
         guard qualityCap == 0, !isAudioOnly, !isStopped else { return }
         player.currentItem?.preferredMaximumResolution = resolution(forCap: 0)
+    }
+
+    /// Why Auto is holding the quality down right now ("iPhone is warm", "Low Power Mode"), for the
+    /// quality menu; nil when it isn't, or a quality was picked.
+    private(set) var autoLimit: String?
+
+    private func updateAutoLimit() {
+        var reason: String?
+        #if os(iOS)
+        let process = ProcessInfo.processInfo
+        if qualityCap == 0 {
+            if process.isLowPowerModeEnabled {
+                reason = "Low Power Mode"
+            } else if process.thermalState == .serious || process.thermalState == .critical {
+                reason = UIDevice.current.userInterfaceIdiom == .pad ? "iPad is warm" : "iPhone is warm"
+            }
+        }
+        #endif
+        if reason != autoLimit { autoLimit = reason }
+    }
+
+    /// The note beside Auto in the quality menu: what's playing, and why no higher when Auto is holding back.
+    var autoNote: String? {
+        guard qualityCap == 0, !isAudioOnly else { return nil }
+        let now = playingHeight > 0 ? "now \(qualityLabel)" : nil
+        guard let autoLimit else { return now }
+        return [now ?? "720p at most", autoLimit].joined(separator: " · ")
     }
 
     /// Auto follows the device: when it heats up or Low Power Mode comes on, the picture steps down,
@@ -501,19 +543,25 @@ final class PlaybackSession {
     /// (Not for downloads, which play from the file, or in SharePlay, where everyone shares one stream.)
     func setAudioOnly(_ on: Bool) {
         guard on != isAudioOnly, source.localPackage == nil, !followsGroup else { return }
+        withAnimation(.smooth(duration: 0.3)) { isAudioOnly = on }
+        reloadItem()
+        if on { playingHeight = 0 }
+        refreshTVControls()
+        onStateChange?()
+    }
+
+    /// A fresh player item from the source (audio only, or a picked quality, changed), picking up at
+    /// the same moment and playing on if it was.
+    private func reloadItem() {
         let position = currentPosition
         let wasPlaying = player.rate != 0
-        withAnimation(.smooth(duration: 0.3)) { isAudioOnly = on }
-        let item = source.makePlayerItem(audioOnly: on)
+        let item = source.makePlayerItem(audioOnly: isAudioOnly)
         item.preferredMaximumResolution = resolution(forCap: qualityCap)
         observe(item)
         player.replaceCurrentItem(with: item)
         player.seek(to: CMTime(seconds: position, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
         if wasPlaying { player.play() }
-        if on { playingHeight = 0 }
         Task { await loadMediaOptions() }
-        refreshTVControls()
-        onStateChange?()
     }
 
     /// "1080p60", from what's playing (or the cap before the first frame).
@@ -776,7 +824,7 @@ final class PlaybackSession {
     private func refreshTVControls() {
         guard let controller else { return }
         var items: [UIMenuElement] = []
-        let auto = UIAction(title: "Auto", subtitle: qualityCap == 0 && playingHeight > 0 ? "Now \(qualityLabel)" : nil,
+        let auto = UIAction(title: "Auto", subtitle: autoNote.map { $0.prefix(1).uppercased() + $0.dropFirst() },
                             state: !isAudioOnly && qualityCap == 0 ? .on : .off) { [weak self] _ in self?.setQualityCap(0) }
         let audioOnly = UIAction(title: "Audio Only", image: UIImage(systemName: "headphones"),
                                  state: isAudioOnly ? .on : .off) { [weak self] _ in self?.setAudioOnly(true) }

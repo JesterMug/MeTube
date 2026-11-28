@@ -622,6 +622,27 @@ extension EngineCheck {
                        [busy(429, nil), busy(429, nil, attempt: 1), busy(429, "3"), busy(429, "120"), busy(503, "2"), busy(503, nil), busy(200, nil), busy(404, "5")],
                        ["1s", "2s", "3s", "10s", "2s", "no wait", "no wait", "no wait"])
 
+                // A quality picked by hand: only that resolution's variants are left in the master.
+                let sampleMaster = """
+                #EXTM3U
+                #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="Original",URI="https://x/a.m3u8"
+                #EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=640x360,CODECS="avc1"
+                https://x/360.m3u8
+                #EXT-X-STREAM-INF:BANDWIDTH=2,RESOLUTION=1280x720,CODECS="avc1"
+                https://x/720.m3u8
+                #EXT-X-STREAM-INF:BANDWIDTH=3,RESOLUTION=1920x1080,CODECS="avc1"
+                https://x/1080a.m3u8
+                #EXT-X-STREAM-INF:BANDWIDTH=4,RESOLUTION=1920x1080,CODECS="vp09"
+                https://x/1080v.m3u8
+                """
+                func kept(_ target: Int) -> [String] {
+                    HLSSource.onlyVariants(nearest: target, in: sampleMaster).split(separator: "\n").filter { $0.hasPrefix("https://x/") && $0 != "https://x/a.m3u8" }.map(String.init)
+                }
+                expect("picked quality: only that resolution is offered",
+                       [kept(1080), kept(720), kept(900), kept(144), kept(2160)],
+                       [["https://x/1080a.m3u8", "https://x/1080v.m3u8"], ["https://x/720.m3u8"], ["https://x/720.m3u8"], ["https://x/360.m3u8"],
+                        ["https://x/1080a.m3u8", "https://x/1080v.m3u8"]])
+
                 // Backup and restore into an empty library, twice.
                 expect("backup covers every model", LibraryBackup.coverageProblems(), [String]())
                 let data = try await library.makeBackup()

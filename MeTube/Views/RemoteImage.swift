@@ -24,6 +24,13 @@ final class ImageCache: @unchecked Sendable {
     static let missingFor: TimeInterval = 300
     private let urlCache: URLCache
     private let session: URLSession
+    /// A picture failed to arrive (offline, a lookup that failed): the next one that does arrive means
+    /// the connection is back, and every picture still waiting is asked for again at once.
+    private var failedSinceLastLoad = false
+    /// While pictures are failing, one of them is asked for again every few seconds (and only that
+    /// one), so the moment the connection is back everything else loads, not after each picture's own
+    /// growing wait.
+    private var probing = false
 
     private init() {
         urlCache = URLCache(memoryCapacity: 32 * 1024 * 1024, diskCapacity: 512 * 1024 * 1024)
@@ -75,11 +82,13 @@ final class ImageCache: @unchecked Sendable {
                         urlCache.removeCachedResponse(for: URLRequest(url: url))
                         return nil
                     }
+                    self?.arrived()
                     return image
                 case .notFound:
                     self?.markMissing(url, cache: urlCache)
                     return nil
                 case .failed:
+                    self?.noteFailure(url)
                     return nil
                 }
             }
@@ -96,7 +105,20 @@ final class ImageCache: @unchecked Sendable {
 
     private enum Fetched { case image(Data), notFound, failed }
 
+    #if DEBUG
+    /// `--demo-picture-outage <seconds>`: pictures fail for that long after launch, as if the
+    /// connection had dropped (to see the placeholders, and everything loading the moment it's back).
+    private static let demoOutageEnds: Date? = {
+        let args = CommandLine.arguments
+        guard let at = args.firstIndex(of: "--demo-picture-outage"), at + 1 < args.count, let seconds = Double(args[at + 1]) else { return nil }
+        return Date.now.addingTimeInterval(seconds)
+    }()
+    #endif
+
     private static func fetch(_ url: URL, session: URLSession, cache: URLCache) async -> Fetched {
+        #if DEBUG
+        if let ends = demoOutageEnds, Date.now < ends { return .failed }
+        #endif
         var request = URLRequest(url: url)
         for attempt in 0..<3 {
             if attempt > 0 {
@@ -131,6 +153,43 @@ final class ImageCache: @unchecked Sendable {
         return .failed
     }
 
+    private func noteFailure(_ url: URL) {
+        let start = lock.withLock {
+            failedSinceLastLoad = true
+            guard !probing else { return false }
+            probing = true
+            return true
+        }
+        guard start else { return }
+        let session = session, cache = urlCache
+        Task.detached(priority: .utility) { [weak self] in
+            var wait = 4.0
+            while true {
+                try? await Task.sleep(for: .seconds(wait))
+                let result = await Self.fetch(url, session: session, cache: cache)
+                if case .failed = result {
+                    wait = min(wait * 1.6, 30)
+                    continue
+                }
+                self?.endProbe()
+                // It came (and is in the disk cache for the picture's own next try): the connection is back.
+                if case .image = result { self?.arrived() }
+                return
+            }
+        }
+    }
+
+    private func endProbe() { lock.withLock { probing = false } }
+
+    /// A picture arrived: if others failed before it, the connection is back, so they're tried again.
+    private func arrived() {
+        let recovered = lock.withLock {
+            defer { failedSinceLastLoad = false }
+            return failedSinceLastLoad
+        }
+        if recovered { Task { @MainActor in ImageRetry.shared.connectionBack() } }
+    }
+
     private func markMissing(_ url: URL, cache: URLCache) {
         cache.removeCachedResponse(for: URLRequest(url: url))
         lock.withLock { missing[url] = .now }
@@ -163,6 +222,21 @@ final class ImageCache: @unchecked Sendable {
     }
 }
 
+/// Bumped when pictures can load again after some failed (see `ImageCache.arrived`): every picture
+/// still waiting starts over at once, instead of sitting out its growing wait.
+@MainActor @Observable
+final class ImageRetry {
+    static let shared = ImageRetry()
+    private(set) var round = 0
+    func connectionBack() { round += 1 }
+}
+
+/// What a picture's loading follows: its address, and each time the connection comes back.
+private struct RetryID: Equatable {
+    let url: URL?
+    let round: Int
+}
+
 /// A remote image that fills its frame (crop to fill), with a placeholder until it arrives.
 struct RemoteImage<Placeholder: View>: View {
     let url: URL?
@@ -192,8 +266,14 @@ struct RemoteImage<Placeholder: View>: View {
         .animation(.easeOut(duration: 0.18), value: image == nil)
         // Runs again whenever the image comes back on screen without one, so a thumbnail that failed
         // (offline, a busy server) loads the next time it's seen.
-        .task(id: url) {
-            guard let url, current == nil else { return }
+        .task(id: RetryID(url: url, round: ImageRetry.shared.round)) {
+            guard let url else { return }
+            // Already in memory (another card showing the same picture loaded it meanwhile): drawn
+            // now. Without this the card kept its placeholder, as nothing else redraws it.
+            if let ready = current {
+                if loadedURL != url { loaded = ready; loadedURL = url }
+                return
+            }
             // A picture that doesn't come (a dropped connection, a busy server) is asked for again
             // while it's still on screen, a little later each time, rather than left blank until
             // the card is scrolled away and back.
@@ -208,7 +288,6 @@ struct RemoteImage<Placeholder: View>: View {
                 let wait = allMissing ? ImageCache.missingFor + 5 : waits[attempt]
                 attempt = allMissing ? max(attempt + 1, waits.count - 3) : attempt + 1
                 if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
-                guard !Task.isCancelled else { return }
                 var image: CGImage?
                 for candidate in [url, fallback, lastResort].compactMap({ $0 }) where image == nil {
                     image = await ImageCache.shared.image(for: candidate, maxPixels: maxPixels)

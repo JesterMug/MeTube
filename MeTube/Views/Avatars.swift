@@ -45,7 +45,31 @@ struct AvatarView: View {
     }
 }
 
-private struct InitialCircle: View {
+/// What a video's picture shows until it arrives: a soft card in the channel's own colour (the one
+/// its initial circle wears) with a play symbol, rather than a flat grey box.
+struct ThumbnailPlaceholder: View {
+    let name: String
+
+    var body: some View {
+        let tint = InitialCircle.color(for: name)
+        Rectangle()
+            .fill(.quaternary)
+            .overlay {
+                LinearGradient(colors: [tint.opacity(0.75), tint.opacity(0.35)], startPoint: .topLeading, endPoint: .bottomTrailing)
+            }
+            .overlay {
+                GeometryReader { geo in
+                    Image(systemName: "play.rectangle.fill")
+                        .font(.system(size: min(geo.size.height * 0.26, 48), weight: .regular))
+                        .foregroundStyle(.white.opacity(0.55))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .accessibilityHidden(true)
+    }
+}
+
+struct InitialCircle: View {
     let name: String
 
     var body: some View {

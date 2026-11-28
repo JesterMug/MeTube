@@ -173,7 +173,7 @@ struct VideoThumbnail: View {
             .aspectRatio(16 / 9, contentMode: .fit)
             .overlay {
                 let original = RemoteImage(url: sharp ?? given, maxPixels: maxPixels, fallback: sharp == nil ? nil : given, lastResort: given == sure ? nil : sure) {
-                    Rectangle().fill(.quaternary)
+                    ThumbnailPlaceholder(name: video.author ?? video.title)
                 }
                 // DeArrow's frame when there is one (YouTube's shows until it has loaded).
                 if let better = DeArrow.shared.thumbnail(id: video.id) {

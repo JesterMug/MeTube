@@ -17,6 +17,9 @@ struct KoTubeWidgets: WidgetBundle {
         RecapWidget()
         PlayWatchLaterControl()
         PickForMeControl()
+        #if os(iOS)
+        DownloadLiveActivity()
+        #endif
     }
 }
 
@@ -273,3 +276,61 @@ struct RecapWidgetView: View {
             .redacted(reason: entry.isPlaceholder ? .placeholder : [])
     }
 }
+
+// MARK: - Downloads Live Activity
+
+#if os(iOS)
+/// Downloads on the Lock Screen and in the Dynamic Island (see Shared/DownloadActivityViews.swift).
+/// Tapping it opens Downloads.
+struct DownloadLiveActivity: Widget {
+    var body: some WidgetConfiguration {
+        ActivityConfiguration(for: DownloadActivityAttributes.self) { context in
+            DownloadActivityLockScreen(state: context.state, isStale: context.isStale)
+                .widgetURL(DeepLink.downloads.url)
+        } dynamicIsland: { context in
+            let state = context.state
+            return DynamicIsland {
+                DynamicIslandExpandedRegion(.leading) {
+                    DownloadActivityGlyph(state: state, lineWidth: 4).frame(width: 44, height: 44).padding(.leading, 4).frame(maxHeight: .infinity)
+                }
+                DynamicIslandExpandedRegion(.trailing) {
+                    if state.phase == .downloading, !context.isStale {
+                        Text(state.percent).font(.title3.weight(.semibold).monospacedDigit()).foregroundStyle(koTubeRed)
+                            .padding(.trailing, 4).frame(maxHeight: .infinity)
+                    }
+                }
+                DynamicIslandExpandedRegion(.center) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(state.headline).font(.headline).lineLimit(1)
+                        Text(state.title).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                DynamicIslandExpandedRegion(.bottom) {
+                    if state.phase != .finished {
+                        DownloadActivityBar(progress: state.progress).padding(.horizontal, 4).padding(.top, 4)
+                    }
+                }
+            } compactLeading: {
+                DownloadActivityGlyph(state: state, lineWidth: 2.5).frame(width: 22, height: 22)
+            } compactTrailing: {
+                Text(compactText(state, isStale: context.isStale)).font(.caption.weight(.semibold).monospacedDigit()).foregroundStyle(koTubeRed)
+            } minimal: {
+                DownloadActivityGlyph(state: state, lineWidth: 2.5)
+            }
+            .widgetURL(DeepLink.downloads.url)
+            .keylineTint(koTubeRed)
+        }
+    }
+
+    /// Beside the camera: the percentage while downloading, the count once it's out of date.
+    private func compactText(_ state: DownloadActivityAttributes.ContentState, isStale: Bool) -> String {
+        switch state.phase {
+        case .downloading where isStale: state.total > 1 ? "\(state.finished)/\(state.total)" : ""
+        case .downloading: state.percent
+        case .paused: "Paused"
+        case .finished: state.finished == 0 ? "Failed" : "Done"
+        }
+    }
+}
+#endif

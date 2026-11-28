@@ -75,6 +75,34 @@ extension EngineCheck {
                          "recap-\(name)", scheme: scheme)
                 }
             }
+            #if os(iOS)
+            // The downloads Live Activity on the Lock Screen, in each state it can be in, on the dark
+            // and light glass the Lock Screen gives it.
+            typealias State = DownloadActivityAttributes.ContentState
+            let title = "Big Buck Bunny 60fps 4K - Official Blender Foundation Short Film"
+            let activityStates: [(String, State, Bool)] = [
+                ("one", State(phase: .downloading, title: title, finished: 0, failed: 0, total: 1, progress: 0.37), false),
+                ("three", State(phase: .downloading, title: title, finished: 0, failed: 0, total: 3, progress: 0.22), false),
+                ("some-done", State(phase: .downloading, title: "Sintel", finished: 2, failed: 0, total: 5, progress: 0.58), false),
+                ("stale", State(phase: .downloading, title: "Sintel", finished: 2, failed: 0, total: 5, progress: 0.58), true),
+                ("paused", State(phase: .paused, title: "Sintel", finished: 1, failed: 0, total: 3, progress: 0.53), false),
+                ("done-one", State(phase: .finished, title: title, finished: 1, failed: 0, total: 1, progress: 1), false),
+                ("done-many", State(phase: .finished, title: "Sintel", finished: 5, failed: 0, total: 5, progress: 1), false),
+                ("done-failed", State(phase: .finished, title: "Sintel", finished: 2, failed: 1, total: 3, progress: 1), false),
+                ("failed", State(phase: .finished, title: title, finished: 0, failed: 1, total: 1, progress: 0), false),
+            ]
+            for scheme in [ColorScheme.dark, .light] {
+                for (name, state, stale) in activityStates {
+                    let card = DownloadActivityLockScreen(state: state, isStale: stale)
+                        .frame(width: 370)
+                        .background(scheme == .dark ? Color(white: 0.16) : Color(white: 0.93))
+                        .clipShape(.rect(cornerRadius: 24, style: .continuous))
+                        .padding(12)
+                        .background(scheme == .dark ? Color.black : Color(white: 0.75))
+                    save(card, "activity-\(name)", scheme: scheme)
+                }
+            }
+            #endif
             print("wrote \(written) pictures to \(folder.path)")
             exit(0)
         }

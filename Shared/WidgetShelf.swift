@@ -126,6 +126,7 @@ struct WidgetShelf: Codable, Equatable {
 ///     kotube://recap               the Recap page
 ///     kotube://pick-for-me         Watch Later, choosing something that fits your time
 ///     kotube://home                Home
+///     kotube://downloads           Downloads
 ///     kotube://channel?id=ID       a channel's page
 enum DeepLink: Equatable, Sendable {
     case video(id: String, title: String?)
@@ -144,6 +145,8 @@ enum DeepLink: Equatable, Sendable {
     case sharedPlaylist(id: String)
     /// Watch Later, with Pick for Me open (the Control Center control).
     case pickForMe
+    /// The Downloads page (the downloads Live Activity).
+    case downloads
 
     static let scheme = "kotube"
 
@@ -164,6 +167,7 @@ enum DeepLink: Equatable, Sendable {
             case "recap": self = .recap
             case "pick-for-me": self = .pickForMe
             case "home": self = .home
+            case "downloads": self = .downloads
             case "channel":
                 // Any app can open these links: only something shaped like a channel ID.
                 guard let id = query("id"), id.range(of: #"^UC[A-Za-z0-9_-]{22}$"#, options: .regularExpression) != nil else { return nil }
@@ -208,6 +212,8 @@ enum DeepLink: Equatable, Sendable {
             components.host = "pick-for-me"
         case .home:
             components.host = "home"
+        case .downloads:
+            components.host = "downloads"
         }
         return components.url!
     }

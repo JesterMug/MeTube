@@ -291,6 +291,17 @@ struct RootView: View {
         case .home:
             revealPages()
             selection = .feed
+        case .downloads:
+            revealPages()
+            #if os(macOS)
+            selection = .downloads
+            #elseif os(iOS)
+            // In the Library tab, where Downloads lives; straight to it if it's already open there.
+            selection = .library
+            if libraryPath.last != .downloads { libraryPath = [.downloads] }
+            #else
+            selection = .feed
+            #endif
         case .search(let query):
             revealPages()
             if query.isEmpty {

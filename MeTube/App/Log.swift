@@ -7,6 +7,7 @@ enum Log {
 
     static let engine = Logger(subsystem: subsystem, category: "engine")
     static let feed = Logger(subsystem: subsystem, category: "feed")
+    static let downloads = Logger(subsystem: subsystem, category: "downloads")
     static let library = Logger(subsystem: subsystem, category: "library")
     static let playback = Logger(subsystem: subsystem, category: "playback")
     static let sharePlay = Logger(subsystem: subsystem, category: "shareplay")

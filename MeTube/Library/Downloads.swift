@@ -127,6 +127,13 @@ final class DownloadManager: NSObject {
                     self.update(item.id) { $0.state = .failed; $0.error = "The download was interrupted." }
                 }
                 self.tidyWatched()
+                #if os(iOS)
+                // A Live Activity left from before this launch catches up with what happened meanwhile.
+                DownloadActivity.shared.update(self.items)
+                #if DEBUG
+                DownloadActivity.shared.playDemo()
+                #endif
+                #endif
             }
         }
     }
@@ -316,6 +323,9 @@ final class DownloadManager: NSObject {
 
     private func save() {
         if let data = try? JSONEncoder().encode(items) { try? data.write(to: Self.indexURL, options: .atomic) }
+        #if os(iOS)
+        DownloadActivity.shared.update(items)
+        #endif
     }
 
     private func index(_ id: String) -> Int? { items.firstIndex { $0.id == id } }

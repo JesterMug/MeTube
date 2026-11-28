@@ -552,7 +552,7 @@ private struct DownloadsSettingsSection: View {
         Section {
             Toggle("Remove Watched Downloads", isOn: Binding(get: { downloads.autoTidy }, set: { downloads.autoTidy = $0 }))
                 .tint(.metubeRed)
-            LabeledContent("Space Used", value: formatBytes(downloads.totalBytes))
+            LabeledContent("Space Used", value: downloads.totalBytes > 0 ? formatBytes(downloads.totalBytes) : "None")
             Button("Delete All Downloads…", role: .destructive) { confirmDeleteAll = true }
                 .disabled(downloads.items.isEmpty)
                 .confirmationDialog("Delete all downloads?", isPresented: $confirmDeleteAll, titleVisibility: .visible) {

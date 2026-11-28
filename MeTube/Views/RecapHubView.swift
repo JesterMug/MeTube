@@ -30,7 +30,9 @@ struct RecapHubView: View {
                     if availability.isEmpty {
                         empty
                     } else {
-                        if learningKinds || RecapWriter.shared.isWriting { gettingReady }
+                        if learningKinds || RecapWriter.shared.isWriting {
+                            gettingReady.transition(.opacity.combined(with: .move(edge: .top)))
+                        }
                         sections(availability)
                     }
                     // Arrives with the page, in its place: shown while loading, it slid down across
@@ -41,6 +43,8 @@ struct RecapHubView: View {
                 }
             }
             .padding(Layout.pagePadding)
+            // The "getting ready" note goes smoothly, the page sliding up after it rather than jumping.
+            .animation(.smooth(duration: 0.4), value: learningKinds || RecapWriter.shared.isWriting)
         }
         // The figures follow the library by themselves (see the save observer below); pulling down, or
         // the Mac's Refresh, asks for them now.

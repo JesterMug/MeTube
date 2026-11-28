@@ -777,8 +777,9 @@ struct WatchView: View {
             .navigationTitle("Description")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done", systemImage: "checkmark") { showDescription = false }
+                // Closed like the Comments sheet: only read here, nothing to confirm.
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(role: .close) { showDescription = false }
                 }
             }
         }

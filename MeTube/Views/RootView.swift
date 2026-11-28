@@ -780,6 +780,10 @@ struct ChannelListView: View {
                     }
                 }
                 .listSectionIndexVisibility(.visible)
+                // One list under letter headings, not a card for every channel; no arrows, which ran
+                // into the letters down the side.
+                .listStyle(.plain)
+                .navigationLinkIndicatorVisibility(.hidden)
                 .overlay {
                     if sections.isEmpty { ContentUnavailableView.search(text: query) }
                 }

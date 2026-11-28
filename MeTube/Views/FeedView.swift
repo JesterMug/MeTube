@@ -97,8 +97,11 @@ struct FeedView: View {
         // iPhone and iPad: the filter menu and the profile switcher.
         #if os(iOS)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) { filterMenu }
-            ToolbarSpacer(.fixed, placement: .topBarTrailing)
+            // Nothing to filter until there are channels.
+            if !subscriptions.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) { filterMenu }
+                ToolbarSpacer(.fixed, placement: .topBarTrailing)
+            }
             // Just the avatar, not a glass button around it.
             ToolbarItem(placement: .topBarTrailing) { ProfileMenu(size: 34) }
                 .sharedBackgroundVisibility(.hidden)
@@ -328,6 +331,11 @@ struct FeedView: View {
             Button("Import from FreeTube") { appState.importFromFreeTube(into: context) }
                 .buttonStyle(.glassProminent)
                 .tint(.metubeRed)
+            #else
+            // A way to the first channel: Search, with the field ready.
+            Button("Find Channels", systemImage: "magnifyingglass") { DeepLinkRouter.shared.open(.search("")) }
+                .buttonStyle(.glassProminent)
+                .tint(.metubeRed)
             #endif
         }
     }
@@ -484,8 +492,10 @@ private struct HeroPage: View {
             .clipped()
             // Dark at the top for the title and status bar, and at the foot for the words.
             .overlay {
-                LinearGradient(stops: [.init(color: .black.opacity(0.55), location: 0),
-                                       .init(color: .clear, location: 0.25),
+                // Dark enough at the top for the white title over any picture (white lettering too).
+                LinearGradient(stops: [.init(color: .black.opacity(0.72), location: 0),
+                                       .init(color: .black.opacity(0.3), location: 0.16),
+                                       .init(color: .clear, location: 0.3),
                                        .init(color: .clear, location: 0.32),
                                        .init(color: .black.opacity(0.65), location: 0.6),
                                        .init(color: .black.opacity(0.92), location: 1)],

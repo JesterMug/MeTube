@@ -401,18 +401,15 @@ struct PickForMeCard: View {
                     .font(.subheadline)
                     .foregroundStyle(.muted)
                     .fixedSize(horizontal: false, vertical: true)
-                ScrollView(.horizontal) {
-                    HStack(spacing: ChipLabel.spacing) {
-                        ForEach(quickChoices) { option in
-                            Button { choice = option } label: { ChipLabel(title: option.label, selected: false) }
-                                .chipButton()
-                        }
+                // In a row when they fit, otherwise on two lines: never cut off at the card's edge.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: ChipLabel.spacing) { chips(quickChoices) }
+                    VStack(alignment: .leading, spacing: ChipLabel.spacing) {
+                        HStack(spacing: ChipLabel.spacing) { chips(Array(quickChoices.prefix(2))) }
+                        HStack(spacing: ChipLabel.spacing) { chips(Array(quickChoices.dropFirst(2))) }
                     }
-                    .padding(.vertical, 4)
-                    .padding(.horizontal, 16)
                 }
-                .scrollIndicators(.hidden)
-                .padding(.horizontal, -16)
+                .padding(.vertical, 4)
             }
             .padding(16)
             .background(LinearGradient(colors: [Color.metubeRed.opacity(0.16), Color.indigo.opacity(0.16)],
@@ -422,6 +419,13 @@ struct PickForMeCard: View {
             .sheet(item: $choice, onDismiss: playPicked) { option in
                 PickForMeView(minutes: option.minutes, mood: option.mood) { picked = $0 }
             }
+        }
+    }
+
+    private func chips(_ options: [Choice]) -> some View {
+        ForEach(options) { option in
+            Button { choice = option } label: { ChipLabel(title: option.label, selected: false) }
+                .chipButton()
         }
     }
 

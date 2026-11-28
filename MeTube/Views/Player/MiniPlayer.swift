@@ -91,7 +91,7 @@ struct MiniPlayer: View {
                     .clipped()
             }
             VStack(alignment: .leading, spacing: 1) {
-                Text(model.title).font(.system(size: 14, weight: .semibold)).lineLimit(2)
+                Text(model.title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
                 if !isInline, !model.author.isEmpty {
                     Text(model.author).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
                 }

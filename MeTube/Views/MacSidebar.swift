@@ -19,6 +19,9 @@ struct MacSplitView: View {
     /// (not on every redraw, and not by loading every playlist item and every history entry).
     @State private var itemCounts: [String: Int] = [:]
     @State private var freshChannels: Set<String> = []
+    /// Each playlist's newest video, for the little cover beside its name.
+    @State private var covers: [String: String] = [:]
+    @AppStorage("sidebar.channelsExpanded") private var channelsExpanded = true
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columns) {
@@ -26,19 +29,19 @@ struct MacSplitView: View {
                 Section {
                     row(.feed, "Home", "house")
                     row(.browse, "Browse", "square.grid.2x2")
+                }
+                Section("Library") {
                     row(.watchLater, "Watch Later", "clock", count: itemCounts[Playlist.watchLaterId])
                     row(.liked, "Liked Videos", "hand.thumbsup", count: itemCounts[Playlist.likedId])
                     row(.history, "History", "clock.arrow.circlepath")
-                    row(.recap, "Recap", "sparkles")
                     row(.downloads, "Downloads", "arrow.down.circle",
                         count: DownloadManager.shared.finishedCount)
+                    row(.recap, "Recap", "sparkles")
                 }
                 if !userPlaylists.isEmpty {
                     Section("Playlists") {
                         ForEach(userPlaylists) { list in
-                            row(.playlist(list.playlistId), list.name,
-                                list.isMusicLibrary ? "music.note.list" : "text.line.first.and.arrowtriangle.forward",
-                                count: itemCounts[list.playlistId])
+                            playlistRow(list)
                         }
                     }
                 }
@@ -49,7 +52,8 @@ struct MacSplitView: View {
                         }
                     }
                 }
-                Section("Channels") {
+                Section("Channels", isExpanded: $channelsExpanded) {
+                    row(.channels, "All Channels", "person.2", count: subscriptions.count)
                     ForEach(subscriptions) { sub in
                         channelRow(sub)
                     }
@@ -97,6 +101,33 @@ struct MacSplitView: View {
         .tag(tab)
     }
 
+    /// A playlist with its newest video's picture for an icon (a symbol while it's empty).
+    private func playlistRow(_ list: Playlist) -> some View {
+        Label {
+            HStack {
+                Text(list.name).lineLimit(1)
+                Spacer(minLength: 6)
+                if let count = itemCounts[list.playlistId], count > 0 {
+                    Text(count.formatted()).font(.caption).foregroundStyle(.muted).monospacedDigit()
+                }
+            }
+        } icon: {
+            if let videoId = covers[list.playlistId] {
+                Color.clear
+                    .frame(width: 22, height: 22)
+                    .overlay {
+                        RemoteImage(url: URL(string: thumbnailURL(for: videoId)), maxPixels: 96) { Rectangle().fill(.quaternary) }
+                            .scaledToFill()
+                    }
+                    .clipShape(.rect(cornerRadius: 5, style: .continuous))
+                    .accessibilityHidden(true)
+            } else {
+                SidebarSymbol(name: list.isMusicLibrary ? "music.note.list" : "text.line.first.and.arrowtriangle.forward")
+            }
+        }
+        .tag(AppTab.playlist(list.playlistId))
+    }
+
     private func channelRow(_ sub: Subscription) -> some View {
         Label {
             HStack {
@@ -121,7 +152,18 @@ struct MacSplitView: View {
             let descriptor = FetchDescriptor<PlaylistItem>(predicate: #Predicate { $0.playlistId == id && $0.profileId == profile })
             counts[id] = (try? context.fetchCount(descriptor)) ?? 0
         }
-        if counts != itemCounts { itemCounts = counts }
+        guard counts != itemCounts || covers.isEmpty else { return }
+        itemCounts = counts
+        // The newest video of each playlist, only when the counts moved (not on every save).
+        var newest: [String: String] = [:]
+        for list in userPlaylists {
+            let id = list.playlistId
+            var descriptor = FetchDescriptor<PlaylistItem>(predicate: #Predicate { $0.playlistId == id && $0.profileId == profile },
+                                                           sortBy: [SortDescriptor(\.addedAt, order: .reverse)])
+            descriptor.fetchLimit = 1
+            if let item = try? context.fetch(descriptor).first { newest[id] = item.videoId }
+        }
+        if newest != covers { covers = newest }
     }
 
     /// Channels with an unwatched upload in the last day (the blue dot): checks only those few videos.
@@ -167,6 +209,8 @@ struct MacSplitView: View {
             HistoryView().id(selection)
         case .downloads:
             DownloadsView().id(selection)
+        case .channels:
+            ChannelListView().id(selection)
         case .recap:
             RecapHubView().id(selection)
         case .browse:

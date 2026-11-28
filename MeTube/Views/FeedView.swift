@@ -139,8 +139,16 @@ struct FeedView: View {
             // Not a lazy stack: the rows above are few, and the videos are one grid (see `VideoSections`).
             VStack(alignment: .leading, spacing: Layout.sectionSpacing) {
                 #if os(macOS)
+                // What you started, then what's picked for you, then your channels; the group chips
+                // sit over the timeline, and Unwatched and the groups' editor are in the toolbar.
+                if !inProgress.isEmpty && activeGroup == nil { MacContinueHero(records: inProgress) }
                 if showsTopPicks { TopPicksRow(picks: TopPicksModel.shared.picks) }
-                // Group chips (when there are groups); the other controls are in the toolbar.
+                if activeGroup == nil {
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text("New from Your Channels").font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
+                        ChannelStrip(subscriptions: subscriptions, videos: feed.videos, watched: watchedIds)
+                    }
+                }
                 FeedFilterBar(groupId: $groupId, hideWatched: $hideWatched, compact: true) { editingGroups = true }
                 #elseif os(tvOS)
                 VStack(alignment: .leading, spacing: 18) {
@@ -163,11 +171,6 @@ struct FeedView: View {
                 }
                 if showsTopPicks { TopPicksRow(picks: TopPicksModel.shared.picks) }
                 FeedFilterBar(groupId: $groupId, hideWatched: $hideWatched, compact: true) { editingGroups = true }
-                #endif
-                #if os(macOS)
-                if !inProgress.isEmpty && activeGroup == nil {
-                    ContinueWatchingRow(records: inProgress)
-                }
                 #endif
                 #if !os(tvOS)
                 if !listening.isEmpty && activeGroup == nil {
@@ -264,13 +267,31 @@ struct FeedView: View {
     }
 
     @ToolbarContentBuilder private var macToolbar: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            Picker("Show", selection: $hideWatched.animation(.smooth)) {
+                Text("All").tag(false)
+                Text("Unwatched").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .fixedSize()
+            .help("Show every video, or only the ones you haven't watched")
+        }
         ToolbarItemGroup(placement: .primaryAction) {
-            Button(hideWatched ? "Show Watched Videos" : "Hide Watched Videos",
-                   systemImage: hideWatched ? "eye.slash.fill" : "eye") { hideWatched.toggle() }
-                .symbolEffect(.bounce, value: hideWatched)
-                .help(hideWatched ? "Show Watched Videos" : "Hide Watched Videos")
-            Button("Edit Groups", systemImage: "folder.badge.gearshape") { editingGroups = true }
-                .help("Edit Groups")
+            Menu {
+                Picker("Group", selection: $groupId) {
+                    Text("All Channels").tag("")
+                    ForEach(groupList.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) { group in
+                        Text(group.name).tag(group.groupId)
+                    }
+                }
+                .pickerStyle(.inline)
+                Divider()
+                Button(groupList.isEmpty ? "New Group…" : "Edit Groups…", systemImage: "folder.badge.plus") { editingGroups = true }
+            } label: {
+                Label(activeGroup?.name ?? "Groups", systemImage: activeGroup == nil ? "folder" : "folder.fill")
+                    .labelStyle(.titleAndIcon)
+            }
+            .help("Show one group of channels, or edit the groups")
             Button("Refresh", systemImage: "arrow.clockwise") { Task { await feed.refresh(channels: channels) } }
                 .symbolEffect(.rotate, isActive: feed.isLoading)
                 .disabled(feed.isLoading)
@@ -386,74 +407,6 @@ struct ContinueListeningRow: View {
     }
 }
 
-/// Videos you started, with how much is left; a horizontal row above the feed.
-struct ContinueWatchingRow: View {
-    let records: [WatchRecord]
-    @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.modelContext) private var context
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Continue Watching").font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
-            #if os(macOS)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Layout.gridSpacing), count: 3), spacing: Layout.gridSpacing) {
-                ForEach(records.prefix(3)) { link(for: $0) }
-            }
-            #else
-            ScrollView(.horizontal) {
-                LazyHStack(spacing: 14) {
-                    ForEach(records) { link(for: $0) }
-                }
-            }
-            .scrollIndicators(.hidden)
-            .scrollClipDisabled()
-            #endif
-        }
-    }
-
-    private func link(for record: WatchRecord) -> some View {
-        NavigationLink(value: Route.video(record.summary)) { card(record) }
-            .buttonStyle(.plain)
-            .videoMenu(record.summary) {
-                // Back to the start: it stays in History, and no longer counts as started.
-                Button("Remove from Continue Watching", systemImage: "minus.circle") {
-                    withAnimation(.smooth(duration: 0.3)) {
-                        record.position = 0
-                        try? context.save()
-                    }
-                }
-                Divider()
-            }
-    }
-
-    private func card(_ record: WatchRecord) -> some View {
-        let row = ThumbnailRowLayout(typeSize)
-        return row.layout {
-            VideoThumbnail(video: record.summary, progress: record.progress, cornerRadius: 12, maxPixels: row.isStacked ? 900 : 560)
-                .frame(width: row.isStacked ? 300 : 168)
-            VStack(alignment: .leading, spacing: 6) {
-                Text(record.summary.displayTitle).font(.headline).lineLimit(3)
-                Text([record.author, remaining(record)].compactMap { $0 }.joined(separator: " · "))
-                    .font(.subheadline).foregroundStyle(.muted).lineLimit(2)
-            }
-            #if os(macOS)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            #else
-            .frame(width: row.isStacked ? 300 : 150, alignment: .leading)
-            #endif
-        }
-        .padding(12)
-        .background(.primary.opacity(0.05), in: .rect(cornerRadius: 22, style: .continuous))
-        .contentShape(Rectangle())
-        .hoverLift()
-    }
-
-    private func remaining(_ record: WatchRecord) -> String? {
-        guard let length = record.lengthSeconds else { return nil }
-        let minutes = max(1, Int((Double(length) - record.position) / 60))
-        return "\(minutes) min left"
-    }
-}
 #endif
 
 // MARK: - Continue Watching hero (iPhone and iPad)
@@ -614,11 +567,121 @@ private struct HeroPage: View {
 }
 #endif
 
+// MARK: - Continue Watching hero (Mac)
+
+#if os(macOS)
+/// The top of Home on the Mac: the video you started last, big, with its picture softly behind the
+/// card. Resume, keep it in Watch Later, or step through the others you've started.
+struct MacContinueHero: View {
+    let records: [WatchRecord]
+    @State private var index = 0
+    @Environment(\.channelAvatars) private var avatars
+    @Environment(\.modelContext) private var context
+
+    var body: some View {
+        let record = records[min(index, records.count - 1)]
+        HStack(alignment: .center, spacing: 28) {
+            NavigationLink(value: Route.video(record.summary)) {
+                VideoThumbnail(video: record.summary, progress: record.progress, cornerRadius: 16, maxPixels: 1200)
+            }
+            .buttonStyle(.plain)
+            .hoverLift()
+            .frame(maxWidth: 560)
+            .accessibilityLabel("Resume \(record.summary.displayTitle)")
+            VStack(alignment: .leading, spacing: 10) {
+                Text(["Continue Watching", remaining(record)].compactMap { $0 }.joined(separator: " · "))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.metubeRed)
+                Text(record.summary.displayTitle)
+                    .font(.system(size: 26, weight: .bold))
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let author = record.author {
+                    HStack(spacing: 8) {
+                        AvatarView(url: record.channelId.flatMap { avatars[$0] }, name: author, size: 22)
+                        Text([author, record.lengthSeconds.map(formatDuration)].compactMap { $0 }.joined(separator: " · "))
+                            .font(.subheadline)
+                            .foregroundStyle(.muted)
+                            .lineLimit(1)
+                    }
+                }
+                HStack(spacing: 10) {
+                    NavigationLink(value: Route.video(record.summary)) {
+                        Label("Resume", systemImage: "play.fill").padding(.horizontal, 6)
+                    }
+                    .buttonStyle(.glassProminent)
+                    .tint(.metubeRed)
+                    WatchLaterButton(video: record.summary)
+                        .buttonStyle(.glass)
+                }
+                .controlSize(.large)
+                .padding(.top, 8)
+                if records.count > 1 { pager.padding(.top, 4) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .id(record.videoId)
+            .transition(.opacity)
+        }
+        .padding(22)
+        .background {
+            // The picture's colours behind the whole card, frosted so the words read on any picture
+            // in either appearance.
+            RemoteImage(url: URL(string: "https://i.ytimg.com/vi/\(record.videoId)/mqdefault.jpg"), maxPixels: 320) { Color.clear }
+                .scaledToFill()
+                .blur(radius: 40)
+                .overlay { Rectangle().fill(.regularMaterial) }
+                .accessibilityHidden(true)
+        }
+        .clipShape(.rect(cornerRadius: 26, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(.primary.opacity(0.08)) }
+        .contextMenu {
+            // Back to the start: it stays in History, and no longer counts as started.
+            Button("Remove from Continue Watching", systemImage: "minus.circle") {
+                withAnimation(.smooth(duration: 0.3)) {
+                    record.position = 0
+                    try? context.save()
+                    index = 0
+                }
+            }
+        }
+        .onChange(of: records.count) { if index >= records.count { index = 0 } }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Continue Watching")
+    }
+
+    /// "2 of 5", between buttons to the one before and after.
+    private var pager: some View {
+        HStack(spacing: 8) {
+            Button("Previous", systemImage: "chevron.left") { step(-1) }
+                .disabled(index == 0)
+            Text("\(index + 1) of \(records.count)")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.muted)
+                .contentTransition(.numericText(value: Double(index)))
+            Button("Next", systemImage: "chevron.right") { step(1) }
+                .disabled(index >= records.count - 1)
+        }
+        .labelStyle(.iconOnly)
+        .buttonStyle(.borderless)
+        .help("Step through the videos you've started")
+    }
+
+    private func step(_ delta: Int) {
+        withAnimation(.smooth(duration: 0.25)) { index = max(0, min(records.count - 1, index + delta)) }
+    }
+
+    private func remaining(_ record: WatchRecord) -> String? {
+        guard let length = record.lengthSeconds else { return nil }
+        let minutes = max(1, Int((Double(length) - record.position) / 60))
+        return "\(minutes) min left"
+    }
+}
+#endif
+
 // MARK: - Channel strip
 
-#if !os(macOS)
-/// iPhone and Apple TV: followed channels as avatars, freshest uploads first; a red ring marks
-/// channels with an unwatched video from the last day. (The Mac lists channels in the sidebar.)
+/// Followed channels as avatars, freshest uploads first; a red ring marks channels with an unwatched
+/// video from the last day.
 struct ChannelStrip: View {
     let subscriptions: [Subscription]
     let videos: [VideoSummary]
@@ -666,6 +729,10 @@ struct ChannelStrip: View {
                     #else
                     .buttonStyle(.plain)
                     #endif
+                    #if os(macOS)
+                    .hoverLift()
+                    .help(sub.name)
+                    #endif
                     .accessibilityLabel(fresh.contains(sub.channelId) ? "\(sub.name), new videos" : sub.name)
                 }
             }
@@ -690,7 +757,6 @@ struct ChannelStrip: View {
         return subscriptions.sorted { (rank[$0.channelId] ?? .max, $0.name) < (rank[$1.channelId] ?? .max, $1.name) }
     }
 }
-#endif
 
 // MARK: - Apple TV hero
 

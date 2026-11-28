@@ -1,5 +1,8 @@
 #if DEBUG
 import AVFoundation
+#if os(macOS)
+import AppKit
+#endif
 import Foundation
 import SwiftData
 
@@ -16,7 +19,10 @@ import SwiftData
 ///   --demo-interests <a,b> use these words as the profile's interests (Search's browse tiles)
 ///   --demo-takeout <folder> import a Google Takeout export straight after launch
 ///   --demo-history <n>     mark n saved videos as watched, unevenly across days
+///   --demo-started <n>     the n newest Watch Later videos, started and left part way
 ///   --hang-log             print every time the main thread stalls for over a quarter of a second
+///   --window-shot <png>    Mac: after --window-shot-after seconds (default 10), save the window as a
+///                          picture and quit (works with the display asleep, unlike screencapture)
 enum DemoLaunch {
     /// `--hang-log`: prints every time the main thread goes unanswered for over a quarter of a second
     /// (what a frozen screen is), and for how long. For checking that long jobs don't freeze the app.
@@ -51,6 +57,25 @@ enum DemoLaunch {
         }
         thread.start()
     }
+
+    #if os(macOS)
+    /// `--window-shot <png>`: draws the main window's content into a PNG, then quits.
+    @MainActor static func shootWindow(to path: String) {
+        let delay = value("--window-shot-after").flatMap(Double.init) ?? 10
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+            guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil && $0.frame.width > 400 }),
+                  let view = window.contentView,
+                  let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+                print("window-shot: no window"); exit(1)
+            }
+            view.cacheDisplay(in: view.bounds, to: rep)
+            let data = rep.representation(using: .png, properties: [:])
+            let written = (try? data?.write(to: URL(fileURLWithPath: path))) != nil
+            print(written ? "window-shot: \(path)" : "window-shot: couldn't write \(path)")
+            exit(written ? 0 : 1)
+        }
+    }
+    #endif
 
     /// `--demo-history <n>`: marks up to n saved videos (playlists, Watch Later) as watched, some days
     /// with a few and some with a great many, so History is as long and uneven as a real one.
@@ -238,10 +263,36 @@ enum DemoLaunch {
         try? context.save()
     }
 
+    /// `--demo-started <n>`: the n newest Watch Later videos, started a moment ago and left part way
+    /// (Continue Watching).
+    @MainActor static func seedStarted(_ context: ModelContext) {
+        guard let count = value("--demo-started").flatMap(Int.init), count > 0 else { return }
+        let laterId = Playlist.watchLaterId
+        var descriptor = FetchDescriptor<PlaylistItem>(predicate: #Predicate { $0.playlistId == laterId },
+                                                       sortBy: [SortDescriptor(\.addedAt, order: .reverse)])
+        descriptor.fetchLimit = count
+        for (index, item) in ((try? context.fetch(descriptor)) ?? []).enumerated() {
+            let id = item.videoId
+            let length = item.lengthSeconds ?? 1_200
+            let position = Double(length) * (0.3 + 0.1 * Double(index % 4))
+            let watchedAt = Date.now.addingTimeInterval(-Double(index) * 1_800)
+            if let record = try? context.fetch(FetchDescriptor<WatchRecord>(predicate: #Predicate { $0.videoId == id })).first {
+                record.position = position
+                record.lengthSeconds = length
+                record.lastWatched = watchedAt
+            } else {
+                context.insert(WatchRecord(videoId: id, title: item.title, author: item.author, channelId: item.channelId,
+                                           lengthSeconds: length, position: position, lastWatched: watchedAt))
+            }
+        }
+        try? context.save()
+    }
+
     @MainActor
     static func seedIfNeeded(_ context: ModelContext) {
         seedWatchLater(context)
         seedWatchLog(context)
+        seedStarted(context)
         guard wantsSeed, ((try? context.fetchCount(FetchDescriptor<Subscription>())) ?? 0) == 0 else { return }
         let samples = [
             ("UC6nSFpj9HTCZ5t-N3Rm3-HA", "Vsauce"),

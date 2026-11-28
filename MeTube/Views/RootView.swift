@@ -692,6 +692,9 @@ struct RootView: View {
         DemoLaunch.seedIfNeeded(context)
         #if !os(tvOS)
         if CommandLine.arguments.contains("--hang-log") { DemoLaunch.logHangs() }
+        #if os(macOS)
+        if let path = DemoLaunch.value("--window-shot") { DemoLaunch.shootWindow(to: path) }
+        #endif
         if let count = DemoLaunch.value("--demo-history").flatMap(Int.init) { DemoLaunch.fillHistory(count, in: context) }
         if let folder = DemoLaunch.value("--demo-takeout") { appState.importFromTakeout(at: URL(fileURLWithPath: folder), into: context) }
         #endif
@@ -743,8 +746,8 @@ struct RootView: View {
     #endif
 }
 
-#if !os(macOS)
-/// iPhone, iPad and Apple TV: subscriptions as a list (the Mac shows them in the sidebar).
+/// Your channels: A to Z with an index on iPhone and iPad, a grid of pictures on the Mac (whose sidebar
+/// lists them too), a list on Apple TV.
 struct ChannelListView: View {
     @Query(filter: Subscription.inProfile, sort: \Subscription.name) private var subscriptions: [Subscription]
     #if os(tvOS)
@@ -773,6 +776,8 @@ struct ChannelListView: View {
                 .overlay {
                     if sections.isEmpty { ContentUnavailableView.search(text: query) }
                 }
+                #elseif os(macOS)
+                macGrid
                 #else
                 List(subscriptions) { row($0) }
                 #endif
@@ -782,8 +787,59 @@ struct ChannelListView: View {
         #if os(iOS)
         .tabPageTitle()
         .searchable(text: $query, prompt: "Find a Channel")
+        #elseif os(macOS)
+        .navigationSubtitle(subscriptions.count == 1 ? "1 channel" : "\(subscriptions.count) channels")
+        .searchable(text: $query, placement: .toolbar, prompt: "Find a Channel")
         #endif
     }
+
+    #if os(macOS)
+    @Environment(FeedModel.self) private var feed
+
+    private var macGrid: some View {
+        let shown = query.isEmpty ? subscriptions : subscriptions.filter { $0.name.localizedStandardContains(query) }
+        let fresh = freshChannels
+        return ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 132, maximum: 170), spacing: 18, alignment: .top)], spacing: 22) {
+                ForEach(shown) { sub in
+                    NavigationLink(value: Route.channel(id: sub.channelId, name: sub.name)) {
+                        VStack(spacing: 10) {
+                            AvatarView(url: sub.avatarURL, name: sub.name, size: 88)
+                                .overlay(alignment: .topTrailing) {
+                                    if fresh.contains(sub.channelId) {
+                                        Circle().fill(Color.accentBlue)
+                                            .frame(width: 14, height: 14)
+                                            .overlay { Circle().strokeBorder(.background, lineWidth: 2.5) }
+                                            .offset(x: -4, y: 4)
+                                    }
+                                }
+                            Text(sub.name)
+                                .font(.callout.weight(.medium))
+                                .lineLimit(2)
+                                .multilineTextAlignment(.center)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .hoverLift()
+                    .accessibilityLabel(fresh.contains(sub.channelId) ? "\(sub.name), new videos" : sub.name)
+                }
+            }
+            .padding(Layout.pagePadding)
+        }
+        .overlay {
+            if shown.isEmpty { ContentUnavailableView.search(text: query) }
+        }
+    }
+
+    /// Channels with an upload from the last day (the blue dot, as in the sidebar).
+    private var freshChannels: Set<String> {
+        let cutoff = Date.now.addingTimeInterval(-86_400)
+        return Set(feed.videos.filter { ($0.publishedDate ?? .distantPast) > cutoff }.compactMap(\.channelId))
+    }
+    #endif
 
     private func row(_ sub: Subscription) -> some View {
         NavigationLink(value: Route.channel(id: sub.channelId, name: sub.name)) {
@@ -794,8 +850,11 @@ struct ChannelListView: View {
         }
     }
 
-    #if os(iOS)
+    #if !os(tvOS)
     @State private var query = ""
+    #endif
+
+    #if os(iOS)
 
     /// The channels (those matching the search) under their first letter; "#" for the rest.
     private var sections: [(letter: String, channels: [Subscription])] {
@@ -810,7 +869,6 @@ struct ChannelListView: View {
     }
     #endif
 }
-#endif
 
 #if os(iOS)
 /// iPad gets a sidebar; iPhone gets the system Liquid Glass tab bar, with Search in its own circle

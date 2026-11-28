@@ -1735,7 +1735,6 @@ private struct KoTubeCard: View {
                 } else if recap.shortsHidden {
                     row("rectangle.portrait.slash", "No Shorts", "only what you chose to watch", order: 4)
                 }
-                row("lock.fill", "Private", "this recap was worked out on your device", order: 5)
             }
         }
         // As the zero lands.

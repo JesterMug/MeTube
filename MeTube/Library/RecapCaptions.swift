@@ -101,13 +101,13 @@ struct RecapLines: Sendable, Hashable {
                 : "A look back at \(recap.period.shortTitle). Mostly \(topic), which will surprise nobody.")
         }
         return RecapLine("", recap.period.isYear
-            ? "Your year of watching, start to finish. Worked out on this device, so nobody else has to know."
+            ? "Your year of watching, start to finish: what you watched, when, and who you couldn't stay away from."
             : "A look back at \(recap.period.shortTitle): what you watched, when, and who you couldn't stay away from.")
     }
 
     private static func time(_ recap: Recap, _ reading: RecapReading?) -> RecapLine {
         if recap.hasImported, recap.appViewings > 0, recap.totalSeconds > recap.appSeconds + 60 {
-            return RecapLine("Time from your imported history is as far as it was played; YouTube doesn't say how long the rest lasted.")
+            return RecapLine("YouTube's history doesn't say how long you watched, so that time is worked out from each video's length.")
         }
         let days = recap.totalSeconds / 86_400
         if days >= 1 {

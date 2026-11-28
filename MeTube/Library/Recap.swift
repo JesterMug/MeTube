@@ -1,7 +1,7 @@
 import Foundation
 import SwiftData
 
-// The yearly (and monthly) recap: worked out on the device from the watch log, nothing sent anywhere.
+// The yearly (and monthly) recap, worked out from the watch log.
 // `LibraryMaintenance.recap(for:profile:)` builds a `Recap` on the background context; the story
 // views only draw it.
 

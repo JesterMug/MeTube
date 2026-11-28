@@ -103,6 +103,17 @@ struct RootView: View {
         }
         .task { await refreshProgress() }
         #if !os(tvOS)
+        // Once the launch has settled: Watch Later's newest videos read for Pick for Me's moods.
+        .task {
+            try? await Task.sleep(for: .seconds(30))
+            let profile = Profiles.currentId, later = Playlist.watchLaterId
+            var newest = FetchDescriptor<PlaylistItem>(predicate: #Predicate { $0.playlistId == later && $0.profileId == profile },
+                                                       sortBy: [SortDescriptor(\.addedAt, order: .reverse)])
+            newest.fetchLimit = 40
+            ThumbnailWords.want(((try? context.fetch(newest)) ?? []).map(\.summary))
+        }
+        #endif
+        #if !os(tvOS)
         .task { LibraryIndex.refreshIfStale() }
         #endif
         #if !os(tvOS)

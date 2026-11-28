@@ -119,17 +119,19 @@ enum PickForMe {
     /// Starts the model loading for a mood (the sheet is open with Apple Intelligence on).
     static func prepareForMood() { WarmSessions.prepare(moodInstructions) }
 
-    /// The best-ranked videos whose title (or channel) carries one of the mood's words, those with
-    /// more of them first; no two from a channel when it can be helped. Empty when none do.
+    /// The best-ranked videos whose title (or channel), or what they're about (`ThumbnailWords`), has one of
+    /// the mood's words, those with more of them first; no two from a channel when it can be helped.
+    /// Empty when none do.
     static func picks(from ranked: [Candidate], matching words: [String]) -> [Pick] {
         let wanted = Set(words)
-        let matched = ranked.enumerated().compactMap { index, candidate -> (candidate: Candidate, hits: [String], index: Int)? in
-            let has = Set(TitleWords.of(candidate.video.title) + TitleWords.of(candidate.video.author ?? ""))
-            let hits = words.filter(has.contains)
-            return hits.isEmpty || wanted.isEmpty ? nil : (candidate, hits, index)
+        let matched = ranked.enumerated().compactMap { index, candidate -> (candidate: Candidate, hits: [String], pictured: Bool, index: Int)? in
+            let titled = Set(TitleWords.of(candidate.video.title) + TitleWords.of(candidate.video.author ?? ""))
+            let shown = Set(ThumbnailWords.of(candidate.video.id))
+            let hits = words.filter { titled.contains($0) || shown.contains($0) }
+            return hits.isEmpty || wanted.isEmpty ? nil : (candidate, hits, hits.allSatisfy { !titled.contains($0) }, index)
         }
         .sorted { ($0.hits.count, -$0.index) > ($1.hits.count, -$1.index) }
-        var chosen: [(candidate: Candidate, hits: [String], index: Int)] = []
+        var chosen: [(candidate: Candidate, hits: [String], pictured: Bool, index: Int)] = []
         var channels = Set<String>()
         for match in matched where chosen.count < 3 {
             if channels.insert(match.candidate.video.channelId ?? match.candidate.video.author ?? match.candidate.video.id).inserted { chosen.append(match) }
@@ -137,7 +139,10 @@ enum PickForMe {
         for match in matched where chosen.count < 3 && !chosen.contains(where: { $0.candidate.video.id == match.candidate.video.id }) {
             chosen.append(match)
         }
-        return chosen.map { Pick(video: $0.candidate.video, reason: "Mentions “\($0.hits.prefix(2).joined(separator: "” and “"))”", isWritten: true) }
+        return chosen.map { match in
+            let words = "“\(match.hits.prefix(2).joined(separator: "” and “"))”"
+            return Pick(video: match.candidate.video, reason: match.pictured ? "About \(words)" : "Mentions \(words)", isWritten: true)
+        }
     }
 
     /// Apple Intelligence turns the mood into words; the saved videos are searched for them.
@@ -268,8 +273,13 @@ struct PickForMeView: View {
         }
         .onAppear {
             #if !os(tvOS)
-            // The model starts loading now, while a length or a mood is still being chosen.
-            if canUseMood { PickForMe.prepareForMood() }
+            // The model starts loading now, while a length or a mood is still being chosen. The
+            // pictures of what's been waiting longest (which picks favour) are read for next time;
+            // the newest are read at launch.
+            if canUseMood {
+                PickForMe.prepareForMood()
+                ThumbnailWords.want(items.sorted { $0.addedAt < $1.addedAt }.prefix(40).map(\.summary))
+            }
             #endif
             if let preset {
                 minutes = preset.minutes

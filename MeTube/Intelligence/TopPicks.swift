@@ -254,6 +254,10 @@ final class TopPicksModel {
         publish(TopPicks.mix(inside: inside, saved: saved, outside: usable))
         builtFor = key
         builtAt = .now
+        #if !os(tvOS)
+        // The newest unwatched uploads are read, so topics match them by what they're about too.
+        ThumbnailWords.want(Array(feed.lazy.filter { !taste.watched.contains($0.id) && $0.isShort != true }.prefix(30)))
+        #endif
 
         let interests = await Interests.current(for: taste, profile: profile)
         guard mine == generation, profile == Profiles.currentId else { return }

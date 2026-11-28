@@ -6,7 +6,7 @@ import SwiftData
 /// HLS index, related, comments, channel) and exits. Used after engine updates and in CI-style runs.
 enum EngineCheck {
     static var isRequested: Bool {
-        ["--engine-check", "--feed-check", "--engine-update", "--takeout-check", "--library-check", "--hls-dump", "--download-test", "--find-in-info", "--license-check", "--recap-write-check", "--search-check", "--autoplay-check", "--widget-render", "--cloud-schema", "--shared-playlist-check", "--intelligence-bench", "--mood-bench", "--dns-check", "--route-check"].contains { CommandLine.arguments.contains($0) }
+        ["--engine-check", "--feed-check", "--engine-update", "--takeout-check", "--library-check", "--hls-dump", "--download-test", "--find-in-info", "--license-check", "--recap-write-check", "--search-check", "--autoplay-check", "--widget-render", "--cloud-schema", "--shared-playlist-check", "--intelligence-bench", "--mood-bench", "--thumbnail-check", "--dns-check", "--route-check"].contains { CommandLine.arguments.contains($0) }
     }
 
     static func runAndExit() -> Never {
@@ -21,6 +21,7 @@ enum EngineCheck {
         if CommandLine.arguments.contains("--intelligence-bench") { intelligenceBenchAndExit() }
         #if os(macOS)
         if CommandLine.arguments.contains("--mood-bench") { moodBenchAndExit() }
+        if CommandLine.arguments.contains("--thumbnail-check") { thumbnailCheckAndExit() }
         #endif
         #endif
         if CommandLine.arguments.contains("--shared-playlist-check") { sharedPlaylistCheckAndExit() }

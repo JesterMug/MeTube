@@ -75,10 +75,16 @@ struct Interest: Codable, Sendable, Hashable {
     /// Found by Apple Intelligence (otherwise from repeated words in titles).
     var isWritten = false
 
-    /// Whether a video belongs to the topic: from one of its channels, or titled with one of its words.
+    /// Whether a video belongs to the topic: from one of its channels, or with one of its words in its
+    /// title or (once Apple Intelligence has read its picture and title) in what it's about.
     func fits(_ video: VideoSummary) -> Bool {
         if let channel = video.channelId, channels.contains(channel) { return true }
-        return !Set(TitleWords.of(video.title)).isDisjoint(with: keywords)
+        if !Set(TitleWords.of(video.title)).isDisjoint(with: keywords) { return true }
+        #if !os(tvOS)
+        return !Set(ThumbnailWords.of(video.id)).isDisjoint(with: keywords)
+        #else
+        return false
+        #endif
     }
 
     /// What to look for on YouTube for more of it: the name, sharpened by its most telling word when

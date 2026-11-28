@@ -69,6 +69,38 @@ extension EngineCheck {
         dispatchMain()
     }
 
+    /// `MeTube --thumbnail-check`: what reading thumbnails adds to Pick for Me, on this copy's own Watch
+    /// Later: for each mood, how many saved videos match by their title, how many more only by what
+    /// they're about (`ThumbnailWords`, as read so far), and the three picked, with why.
+    static func thumbnailCheckAndExit() -> Never {
+        setvbuf(stdout, nil, _IONBF, 0)
+        Task { @MainActor in
+            guard AppleIntelligence.isReady else { print("Apple Intelligence isn't available here: \(AppleIntelligence.status)"); exit(0) }
+            let context = LibraryStore.shared.mainContext
+            let profile = Profiles.currentId
+            let taste = await LibraryMaintenance.background().taste(profile: profile)
+            let items = (try? context.fetch(FetchDescriptor<PlaylistItem>(predicate: #Predicate { $0.playlistId == "watch-later" && $0.profileId == profile }))) ?? []
+            let candidates = items.map { PickForMe.Candidate(video: $0.summary, length: $0.lengthSeconds, addedAt: $0.addedAt) }
+            let read = candidates.filter { !ThumbnailWords.of($0.video.id).isEmpty }
+            print("Watch Later: \(candidates.count) videos, \(read.count) read")
+            for candidate in read.prefix(8) { print("  \(candidate.video.title.prefix(55))  →  \(ThumbnailWords.of(candidate.video.id).joined(separator: " "))") }
+            let ranked = PickForMe.ranked(candidates, minutes: nil, taste: taste, progress: [:])
+            for mood in ["something calm", "nature", "science", "design", "business", "self improvement", "philosophy", "programming"] {
+                guard let words = try? await PickForMe.words(for: mood) else { print("\n“\(mood)”: no words"); continue }
+                let titled = ranked.filter { !Set(TitleWords.of($0.video.title) + TitleWords.of($0.video.author ?? "")).isDisjoint(with: words) }
+                let titledIds = Set(titled.map(\.video.id))
+                let pictured = ranked.filter { !titledIds.contains($0.video.id) && !Set(ThumbnailWords.of($0.video.id)).isDisjoint(with: words) }
+                print("\n“\(mood)”  [\(words.prefix(8).joined(separator: " "))]  by title: \(titled.count), only by what it's about: \(pictured.count)")
+                for candidate in pictured.prefix(3) {
+                    print("  + \(candidate.video.title.prefix(55))  (about \(ThumbnailWords.of(candidate.video.id).filter(words.contains).joined(separator: ", ")))")
+                }
+                for pick in PickForMe.picks(from: ranked, matching: words) { print("  → \(pick.video.title.prefix(55))  —  \(pick.reason)") }
+            }
+            exit(0)
+        }
+        dispatchMain()
+    }
+
     /// `MeTube --mood-bench`: how long Pick for Me waits for a mood's words: asked cold, asked after
     /// the sheet's warm-up, and asked again (remembered). Forgets the remembered words first.
     static func moodBenchAndExit() -> Never {

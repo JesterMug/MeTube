@@ -221,12 +221,30 @@ struct FeedView: View {
         .scrollEdgeEffectHidden(showsHero && heroInView, for: .top)
         .toolbarColorScheme(showsHero && heroInView ? .dark : nil, for: .navigationBar)
         #endif
-        .refreshable { await feed.refresh(channels: channels) }
+        #if os(iOS)
+        // Over the hero the system's spinner is hidden behind the picture: this one shows instead.
+        .onScrollGeometryChange(for: CGFloat.self) { max(0, -($0.contentOffset.y + $0.contentInsets.top)) } action: { _, pulled in
+            pull.amount = pulled
+        }
+        .overlay(alignment: .top) {
+            if showsHero { HomeRefreshIndicator(pull: pull).padding(.top, 4) }
+        }
+        #endif
+        .refreshable {
+            #if os(iOS)
+            pull.refreshing = true
+            defer { pull.refreshing = false }
+            #endif
+            await feed.refresh(channels: channels)
+        }
     }
 
     #if os(iOS)
     /// The page is at its top, the hero right under the bar.
     @State private var heroInView = true
+    /// How far the page is pulled down, and whether it's refreshing (read only by the indicator, so
+    /// the page itself doesn't redraw as it's pulled).
+    @State private var pull = HomePull()
 
     /// The Continue Watching hero heads Home when something's started (not while a group is picked).
     private var showsHero: Bool { !inProgress.isEmpty && activeGroup == nil }
@@ -452,6 +470,8 @@ struct ContinueWatchingHero: View {
         .scrollTargetBehavior(.paging)
         .scrollPosition(id: $shown)
         .scrollIndicators(.hidden)
+        // The picture stretches up past the hero's top when Home is pulled down.
+        .scrollClipDisabled()
         .frame(height: height)
         .overlay(alignment: .bottom) {
             if records.count > 1 { dots.padding(.bottom, 14) }
@@ -510,6 +530,12 @@ private struct HeroPage: View {
                 LinearGradient(colors: [.clear, Color(uiColor: .systemBackground)], startPoint: .top, endPoint: .bottom)
                     .frame(height: 28)
                     .environment(\.colorScheme, pageScheme)
+            }
+            // Pulled down past the top, the picture stretches up into the gap instead of leaving a
+            // black band above it (the words below stay as they are).
+            .visualEffect { content, geometry in
+                let pull = max(0, geometry.frame(in: .scrollView(axis: .vertical)).minY)
+                return content.scaleEffect(1 + pull / max(geometry.size.height, 1), anchor: .bottom)
             }
             .accessibilityHidden(true)
             .overlay(alignment: .bottomLeading) {
@@ -582,6 +608,35 @@ private struct HeroPage: View {
         guard let length = record.lengthSeconds else { return nil }
         let minutes = max(1, Int((Double(length) - record.position) / 60))
         return "\(minutes) min left"
+    }
+}
+#endif
+
+#if os(iOS)
+@MainActor @Observable
+final class HomePull {
+    var amount: CGFloat = 0
+    var refreshing = false
+}
+
+/// Pull to refresh over the hero: a spinner in a small glass circle under the title, fading in as the
+/// page is pulled and staying until the refresh is done.
+private struct HomeRefreshIndicator: View {
+    let pull: HomePull
+
+    var body: some View {
+        let progress = pull.refreshing ? 1 : min(pull.amount / 70, 1)
+        ProgressView()
+            .tint(.white)
+            .padding(10)
+            .glassEffect(.regular, in: .circle)
+            .environment(\.colorScheme, .dark)
+            .scaleEffect(0.6 + 0.4 * progress)
+            .opacity(progress)
+            .animation(.smooth(duration: 0.25), value: pull.refreshing)
+            .allowsHitTesting(false)
+            .accessibilityHidden(!pull.refreshing)
+            .accessibilityLabel("Refreshing")
     }
 }
 #endif

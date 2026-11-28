@@ -20,6 +20,8 @@ final class CommentsFeed {
     private(set) var isLoading = false
     private(set) var loaded = false
     private(set) var failed = false
+    /// The uploader turned comments off for this video: said so, with nothing to try again.
+    private(set) var turnedOff = false
     private(set) var threads: [String: ReplyThread] = [:]
 
     init(videoId: String) {
@@ -50,6 +52,7 @@ final class CommentsFeed {
             }
             comments += fresh
             if count == nil { count = page.count }
+            if page.turnedOff == true { turnedOff = true }
             next = page.next
             failed = false
         } catch {
@@ -337,6 +340,8 @@ private struct CommentsList: View {
     private var footer: some View {
         if feed.isLoading || !feed.loaded {
             ProgressView().frame(maxWidth: .infinity).padding(.vertical, 8)
+        } else if feed.turnedOff {
+            Text("Comments are turned off for this video.").foregroundStyle(.muted)
         } else if feed.failed {
             ContentUnavailableView {
                 Label("Comments Couldn't Be Loaded", systemImage: "bubble.left.and.exclamationmark.bubble.right")
@@ -446,6 +451,8 @@ struct CommentsPreview: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .transition(.opacity)
+            } else if feed?.turnedOff == true {
+                Text("Comments are turned off for this video.").font(.subheadline).foregroundStyle(.muted)
             } else if feed?.failed == true {
                 HStack {
                     Text("Comments couldn't be loaded.").font(.subheadline).foregroundStyle(.muted)
@@ -551,6 +558,8 @@ struct TVCommentsShelf: View {
                     .padding(.vertical, 30)
                 }
                 .scrollClipDisabled()
+            } else if feed?.turnedOff == true {
+                Text("Comments are turned off for this video.").foregroundStyle(.muted)
             } else if feed?.failed == true {
                 Button("Comments couldn't be loaded. Try Again") { Task { await feed?.loadMore(retry: true) } }
             } else if feed?.loaded == true && feed?.isLoading == false {

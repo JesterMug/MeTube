@@ -79,6 +79,9 @@ struct GlassPlayer: View {
                 // again when the video changes under a player that stays up (the next one in a queue).
                 .onChange(of: ObjectIdentifier(session), initial: true) { if isFullScreen { session.isShownFullScreen = true } }
                 .onDisappear { if isFullScreen { session.isShownFullScreen = false } }
+                // Looks for AirPlay devices only while a player is up.
+                .onAppear { AirPlayRoutes.shared.playerAppeared() }
+                .onDisappear { AirPlayRoutes.shared.playerDisappeared() }
             // Until the first frame, while audio only, and once the video has ended (with Replay over
             // it): the video's thumbnail (what a page zooms out of), not a black box.
             if !host.hasPicture || session.isAudioOnly || session.hasEnded {
@@ -386,6 +389,7 @@ struct GlassPlayer: View {
                     settingsButton
                     // On iPhone PiP always has room (the total time goes first); a narrow Mac window drops it.
                     if !narrowBar || isFullScreen {
+                        if showsAirPlay { AirPlayButton(player: session.player, size: 40) }
                         iconButton("pip.enter", "Picture in Picture") { host.togglePictureInPicture() }
                     }
                     if let onToggleTheatre, !isFullScreen {
@@ -425,6 +429,11 @@ struct GlassPlayer: View {
                     VideoStepBar(onClose: onClose, onBack: onBack, onForward: onForward, onUse: revealControls)
                     #endif
                     Spacer()
+                    if showsAirPlay {
+                        AirPlayButton(player: session.player)
+                            .glassEffect(.regular.interactive(), in: .circle)
+                            .transition(.scale.combined(with: .opacity))
+                    }
                     if !session.captionTracks.isEmpty {
                         // On/off at a glance: filled and red when captions are showing.
                         Button { session.toggleCaptions(); revealControls() } label: {
@@ -549,6 +558,9 @@ struct GlassPlayer: View {
         .accessibilityLabel(label)
         .help(label)
     }
+
+    /// AirPlay, when there's a device to play to (or this is already playing on one).
+    private var showsAirPlay: Bool { AirPlayRoutes.shared.available || session.player.isExternalPlaybackActive }
 
     private func circleButton(_ symbol: String, _ label: String, size: CGFloat, action: @escaping () -> Void) -> some View {
         Button(action: { action(); revealControls() }) {

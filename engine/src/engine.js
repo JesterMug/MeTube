@@ -583,7 +583,15 @@ function stashReplies(source) {
 const threadComments = (threads) => (threads || []).map((t) => t.comment).filter((c) => c?.comment_id).map((c) => mapComment(c));
 
 async function comments({ id, token }) {
-  const feed = token ? await more(token) : await (await yt()).getComments(id);
+  let feed;
+  try {
+    feed = token ? await more(token) : await (await yt()).getComments(id);
+  } catch (error) {
+    // A video whose comments are turned off has an empty comments page (YouTube's own page says
+    // "Comments are turned off" there): that's an answer, not a failure to try again.
+    if (!token && /did not have any content/i.test(error?.message ?? '')) return { comments: [], count: null, next: null, turnedOff: true };
+    throw error;
+  }
   return {
     comments: (feed.contents || []).filter((t) => t.comment?.comment_id).map((t) => mapComment(t.comment, t)),
     count: token ? null : (text(feed.header?.comments_count) || text(feed.header?.count)?.replace(/\s*comments?$/i, '') || null),

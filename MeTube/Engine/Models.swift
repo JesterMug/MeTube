@@ -232,6 +232,8 @@ struct CommentPage: Codable {
     /// The total ("1.2K"), on a video's first page only.
     var count: String? = nil
     let next: String?
+    /// The video's comments are turned off (first page only).
+    var turnedOff: Bool? = nil
 }
 
 struct ChannelPage: Codable {

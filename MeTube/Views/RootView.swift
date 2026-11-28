@@ -437,7 +437,8 @@ struct RootView: View {
                     NavigationStack(path: $libraryPath) { LibraryView().withRoutes() }
                 } label: { Label("Playlists", systemImage: "music.note.list") }
             }
-            // In a section of its own so it sits at the bottom (loose tabs are listed above sections).
+            // In a section of its own so it's last (loose tabs are listed above sections). tvOS has no
+            // way to pin a tab to the sidebar's foot: hidden tabs and a bottom bar aren't available there.
             TabSection {
                 Tab(value: AppTab.settings) {
                     NavigationStack(path: tvPath(.settings)) { SettingsView().withRoutes() }

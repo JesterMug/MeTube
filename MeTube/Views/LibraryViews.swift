@@ -258,6 +258,9 @@ struct HistoryView: View {
         .listStyle(.plain)
         .navigationLinkIndicatorVisibility(.hidden)
         .environment(\.editMode, .constant(isSelecting ? .active : .inactive))
+        // The tab's pages are tinted neutral (white here), which drew Select's checkmark white on a
+        // white circle: picked rows get the app's red, like the Remove button.
+        .tint(.metubeRed)
     }
     #endif
 

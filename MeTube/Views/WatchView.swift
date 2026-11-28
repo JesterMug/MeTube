@@ -87,16 +87,21 @@ final class WatchModel {
         }
     }
 
-    var title: String { DeArrow.shared.title(id: summary.id, original: details?.title ?? summary.title) }
-    var author: String { details?.author ?? summary.author ?? "" }
-    var channelId: String? { details?.channelId ?? summary.channelId }
+    /// The details last loaded, kept while another stream route is tried (that clears `details`), so
+    /// the title and channel stay on the page even if the retry fails.
+    private var known: VideoDetails? { details ?? lastDetails }
+    @ObservationIgnored private var lastDetails: VideoDetails?
+
+    var title: String { DeArrow.shared.title(id: summary.id, original: known?.title ?? summary.title) }
+    var author: String { known?.author ?? summary.author ?? "" }
+    var channelId: String? { known?.channelId ?? summary.channelId }
     var stats: String {
-        [details?.viewCount.map { "\($0.formatted()) views" }, extras?.published].compactMap { $0 }.joined(separator: " · ")
+        [known?.viewCount.map { "\($0.formatted()) views" }, extras?.published].compactMap { $0 }.joined(separator: " · ")
     }
 
     /// Under the channel name: "16.9M subscribers · 3.1M views · Nov 19, 2026".
     var channelMeta: String {
-        [extras?.subscriberCount, details?.viewCount.map(compactViews), extras?.published].compactMap { $0 }.joined(separator: " · ")
+        [extras?.subscriberCount, known?.viewCount.map(compactViews), extras?.published].compactMap { $0 }.joined(separator: " · ")
     }
 
     /// DEBUG `--demo-route <name>`: play every video through that route only.
@@ -123,6 +128,7 @@ final class WatchModel {
         let wasPlaying = playback?.isPlaying ?? true
         playback?.stop()  // saves the position, which the new session resumes from
         playback = nil
+        lastDetails = details
         details = nil
         Task { await load(context: context, autoplay: wasPlaying) }
     }
@@ -712,14 +718,35 @@ struct WatchView: View {
     private var infoColumn: some View {
             VStack(alignment: .leading, spacing: 16) {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(model.title)
-                        .font(.system(size: (isCompact ? 21 : 24) * titleScale, weight: .bold))
-                        .selectableText()
+                    if model.title.isEmpty, isLoadingDetails {
+                        // Opened from a link, the page knows only the video's ID until its details
+                        // arrive: the title's and channel's places are kept, so nothing below moves.
+                        Text(verbatim: "A video's title, while it loads\nover two lines")
+                            .font(.system(size: (isCompact ? 21 : 24) * titleScale, weight: .bold))
+                            .redacted(reason: .placeholder)
+                            .accessibilityHidden(true)
+                    } else {
+                        Text(model.title)
+                            .font(.system(size: (isCompact ? 21 : 24) * titleScale, weight: .bold))
+                            .selectableText()
+                    }
                     #if os(iOS)
-                    if isCompact { moreLine }
+                    if isCompact {
+                        if isLoadingDetails, description == nil {
+                            Text(verbatim: "1.2M views · 3 days ago · more").font(.subheadline)
+                                .redacted(reason: .placeholder)
+                                .accessibilityHidden(true)
+                        } else {
+                            moreLine
+                        }
+                    }
                     #endif
                 }
-                channelRow
+                if model.channelId == nil, isLoadingDetails {
+                    channelPlaceholder
+                } else {
+                    channelRow
+                }
                 #if os(iOS)
                 actionPills
                 #else
@@ -751,6 +778,23 @@ struct WatchView: View {
     }
 
     private var description: String? { model.extras?.description ?? model.details?.description }
+
+    /// The video's details haven't arrived yet (and haven't failed).
+    private var isLoadingDetails: Bool { model.details == nil && model.errorMessage == nil }
+
+    /// The channel row's shape while the page doesn't know the channel yet.
+    private var channelPlaceholder: some View {
+        HStack(spacing: 14) {
+            Circle().fill(.quaternary).frame(width: isCompact ? 38 : 44, height: isCompact ? 38 : 44)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: "Channel name").font(.system(size: 15 * detailScale, weight: .semibold))
+                if isCompact { Text(verbatim: "1.2M subscribers").font(.system(size: 12.5 * detailScale)) }
+            }
+            .redacted(reason: .placeholder)
+            Spacer(minLength: 8)
+        }
+        .accessibilityHidden(true)
+    }
 
     #if os(iOS)
     /// iPhone: views and date under the title, and "more" for the description (in a sheet, so the

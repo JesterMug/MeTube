@@ -4,6 +4,9 @@ import SwiftData
 #if canImport(WidgetKit) && !os(tvOS)
 import WidgetKit
 #endif
+#if os(tvOS)
+import TVServices
+#endif
 
 /// Requests from outside the window — widgets, `kotube://` links, Siri and Shortcuts — waiting for the
 /// root view to act on them. Set from anywhere on the main actor; the root view picks up each one once.
@@ -68,15 +71,16 @@ extension ModelContext {
 extension LibraryMaintenance {
     /// What the widgets show from the library: the videos part-way through, the newest in Watch
     /// Later, and how many are saved there.
-    func widgetLists(profile: String) -> (continuing: [(summary: VideoSummary, progress: Double?)], saved: [VideoSummary], savedCount: Int) {
+    /// `limit` per list: four for a widget, more for the Apple TV Top Shelf's rows.
+    func widgetLists(profile: String, limit: Int = 4) -> (continuing: [(summary: VideoSummary, progress: Double?)], saved: [VideoSummary], savedCount: Int) {
         let later = Playlist.watchLaterId
         let inWatchLater = #Predicate<PlaylistItem> { $0.playlistId == later && $0.profileId == profile }
         var newest = FetchDescriptor<PlaylistItem>(predicate: inWatchLater, sortBy: [SortDescriptor(\.addedAt, order: .reverse)])
-        newest.fetchLimit = 4
+        newest.fetchLimit = limit
         var recent = FetchDescriptor<WatchRecord>(predicate: #Predicate { $0.profileId == profile },
                                                   sortBy: [SortDescriptor(\.lastWatched, order: .reverse)])
         recent.fetchLimit = 60
-        let continuing = ((try? modelContext.fetch(recent)) ?? []).lazy.filter(\.isInProgress).prefix(4).map { (summary: $0.summary, progress: $0.progress) }
+        let continuing = ((try? modelContext.fetch(recent)) ?? []).lazy.filter(\.isInProgress).prefix(limit).map { (summary: $0.summary, progress: $0.progress) }
         return (Array(continuing), ((try? modelContext.fetch(newest)) ?? []).map(\.summary),
                 (try? modelContext.fetchCount(FetchDescriptor<PlaylistItem>(predicate: inWatchLater))) ?? 0)
     }
@@ -85,7 +89,28 @@ extension LibraryMaintenance {
     func foldImportedLikes() { modelContext.foldImportedLikes() }
 }
 
-#if !os(tvOS)
+#if os(tvOS)
+/// Apple TV: Continue Watching and Watch Later for the Top Shelf (KoTube's row above its icon on the
+/// Home Screen), kept current after the library saves; the system asks for the row again only when
+/// what it shows has changed.
+@MainActor
+enum WidgetShelfWriter {
+    static func update() async {
+        let profile = Profiles.currentId
+        let found = await LibraryMaintenance.background().widgetLists(profile: profile, limit: 10)
+        guard profile == Profiles.currentId else { return }
+        var shelf = WidgetShelf.load() ?? WidgetShelf()
+        // Rounded, so the position saved every few seconds while playing doesn't redo the row each time.
+        shelf.continueWatching = found.continuing.map { item in
+            WidgetShelf.Video(id: item.summary.id, title: item.summary.displayTitle, author: item.summary.author,
+                              progress: item.progress.map { ($0 * 50).rounded() / 50 }, duration: item.summary.duration)
+        }
+        shelf.watchLater = found.saved.map { WidgetShelf.Video(id: $0.id, title: $0.displayTitle, author: $0.author, duration: $0.duration) }
+        shelf.watchLaterCount = found.savedCount
+        if shelf.save() { TVTopShelfContentProvider.topShelfContentDidChange() }
+    }
+}
+#else
 /// Keeps the widgets' copy of the library current: Continue Watching and Watch Later after the library
 /// saves (debounced by the caller), Top Picks and the newest uploads when Home works them out, and
 /// the year's Recap now and then. Widgets are reloaded only when what they show actually changed.

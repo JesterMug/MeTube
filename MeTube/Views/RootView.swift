@@ -109,9 +109,8 @@ struct RootView: View {
         .task { await WidgetShelfWriter.updateRecap() }
         #endif
         .onAppear {
-            #if !os(tvOS)
+            // The widgets' lists, and on Apple TV the Top Shelf's.
             Task { await WidgetShelfWriter.update() }
-            #endif
             NowPlaying.shared.context = context
             // Off the main thread: nothing at launch should wait on the library being read.
             Task { await LibraryMaintenance.background().foldImportedLikes() }
@@ -530,9 +529,7 @@ struct RootView: View {
             try? await Task.sleep(for: .milliseconds(200))
             guard !Task.isCancelled else { return }
             await refreshProgress()
-            #if !os(tvOS)
             await WidgetShelfWriter.update()
-            #endif
         }
     }
 

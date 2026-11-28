@@ -155,7 +155,7 @@ struct WelcomeView: View {
         return list
     }
 
-    /// 0.40.0: the redesign, on iPhone, iPad and Apple TV.
+    /// 0.40.0: the redesign, on iPhone, iPad, Mac and Apple TV.
     private static var newest: [Feature] {
         var list: [Feature] = []
         #if os(iOS)
@@ -173,6 +173,23 @@ struct WelcomeView: View {
                             since: "0.40.0"))
         list.append(Feature(symbol: "gearshape.fill", color: .gray, title: "Settings, in order",
                             detail: "Your profiles sit at the top, and each part of Settings has a page of its own. Open it from your picture too.",
+                            since: "0.40.0"))
+        #endif
+        #if os(macOS)
+        list.append(Feature(symbol: "play.rectangle.fill", color: .metubeRed, title: "Pick up where you left off",
+                            detail: "The video you started last is at the top of Home, with new uploads from your channels just below.",
+                            since: "0.40.0"))
+        list.append(Feature(symbol: "list.bullet.rectangle.portrait.fill", color: .orange, title: "Playlists as a list",
+                            detail: "Sort Watch Later and your playlists by title, channel, length or date added, and act on many videos at once.",
+                            since: "0.40.0"))
+        list.append(Feature(symbol: "chart.bar.fill", color: .cyan, title: "Your week in History",
+                            detail: "Beside your History: how long you've watched this week, day by day, and what you left unfinished.",
+                            since: "0.40.0"))
+        list.append(Feature(symbol: "sparkles", color: .purple, title: "Your year at a glance",
+                            detail: "Recap shows one year at a time, with each month and the channel you watched most.",
+                            since: "0.40.0"))
+        list.append(Feature(symbol: "gearshape.fill", color: .gray, title: "Settings in tabs",
+                            detail: "Each part of Settings has a tab of its own, and All Channels in the sidebar shows every channel you follow.",
                             since: "0.40.0"))
         #endif
         #if os(tvOS)

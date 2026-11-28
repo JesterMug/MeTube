@@ -64,7 +64,10 @@ enum DemoLaunch {
     @MainActor static func shootWindow(to path: String) {
         let delay = value("--window-shot-after").flatMap(Double.init) ?? 10
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-            guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil && $0.frame.width > 400 }),
+            // The Settings window when it was opened, else the main window.
+            let settingsShown = value("--demo-tab") == "settings"
+            guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil && $0.frame.width > 400
+                                                             && ($0.identifier?.rawValue.contains("Settings") ?? false) == settingsShown }),
                   let view = window.contentView,
                   let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
                 print("window-shot: no window"); exit(1)

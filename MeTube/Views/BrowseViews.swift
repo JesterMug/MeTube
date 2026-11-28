@@ -293,6 +293,11 @@ struct BrowseHome: View {
                         ProgressView().frame(maxWidth: .infinity, minHeight: 300)
                     }
                 } else {
+                    PickForMeCard()
+                    Text("Your Topics")
+                        .font(.title2.weight(.bold))
+                        .accessibilityAddTraits(.isHeader)
+                        .padding(.top, 8)
                     BrowseGrid()
                 }
             }

@@ -65,6 +65,7 @@ struct RootView: View {
     @State private var tvPaths: [AppTab: [Route]] = [:]
     #endif
     #if os(macOS)
+    @Environment(\.openSettings) private var openSettings
     #endif
     #if os(iOS)
     @State private var minimizeAction: MinimizeVideoAction?
@@ -726,6 +727,10 @@ struct RootView: View {
             #if os(iOS)
             selection = .library
             libraryPath = [.settings]
+            #elseif os(macOS)
+            // The Settings window, on its last tab (or the one named with --demo-settings-tab).
+            if let tab = DemoLaunch.value("--demo-settings-tab") { UserDefaults.standard.set(tab, forKey: "settings.tab") }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { openSettings() }
             #else
             selection = .settings
             #endif

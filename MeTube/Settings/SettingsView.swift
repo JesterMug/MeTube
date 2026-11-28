@@ -33,46 +33,77 @@ struct SettingsView: View {
     var body: some View {
         #if os(iOS)
         phoneHome
+        #elseif os(macOS)
+        macTabs
         #else
+        // Apple TV: one form.
         Form {
             ProfilesSection()
-            #if os(macOS)
-            appearanceSection
-            #endif
             playbackSection
-            #if os(macOS)
-            DownloadsSettingsSection()
-            miniPlayerSection
-            #endif
             contentSection
             sponsorSection
-            #if os(macOS)
-            NotificationsSection()
-            AppleIntelligenceSection()
-            #endif
             historySection
-            #if os(macOS)
-            importSection
-            #endif
             EngineSection()
-            #if os(macOS)
-            shortcutsSection
-            #endif
         }
         .formStyle(.grouped)
         .navigationTitle("Settings")
-        #if os(tvOS)
         .toolbar(.hidden, for: .navigationBar)  // the sidebar's pill already says where you are
         // A focused row turns white: buttons take the text colour (dark there), not the app's white tint,
         // which left their words invisible.
         .tint(Color.primary)
         #endif
-        #if os(macOS)
-        .frame(width: 520)
-        .frame(minHeight: 560)
-        #endif
-        #endif
     }
+
+    #if os(macOS)
+    /// The tab the Settings window was last left on.
+    @AppStorage("settings.tab") private var macTab = "general"
+
+    /// The Mac's Settings window: a tab for each part, each a grouped form.
+    private var macTabs: some View {
+        TabView(selection: $macTab) {
+            Tab("General", systemImage: "gearshape", value: "general") {
+                macPage {
+                    ProfilesSection()
+                    appearanceSection
+                    contentSection
+                }
+            }
+            Tab("Playback", systemImage: "play.rectangle", value: "playback") {
+                macPage {
+                    playbackSection
+                    miniPlayerSection
+                    sponsorSection
+                }
+            }
+            Tab("Library", systemImage: "books.vertical", value: "library") {
+                macPage {
+                    historySection
+                    importSection
+                    DownloadsSettingsSection()
+                }
+            }
+            Tab("Notifications", systemImage: "bell.badge", value: "notifications") {
+                macPage { NotificationsSection() }
+            }
+            Tab("Apple Intelligence", systemImage: "apple.intelligence", value: "intelligence") {
+                macPage { AppleIntelligenceSection() }
+            }
+            Tab("Advanced", systemImage: "gearshape.2", value: "advanced") {
+                macPage {
+                    EngineSection()
+                    shortcutsSection
+                }
+            }
+        }
+        .frame(width: 560)
+    }
+
+    private func macPage(@ViewBuilder _ content: () -> some View) -> some View {
+        Form { content() }
+            .formStyle(.grouped)
+            .frame(minHeight: 420, idealHeight: 560)
+    }
+    #endif
 
     #if os(iOS)
     /// iPhone and iPad: profiles across the top, then a row for each part of Settings, each opening a

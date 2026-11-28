@@ -299,9 +299,10 @@ struct PickForMeView: View {
     }
 }
 
-#if os(iOS)
-/// Search's Pick for Me: something from Watch Later that fits the time you have (and, with Apple
-/// Intelligence, your mood). Its quick choices open the sheet with that already picked.
+#if !os(tvOS)
+/// Pick for Me on Search (iPhone, iPad) and Browse (Mac): something from Watch Later that fits the
+/// time you have (and, with Apple Intelligence, your mood). Its quick choices open the sheet with
+/// that already picked.
 struct PickForMeCard: View {
     /// Just whether Watch Later has anything: the card goes when it's empty.
     @Query private var anySaved: [PlaylistItem]

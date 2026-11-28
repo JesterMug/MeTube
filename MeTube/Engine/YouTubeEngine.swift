@@ -245,7 +245,7 @@ final class YouTubeEngine: @unchecked Sendable {
         if let body = message["body"] as? String, let data = Data(base64Encoded: body) {
             request.httpBody = data
         }
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await PrivateNetwork.data(for: request, using: session)
         let http = response as? HTTPURLResponse
         var headers: [String: String] = [:]
         for (key, value) in http?.allHeaderFields ?? [:] {

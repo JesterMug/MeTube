@@ -610,6 +610,18 @@ extension EngineCheck {
                         ["a", "e", "b", "c", "d"],
                         ["c", "d", "a", "b", "e"]])
 
+                // Being told the server is busy: how long to wait (with up to half a second's randomness).
+                func busy(_ status: Int, _ retryAfter: String?, attempt: Int = 0) -> String {
+                    let url = URL(string: "https://www.youtube.com/")!
+                    let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil,
+                                                   headerFields: retryAfter.map { ["Retry-After": $0] } ?? [:])!
+                    guard let delay = PrivateNetwork.busyDelay(response, attempt: attempt) else { return "no wait" }
+                    return "\(Int(delay))s"
+                }
+                expect("busy servers: polite waits",
+                       [busy(429, nil), busy(429, nil, attempt: 1), busy(429, "3"), busy(429, "120"), busy(503, "2"), busy(503, nil), busy(200, nil), busy(404, "5")],
+                       ["1s", "2s", "3s", "10s", "2s", "no wait", "no wait", "no wait"])
+
                 // Backup and restore into an empty library, twice.
                 expect("backup covers every model", LibraryBackup.coverageProblems(), [String]())
                 let data = try await library.makeBackup()

@@ -156,11 +156,12 @@ enum RSSFeed {
         guard let url = components.url else { throw URLError(.badURL) }
         var lastError: Error = URLError(.unknown)
         for attempt in 0..<attempts {
-            if attempt > 0 { try? await Task.sleep(for: .milliseconds(400 * attempt * attempt)) }
+            // A little randomness, so a hundred channels' retries don't all land at once.
+            if attempt > 0 { try? await Task.sleep(for: .milliseconds(400 * attempt * attempt + Int.random(in: 0...250))) }
             do {
                 var request = URLRequest(url: url)
                 request.cachePolicy = .reloadIgnoringLocalCacheData
-                let (data, response) = try await PrivateNetwork.session.data(for: request)
+                let (data, response) = try await PrivateNetwork.data(for: request)
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                 guard status == 200 else { throw URLError(.badServerResponse, userInfo: ["status": status]) }
                 return RSSParser(channelId: channelId).parse(data)

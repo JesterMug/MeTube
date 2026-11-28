@@ -102,16 +102,24 @@ final class ImageCache: @unchecked Sendable {
             if attempt > 0 {
                 // Second and third tries skip the cache, so a bad answer saved earlier doesn't come back.
                 request.cachePolicy = .reloadIgnoringLocalCacheData
-                try? await Task.sleep(for: .milliseconds(attempt == 1 ? 400 : 1500))
+                try? await Task.sleep(for: .milliseconds((attempt == 1 ? 400 : 1500) + Int.random(in: 0...200)))
                 if Task.isCancelled { return .failed }
             }
+            // The picture server asked for a moment's rest: every picture waits it out, not just this one.
+            await Courtesy.shared.waitIfPaused(url.host ?? "")
             do {
                 let (data, response) = try await session.data(for: request)
-                let status = (response as? HTTPURLResponse)?.statusCode ?? 200
+                let http = response as? HTTPURLResponse
+                let status = http?.statusCode ?? 200
                 switch status {
                 case 200..<300 where !data.isEmpty: return .image(data)
                 case 404, 410: return .notFound
-                case 429, 500...: cache.removeCachedResponse(for: request); continue  // busy: try again
+                case 429, 500...:  // busy: try again (after the server's own wait, when it gives one)
+                    cache.removeCachedResponse(for: request)
+                    if let http, let delay = PrivateNetwork.busyDelay(http, attempt: attempt) {
+                        await Courtesy.shared.pause(url.host ?? "", for: delay)
+                    }
+                    continue
                 default: cache.removeCachedResponse(for: request); return .failed
                 }
             } catch let error as URLError where [.cancelled, .badURL, .unsupportedURL].contains(error.code) {

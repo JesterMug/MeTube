@@ -25,3 +25,50 @@ enum PrivateNetwork {
         store.removeCookies(since: .distantPast)
     }
 }
+
+extension PrivateNetwork {
+    /// One request, answered politely when the server says it's busy (429, or 503 with a time to come
+    /// back): a wait (the server's own figure, or a growing one with a little randomness so retries
+    /// from many requests don't line up), then up to `retries` more tries. Requests to that server
+    /// meanwhile hold back too, rather than each knocking on its own; requests elsewhere carry on.
+    static func data(for request: URLRequest, using session: URLSession = session, retries: Int = 2) async throws -> (Data, URLResponse) {
+        let host = request.url?.host ?? ""
+        var attempt = 0
+        while true {
+            await Courtesy.shared.waitIfPaused(host)
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse, attempt < retries,
+                  let delay = busyDelay(http, attempt: attempt) else { return (data, response) }
+            await Courtesy.shared.pause(host, for: delay)
+            attempt += 1
+        }
+    }
+
+    /// How long to wait after this answer, or nil when it isn't "busy".
+    static func busyDelay(_ response: HTTPURLResponse, attempt: Int) -> Double? {
+        let retryAfter = (response.value(forHTTPHeaderField: "Retry-After")).flatMap(Double.init)
+        switch response.statusCode {
+        case 429: break
+        case 503 where retryAfter != nil: break
+        default: return nil
+        }
+        let base = retryAfter ?? pow(2, Double(attempt))  // 1 s, then 2 s
+        return min(base, 10) + Double.random(in: 0...0.5)
+    }
+}
+
+/// Servers that asked to be left alone for a moment, by host.
+actor Courtesy {
+    static let shared = Courtesy()
+    private var pausedUntil: [String: ContinuousClock.Instant] = [:]
+
+    func waitIfPaused(_ host: String) async {
+        guard let until = pausedUntil[host] else { return }
+        if until > .now { try? await Task.sleep(until: until, clock: .continuous) } else { pausedUntil[host] = nil }
+    }
+
+    func pause(_ host: String, for seconds: Double) {
+        let until = ContinuousClock.now + .milliseconds(Int(seconds * 1000))
+        if pausedUntil[host].map({ $0 < until }) ?? true { pausedUntil[host] = until }
+    }
+}

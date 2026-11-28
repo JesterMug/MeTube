@@ -629,20 +629,28 @@ struct ChannelView: View {
         VStack(alignment: .leading, spacing: 20) {
             banner(page)
             #if os(iOS)
-            // iPhone: identity on its own rows, buttons below it. (One row for avatar, name, Groups and
-            // Subscribe leaves each a sliver.)
-            VStack(alignment: .leading, spacing: 16) {
-                HStack(alignment: .center, spacing: 14) {
-                    AvatarView(url: page.avatar, name: page.name, size: avatarSize)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(page.name).font(.title2.weight(.bold)).lineLimit(3).fixedSize(horizontal: false, vertical: true)
-                        Text([page.handle, page.subscriberCount, page.videoCount].compactMap { $0 }.joined(separator: " · "))
-                            .font(.subheadline).foregroundStyle(.muted)
-                            .lineLimit(3).fixedSize(horizontal: false, vertical: true)
-                    }
+            // iPhone and iPad: the picture overlapping the banner's foot, the name and figures under it,
+            // then Subscribe and Play Latest side by side.
+            VStack(alignment: .leading, spacing: 14) {
+                AvatarView(url: page.avatar, name: page.name, size: avatarSize)
+                    .padding(3)
+                    .background(Color(uiColor: .systemBackground), in: .circle)
+                    .padding(.top, -avatarSize * 0.55 - 20)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(page.name).font(.title.weight(.bold)).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                    Text([page.handle, page.subscriberCount, page.videoCount].compactMap { $0 }.joined(separator: " · "))
+                        .font(.subheadline).foregroundStyle(.muted)
+                        .lineLimit(3).fixedSize(horizontal: false, vertical: true)
                 }
                 HStack(spacing: 10) {
                     SubscribeButton(channelId: page.id, name: page.name, avatarURL: page.avatar)
+                    if let latest = latestVideo {
+                        NavigationLink(value: Route.video(latest)) {
+                            Label("Play Latest", systemImage: "play.fill")
+                        }
+                        .buttonStyle(.glass)
+                        .accessibilityHint("Plays \(latest.displayTitle)")
+                    }
                     Spacer(minLength: 0)
                 }
                 if let description = page.description, !description.isEmpty {
@@ -715,8 +723,8 @@ struct ChannelView: View {
     private let bannerHeight: CGFloat = 320
     private let avatarSize: CGFloat = 120
     #elseif os(iOS)
-    private let bannerHeight: CGFloat = 110
-    private let avatarSize: CGFloat = 64
+    private let bannerHeight: CGFloat = 160
+    private let avatarSize: CGFloat = 84
     #else
     private let bannerHeight: CGFloat = 220
     private let avatarSize: CGFloat = 76
@@ -751,6 +759,14 @@ struct ChannelView: View {
     private var listKey: String { "\(showingShorts)|\(sort.rawValue)" }
 
     /// "Videos" (or a Videos/Shorts switch when Shorts are on), and how they're sorted.
+    #if os(iOS)
+    /// The newest video, for Play Latest (only while the list is the videos, newest first).
+    private var latestVideo: VideoSummary? {
+        guard !showingShorts, sort == .latest else { return nil }
+        return videos.first
+    }
+    #endif
+
     private var listHeader: some View {
         HStack(alignment: .center, spacing: 12) {
             if shortsEnabled {
@@ -758,7 +774,7 @@ struct ChannelView: View {
                     Text("Videos").tag(false)
                     Text("Shorts").tag(true)
                 }
-                .pickerStyle(.segmented)
+                .pickerStyle(.tabs)
                 .fixedSize()
                 .accessibilityLabel("Videos or Shorts")
             } else {

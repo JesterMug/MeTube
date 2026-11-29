@@ -643,6 +643,13 @@ struct WatchView: View {
         .onKeyPress(phases: .down) { press in model.playback?.handle(press) ?? .ignored }
         .onAppear { pageAppeared() }
         .onDisappear { pageDisappeared() }
+        #if os(macOS)
+        // The window's Back and Forward step through the videos played here first.
+        .onChange(of: [NowPlaying.shared.backVideos.count, NowPlaying.shared.forwardVideos.count, isOnScreen ? 1 : 0], initial: true) {
+            WindowHistory.current?.pageBack = isOnScreen ? goBack : nil
+            WindowHistory.current?.pageForward = isOnScreen ? goForward : nil
+        }
+        #endif
         #if os(iOS)
         // Told to the video layer, which can't be pulled closed while it's so (see RootView).
         .onChange(of: isLoadingVideo, initial: true) { _, loading in NowPlaying.shared.pageLoading = loading }
@@ -661,7 +668,7 @@ struct WatchView: View {
         // The card goes when there's nothing to go to, or when you start watching again.
         .onChange(of: model.upNext?.id) { _, next in if next == nil { showUpNext = false } }
         // The lock screen's or mini player's Next changed the video while this page is showing: follow it.
-        .onChange(of: NowPlaying.shared.model?.summary.id) {
+        .onChange(of: NowPlaying.shared.changedOutsidePages) {
             guard counted, let playing = NowPlaying.shared.model, playing !== model else { return }
             showUpNext = false
             withAnimation(.smooth(duration: 0.35)) { model = playing }

@@ -124,8 +124,14 @@ final class NowPlaying {
         refreshInfo()
     }
 
+    /// Bumped when the video changes from outside any page (mini player Next, the lock screen, autoplay
+    /// while minimised): the page showing follows that. Not when a page opens its own video (which
+    /// the page it covers must not take for its own).
+    private(set) var changedOutsidePages = 0
+
     /// Plays `video` in the now-playing slot (mini player Next, remote Next, autoplay while minimised).
     func play(_ video: VideoSummary) {
+        changedOutsidePages += 1
         if let current = model?.shareSummary { played(from: current, to: video) }
         let new = WatchModel(summary: video)
         new.isVisible = true  // it should start playing even with no page on screen

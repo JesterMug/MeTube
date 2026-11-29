@@ -987,7 +987,7 @@ struct TVHomeHero: View {
                         .frame(maxWidth: 860, alignment: .leading)
                         .shadow(color: .black.opacity(0.4), radius: 12, y: 4)
                     if let progress = record.progress, progress > 0 {
-                        ProgressView(value: progress).tint(.white).frame(width: 420)
+                        ProgressView(value: progress).tint(.metubeRed).frame(width: 420)
                     }
                 }
                 .id(record.videoId)
@@ -996,7 +996,7 @@ struct TVHomeHero: View {
                     NavigationLink(value: Route.video(record.summary)) {
                         Label("Resume", systemImage: "play.fill")
                     }
-                    .buttonStyle(TVActionButtonStyle(fill: .white))
+                    .buttonStyle(TVActionButtonStyle(fill: .metubeRed))
                     .focused($focus, equals: .resume)
                     WatchLaterButton(video: record.summary)
                         .buttonStyle(TVActionButtonStyle(fill: nil, round: true))

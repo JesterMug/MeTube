@@ -667,8 +667,9 @@ struct TVSidebarProfile: View {
             HStack(spacing: 20) {
                 ProfileAvatar(profile: current, size: 64)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(current?.name ?? Profiles.mainDefaultName).font(.headline).lineLimit(1)
-                    Text("Switch Profile").font(.caption).foregroundStyle(.secondary)
+                    Text(current?.name ?? Profiles.mainDefaultName).font(.headline).lineLimit(1).foregroundStyle(.primary)
+                    // In the profile's colour, as the rest of the app is.
+                    Text("Switch Profile").font(.caption).foregroundStyle(Color.metubeRed)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

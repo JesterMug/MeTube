@@ -88,7 +88,15 @@ final class ProfileState {
     private static let accentKey = "profile.accentIndex"
 
     /// The app's accent: the profile's colour. Red is KoTube's own red, as it always was.
-    var accent: Color { accentIndex == 0 ? .brandRed : Profiles.color(accentIndex) }
+    var accent: Color {
+        #if DEBUG
+        // `--demo-accent N`: the app in palette colour N, to check how each looks.
+        if let flag = CommandLine.arguments.firstIndex(of: "--demo-accent"), let index = CommandLine.arguments.dropFirst(flag + 1).first.flatMap(Int.init) {
+            return index == 0 ? .brandRed : Profiles.color(index)
+        }
+        #endif
+        return accentIndex == 0 ? .brandRed : Profiles.color(accentIndex)
+    }
 
     /// The profiles as they are now (at launch, after a switch, an edit, or a sync): the accent
     /// follows the one showing.

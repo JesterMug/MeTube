@@ -469,17 +469,40 @@ struct WatchView: View {
             }
         }
         .task(id: model.summary.id) { await model.load(context: context, autoplay: true) }
+        // Near the end the player offers what's next (`TVUpNextProposal`). It's told what that is, and
+        // again whenever that changes (more of Up Next loaded, Autoplay switched in its bar).
+        .onChange(of: upNextKey, initial: true) { offerUpNext() }
         .onChange(of: model.playback?.finishedCount) { _, count in
-            // Straight on to the queue (or Up Next with Autoplay), as the system player expects; the one
-            // that ended is where Back goes.
-            guard (count ?? 0) > 0, let next = model.upNext else { return }
-            NowPlaying.shared.played(from: model.shareSummary, to: next)
-            step(to: next)
+            // A video too short to be offered anything ahead of its end goes straight on (Autoplay or the
+            // queue), unless Cancel was chosen; the one that ended is where Back goes.
+            guard (count ?? 0) > 0, model.playback?.declinedUpNext != true, let next = model.upNext else { return }
+            playNext(next)
         }
         // Back and Forward in the player's bar, for the video playing and as the lists change.
         .onChange(of: stepsKey, initial: true) { attachSteps() }
         // Presenting the player covers this page (which fires onDisappear): only leave for real.
         .onDisappear { if !showPlayer, model.playback?.isInPictureInPicture != true { model.playback?.leave() } }
+    }
+
+    @State private var autoplayRevision = 0
+
+    private var upNextKey: String {
+        "\(model.playback.map { ObjectIdentifier($0).hashValue } ?? 0)|\(model.upNext?.id ?? "")|\(model.upNextList.count)|\(autoplayRevision)"
+    }
+
+    private func offerUpNext() {
+        guard let session = model.playback else { return }
+        session.autoplayChanged = { autoplayRevision += 1 }
+        guard let next = model.upNext else { session.upNext = nil; return }
+        let others = model.upNextList.filter { $0.id != next.id && $0.id != model.summary.id }
+        session.upNext = PlaybackSession.UpNext(video: next, others: Array(others.prefix(4)), play: { video in playNext(video) },
+                                                closed: { [weak session] in session?.proposalShowing = false })
+    }
+
+    /// The next video in this same player; the one playing now is where Back goes.
+    private func playNext(_ video: VideoSummary) {
+        NowPlaying.shared.played(from: model.shareSummary, to: video)
+        step(to: video)
     }
 
     /// Changes when the video playing does, or whether there's anywhere to go back or forward to.

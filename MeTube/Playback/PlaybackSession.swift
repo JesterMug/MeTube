@@ -226,6 +226,10 @@ final class PlaybackSession {
     /// Failure and end-of-video for the stream playing (again after switching to or from audio only).
     private func observe(_ item: AVPlayerItem) {
         itemStatusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
+            #if os(tvOS)
+            // Its length is known now: the next video can be offered near the end of it.
+            if item.status == .readyToPlay { Task { @MainActor in self?.refreshProposal() } }
+            #endif
             guard item.status == .failed else { return }
             Log.playback.error("stream failed: \(item.error?.localizedDescription ?? "?", privacy: .public) \((item.error as NSError?)?.userInfo.description ?? "")")
             Task { @MainActor in self?.onStreamFailed?() }
@@ -759,6 +763,9 @@ final class PlaybackSession {
             #endif
             // Together, nobody moves on alone (each device would pick a different next video).
             guard !followsGroup else { return }
+            #if os(tvOS)
+            if acceptShowingProposal() { hasEnded = true; return }
+            #endif
             hasEnded = true
             finishedCount += 1
             onFinished?()
@@ -918,11 +925,62 @@ final class PlaybackSession {
     @ObservationIgnored var stepBack: (() -> Void)? { didSet { refreshTVControls() } }
     @ObservationIgnored var stepForward: (() -> Void)? { didSet { refreshTVControls() } }
 
+    /// What plays after this one (set by the video's page): near the end the player offers it, the
+    /// video shrinking into a corner beside it, with a countdown and other choices (`TVUpNextProposal`),
+    /// as the TV app does. Nil with Autoplay off and nothing queued.
+    struct UpNext {
+        let video: VideoSummary
+        let others: [VideoSummary]
+        let play: (VideoSummary) -> Void
+        /// The screen closed without the countdown's video (Cancel, or another chosen).
+        var closed: () -> Void = {}
+    }
+    @ObservationIgnored var upNext: UpNext? { didSet { refreshProposal() } }
+    /// Autoplay was switched in the player's bar (the page works out what's next again).
+    @ObservationIgnored var autoplayChanged: (() -> Void)?
+    /// Cancel was chosen on the proposal: this video plays to its end and stops there.
+    @ObservationIgnored private(set) var declinedUpNext = false
+    /// How long before the end the next video is offered, and counted down from.
+    static let proposalLead = 10.0
+
+    /// The offer of what's next, on the item playing: none for a short or live video, with nothing to
+    /// offer, or once Cancel has been chosen.
+    func refreshProposal() {
+        guard let item = player.currentItem else { return }
+        guard let next = upNext, !declinedUpNext, !isLive, let length = duration, length > Self.proposalLead * 3 else {
+            if item.nextContentProposal != nil { item.nextContentProposal = nil }
+            return
+        }
+        if item.nextContentProposal?.title == next.video.displayTitle { return }
+        let proposal = AVContentProposal(contentTimeForTransition: CMTime(seconds: length - Self.proposalLead, preferredTimescale: 600),
+                                         title: next.video.displayTitle, previewImage: nil)
+        proposal.automaticAcceptanceInterval = Self.proposalLead
+        item.nextContentProposal = proposal
+    }
+
+    /// The Up Next screen is up (set by the player as it shows and closes it).
+    @ObservationIgnored var proposalShowing = false
+
+    /// The video ended with the Up Next screen still counting down: the next one now, as Play Now
+    /// would (one way on, and the screen closes with it). False when the screen isn't up.
+    func acceptShowingProposal() -> Bool {
+        guard proposalShowing, let proposal = controller?.contentProposalViewController else { return false }
+        proposal.dismissContentProposal(for: .accept, animated: true)
+        return true
+    }
+
+    /// The proposal's Cancel: no next video this time.
+    func declineUpNext() {
+        declinedUpNext = true
+        refreshProposal()
+    }
+
     /// Quality and chapter menus live in the player's transport bar; "Undo Skip" is a contextual action.
     func attach(_ controller: AVPlayerViewController) {
         self.controller = controller
         controller.speeds = Self.speeds
         refreshTVControls()
+        refreshProposal()
     }
 
     private func refreshTVControls() {
@@ -960,6 +1018,15 @@ final class PlaybackSession {
             + [UIAction(title: "End of Video", state: timer.mode == .endOfVideo ? .on : .off) { [weak self] _ in timer.set(.endOfVideo); self?.refreshTVControls() }]
         items.append(UIMenu(title: "Sleep Timer", subtitle: timer.remaining(), image: UIImage(systemName: "moon.zzz"),
                             options: .singleSelection, children: sleepActions))
+        // On: the next video is offered near the end and plays after a countdown. Off: it stops at the end.
+        let autoplay = PlayQueue.shared.autoplay
+        items.append(UIAction(title: "Autoplay", subtitle: autoplay ? "Plays the next video after this one" : "Stops at the end of this video",
+                              image: UIImage(systemName: autoplay ? "play.square.stack.fill" : "play.square.stack"),
+                              state: autoplay ? .on : .off) { [weak self] _ in
+            PlayQueue.shared.autoplay.toggle()
+            self?.refreshTVControls()
+            self?.autoplayChanged?()
+        })
         controller.transportBarCustomMenuItems = items
         if let skip = lastSkip {
             controller.contextualActions = [UIAction(title: "Undo Skip \(skip.category.label)", image: UIImage(systemName: "arrow.uturn.backward")) { [weak self] _ in

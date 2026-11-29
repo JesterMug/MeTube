@@ -124,6 +124,48 @@ struct AccentSwitch: ToggleStyle {
 #endif
 
 #if os(tvOS)
+/// Back with the sidebar open closes the sidebar (as the TV app does), instead of leaving KoTube for
+/// the Home Screen, which is what tvOS does with that press. Neither SwiftUI nor UIKit says on tvOS
+/// whether the sidebar is open, but focus does: the sidebar is drawn in a layer of its own beside
+/// KoTube's pages, so focus on a view outside the pages (with nothing presented over them) is focus
+/// in the sidebar. Back is caught then, and focus moved to the page, which folds the sidebar away.
+struct TVSidebarBackHook: UIViewRepresentable {
+    func makeUIView(context: Context) -> Hook { Hook() }
+    func updateUIView(_ view: Hook, context: Context) {}
+
+    final class Hook: UIView, UIGestureRecognizerDelegate {
+        private weak var back: UITapGestureRecognizer?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard let window, back == nil else { return }
+            let back = UITapGestureRecognizer(target: self, action: #selector(closeSidebar))
+            back.allowedPressTypes = [NSNumber(value: UIPress.PressType.menu.rawValue)]
+            back.delegate = self
+            window.addGestureRecognizer(back)
+            self.back = back
+        }
+
+        /// The press is ours only while the sidebar has focus; otherwise everything works as before.
+        override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            gestureRecognizer === back ? pages != nil : super.gestureRecognizerShouldBegin(gestureRecognizer)
+        }
+
+        /// KoTube's pages, when focus is in the sidebar beside them (nil otherwise).
+        private var pages: UIViewController? {
+            guard let window, let root = window.rootViewController, root.presentedViewController == nil,
+                  let focused = UIFocusSystem.focusSystem(for: window)?.focusedItem as? UIView,
+                  !focused.isDescendant(of: root.view) else { return nil }
+            return root
+        }
+
+        @objc private func closeSidebar() {
+            guard let window, let pages else { return }
+            UIFocusSystem.focusSystem(for: window)?.requestFocusUpdate(to: pages)
+        }
+    }
+}
+
 /// A whole row as one focusable item on Apple TV: when focused it lifts onto a soft plate, instead of
 /// the default effect landing on one image inside it.
 struct TVRowButtonStyle: ButtonStyle {
@@ -468,9 +510,172 @@ struct PlayerView: UIViewControllerRepresentable {
             restoring = false
             kept = nil
         }
+
+        // MARK: Up next
+
+        /// Near the end: the video shrinks into a corner beside what's next and a countdown.
+        func playerViewController(_ playerViewController: AVPlayerViewController, shouldPresent proposal: AVContentProposal) -> Bool {
+            guard let session, let upNext = session.upNext else { return false }
+            playerViewController.contentProposalViewController = TVUpNextProposal(upNext: upNext) { [weak session] in
+                session?.declineUpNext()
+            }
+            session.proposalShowing = true
+            return true
+        }
+
+        /// The countdown ran out, or Play Now: the next video, in this same player.
+        func playerViewController(_ playerViewController: AVPlayerViewController, didAccept proposal: AVContentProposal) {
+            session?.proposalShowing = false
+            guard let upNext = session?.upNext else { return }
+            upNext.play(upNext.video)
+        }
+
+        func playerViewController(_ playerViewController: AVPlayerViewController, didReject proposal: AVContentProposal) {
+            session?.proposalShowing = false
+        }
     }
     #endif
 }
+
+#if os(tvOS)
+/// What plays next, as the TV app offers it: the video goes small in the top corner and keeps
+/// playing, and beside it the next video with a countdown, Play Now and Cancel; under them, other
+/// videos to choose instead. Cancel lets this one finish and stop there.
+final class TVUpNextProposal: AVContentProposalViewController {
+    private let upNext: PlaybackSession.UpNext
+    private let onCancel: () -> Void
+
+    init(upNext: PlaybackSession.UpNext, onCancel: @escaping () -> Void) {
+        self.upNext = upNext
+        self.onCancel = onCancel
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// The video playing on, small, in the top leading corner (asked for before this view has a size:
+    /// worked out from the screen's, 1920 × 1080 points on every Apple TV).
+    override var preferredPlayerViewFrame: CGRect {
+        let screen = view.window?.bounds.size ?? CGSize(width: 1920, height: 1080)
+        let width = (screen.width * 0.42).rounded()
+        return CGRect(x: 80, y: 80, width: width, height: (width * 9 / 16).rounded())
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        // Clear, so the video shows through in its corner.
+        view.backgroundColor = .clear
+        let content = TVUpNextScreen(upNext: upNext, playerFrame: preferredPlayerViewFrame,
+                                     acceptsAt: { [weak self] in self?.dateOfAutomaticAcceptance },
+                                     playNow: { [weak self] in self?.dismissContentProposal(for: .accept, animated: true) },
+                                     cancel: { [weak self] in
+                                         self?.upNext.closed()
+                                         self?.onCancel()
+                                         self?.dismissContentProposal(for: .defer, animated: true)
+                                     },
+                                     pick: { [weak self] video in
+                                         guard let self else { return }
+                                         let play = self.upNext.play
+                                         self.upNext.closed()
+                                         self.dismissContentProposal(for: .defer, animated: true) { play(video) }
+                                     })
+        let host = UIHostingController(rootView: content)
+        host.view.backgroundColor = .clear
+        addChild(host)
+        host.view.frame = view.bounds
+        host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(host.view)
+        host.didMove(toParent: self)
+        self.host = host
+    }
+
+    private weak var host: UIViewController?
+    override var preferredFocusEnvironments: [UIFocusEnvironment] { host.map { [$0] } ?? super.preferredFocusEnvironments }
+}
+
+private struct TVUpNextScreen: View {
+    let upNext: PlaybackSession.UpNext
+    let playerFrame: CGRect
+    let acceptsAt: () -> Date?
+    let playNow: () -> Void
+    let cancel: () -> Void
+    let pick: (VideoSummary) -> Void
+    @FocusState private var onPlayNow: Bool
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            // Dark everywhere but where the video plays on.
+            Color.black.opacity(0.94)
+                .mask {
+                    Rectangle()
+                        .overlay(alignment: .topLeading) {
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .frame(width: playerFrame.width, height: playerFrame.height)
+                                .offset(x: playerFrame.minX, y: playerFrame.minY)
+                                .blendMode(.destinationOut)
+                        }
+                        .compositingGroup()
+                }
+                .ignoresSafeArea()
+            VStack(alignment: .leading, spacing: 50) {
+                HStack(alignment: .top, spacing: 60) {
+                    // Room for the video playing on, which the player draws here.
+                    Color.clear.frame(width: playerFrame.width, height: playerFrame.height)
+                    VStack(alignment: .leading, spacing: 18) {
+                        TimelineView(.periodic(from: .now, by: 1)) { context in
+                            let left = acceptsAt().map { max(0, Int(ceil($0.timeIntervalSince(context.date)))) }
+                            Text(left.map { "Up next in \($0)" } ?? "Up Next")
+                                .font(.headline).foregroundStyle(Color.metubeRed)
+                                .contentTransition(.numericText(countsDown: true))
+                        }
+                        VideoThumbnail(video: upNext.video, cornerRadius: 16)
+                            .frame(width: 360, height: 203)
+                        Text(upNext.video.displayTitle)
+                            .font(.title3.weight(.bold)).lineLimit(2)
+                            .frame(maxWidth: 760, alignment: .leading)
+                        if let author = upNext.video.author {
+                            Text(author).font(.callout).foregroundStyle(.secondary)
+                        }
+                        HStack(spacing: 24) {
+                            Button(action: playNow) { Label("Play Now", systemImage: "play.fill") }
+                                .actionButtonStyle(prominent: .metubeRed)
+                                .focused($onPlayNow)
+                            Button(action: cancel) { Text("Cancel") }
+                                .actionButtonStyle()
+                        }
+                        .padding(.top, 8)
+                    }
+                }
+                if !upNext.others.isEmpty {
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text("More to Watch").font(.headline)
+                        HStack(alignment: .top, spacing: 40) {
+                            ForEach(upNext.others.prefix(4)) { video in
+                                Button { pick(video) } label: {
+                                    VStack(alignment: .leading, spacing: 10) {
+                                        VideoThumbnail(video: video, cornerRadius: 12)
+                                            .frame(width: 320, height: 180)
+                                        Text(video.displayTitle).font(.callout.weight(.semibold)).lineLimit(2)
+                                    }
+                                    .frame(width: 320, alignment: .leading)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.top, playerFrame.minY)
+            .padding(.leading, playerFrame.minX)
+            .padding(.trailing, 80)
+        }
+        .defaultFocus($onPlayNow, true)
+        // Play Now has focus as it appears, not the first of the other videos below it.
+        .onAppear { onPlayNow = true }
+        .task { try? await Task.sleep(for: .milliseconds(150)); onPlayNow = true }
+    }
+}
+#endif
 #endif
 
 // MARK: - Legible secondary text

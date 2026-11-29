@@ -161,6 +161,14 @@ struct GlassPlayer: View {
                 .allowsHitTesting(showControls)
                 .animation(.easeInOut(duration: 0.25), value: showControls)
             #if os(iOS)
+            // A double tap with the controls hidden: that side's skip button alone, where it sits.
+            if let echo = skipEcho, !showControls {
+                skipEchoView(forward: echo.forward)
+                    .transition(.opacity.combined(with: .scale(scale: 0.85)))
+                    .allowsHitTesting(false)
+            }
+            #endif
+            #if os(iOS)
             if let zoomNote {
                 Text(zoomNote)
                     .font(.callout.weight(.semibold))
@@ -244,6 +252,21 @@ struct GlassPlayer: View {
             focused = true
             revealControls()
             registerCommands()
+            #if DEBUG && os(iOS)
+            // `--demo-double-tap`: a double tap on the right half after 7 s, then the left after 9 s,
+            // as two real taps in quick succession (for checking what shows).
+            if CommandLine.arguments.contains("--demo-double-tap") {
+                Task {
+                    for (delay, x) in [(7.0, 0.8), (2.0, 0.2)] {
+                        try? await Task.sleep(for: .seconds(delay))
+                        let point = CGPoint(x: (playerWidth > 0 ? playerWidth : 400) * x, y: 80)
+                        tapped(at: point)
+                        try? await Task.sleep(for: .milliseconds(120))
+                        tapped(at: point)
+                    }
+                }
+            }
+            #endif
             PictureInPictureOwner.appeared(host)
             // Picture in Picture keeps the session alive after its page closes.
             let layerHost = host
@@ -585,6 +608,11 @@ struct GlassPlayer: View {
     @State private var lastTap: (time: Date, point: CGPoint)?
     /// Bumped by a double tap on that side: its skip button pops.
     @State private var skipPulses = (back: 0, forward: 0)
+    /// The skip button shown by itself after a double tap while the controls are hidden.
+    @State private var skipEcho: (forward: Bool, id: UUID)?
+    /// A single tap waits this long in case it's the first of a double tap, so the controls don't
+    /// flash up and away on the way to a skip.
+    @State private var pendingTap: Task<Void, Never>?
 
     /// Mac: click plays or pauses; a double click goes full screen (and undoes the first click's pause).
     /// iPhone: tap shows or hides the controls; a double tap on either half skips 10 seconds.
@@ -604,9 +632,16 @@ struct GlassPlayer: View {
         }
         #else
         if isDouble {
+            pendingTap?.cancel()
+            pendingTap = nil
             doubleTap(at: point)
         } else {
-            controlsVisible ? hideNow() : revealControls()
+            pendingTap?.cancel()
+            pendingTap = Task {
+                try? await Task.sleep(for: .milliseconds(280))
+                guard !Task.isCancelled else { return }
+                controlsVisible ? hideNow() : revealControls()
+            }
         }
         #endif
     }
@@ -620,12 +655,45 @@ struct GlassPlayer: View {
     #if os(iOS)
     @State private var playerWidth: CGFloat = 0
 
-    /// The controls come up and their own skip button pops, so it's clear which one was pressed.
+    /// Skips 10 seconds, and that side's skip button pops: in place when the controls are showing
+    /// (they stay as they are), or by itself, where it sits, when they're hidden. Nothing else comes up.
     private func doubleTap(at point: CGPoint) {
         let forward = point.x > (playerWidth > 0 ? playerWidth : 400) / 2
         session.skip(by: forward ? 10 : -10)
         if forward { skipPulses.forward += 1 } else { skipPulses.back += 1 }
-        revealControls()
+        if showControls {
+            revealControls()  // keeps them up a little longer
+            return
+        }
+        let id = UUID()
+        withAnimation(.snappy(duration: 0.18)) { skipEcho = (forward, id) }
+        Task {
+            try? await Task.sleep(for: .seconds(0.75))
+            guard skipEcho?.id == id else { return }
+            withAnimation(.easeOut(duration: 0.25)) { skipEcho = nil }
+        }
+    }
+
+    /// Where the skip buttons sit: their size and distance from the middle (as the transport lays
+    /// them out), so the lone button appears exactly where the real one is.
+    private var skipButtonPlace: (size: CGFloat, offset: CGFloat) {
+        if isFullScreen && Self.isPhone { return (60, 40 + 56 + 30) }
+        if isCompact { return (54, 36 + 34 + 27) }
+        return (60, 130)
+    }
+
+    private func skipEchoView(forward: Bool) -> some View {
+        let place = skipButtonPlace
+        return Image(systemName: forward ? "goforward.10" : "gobackward.10")
+            .font(.system(size: place.size * 0.4, weight: .semibold))
+            .foregroundStyle(.white)
+            .symbolEffect(.bounce, value: forward ? skipPulses.forward : skipPulses.back)
+            .frame(width: place.size, height: place.size)
+            .glassEffect(.regular, in: .circle)
+            .modifier(SkipPop(pulse: forward ? skipPulses.forward : skipPulses.back))
+            .offset(x: forward ? place.offset : -place.offset)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .accessibilityHidden(true)
     }
     #endif
 

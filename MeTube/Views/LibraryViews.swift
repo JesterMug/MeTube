@@ -282,7 +282,8 @@ struct HistoryView: View {
     #if os(macOS)
     @State private var pageWidth: CGFloat = 0
 
-    /// The days as rows (with the time each was watched; click to select, Delete to remove), and
+    /// The days as rows (with the time each was watched; click to select, double-click or Return to
+    /// play, Delete to remove, right-click for the video's menu or to remove several), and
     /// beside them, when the window is wide enough, this week's watching and what was left unfinished.
     private func macPage(_ groups: [(day: Date, records: [WatchRecord])]) -> some View {
         let showsSide = pageWidth > 920 && query.isEmpty && !isSelecting
@@ -291,7 +292,24 @@ struct HistoryView: View {
                 ForEach(groups, id: \.day) { group in
                     Section {
                         ForEach(group.records) { record in
-                            HistoryRow(record: record) { remove([record]) }
+                            // Plain rows, so a click selects (a link in each took the click and opened the video).
+                            // In Select, each has a tick circle and a click adds or takes away that row.
+                            HStack(spacing: 10) {
+                                if isSelecting {
+                                    let picked = selection.contains(record.persistentModelID)
+                                    Image(systemName: picked ? "checkmark.circle.fill" : "circle")
+                                        .font(.title3)
+                                        .foregroundStyle(picked ? AnyShapeStyle(Color.metubeRed) : AnyShapeStyle(.secondary))
+                                        .contentTransition(.symbolEffect(.replace))
+                                        .accessibilityHidden(true)
+                                }
+                                HistoryRow(record: record, isSelecting: true) { remove([record]) }
+                            }
+                            .contentShape(Rectangle())
+                            // In Select, a click adds or takes away the row (the list's own selection would
+                            // replace the picks with each click, and highlight only the last).
+                            .gesture(TapGesture().onEnded { toggle(record) }, isEnabled: isSelecting)
+                            .selectionDisabled(isSelecting)
                                 .tag(record.persistentModelID)
                                 .listRowSeparator(.hidden)
                                 .padding(.vertical, 3)
@@ -307,6 +325,20 @@ struct HistoryView: View {
             .listStyle(.inset)
             .scrollContentBackground(.hidden)
             .onDeleteCommand { remove(selectedRecords) }
+            .contextMenu(forSelectionType: PersistentIdentifier.self) { ids in
+                let chosen = visibleRecords.filter { ids.contains($0.persistentModelID) }
+                if chosen.count == 1, let record = chosen.first {
+                    Button("Remove from History", systemImage: "minus.circle", role: .destructive) { remove([record]) }
+                    Divider()
+                    VideoContextMenu(video: record.summary)
+                } else if !chosen.isEmpty {
+                    Button("Remove \(chosen.count) from History", systemImage: "minus.circle", role: .destructive) { remove(chosen) }
+                }
+            } primaryAction: { ids in
+                // Double-click or Return: the video (the first, when several are picked).
+                guard let record = visibleRecords.first(where: { ids.contains($0.persistentModelID) }) else { return }
+                DeepLinkRouter.shared.open(.video(id: record.videoId, title: record.title))
+            }
             if showsSide {
                 ScrollView {
                     VStack(spacing: 14) {

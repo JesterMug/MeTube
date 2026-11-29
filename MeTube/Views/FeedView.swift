@@ -140,8 +140,14 @@ struct FeedView: View {
                 ToolbarItem(placement: .topBarTrailing) { filterMenu }
                 ToolbarSpacer(.fixed, placement: .topBarTrailing)
             }
-            // The avatar on a glass button, as the filter beside it.
-            ToolbarItem(placement: .topBarTrailing) { ProfileMenu(size: 30) }
+            // The avatar filling a round glass button of its own (the bar's shared glass would draw a
+            // capsule around it, a little wider than tall).
+            ToolbarItem(placement: .topBarTrailing) {
+                ProfileMenu(size: 36)
+                    .padding(4)
+                    .glassEffect(.regular.interactive(), in: .circle)
+            }
+            .sharedBackgroundVisibility(.hidden)
         }
         #endif
         #if os(iOS)

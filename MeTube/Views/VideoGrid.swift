@@ -30,6 +30,9 @@ struct VideoCard: View {
     #if os(iOS)
     @Environment(\.videoTransition) private var transition
     #endif
+    #if os(tvOS)
+    @FocusState private var focused: Bool
+    #endif
 
     var body: some View {
         #if os(tvOS)
@@ -37,6 +40,7 @@ struct VideoCard: View {
         VStack(alignment: .leading, spacing: 14) {
             NavigationLink(value: Route.video(video)) { VideoThumbnail(video: video, progress: progress) }
                 .buttonStyle(.card)
+                .focused($focused)
                 .videoMenu(video)
             captions
         }
@@ -113,6 +117,11 @@ struct VideoCard: View {
 
     private var captions: some View {
         VStack(alignment: .leading, spacing: 5) {
+            #if os(tvOS)
+            // Two lines at most, always the same height, so every card's picture is the same size; the
+            // focused card's title slides along to show the rest.
+            TVCardTitle(text: video.displayTitle, isFocused: focused)
+            #else
             Text(video.displayTitle)
                 #if os(iOS)
                 .font(.system(size: 15.5, weight: .semibold))
@@ -123,6 +132,7 @@ struct VideoCard: View {
                 .lineLimit(3)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
+            #endif
             // Channel, then views and age: each on one line, never broken mid-phrase.
             VStack(alignment: .leading, spacing: 1) {
                 if showsChannel, let author = video.author { Text(author).lineLimit(1) }
@@ -138,6 +148,71 @@ struct VideoCard: View {
         }
     }
 }
+
+#if os(tvOS)
+/// A card's title on Apple TV: two lines, always taking two lines' height. When its card is focused and
+/// the title doesn't fit, it becomes one line that slides along to its end and back (as Apple's TV
+/// apps do), after a moment's pause so a quick pass over the cards doesn't set it going.
+struct TVCardTitle: View {
+    let text: String
+    let isFocused: Bool
+    var font: Font = .headline
+
+    /// Whether two lines cut it short, and how far the one-line form runs past the box.
+    @State private var cutShort = false
+    @State private var overrun: CGFloat = 0
+    @State private var offset: CGFloat = 0
+
+    var body: some View {
+        let sliding = isFocused && cutShort
+        // The two lines' height, kept whatever is shown.
+        Text(verbatim: "A\nA").font(font).lineLimit(2).hidden()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .topLeading) {
+                Text(text).font(font).lineLimit(2).multilineTextAlignment(.leading)
+                    .opacity(sliding ? 0 : 1)
+            }
+            .overlay(alignment: .topLeading) {
+                if sliding {
+                    GeometryReader { box in
+                        Text(text).font(font).lineLimit(1).fixedSize()
+                            .offset(x: offset)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { overrun = max(0, $0 - box.size.width) }
+                    }
+                    .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.92),
+                                                 .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing))
+                    .transition(.opacity)
+                }
+            }
+            // Measured once: the whole title, unwrapped, against what two lines hold.
+            .background {
+                ViewThatFits(in: .vertical) {
+                    Text(text).font(font).fixedSize(horizontal: false, vertical: true).hidden()
+                        .onAppear { cutShort = false }
+                    Color.clear.onAppear { cutShort = true }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .animation(.easeInOut(duration: 0.25), value: sliding)
+            .task(id: sliding) {
+                offset = 0
+                guard sliding else { return }
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(1.2))
+                    guard !Task.isCancelled, overrun > 0 else { continue }
+                    let duration = Double(overrun) / 60  // 60 points a second: readable on a TV
+                    withAnimation(.linear(duration: duration)) { offset = -overrun - 24 }
+                    try? await Task.sleep(for: .seconds(duration + 1.6))
+                    guard !Task.isCancelled else { return }
+                    withAnimation(.easeOut(duration: 0.3)) { offset = 0 }
+                    try? await Task.sleep(for: .seconds(1))
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(text)
+    }
+}
+#endif
 
 extension VideoSummary {
     var metadataLine: String {

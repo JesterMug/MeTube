@@ -124,48 +124,6 @@ struct AccentSwitch: ToggleStyle {
 #endif
 
 #if os(tvOS)
-/// Back with the sidebar open closes the sidebar (as the TV app does), instead of leaving KoTube for
-/// the Home Screen, which is what tvOS does with that press. Neither SwiftUI nor UIKit says on tvOS
-/// whether the sidebar is open, but focus does: the sidebar is drawn in a layer of its own beside
-/// KoTube's pages, so focus on a view outside the pages (with nothing presented over them) is focus
-/// in the sidebar. Back is caught then, and focus moved to the page, which folds the sidebar away.
-struct TVSidebarBackHook: UIViewRepresentable {
-    func makeUIView(context: Context) -> Hook { Hook() }
-    func updateUIView(_ view: Hook, context: Context) {}
-
-    final class Hook: UIView, UIGestureRecognizerDelegate {
-        private weak var back: UITapGestureRecognizer?
-
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            guard let window, back == nil else { return }
-            let back = UITapGestureRecognizer(target: self, action: #selector(closeSidebar))
-            back.allowedPressTypes = [NSNumber(value: UIPress.PressType.menu.rawValue)]
-            back.delegate = self
-            window.addGestureRecognizer(back)
-            self.back = back
-        }
-
-        /// The press is ours only while the sidebar has focus; otherwise everything works as before.
-        override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-            gestureRecognizer === back ? pages != nil : super.gestureRecognizerShouldBegin(gestureRecognizer)
-        }
-
-        /// KoTube's pages, when focus is in the sidebar beside them (nil otherwise).
-        private var pages: UIViewController? {
-            guard let window, let root = window.rootViewController, root.presentedViewController == nil,
-                  let focused = UIFocusSystem.focusSystem(for: window)?.focusedItem as? UIView,
-                  !focused.isDescendant(of: root.view) else { return nil }
-            return root
-        }
-
-        @objc private func closeSidebar() {
-            guard let window, let pages else { return }
-            UIFocusSystem.focusSystem(for: window)?.requestFocusUpdate(to: pages)
-        }
-    }
-}
-
 /// A whole row as one focusable item on Apple TV: when focused it lifts onto a soft plate, instead of
 /// the default effect landing on one image inside it.
 struct TVRowButtonStyle: ButtonStyle {

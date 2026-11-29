@@ -527,7 +527,6 @@ struct RootView: View {
         }
         .tabViewStyle(.sidebarAdaptable)
         .tabViewSidebarHeader { TVSidebarProfile { askingWhoIsWatching = true } }
-        .background(TVSidebarBackHook())
     }
 
     /// The stacks of the sidebar's library pages and Settings.

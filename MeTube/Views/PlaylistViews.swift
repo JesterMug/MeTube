@@ -85,6 +85,11 @@ struct PlaylistView: View {
     private var showsTable: Bool { tableSetting.value }
     @State private var tableSelection: Set<String> = []
     @State private var sortOrder: [KeyPathComparator<PlaylistRow>] = []
+    /// The table's rows, built when what they show changes (the list, lengths, progress, the search,
+    /// the sort), not on every redraw: Watch Later can hold a thousand videos, each read from its
+    /// encrypted fields, and building them all each time kept the Mac busy while a video played.
+    @State private var builtRows: [PlaylistRow] = []
+    @State private var rowsRebuild: Task<Void, Never>?
     #endif
 
     /// Makes this playlist a shared one and goes to its page, which opens the sheet to invite people.
@@ -384,7 +389,8 @@ struct PlaylistView: View {
                 .padding(.horizontal, Layout.pagePadding)
                 .padding(.top, 8)
                 .padding(.bottom, 18)
-            let rows = macRows
+            // (Before the first build has landed, the rows are built here once.)
+            let rows = builtRows.isEmpty && !items.isEmpty ? macRows : builtRows
             Table(of: PlaylistRow.self, selection: $tableSelection, sortOrder: $sortOrder) {
                 TableColumn("#", value: \.position) { row in
                     Text(row.position.formatted())
@@ -394,10 +400,10 @@ struct PlaylistView: View {
                 .width(min: 28, ideal: 36, max: 52)
                 TableColumn("Title", value: \.title) { row in
                     HStack(spacing: 12) {
-                        VideoThumbnail(video: row.item.summary, progress: row.progress, cornerRadius: 6, maxPixels: 220)
+                        VideoThumbnail(video: row.summary, progress: row.progress, cornerRadius: 6, maxPixels: 220)
                             .frame(width: 88)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(row.item.summary.displayTitle).lineLimit(2)
+                            Text(row.title).lineLimit(2)
                             if let state = row.state {
                                 Text(state).font(.caption).foregroundStyle(.muted)
                             }
@@ -424,7 +430,7 @@ struct PlaylistView: View {
                 // Each row drags as its YouTube link (so it can go to Messages or a browser too); dropped
                 // between rows of this list, it moves there.
                 ForEach(rows) { row in
-                    TableRow(row).draggable(row.item.summary.watchURL)
+                    TableRow(row).draggable(row.summary.watchURL)
                 }
                 .dropDestination(for: URL.self) { index, urls in
                     reorder(urls.compactMap(Self.videoId(in:)), toRow: index, of: rows)
@@ -441,9 +447,17 @@ struct PlaylistView: View {
             }
             .onDeleteCommand(perform: isLiked ? nil : { removeSelected() })
             .overlay {
-                if shownItems.isEmpty { ContentUnavailableView.search(text: query) }
+                if rows.isEmpty { ContentUnavailableView.search(text: query) }
             }
         }
+        .onAppear { rebuildRows() }
+        .onChange(of: query) { rebuildRows() }
+        .onChange(of: sortOrder) { rebuildRows() }
+        .onChange(of: progress) { rebuildRows() }
+        .onChange(of: items.count) { rebuildRows() }
+        // Saves (a video added or moved, lengths filled in, iCloud) arrive in bursts: once they settle.
+        .onReceive(NotificationCenter.libraryChanged) { rebuildRows(after: .milliseconds(400)) }
+        .onDisappear { rowsRebuild?.cancel() }
     }
 
     private var macHeader: some View {
@@ -512,6 +526,16 @@ struct PlaylistView: View {
         }
         if !sortOrder.isEmpty { rows.sort(using: sortOrder) }
         return rows
+    }
+
+    /// Builds the rows again (at once, or after saves have settled for a moment: they come in bursts).
+    private func rebuildRows(after delay: Duration = .zero) {
+        rowsRebuild?.cancel()
+        rowsRebuild = Task {
+            if delay > .zero { try? await Task.sleep(for: delay) }
+            guard !Task.isCancelled else { return }
+            builtRows = macRows
+        }
     }
 
     /// The video a dragged link is to, if it's a YouTube watch link.
@@ -1078,6 +1102,8 @@ struct PlaylistCover: View {
 /// One video of a playlist as the Mac's table shows it, with the values its columns sort by.
 struct PlaylistRow: Identifiable {
     let item: PlaylistItem
+    /// Read from the item once, as the row is made (its fields are encrypted, and cells redraw often).
+    let summary: VideoSummary
     let position: Int
     let progress: Double?
     let id: String
@@ -1091,9 +1117,9 @@ struct PlaylistRow: Identifiable {
         self.position = position
         self.progress = progress
         id = item.videoId
-        title = item.summary.displayTitle
+        summary = item.summary
+        title = summary.displayTitle
         channel = item.author ?? ""
-        // The stored length, or the one written on the picture ("1:02:03").
         // The stored length, else the one the picture's badge shows (learnt since it was saved).
         length = item.lengthSeconds ?? DurationStore.shared.seconds(for: item.videoId) ?? 0
         added = item.addedAt

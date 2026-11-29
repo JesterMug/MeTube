@@ -25,6 +25,9 @@ struct DownloadButton: View {
                 if let item { Text(verbatim: "\(item.qualityLabel) · \(formatBytes(item.bytes))") }
                 if let credit = item?.license { Text(credit) }
                 Button("Delete Download", systemImage: "trash", role: .destructive) { downloads.remove(video.id) }
+            case .queued?:
+                Text("Waiting to Download")
+                Button("Cancel Download", systemImage: "xmark", role: .destructive) { downloads.remove(video.id) }
             case .downloading?, .preparing?:
                 Button("Pause", systemImage: "pause") { downloads.pause(video.id) }
                 Button("Cancel Download", systemImage: "xmark", role: .destructive) { downloads.remove(video.id) }
@@ -85,6 +88,8 @@ struct DownloadButton: View {
         case .finished?:
             Label("Downloaded", systemImage: "checkmark.circle.fill")
                 .contentTransition(.symbolEffect(.replace))
+        case .queued?:
+            Label("Waiting", systemImage: "clock")
         case .downloading?, .preparing?, .paused?:
             Label {
                 Text(item?.state == .paused ? "Paused" : "\(Int((item?.progress ?? 0) * 100))%").monospacedDigit()
@@ -267,6 +272,7 @@ struct DownloadsView: View {
         let state: String = switch item.state {
         case .finished: "\(item.qualityLabel) · \(formatBytes(item.bytes))" + (item.license != nil ? " · CC BY" : "")
         case .downloading: "Downloading \(Int(item.progress * 100))% · \(item.qualityLabel)"
+        case .queued: "Waiting"
         case .preparing: "Preparing…"
         case .paused: "Paused · \(Int(item.progress * 100))%"
         case .failed: item.error ?? "Failed"

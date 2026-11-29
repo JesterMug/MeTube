@@ -144,6 +144,9 @@ struct PlaylistView: View {
                 .frame(maxWidth: fill ? .infinity : nil)
         }
         .actionButtonStyle()
+        #if !os(tvOS)
+        PlaylistDownloadButton(playlistId: playlistId, videos: items.map(\.summary))
+        #endif
     }
     private var isWatchLater: Bool { playlistId == Playlist.watchLaterId }
 
@@ -279,13 +282,13 @@ struct PlaylistView: View {
                     #if !os(tvOS)
                     Menu("Download All", systemImage: "arrow.down.circle") {
                         ForEach(DownloadManager.heights, id: \.self) { height in
-                            Button { DownloadManager.shared.download(all: items.map(\.summary), height: height) } label: {
+                            Button { DownloadManager.shared.download(all: items.map(\.summary), height: height, group: playlistId) } label: {
                                 Text(verbatim: "\(height)p")
                             }
                         }
                         // A playlist of music, as music.
                         Button("Audio Only", systemImage: "music.note") {
-                            DownloadManager.shared.download(all: items.map(\.summary), height: DownloadManager.audio)
+                            DownloadManager.shared.download(all: items.map(\.summary), height: DownloadManager.audio, group: playlistId)
                         }
                     }
                     .disabled(items.isEmpty)
@@ -698,6 +701,7 @@ struct PlaylistView: View {
                 Button { playAll(shuffled: true) } label: {
                     Label("Shuffle", systemImage: "shuffle").frame(maxWidth: .infinity)
                 }
+                PlaylistDownloadButton(playlistId: playlistId, videos: items.map(\.summary), matchesBordered: true)
             }
             .buttonStyle(.bordered)
             .buttonBorderShape(.capsule)
@@ -762,7 +766,8 @@ struct LibraryView: View {
     /// thousands of saved videos, and the page would otherwise re-read them all after every save).
     @State private var stats: [String: PlaylistStats] = [:]
     #if !os(tvOS)
-    @State private var hasHistory = false
+    /// The video watched last: History's picture (nil with nothing watched).
+    @State private var latestWatched: VideoSummary?
     #endif
     @State private var statsRefresh: Task<Void, Never>?
 
@@ -774,7 +779,8 @@ struct LibraryView: View {
                 #if !os(tvOS)
                 NavigationLink(value: Route.recap) { RecapBanner() }
                     .buttonStyle(.pressable)
-                libraryRows
+                libraryTiles
+                    .onGeometryChange(for: Int.self) { $0.size.width >= 640 ? 4 : 2 } action: { tilesAcross = $0 }
                 #endif
                 VStack(alignment: .leading, spacing: 14) {
                     HStack {
@@ -796,10 +802,10 @@ struct LibraryView: View {
                             .buttonStyle(.tvRow)
                     }
                     #else
-                    // Covers in a grid, as albums are shown.
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 14, alignment: .top)], alignment: .leading, spacing: 18) {
+                    // One column on iPhone, more side by side where there's room.
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: 12, alignment: .top)], alignment: .leading, spacing: 12) {
                         ForEach(playlists.filter { !$0.isBuiltIn }) { list in
-                            NavigationLink(value: Route.playlist(list.playlistId)) { playlistCard(list) }
+                            NavigationLink(value: Route.playlist(list.playlistId)) { playlistTile(list) }
                                 .buttonStyle(.pressable)
                         }
                     }
@@ -869,12 +875,12 @@ struct LibraryView: View {
         let profile = Profiles.currentId
         let newStats = await worker.playlistStats(profile: profile)
         #if !os(tvOS)
-        let history = await worker.hasHistory(profile: profile)  // the History tile (the sidebar on Apple TV)
+        let latest = await worker.latestWatched(profile: profile)  // the History tile (the sidebar on Apple TV)
         #endif
         guard !Task.isCancelled else { return }
         if newStats != stats { stats = newStats }
         #if !os(tvOS)
-        if history != hasHistory { hasHistory = history }
+        if latest?.id != latestWatched?.id { latestWatched = latest }
         #endif
     }
 
@@ -889,22 +895,24 @@ struct LibraryView: View {
     }
 
     #if !os(tvOS)
-    /// Watch Later, Liked, History and Downloads: one list, each with its symbol in its own colour and
-    /// how many there are.
-    private var libraryRows: some View {
-        VStack(spacing: 0) {
-            libraryRow("Watch Later", "clock", .indigo, detail: count(Playlist.watchLaterId).formatted(), route: .playlist(Playlist.watchLaterId))
-            Divider().padding(.leading, 58)
-            libraryRow("Liked", "hand.thumbsup", .pink, detail: count(Playlist.likedId).formatted(), route: .playlist(Playlist.likedId))
-            Divider().padding(.leading, 58)
-            libraryRow("History", "clock.arrow.circlepath", .cyan, detail: hasHistory ? nil : "Nothing yet", route: .history)
-            Divider().padding(.leading, 58)
-            libraryRow("Downloads", "arrow.down.circle", .green, detail: downloadsDetail, route: .downloads)
+    /// Watch Later, Liked, History and Downloads as big tiles: each in its own colour over the picture
+    /// of its latest video, two across on iPhone and four where there's room.
+    private var libraryTiles: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: tilesAcross), spacing: 12) {
+            tile("Watch Later", "clock.fill", .indigo, detail: videoCount(count(Playlist.watchLaterId)),
+                 picture: stats[Playlist.watchLaterId]?.newest, route: .playlist(Playlist.watchLaterId))
+            tile("Liked", "hand.thumbsup.fill", .pink, detail: videoCount(count(Playlist.likedId)),
+                 picture: stats[Playlist.likedId]?.newest, route: .playlist(Playlist.likedId))
+            tile("History", "clock.arrow.circlepath", .teal, detail: latestWatched == nil ? "Nothing yet" : "Pick up again",
+                 picture: latestWatched, route: .history)
+            tile("Downloads", "arrow.down.circle.fill", .green, detail: downloadsDetail,
+                 picture: DownloadManager.shared.items.last(where: { $0.state == .finished })?.summary, route: .downloads)
         }
-        .background(Self.rowsBackground, in: .rect(cornerRadius: 22, style: .continuous))
     }
 
     @Environment(\.dynamicTypeSize) private var typeSize
+    /// Two across, or all four in a row where they fit (iPad, wide windows), never a gap at the end.
+    @State private var tilesAcross = 2
 
     #if os(iOS)
     private static let rowsBackground = Color(uiColor: .secondarySystemGroupedBackground)
@@ -912,47 +920,62 @@ struct LibraryView: View {
     private static let rowsBackground = Color.primary.opacity(0.06)
     #endif
 
-    private func libraryRow(_ title: String, _ symbol: String, _ color: Color, detail: String?, route: Route) -> some View {
+    private func tile(_ title: String, _ symbol: String, _ color: Color, detail: String, picture: VideoSummary?, route: Route) -> some View {
         NavigationLink(value: route) {
-            HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 2) {
                 Image(systemName: symbol)
-                    .font(.title3.weight(.medium))
-                    .foregroundStyle(color)
-                    .frame(width: 30)
-                if typeSize.isAccessibilitySize {
-                    // At the largest sizes the detail goes under the name rather than squeezing it.
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(title).foregroundStyle(.primary)
-                        if let detail { Text(detail).font(.subheadline).foregroundStyle(.secondary) }
-                    }
-                    Spacer(minLength: 8)
-                } else {
-                    Text(title).foregroundStyle(.primary)
-                    Spacer(minLength: 8)
-                    if let detail { Text(detail).foregroundStyle(.secondary).lineLimit(1) }
-                }
-                Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                    .font(.system(size: 17, weight: .semibold))
+                    .frame(width: 38, height: 38)
+                    .background(.white.opacity(0.2), in: .circle)
+                Spacer(minLength: 14)
+                Text(title).font(.headline.weight(.bold)).lineLimit(1).minimumScaleFactor(0.8)
+                Text(detail).font(.subheadline).foregroundStyle(.white.opacity(0.78)).lineLimit(1).minimumScaleFactor(0.8)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-            .frame(minHeight: 52)
-            .contentShape(Rectangle())
+            .foregroundStyle(.white)
+            .padding(14)
+            .frame(maxWidth: .infinity, minHeight: typeSize.isAccessibilitySize ? 170 : 132, alignment: .leading)
+            .background {
+                ZStack {
+                    Rectangle().fill(color.mix(with: .black, by: 0.35).gradient)
+                    if let picture {
+                        Color.clear.overlay {
+                            RemoteImage(url: URL(string: thumbnailURL(for: picture.id)), maxPixels: 640) { Color.clear }
+                                .scaledToFill()
+                        }
+                        .clipped()
+                        .opacity(0.5)
+                    }
+                    // The colour washes over the picture, deepest under the words.
+                    LinearGradient(colors: [color.opacity(0.35), color.mix(with: .black, by: 0.6).opacity(0.95)],
+                                   startPoint: .top, endPoint: .bottom)
+                }
+            }
+            .clipShape(.rect(cornerRadius: 22, style: .continuous))
+            .contentShape(.rect(cornerRadius: 22, style: .continuous))
         }
-        .buttonStyle(.plain)
-        .accessibilityValue(detail ?? "")
+        .buttonStyle(.pressable)
+        .accessibilityElement(children: .combine)
     }
 
-    /// A playlist as a square cover (its four newest videos, or the newest alone) over its name.
-    private func playlistCard(_ list: Playlist) -> some View {
+    /// A playlist as a row of its own: its newest picture with the next two stacked behind it, its
+    /// name, and how many videos and how long.
+    private func playlistTile(_ list: Playlist) -> some View {
         let listStats = stats[list.playlistId] ?? PlaylistStats()
         let total = listStats.seconds
-        return VStack(alignment: .leading, spacing: 6) {
-            PlaylistCover(videos: listStats.covers)
-            Text(list.name).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
-            Text(videoCount(listStats.count) + (total > 0 ? " · " + playlistLength(total, more: listStats.unknownLengths > 0) : ""))
-                .font(.footnote).foregroundStyle(.muted).lineLimit(2)
+        return HStack(spacing: 14) {
+            PlaylistStack(videos: listStats.covers, count: listStats.count)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(list.name).font(.body.weight(.semibold)).foregroundStyle(.primary).lineLimit(2)
+                // "+" while some lengths are still being looked up: the total so far, not the whole.
+                Text(videoCount(listStats.count) + (total > 0 ? " · " + playlistLength(total, more: listStats.unknownLengths > 0) : ""))
+                    .font(.subheadline).foregroundStyle(.muted).lineLimit(2)
+            }
+            Spacer(minLength: 4)
+            Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
         }
-        .contentShape(Rectangle())
+        .padding(10)
+        .background(Self.rowsBackground, in: .rect(cornerRadius: 18, style: .continuous))
+        .contentShape(.rect(cornerRadius: 18, style: .continuous))
         .accessibilityElement(children: .combine)
     }
     #endif
@@ -1064,6 +1087,144 @@ func playlistLength(_ seconds: Int, more: Bool) -> String {
 
 #if !os(tvOS)
 /// A playlist's square cover: four of its videos' pictures, or one filling it when there are fewer.
+#if !os(tvOS)
+/// A playlist's download button, beside Play All and Shuffle: downloads the videos one at a time from
+/// the top, shows how far along that is as a ring, and cancels them all or one by one.
+struct PlaylistDownloadButton: View {
+    let playlistId: String
+    let videos: [VideoSummary]
+    /// iPhone's playlist header: a round bordered button, as Play and Shuffle beside it are.
+    var matchesBordered = false
+    private let downloads = DownloadManager.shared
+
+    var body: some View {
+        let ids = Set(videos.map(\.id))
+        let mine = downloads.items.filter { ids.contains($0.id) }
+        let pending = mine.filter { [.queued, .preparing, .downloading, .paused].contains($0.state) }
+        let finished = mine.count { $0.state == .finished }
+        let missing = videos.filter { video in !mine.contains { $0.id == video.id && $0.state != .failed } }
+        // This run: the ones still to come and the ones done.
+        let total = pending.count + finished
+        let done = Double(finished) + pending.reduce(0) { $0 + ($1.state == .queued ? 0 : $1.progress) }
+        Menu {
+            if pending.isEmpty {
+                if missing.isEmpty {
+                    Text(finished == 1 ? "Downloaded" : "All \(finished) Downloaded")
+                } else {
+                    Section(missing.count == videos.count ? "Download \(videoCount(missing.count))"
+                                                          : "Download the Other \(videoCount(missing.count))") {
+                        ForEach(DownloadManager.heights, id: \.self) { height in
+                            Button { start(missing, height: height) } label: { Text(verbatim: "\(height)p") }
+                        }
+                        Button("Audio Only", systemImage: "music.note") { start(missing, height: DownloadManager.audio) }
+                    }
+                }
+            } else {
+                Section("\(finished) of \(total) Downloaded") {
+                    Button("Cancel All", systemImage: "xmark.circle", role: .destructive) {
+                        downloads.cancel(pending.map(\.id))
+                    }
+                }
+                // In the order they'll download: the one going first, then the rest.
+                Section("Downloading") {
+                    ForEach(pending.sorted { order($0) < order($1) }.prefix(15)) { item in
+                        Button(role: .destructive) { downloads.remove(item.id) } label: {
+                            Label(item.summary.displayTitle, systemImage: item.state == .queued ? "clock" : "xmark")
+                        }
+                    }
+                    if pending.count > 15 { Text("and \(pending.count - 15) more") }
+                }
+            }
+        } label: {
+            Label {
+                Text(pending.isEmpty ? (missing.isEmpty ? "Downloaded" : "Download") : "Downloading")
+            } icon: {
+                if !pending.isEmpty {
+                    ProgressRing(progress: total > 0 ? done / Double(total) : 0,
+                                 paused: !pending.contains { $0.state != .paused }, size: 18)
+                        .overlay { Image(systemName: "stop.fill").font(.system(size: 6, weight: .bold)).foregroundStyle(Color.metubeRed) }
+                } else {
+                    Image(systemName: missing.isEmpty ? "checkmark.circle.fill" : "arrow.down.circle")
+                        .contentTransition(.symbolEffect(.replace))
+                }
+            }
+            .labelStyle(.iconOnly)
+        }
+        .menuIndicator(.hidden)
+        .modifier(DownloadButtonLook(bordered: matchesBordered))
+        .disabled(videos.isEmpty)
+        .accessibilityLabel(pending.isEmpty ? (missing.isEmpty ? "Downloaded" : "Download") : "Downloading, \(finished) of \(total)")
+        #if os(macOS)
+        .help(pending.isEmpty ? (missing.isEmpty ? "Every video is downloaded" : "Download these videos") : "\(finished) of \(total) downloaded")
+        #endif
+    }
+
+    private struct DownloadButtonLook: ViewModifier {
+        let bordered: Bool
+        func body(content: Content) -> some View {
+            if bordered {
+                content.buttonStyle(.bordered).buttonBorderShape(.circle)
+            } else {
+                content.actionButtonStyle()
+            }
+        }
+    }
+
+    private func order(_ item: DownloadManager.Item) -> (Int, Date) {
+        (item.state == .queued ? 1 : 0, item.addedAt)
+    }
+
+    private func start(_ videos: [VideoSummary], height: Int) {
+        downloads.download(all: videos, height: height, group: playlistId)
+    }
+}
+#endif
+
+#if !os(tvOS)
+/// A playlist's newest picture with the next two peeking out above it, as a stack of cards, and
+/// how many videos are in it.
+struct PlaylistStack: View {
+    let videos: [VideoSummary]
+    let count: Int
+    var width: CGFloat = 112
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            layer(videos.count > 2 ? videos[2] : nil, width: width - 24).offset(y: -8).opacity(0.4)
+            layer(videos.count > 1 ? videos[1] : nil, width: width - 12).offset(y: -4).opacity(0.7)
+            layer(videos.first, width: width)
+                .overlay(alignment: .bottomTrailing) {
+                    if count > 0 {
+                        Text("\(count)")
+                            .font(.caption2.weight(.bold).monospacedDigit())
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(.black.opacity(0.6), in: .capsule)
+                            .padding(5)
+                    }
+                }
+        }
+        .padding(.top, 8)
+        .accessibilityHidden(true)
+    }
+
+    private func layer(_ video: VideoSummary?, width: CGFloat) -> some View {
+        Color.clear
+            .frame(width: width, height: self.width * 9 / 16)
+            .overlay {
+                if let video {
+                    RemoteImage(url: URL(string: thumbnailURL(for: video.id)), maxPixels: 480) { Rectangle().fill(.quaternary) }
+                        .scaledToFill()
+                } else {
+                    Rectangle().fill(.quaternary)
+                        .overlay { if videos.isEmpty { Image(systemName: "list.and.film").foregroundStyle(.muted) } }
+                }
+            }
+            .clipShape(.rect(cornerRadius: 10, style: .continuous))
+    }
+}
+#endif
+
 struct PlaylistCover: View {
     let videos: [VideoSummary]
 

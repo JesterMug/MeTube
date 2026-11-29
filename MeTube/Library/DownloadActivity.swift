@@ -67,7 +67,7 @@ final class DownloadActivity {
         let paused = members.filter { $0.state == .paused }
         let counted = members.filter { $0.state != .failed }
         let done = counted.reduce(0.0) { $0 + ($1.state == .finished ? 1 : min(max($1.progress, 0), 1)) }
-        let current = running.first ?? paused.first ?? members.last { $0.state == .finished } ?? members[members.count - 1]
+        let current = running.first { $0.state != .queued } ?? running.first ?? paused.first ?? members.last { $0.state == .finished } ?? members[members.count - 1]
         let state = State(phase: !running.isEmpty ? .downloading : !paused.isEmpty ? .paused : .finished,
                           title: current.summary.displayTitle,
                           finished: members.count { $0.state == .finished },
@@ -206,6 +206,6 @@ extension DownloadActivity {
 #endif
 
 private extension DownloadManager.Item {
-    var isRunning: Bool { state == .preparing || state == .downloading }
+    var isRunning: Bool { state == .queued || state == .preparing || state == .downloading }
 }
 #endif

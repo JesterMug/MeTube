@@ -357,11 +357,11 @@ struct GlassPlayer: View {
                 HStack(spacing: 2) {
                     // iPhone full screen has them big in the middle instead.
                     if !(isFullScreen && Self.isPhone) {
-                        iconButton(session.playSymbol, session.playLabel, size: 20) {
+                        iconButton(session.playSymbol, session.playLabel, size: 22) {
                             session.togglePlayPause()
                         }
-                        iconButton("gobackward.10", "Back 10 seconds") { session.skip(by: -10) }
-                        iconButton("goforward.10", "Forward 10 seconds") { session.skip(by: 10) }
+                        iconButton("gobackward.10", "Back 10 seconds", pulse: skipPulses.back) { session.skip(by: -10) }
+                        iconButton("goforward.10", "Forward 10 seconds", pulse: skipPulses.forward) { session.skip(by: 10) }
                     }
                     // Next sits with the transport, where every player keeps it. (On iPhone in full
                     // screen the transport is big in the middle, so it leads the bar instead.)
@@ -393,7 +393,7 @@ struct GlassPlayer: View {
                     settingsButton
                     // On iPhone PiP always has room (the total time goes first); a narrow Mac window drops it.
                     if !narrowBar || isFullScreen {
-                        if showsAirPlay { AirPlayButton(player: session.player, size: 40) }
+                        if showsAirPlay { AirPlayButton(player: session.player, size: 44) }
                         iconButton("pip.enter", "Picture in Picture") { host.togglePictureInPicture() }
                     }
                     if let onToggleTheatre, !isFullScreen {
@@ -404,7 +404,7 @@ struct GlassPlayer: View {
                                isFullScreen ? "Exit Full Screen" : "Full Screen") { toggleFullScreen() }
                 }
                 .padding(.horizontal, 8)
-                .frame(height: 52)
+                .frame(height: 58)
                 .glassEffect(.regular, in: .capsule)
                 .onGeometryChange(for: Bool.self) { $0.size.width < 720 } action: { narrowBar = $0 }
             }
@@ -419,11 +419,11 @@ struct GlassPlayer: View {
             // While loading, the spinner has the middle to itself.
             if !session.isBuffering {
             HStack(spacing: 34) {
-                circleButton("gobackward.10", "Back 10 seconds", size: 48) { session.skip(by: -10) }
-                circleButton(session.playSymbol, session.playLabel, size: 64) {
+                circleButton("gobackward.10", "Back 10 seconds", size: 54, pulse: skipPulses.back) { session.skip(by: -10) }
+                circleButton(session.playSymbol, session.playLabel, size: 72) {
                     session.togglePlayPause()
                 }
-                circleButton("goforward.10", "Forward 10 seconds", size: 48) { session.skip(by: 10) }
+                circleButton("goforward.10", "Forward 10 seconds", size: 54, pulse: skipPulses.forward) { session.skip(by: 10) }
             }
             .transition(.opacity)
             }
@@ -440,9 +440,9 @@ struct GlassPlayer: View {
                         // On/off at a glance: filled and red when captions are showing.
                         Button { session.toggleCaptions(); revealControls() } label: {
                             Image(systemName: session.selectedCaption == nil ? "captions.bubble" : "captions.bubble.fill")
-                                .font(.system(size: 15, weight: .semibold))
+                                .font(.system(size: 16, weight: .semibold))
                                 .foregroundStyle(session.selectedCaption == nil ? Color.white : Color.metubeRed)
-                                .frame(width: 36, height: 36)
+                                .frame(width: 40, height: 40)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.bouncy)
@@ -451,7 +451,7 @@ struct GlassPlayer: View {
                     }
                     settingsButton
                         .padding(.horizontal, 2)
-                        .frame(height: 36)
+                        .frame(height: 40)
                         .glassEffect(.regular, in: .capsule)
                 }
                 Spacer()
@@ -536,7 +536,7 @@ struct GlassPlayer: View {
             .fixedSize()
             .font(.callout.weight(.semibold))
             .padding(.horizontal, 10)
-            .frame(height: 36)
+            .frame(height: 40)
             .contentShape(Rectangle())
         }
         .buttonStyle(.bouncy)
@@ -548,12 +548,14 @@ struct GlassPlayer: View {
         #endif
     }
 
-    private func iconButton(_ symbol: String, _ label: String, size: CGFloat = 17, action: @escaping () -> Void) -> some View {
+    private func iconButton(_ symbol: String, _ label: String, size: CGFloat = 19, pulse: Int = 0, action: @escaping () -> Void) -> some View {
         Button(action: { action(); revealControls() }) {
             Image(systemName: symbol)
                 .contentTransition(.symbolEffect(.replace))
                 .font(.system(size: size, weight: .semibold))
-                .frame(width: 40, height: 40)
+                .symbolEffect(.bounce, value: pulse)
+                .modifier(SkipPop(pulse: pulse))
+                .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.bouncy)
@@ -564,21 +566,25 @@ struct GlassPlayer: View {
     /// AirPlay, when there's a device to play to (or this is already playing on one).
     private var showsAirPlay: Bool { AirPlayRoutes.shared.available || session.player.isExternalPlaybackActive }
 
-    private func circleButton(_ symbol: String, _ label: String, size: CGFloat, action: @escaping () -> Void) -> some View {
+    private func circleButton(_ symbol: String, _ label: String, size: CGFloat, pulse: Int = 0, action: @escaping () -> Void) -> some View {
         Button(action: { action(); revealControls() }) {
             Image(systemName: symbol)
                 .contentTransition(.symbolEffect(.replace))
                 .font(.system(size: size * 0.4, weight: .semibold))
+                .symbolEffect(.bounce, value: pulse)
                 .frame(width: size, height: size)
         }
         .buttonStyle(.bouncy)
         .glassEffect(.regular.interactive(), in: .circle)
+        .modifier(SkipPop(pulse: pulse))
         .accessibilityLabel(label)
     }
 
     // MARK: Behaviour
 
     @State private var lastTap: (time: Date, point: CGPoint)?
+    /// Bumped by a double tap on that side: its skip button pops.
+    @State private var skipPulses = (back: 0, forward: 0)
 
     /// Mac: click plays or pauses; a double click goes full screen (and undoes the first click's pause).
     /// iPhone: tap shows or hides the controls; a double tap on either half skips 10 seconds.
@@ -614,10 +620,12 @@ struct GlassPlayer: View {
     #if os(iOS)
     @State private var playerWidth: CGFloat = 0
 
+    /// The controls come up and their own skip button pops, so it's clear which one was pressed.
     private func doubleTap(at point: CGPoint) {
         let forward = point.x > (playerWidth > 0 ? playerWidth : 400) / 2
         session.skip(by: forward ? 10 : -10)
-        showFlash(forward ? "goforward.10" : "gobackward.10", forward ? .trailing : .leading)
+        if forward { skipPulses.forward += 1 } else { skipPulses.back += 1 }
+        revealControls()
     }
     #endif
 
@@ -661,6 +669,20 @@ struct GlassPlayer: View {
         if let onToggleFullScreen { onToggleFullScreen() } else if isFullScreen { onExitFullScreen?() }
     }
 
+}
+
+/// A skip button popping when a double tap on its side used it: a quick swell and settle.
+private struct SkipPop: ViewModifier {
+    let pulse: Int
+
+    func body(content: Content) -> some View {
+        content.keyframeAnimator(initialValue: 1.0, trigger: pulse) { view, scale in
+            view.scaleEffect(scale)
+        } keyframes: { _ in
+            SpringKeyframe(1.22, duration: 0.14, spring: .snappy)
+            SpringKeyframe(1.0, duration: 0.32, spring: .bouncy)
+        }
+    }
 }
 
 private struct Flash: Equatable {
@@ -821,7 +843,9 @@ struct PlayerScrubber: View {
             let width = geo.size.width
             let duration = max(session.duration ?? 1, 1)
             let shown = dragTime ?? (active ? session.time : session.currentPosition)
-            let barHeight: CGFloat = compact ? 4 : (dragTime != nil || hoverX != nil ? 8 : 6)
+            let dragging = dragTime != nil
+            let barHeight: CGFloat = compact ? (dragging ? 9 : 5) : (dragging || hoverX != nil ? 9 : 6)
+            let knob: CGFloat = (compact ? 14 : 16) * (dragging ? 1.35 : 1)
             ZStack(alignment: .leading) {
                 HStack(spacing: session.chapters.count > 1 ? 3 : 0) {
                     ForEach(segments(duration: duration), id: \.start) { segment in
@@ -844,9 +868,9 @@ struct PlayerScrubber: View {
                         .accessibilityHidden(true)
                 }
                 Circle().fill(.white)
-                    .frame(width: compact ? 12 : 16, height: compact ? 12 : 16)
+                    .frame(width: knob, height: knob)
                     .shadow(color: .black.opacity(0.4), radius: 4, y: 1)
-                    .offset(x: width * shown / duration - (compact ? 6 : 8))
+                    .offset(x: width * shown / duration - knob / 2)
                 if let label = previewLabel(width: width, duration: duration) {
                     let size = bubbleSize
                     let half = size.width / 2 + 8
@@ -882,8 +906,12 @@ struct PlayerScrubber: View {
             }
             #endif
         }
-        .frame(height: compact ? 16 : 20)
+        // A tall strip to grab (a finger needn't land on the thin bar itself), laid out as if it
+        // were only as tall as it looks.
+        .frame(height: compact ? 40 : 32)
+        .padding(.vertical, compact ? -12 : -6)
         .animation(.easeOut(duration: 0.15), value: hoverX != nil)
+        .animation(.easeOut(duration: 0.15), value: dragTime != nil)
         #if DEBUG
         // `--demo-scrub`: hold the preview open at 40% (for checking its look).
         .onAppear {

@@ -200,6 +200,9 @@ struct RootView: View {
         // Handoff: the video another of your devices was playing, from the moment it was at.
         .onContinueUserActivity(SiriContext.watchingActivity) { activity in continueWatching(activity) }
         #endif
+        .onChange(of: appState.routeRequest?.serial) {
+            if let route = appState.routeRequest?.route { show(route) }
+        }
         // A profile deleted on another device while showing here: back to the main profile.
         .onChange(of: profiles.map(\.profileId)) { ProfileState.shared.checkStillExists(in: profiles) }
         // The app wears the colour of the profile showing (chosen when it was made, or since).

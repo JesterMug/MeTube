@@ -175,7 +175,10 @@ enum DemoLaunch {
         let real = ["dQw4w9WgXcQ", "jNQXAC9IVRw", "9bZkp7q19f0", "kJQP7kiw5Fk", "w6uX9jamcwQ", "fJ9rUzIMcZQ"]
         for i in 0..<count {
             let source = real[i % real.count]
-            let video = VideoSummary(id: "seed\(i)_\(source)", title: i % 7 == 0 ? "An unusually long video title that goes on and on to check wrapping across several lines \(i)" : "Seeded video \(i)",
+            // `--demo-real-videos`: the real videos themselves (they play and download), up to six.
+            let realOnes = CommandLine.arguments.contains("--demo-real-videos")
+            if realOnes, i >= real.count { break }
+            let video = VideoSummary(id: realOnes ? source : "seed\(i)_\(source)", title: i % 7 == 0 ? "An unusually long video title that goes on and on to check wrapping across several lines \(i)" : "Seeded video \(i)",
                                      author: "Seed Channel", channelId: nil, duration: "\(3 + i % 40):\(String(format: "%02d", i % 60))",
                                      thumbnail: "https://i.ytimg.com/vi/\(source)/hqdefault.jpg", views: "\(i)K views", published: "1 day ago")
             context.insert(PlaylistItem(playlistId: list.playlistId, video: video, lengthSeconds: 180 + i * 7,

@@ -264,6 +264,59 @@ final class PlayQueue {
         if before.0 != list || before.1 != listCursor { revision += 1 }
     }
 
+    // MARK: Up Next as arranged
+
+    /// Up Next is the queue Autoplay works through. When Autoplay moves on, the rest of the list
+    /// comes along to the next video (ahead of what that video brings), and it can be arranged:
+    /// videos taken out, or put in another order. Kept for the video it belongs to.
+    private var upNextOwner: String?
+    private var upNextHead: [VideoSummary] = []
+    private var upNextRemoved: Set<String> = []
+    /// Most carried from one video to the next, so a long run doesn't drag old picks along forever.
+    private static let carriedLimit = 30
+
+    /// Up Next for `playing`: as arranged, then the rest of `lineup` (what this video brings).
+    func upNext(for playing: String, lineup: [VideoSummary]) -> [VideoSummary] {
+        let mine = upNextOwner == playing
+        let removed = mine ? upNextRemoved : []
+        var seen: Set<String> = [playing]
+        return ((mine ? upNextHead : []) + lineup).filter { !removed.contains($0.id) && seen.insert($0.id).inserted }
+    }
+
+    private func arranging(_ playing: String) {
+        guard upNextOwner != playing else { return }
+        upNextOwner = playing
+        upNextHead = []
+        upNextRemoved = []
+    }
+
+    /// Takes a video out of Up Next (`shown` is the list as it is now).
+    func removeFromUpNext(_ id: String, playing: String, shown: [VideoSummary]) {
+        arranging(playing)
+        upNextRemoved.insert(id)
+        upNextHead = shown.filter { $0.id != id }
+        revision += 1
+    }
+
+    /// Moves a video to `index` in Up Next.
+    func moveInUpNext(_ id: String, to index: Int, playing: String, shown: [VideoSummary]) {
+        guard let from = shown.firstIndex(where: { $0.id == id }) else { return }
+        arranging(playing)
+        var videos = shown
+        let video = videos.remove(at: from)
+        videos.insert(video, at: min(max(index, 0), videos.count))
+        upNextHead = videos
+        revision += 1
+    }
+
+    /// Autoplay (or its Next) is moving from `playing` to `next`: the rest of Up Next comes along.
+    func carryUpNext(from playing: String, to next: String, shown: [VideoSummary]) {
+        upNextOwner = next
+        upNextHead = Array(shown.filter { $0.id != next && $0.id != playing }.prefix(Self.carriedLimit))
+        upNextRemoved = []
+        revision += 1
+    }
+
     /// A video has started: it comes off the queue.
     func started(_ id: String) {
         guard contains(id) else { return }

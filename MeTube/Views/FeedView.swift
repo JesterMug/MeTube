@@ -140,9 +140,8 @@ struct FeedView: View {
                 ToolbarItem(placement: .topBarTrailing) { filterMenu }
                 ToolbarSpacer(.fixed, placement: .topBarTrailing)
             }
-            // Just the avatar, not a glass button around it.
-            ToolbarItem(placement: .topBarTrailing) { ProfileMenu(size: 34) }
-                .sharedBackgroundVisibility(.hidden)
+            // The avatar on a glass button, as the filter beside it.
+            ToolbarItem(placement: .topBarTrailing) { ProfileMenu(size: 30) }
         }
         #endif
         #if os(iOS)
@@ -321,14 +320,23 @@ struct FeedView: View {
         .overlay(alignment: .top) {
             if showsHero { HomeRefreshIndicator(pull: pull).padding(.top, 4) }
         }
-        #endif
-        .refreshable {
-            #if os(iOS)
+        // Over the hero, a pull past the mark refreshes when it's let go, with its own spinner: the
+        // system's pull to refresh holds the page down while it works, and letting go of that threw
+        // the page (whose picture runs up under the status bar) up past the top for a moment.
+        .onScrollPhaseChange { old, new in
+            guard showsHero, old == .interacting, new != .interacting, pull.amount >= HomePull.trigger, !pull.refreshing else { return }
             pull.refreshing = true
-            defer { pull.refreshing = false }
-            #endif
-            await feed.refresh(channels: channels)
+            pull.triggers += 1
+            Task {
+                await feed.refresh(channels: channels)
+                pull.refreshing = false
+            }
         }
+        .sensoryFeedback(.impact(weight: .light), trigger: pull.triggers)
+        .modifier(SystemRefresh(enabled: !showsHero) { await feed.refresh(channels: channels) })
+        #else
+        .refreshable { await feed.refresh(channels: channels) }
+        #endif
     }
 
     #if os(iOS)
@@ -599,8 +607,7 @@ private struct HeroPage: View {
         // The page's own size decides; the picture fills it, cropped (filling must not widen the page).
         Color.clear
             .overlay {
-                RemoteImage(url: URL(string: "https://i.ytimg.com/vi/\(record.videoId)/maxresdefault.jpg"), maxPixels: 1600,
-                            fallback: URL(string: "https://i.ytimg.com/vi/\(record.videoId)/hqdefault.jpg")) {
+                HeroArtwork(videoId: record.videoId, progress: record.progress, maxPixels: 1600) {
                     Rectangle().fill(.quaternary)
                 }
                 .scaledToFill()
@@ -716,8 +723,22 @@ final class HomeScrollPlace {
 #if os(iOS)
 @MainActor @Observable
 final class HomePull {
+    /// How far a pull has to go for letting go to refresh.
+    static let trigger: CGFloat = 70
     var amount: CGFloat = 0
     var refreshing = false
+    /// Bumped as a pull starts a refresh (a light tap).
+    var triggers = 0
+}
+
+/// The system's pull to refresh, where Home has no hero picture to keep clear of it.
+private struct SystemRefresh: ViewModifier {
+    let enabled: Bool
+    let action: @Sendable () async -> Void
+
+    func body(content: Content) -> some View {
+        if enabled { content.refreshable { await action() } } else { content }
+    }
 }
 
 /// Pull to refresh over the hero: a spinner in a small glass circle under the title, fading in as the
@@ -726,7 +747,7 @@ private struct HomeRefreshIndicator: View {
     let pull: HomePull
 
     var body: some View {
-        let progress = pull.refreshing ? 1 : min(pull.amount / 70, 1)
+        let progress = pull.refreshing ? 1 : min(pull.amount / HomePull.trigger, 1)
         ProgressView()
             .tint(.white)
             .padding(10)
@@ -741,6 +762,28 @@ private struct HomeRefreshIndicator: View {
     }
 }
 #endif
+
+/// Continue Watching's big picture: the video's thumbnail at its sharpest, or a still from where it was
+/// left (Settings › Appearance and Content).
+struct HeroArtwork<Placeholder: View>: View {
+    let videoId: String
+    let progress: Double?
+    let maxPixels: Int
+    @ViewBuilder var placeholder: () -> Placeholder
+    @AppStorage(HeroPicture.stillKey) private var showsStill = false
+
+    var body: some View {
+        let thumbnail = RemoteImage(url: URL(string: "https://i.ytimg.com/vi/\(videoId)/maxresdefault.jpg"), maxPixels: maxPixels,
+                                    fallback: URL(string: "https://i.ytimg.com/vi/\(videoId)/hqdefault.jpg"), placeholder: placeholder)
+        if showsStill {
+            let still = HeroPicture.still(videoId, progress: progress)
+            RemoteImage(url: still.url, maxPixels: maxPixels, fallback: still.fallback, lastResort: still.lastResort) { thumbnail }
+                .scaleEffect(HeroPicture.stillZoom)
+        } else {
+            thumbnail
+        }
+    }
+}
 
 // MARK: - Continue Watching hero (Mac)
 
@@ -760,10 +803,13 @@ struct MacContinueHero: View {
         }
     }
 
+    @AppStorage(HeroPicture.stillKey) private var showsStill = false
+
     private func card(_ record: WatchRecord) -> some View {
         HStack(alignment: .center, spacing: 28) {
             NavigationLink(value: Route.video(record.summary)) {
-                VideoThumbnail(video: record.summary, progress: record.progress, cornerRadius: 16, maxPixels: 1200)
+                VideoThumbnail(video: record.summary, progress: record.progress, cornerRadius: 16, maxPixels: 1200,
+                               stillAt: showsStill ? (record.progress ?? 0.5) : nil)
             }
             .buttonStyle(.plain)
             .hoverLift()
@@ -1031,8 +1077,7 @@ struct TVHomeHero: View {
     /// The video's own artwork, sharp and full bleed, darkened on the left and towards the foot of the
     /// screen so the title reads over it.
     private var artwork: some View {
-        RemoteImage(url: URL(string: "https://i.ytimg.com/vi/\(record.videoId)/maxresdefault.jpg"), maxPixels: 1920,
-                    fallback: URL(string: "https://i.ytimg.com/vi/\(record.videoId)/hqdefault.jpg")) {
+        HeroArtwork(videoId: record.videoId, progress: record.progress, maxPixels: 1920) {
             Color.black
         }
         .frame(height: Self.height + 220)

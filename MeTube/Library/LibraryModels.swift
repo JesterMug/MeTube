@@ -527,6 +527,24 @@ extension ModelContext {
 
 func thumbnailURL(for videoId: String) -> String { "https://i.ytimg.com/vi/\(videoId)/mqdefault.jpg" }
 
+/// Continue Watching's picture: the video's thumbnail, or (chosen in Settings) a still from the video
+/// near where it was left. YouTube keeps stills from about a quarter, half and three quarters in: sharp
+/// on HD videos (1280×720), smaller on the rest.
+enum HeroPicture {
+    static let stillKey = "home.continueStill"
+    /// YouTube's stills come letterboxed (black bars above and below, about 6% each): drawn this
+    /// much larger so the bars fall outside the frame.
+    static let stillZoom: CGFloat = 1.14
+
+    /// The still nearest `progress` (0…1): its sharp picture, then smaller ones.
+    static func still(_ videoId: String, progress: Double?) -> (url: URL?, fallback: URL?, lastResort: URL?) {
+        let p = progress ?? 0.5
+        let n = p < 0.375 ? 1 : p < 0.625 ? 2 : 3
+        let base = "https://i.ytimg.com/vi/\(videoId)/"
+        return (URL(string: base + "maxres\(n).jpg"), URL(string: base + "sd\(n).jpg"), URL(string: base + "hq\(n).jpg"))
+    }
+}
+
 func formatDuration(_ seconds: Int) -> String {
     let h = seconds / 3600, m = (seconds % 3600) / 60, s = seconds % 60
     return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)

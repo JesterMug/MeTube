@@ -117,14 +117,12 @@ enum ProfilePhoto {
 /// edited. The one showing is the button itself, so it isn't listed.
 struct ProfileMenu: View {
     @Environment(\.modelContext) private var context
+    @Environment(AppState.self) private var appState
     @Environment(\.displayScale) private var displayScale
     @Query(sort: \Profile.createdAt) private var profiles: [Profile]
     private let state = ProfileState.shared
     var size: CGFloat = 30
     @State private var showingAll = false
-    #if os(iOS)
-    @State private var showingSettings = false
-    #endif
 
     private var current: Profile? { profiles.profile(state.currentId) }
     private var others: [Profile] { profiles.distinct.filter { $0.profileId != state.currentId } }
@@ -140,7 +138,8 @@ struct ProfileMenu: View {
             Section {
                 Button("View All", systemImage: "person.2") { showingAll = true }
                 #if os(iOS)
-                Button("Settings", systemImage: "gearshape") { showingSettings = true }
+                // Settings as a page on Home's stack, as Library's gear opens it.
+                Button("Settings", systemImage: "gearshape") { appState.open(.settings) }
                 #endif
             }
         } label: {
@@ -155,18 +154,6 @@ struct ProfileMenu: View {
         .accessibilityValue(current?.name ?? Profiles.mainDefaultName)
         .help("Switch profile")
         .sheet(isPresented: $showingAll) { ProfilesPage() }
-        #if os(iOS)
-        .sheet(isPresented: $showingSettings) {
-            NavigationStack {
-                SettingsView()
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Done", systemImage: "checkmark") { showingSettings = false }
-                        }
-                    }
-            }
-        }
-        #endif
         .onAppear { if profiles.isEmpty { context.mainProfile() } }
     }
 

@@ -60,7 +60,8 @@ enum VideoLicense: Equatable, Sendable {
 final class DownloadManager: NSObject {
     static let shared = DownloadManager()
 
-    enum State: String, Codable { case preparing, downloading, paused, finished, failed }
+    /// `queued`: part of a list being downloaded, waiting for its turn (one at a time, from the top).
+    enum State: String, Codable { case queued, preparing, downloading, paused, finished, failed }
 
     struct Item: Codable, Identifiable {
         let summary: VideoSummary
@@ -77,6 +78,8 @@ final class DownloadManager: NSObject {
         var error: String?
         /// The licence it was downloaded under (shown as credit).
         var license: String?
+        /// The playlist it was downloaded with ("Download All"), if it was.
+        var group: String?
         var id: String { summary.id }
         /// Only the sound was downloaded.
         var isAudio: Bool { height == DownloadManager.audio }
@@ -100,7 +103,7 @@ final class DownloadManager: NSObject {
 
     var totalBytes: Int64 { items.reduce(0) { $0 + $1.bytes } }
     var finishedCount: Int { items.filter { $0.state == .finished }.count }
-    var activeCount: Int { items.filter { $0.state == .downloading || $0.state == .preparing }.count }
+    var activeCount: Int { items.filter { $0.state == .downloading || $0.state == .preparing || $0.state == .queued }.count }
 
     @ObservationIgnored private var session: AVAssetDownloadURLSession!
     @ObservationIgnored private var tasks: [String: AVAssetDownloadTask] = [:]
@@ -127,6 +130,7 @@ final class DownloadManager: NSObject {
                     self.update(item.id) { $0.state = .failed; $0.error = "The download was interrupted." }
                 }
                 self.tidyWatched()
+                self.startNextQueued()
                 #if os(iOS)
                 // A Live Activity left from before this launch catches up with what happened meanwhile.
                 DownloadActivity.shared.update(self.items)
@@ -214,12 +218,14 @@ final class DownloadManager: NSObject {
             await Self.saveSideFiles(for: details)
         } catch {
             update(video.id) { $0.state = .failed; $0.error = error.localizedDescription }
+            startNextQueued()
         }
     }
 
     func pause(_ id: String) {
         tasks[id]?.suspend()
         update(id) { $0.state = .paused }
+        startNextQueued()
     }
 
     func resume(_ id: String) {
@@ -242,15 +248,47 @@ final class DownloadManager: NSObject {
         try? FileManager.default.removeItem(at: Self.sideFolder(for: id))
         items.removeAll { $0.id == id }
         save()
+        startNextQueued()
     }
 
     func removeAll() {
         for item in items { remove(item.id) }
     }
 
-    /// Download every video in a list (Watch Later's "Download All").
-    func download(all videos: [VideoSummary], height: Int) {
-        for video in videos where item(video.id)?.state != .finished { download(video, height: height) }
+    /// Downloads a list's videos (Download All on a playlist or Watch Later): one at a time, in the
+    /// list's order, so the first ones are ready soonest and the network isn't split many ways.
+    /// Ones already downloaded or on their way are left as they are.
+    func download(all videos: [VideoSummary], height: Int, group: String? = nil) {
+        let start = Date.now
+        var added = 0
+        for video in videos {
+            if let existing = item(video.id) {
+                guard existing.state == .failed else { continue }
+                remove(video.id)
+            }
+            // A step apart, so the queue keeps the list's order however they're shown.
+            var item = Item(summary: video, height: height, state: .queued)
+            item.addedAt = start.addingTimeInterval(Double(added) * 0.001)
+            item.group = group
+            items.insert(item, at: 0)
+            added += 1
+        }
+        guard added > 0 else { return }
+        save()
+        startNextQueued()
+    }
+
+    /// Cancels what's still to come of a list's downloads (finished ones stay).
+    func cancel(_ ids: some Sequence<String>) {
+        for id in ids where item(id).map({ $0.state != .finished }) == true { remove(id) }
+    }
+
+    /// Starts the next queued video when nothing else is downloading.
+    private func startNextQueued() {
+        guard !items.contains(where: { $0.state == .preparing || $0.state == .downloading }),
+              let next = items.filter({ $0.state == .queued }).min(by: { $0.addedAt < $1.addedAt }) else { return }
+        update(next.id) { $0.state = .preparing }
+        Task { await start(next.summary, height: next.height) }
     }
 
     /// A video was watched to the end: with auto-tidy on, its download goes.
@@ -421,8 +459,9 @@ extension DownloadManager: AVAssetDownloadDelegate {
                 // YouTube sometimes refuses a fresh manifest's first request (HTTP 401): a new one works.
                 if let item = item(id), item.progress == 0, !retried.contains(id) {
                     retried.insert(id)
-                    remove(id)
-                    download(item.summary, height: item.height)
+                    // Back in line where it was (first, as it was the one running).
+                    update(id) { $0.state = .queued; $0.packagePath = nil }
+                    startNextQueued()
                     return
                 }
                 update(id) { $0.state = .failed; $0.error = message }
@@ -431,6 +470,7 @@ extension DownloadManager: AVAssetDownloadDelegate {
                 let size = item(id)?.packagePath.map { Self.size(of: Self.resolve($0)) } ?? 0
                 update(id) { $0.state = .finished; $0.progress = 1; $0.bytes = size }
             }
+            startNextQueued()
         }
     }
 

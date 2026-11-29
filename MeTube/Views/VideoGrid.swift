@@ -228,6 +228,8 @@ struct VideoThumbnail: View {
     /// The widest the picture is drawn, in pixels: small cards say so, and are decoded (and kept in
     /// memory) at that size rather than a full-width card's.
     var maxPixels = VideoThumbnail.fullWidth
+    /// A still from the video near this point (0…1) instead of its thumbnail (Continue Watching).
+    var stillAt: Double? = nil
 
     #if os(tvOS)
     static let fullWidth = 1000
@@ -250,8 +252,13 @@ struct VideoThumbnail: View {
                 let original = RemoteImage(url: sharp ?? given, maxPixels: maxPixels, fallback: sharp == nil ? nil : given, lastResort: given == sure ? nil : sure) {
                     ThumbnailPlaceholder(name: video.author ?? video.title)
                 }
-                // DeArrow's frame when there is one (YouTube's shows until it has loaded).
-                if let better = DeArrow.shared.thumbnail(id: video.id) {
+                if let stillAt {
+                    let still = HeroPicture.still(video.id, progress: stillAt)
+                    RemoteImage(url: still.url, maxPixels: maxPixels, fallback: still.fallback, lastResort: still.lastResort) { original }
+                        .scaleEffect(HeroPicture.stillZoom)
+                        .clipped()
+                } else if let better = DeArrow.shared.thumbnail(id: video.id) {
+                    // DeArrow's frame when there is one (YouTube's shows until it has loaded).
                     RemoteImage(url: better, maxPixels: maxPixels) { original }
                         .transition(.opacity)
                 } else {

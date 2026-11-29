@@ -1,6 +1,7 @@
 import AVKit
 import SwiftData
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Loads a video's streams and extras; shared by the per-platform watch pages.
 @MainActor @Observable
@@ -76,23 +77,33 @@ final class WatchModel {
                                                           channelName: details.author, length: details.lengthSeconds, tagged: nil))
     }
 
-    /// Up Next as listed on the page: in the order Autoplay would play it (after a song, songs).
+    /// Up Next as listed on the page, and the queue Autoplay works through: what was carried over
+    /// from the video before (as arranged), then this video's own picks in the order Autoplay would
+    /// play them (after a song, songs).
     var upNextList: [VideoSummary] {
-        guard let related = extras?.related, !related.isEmpty else { return [] }
+        let related = extras?.related ?? []
         let playing = VideoSummary(id: summary.id, title: details?.title ?? summary.title, author: details?.author ?? summary.author,
                                    channelId: details?.channelId ?? summary.channelId, duration: nil, thumbnail: nil, views: nil, published: nil)
-        return AutoplayMemory.shared.lineup(after: playing, isMusic: isMusic, length: details?.lengthSeconds, related: related)
+        let lineup = related.isEmpty ? [] : AutoplayMemory.shared.lineup(after: playing, isMusic: isMusic, length: details?.lengthSeconds, related: related)
+        guard extras != nil else { return [] }
+        return PlayQueue.shared.upNext(for: summary.id, lineup: lineup)
     }
 
     var upNext: VideoSummary? {
-        // Autoplay's choice from what YouTube relates to this video (see `Autoplay`), asked for only
-        // when nothing is queued and no playlist is playing.
-        let playing = VideoSummary(id: summary.id, title: details?.title ?? summary.title, author: details?.author ?? summary.author,
-                                   channelId: details?.channelId ?? summary.channelId, duration: nil, thumbnail: nil, views: nil, published: nil)
-        let music = isMusic, length = details?.lengthSeconds
-        return PlayQueue.shared.next(after: summary.id, related: extras?.related ?? []) { related in
-            AutoplayMemory.shared.next(after: playing, isMusic: music, length: length, related: related)
-        }
+        // Autoplay plays Up Next from the top, asked for only when nothing is queued and no playlist
+        // is playing.
+        let list = upNextList
+        return PlayQueue.shared.next(after: summary.id, related: list) { $0.first }
+    }
+
+    /// Moving on to `video` from Up Next while Autoplay runs it (nothing queued, no playlist
+    /// playing): the rest of Up Next comes along as that video's Up Next.
+    func carryUpNext(to video: VideoSummary) {
+        let queue = PlayQueue.shared
+        guard queue.autoplay, queue.isEmpty, queue.list == nil else { return }
+        let list = upNextList
+        guard list.contains(where: { $0.id == video.id }) else { return }
+        queue.carryUpNext(from: summary.id, to: video.id, shown: list)
     }
 
     /// The details last loaded, kept while another stream route is tried (that clears `details`), so
@@ -502,6 +513,7 @@ struct WatchView: View {
     /// The next video in this same player; the one playing now is where Back goes.
     private func playNext(_ video: VideoSummary) {
         NowPlaying.shared.played(from: model.shareSummary, to: video)
+        model.carryUpNext(to: video)
         step(to: video)
     }
 
@@ -784,7 +796,10 @@ struct WatchView: View {
     /// Plays `video` on this same page (queue, autoplay, Play Now): no pile of pages. The video it
     /// replaces is where Back goes (unless this is Back or Forward itself, which keep their own lists).
     private func play(_ video: VideoSummary, stepping: Bool = false) {
-        if !stepping { NowPlaying.shared.played(from: model.shareSummary, to: video) }
+        if !stepping {
+            NowPlaying.shared.played(from: model.shareSummary, to: video)
+            model.carryUpNext(to: video)
+        }
         showUpNext = false
         model.playback?.stop()
         withAnimation(.smooth(duration: 0.35)) { model = WatchModel(summary: video) }
@@ -1248,7 +1263,7 @@ struct WatchView: View {
     #endif
 
     #if os(iOS)
-    /// Like as a pill, then Save, Share, SharePlay and Download as round buttons, under the channel
+    /// Like and Save as pills, then Share, SharePlay and Download as round buttons, under the channel
     /// (the iPhone page has no toolbar).
     private var actionPills: some View {
         ScrollView(.horizontal) {
@@ -1350,30 +1365,45 @@ struct WatchView: View {
             HStack {
                 Text("Up Next").font(.system(size: 19 * titleScale, weight: .semibold)).accessibilityAddTraits(.isHeader)
                 Spacer()
-                #if os(macOS)
-                Toggle("Autoplay", isOn: $queue.autoplay)
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .font(.callout.weight(.medium))
-                    .foregroundStyle(.muted)
-                    .fixedSize()
-                #else
-                Toggle("Autoplay", isOn: $queue.autoplay.animation(.smooth))
-                    .toggleStyle(.switch)
-                    .tint(.metubeRed)
-                    .font(.subheadline.weight(.medium))
-                    .fixedSize()
-                    .sensoryFeedback(.selection, trigger: queue.autoplay)
+                // A small capsule, red while on: a full-size switch would outweigh the heading.
+                Button { withAnimation(.morph) { queue.autoplay.toggle() } } label: {
+                    Label("Autoplay", systemImage: queue.autoplay ? "play.circle.fill" : "play.circle")
+                        .contentTransition(.symbolEffect(.replace))
+                        .symbolEffect(.bounce, value: queue.autoplay)
+                        .font(.system(size: 13 * titleScale, weight: .semibold))
+                        .foregroundStyle(queue.autoplay ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 30)
+                        .glassCapsule(tint: queue.autoplay ? Color.metubeRed : nil)
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                #if os(iOS)
+                .sensoryFeedback(.selection, trigger: queue.autoplay)
                 #endif
+                #if os(macOS)
+                .help(queue.autoplay ? "Autoplay is on: the next video plays when this one ends" : "Autoplay is off")
+                #endif
+                .accessibilityAddTraits(queue.autoplay ? .isSelected : [])
+                .accessibilityHint("Plays the next video when this one ends")
             }
             if model.extras != nil {
                 // The one that will play when this ends is marked, while Autoplay is on.
                 let playsNext = queue.autoplay && queue.isEmpty && queue.list == nil ? model.upNext?.id : nil
-                ForEach(model.upNextList) { video in
+                let list = model.upNextList
+                ForEach(Array(list.enumerated()), id: \.element.id) { index, video in
+                    let arrange = UpNextArrangement(
+                        isFirst: index == 0, isLast: index == list.count - 1, autoplays: queue.autoplay,
+                        remove: { queue.removeFromUpNext(video.id, playing: model.summary.id, shown: list) },
+                        move: { queue.moveInUpNext(video.id, to: $0 <= -2 ? 0 : index + $0, playing: model.summary.id, shown: list) },
+                        drop: { dropped in
+                            guard let target = list.firstIndex(where: { $0.id == video.id }) else { return }
+                            queue.moveInUpNext(dropped, to: target, playing: model.summary.id, shown: list)
+                        })
                     #if os(iOS)
-                    RelatedRow(video: video, playsNext: video.id == playsNext) { play($0) }
+                    RelatedRow(video: video, playsNext: video.id == playsNext, arrangement: arrange) { play($0) }
                     #else
-                    RelatedRow(video: video, playsNext: video.id == playsNext)
+                    RelatedRow(video: video, playsNext: video.id == playsNext, arrangement: arrange)
                     #endif
                 }
             } else {
@@ -1440,23 +1470,57 @@ struct DescriptionBox: View {
     }
 }
 
+/// Arranging a video in Up Next: taking it out, moving it, or dropping another on its place.
+struct UpNextArrangement {
+    var isFirst: Bool
+    var isLast: Bool
+    /// Autoplay is on: Up Next is what plays, so arranging it means something.
+    var autoplays: Bool
+    var remove: () -> Void
+    /// By an offset (-1 up, 1 down), or to the top with -2.
+    var move: (Int) -> Void
+    /// Another Up Next video (its ID) dropped here takes this place.
+    var drop: (String) -> Void
+}
+
 struct RelatedRow: View {
     let video: VideoSummary
     /// Autoplay will play this one next: it says so above the title.
     var playsNext = false
+    /// In Up Next, which can be arranged.
+    var arrangement: UpNextArrangement? = nil
     /// iPhone and iPad: play in place on the same page instead of pushing a page.
     var onPlay: ((VideoSummary) -> Void)? = nil
 
     var body: some View {
-        if let onPlay {
-            Button { onPlay(video) } label: { row }
-                .buttonStyle(.plain)
-                .videoMenu(video)
-        } else {
-            NavigationLink(value: Route.video(video)) { row }
-                .buttonStyle(.plain)
-                .hoverLift()
-                .videoMenu(video)
+        Group {
+            if let onPlay {
+                Button { onPlay(video) } label: { row }
+                    .buttonStyle(.plain)
+                    .videoMenu(video) { arrangeItems }
+            } else {
+                NavigationLink(value: Route.video(video)) { row }
+                    .buttonStyle(.plain)
+                    .hoverLift()
+                    .videoMenu(video) { arrangeItems }
+            }
+        }
+        .modifier(UpNextDragging(video: video, arrangement: arrangement))
+    }
+
+    /// Up Next's own: take it out, or move it (with Autoplay on, where the order is what plays).
+    @ViewBuilder private var arrangeItems: some View {
+        if let arrangement, arrangement.autoplays {
+            Section {
+                if !arrangement.isFirst {
+                    Button("Move to Top", systemImage: "arrow.up.to.line") { withAnimation(.smooth) { arrangement.move(-2) } }
+                    Button("Move Up", systemImage: "arrow.up") { withAnimation(.smooth) { arrangement.move(-1) } }
+                }
+                if !arrangement.isLast {
+                    Button("Move Down", systemImage: "arrow.down") { withAnimation(.smooth) { arrangement.move(1) } }
+                }
+                Button("Remove from Up Next", systemImage: "minus.circle", role: .destructive) { withAnimation(.smooth) { arrangement.remove() } }
+            }
         }
     }
 
@@ -1468,10 +1532,30 @@ struct RelatedRow: View {
             VideoThumbnail(video: video, cornerRadius: 14).frame(width: row.isStacked ? nil : 168)
             VStack(alignment: .leading, spacing: 5) {
                 if playsNext {
-                    Text("Plays Next")
-                        .font(.caption2.weight(.bold))
-                        .textCase(.uppercase)
-                        .foregroundStyle(Color.metubeRed)
+                    HStack(spacing: 6) {
+                        Text("Plays Next")
+                            .font(.caption2.weight(.bold))
+                            .textCase(.uppercase)
+                            .foregroundStyle(Color.metubeRed)
+                        Spacer(minLength: 0)
+                        if let arrangement {
+                            // Not this one: the next in Up Next plays instead.
+                            Button { withAnimation(.smooth) { arrangement.remove() } } label: {
+                                Image(systemName: "xmark")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 26, height: 22)
+                                    .background(.quaternary, in: .capsule)
+                                    .contentShape(.capsule)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Skip")
+                            .accessibilityHint("Takes this video out of Up Next")
+                            #if os(macOS)
+                            .help("Don't play this next")
+                            #endif
+                        }
+                    }
                 }
                 Text(video.displayTitle).font(.subheadline.weight(.semibold)).lineLimit(3)
                 Text(video.metadataLine).font(.caption).foregroundStyle(.muted).lineLimit(2)
@@ -1479,6 +1563,43 @@ struct RelatedRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .contentShape(Rectangle())
+    }
+}
+
+/// Up Next's videos can be dragged into another order (with Autoplay on, where the order is what
+/// plays): drop one on another's place.
+private struct UpNextDragging: ViewModifier {
+    let video: VideoSummary
+    let arrangement: UpNextArrangement?
+    @State private var targeted = false
+
+    func body(content: Content) -> some View {
+        if let arrangement, arrangement.autoplays {
+            content
+                .draggable(UpNextVideoID(id: video.id)) {
+                    VideoThumbnail(video: video, cornerRadius: 10).frame(width: 160)
+                }
+                .dropDestination(for: UpNextVideoID.self) { dropped, _ in
+                    guard let id = dropped.first?.id, id != video.id else { return false }
+                    withAnimation(.smooth) { arrangement.drop(id) }
+                    return true
+                } isTargeted: { targeted = $0 }
+                .overlay(alignment: .top) {
+                    if targeted {
+                        Capsule().fill(Color.metubeRed).frame(height: 3).offset(y: -9).transition(.opacity)
+                    }
+                }
+        } else {
+            content
+        }
+    }
+}
+
+/// A video being dragged within Up Next (its own type, so it can't be dropped anywhere else).
+struct UpNextVideoID: Codable, Transferable {
+    let id: String
+    static var transferRepresentation: some TransferRepresentation {
+        CodableRepresentation(contentType: .data)
     }
 }
 
@@ -1545,7 +1666,7 @@ private struct SavePill: View {
             Label(isSaved ? "Saved" : "Save", systemImage: isSaved ? "bookmark.fill" : "bookmark")
                 .contentTransition(.symbolEffect(.replace))
                 .symbolEffect(.bounce, value: isSaved)
-                .iconPillStyle()
+                .pillStyle()  // the word too: Save, then Saved
         }
         .menuStyle(.button)
         .buttonStyle(.plain)

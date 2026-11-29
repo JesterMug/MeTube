@@ -242,6 +242,9 @@ final class AppState {
     var playerFullScreen = false
     /// Mac: the player has the window to itself (full screen, or theatre while a video is showing).
     var hidesSidebar: Bool { playerFullScreen || (theatreMode && immersiveScreens > 0) }
+    /// A page to open (from a menu, where links don't work): pushed on Home, or the Mac's stack.
+    private(set) var routeRequest: (route: Route, serial: Int)?
+    func open(_ route: Route) { routeRequest = (route, (routeRequest?.serial ?? 0) + 1) }
     /// A query for the Search tab to run (set by the palette).
     private(set) var searchRequest: (query: String, serial: Int)?
     func requestSearch(_ query: String) { searchRequest = (query, (searchRequest?.serial ?? 0) + 1) }

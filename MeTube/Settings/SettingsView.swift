@@ -11,6 +11,7 @@ struct SettingsView: View {
     @AppStorage(PlaybackPreferences.miniPlayerKey) private var keepsPlaying = true
     @AppStorage(PlaybackPreferences.showShortsKey) private var showShorts = false
     @AppStorage(PlaybackPreferences.appearanceKey) private var appearance = AppAppearance.system.rawValue
+    @AppStorage(HeroPicture.stillKey) private var continueStill = false
     @AppStorage(PlaybackPreferences.showDislikesKey) private var showDislikes = true
     @AppStorage(PlaybackPreferences.deArrowKey) private var deArrow = false
     @AppStorage(AppleMusic.enabledKey) private var appleMusic = true
@@ -260,7 +261,7 @@ struct SettingsView: View {
 
     #endif
 
-    /// Shorts, Apple Music, titles and counts.
+    /// Shorts, Apple Music, Continue Watching's picture, titles and counts.
     @ViewBuilder private var contentSection: some View {
         Section {
             Toggle("Show Shorts", isOn: $showShorts)
@@ -275,6 +276,10 @@ struct SettingsView: View {
             #if !os(tvOS)
             Toggle("Found on Apple Music", isOn: $appleMusic).tint(.metubeRed)
             #endif
+            Picker("Continue Watching Shows", selection: $continueStill) {
+                Text("Thumbnail").tag(false)
+                Text("Where You Left Off").tag(true)
+            }
             Toggle("Better Titles and Thumbnails", isOn: $deArrow)
                 #if !os(tvOS)
                 .tint(.metubeRed)

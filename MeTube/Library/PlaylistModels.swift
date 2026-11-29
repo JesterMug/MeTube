@@ -302,9 +302,11 @@ extension LibraryMaintenance {
         return stats
     }
 
-    func hasHistory(profile: String) -> Bool {
-        var descriptor = FetchDescriptor<WatchRecord>(predicate: #Predicate { $0.profileId == profile })
+    /// The video watched last (History's picture in Library), or nil with no history.
+    func latestWatched(profile: String) -> VideoSummary? {
+        var descriptor = FetchDescriptor<WatchRecord>(predicate: #Predicate { $0.profileId == profile },
+                                                      sortBy: [SortDescriptor(\.lastWatched, order: .reverse)])
         descriptor.fetchLimit = 1
-        return ((try? modelContext.fetchCount(descriptor)) ?? 0) > 0
+        return (try? modelContext.fetch(descriptor))?.first?.summary
     }
 }

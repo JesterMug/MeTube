@@ -143,6 +143,7 @@ final class NowPlaying {
     /// The next video: the queue, then (with Autoplay) Up Next.
     func playNext() {
         guard let next = model?.upNext else { return }
+        model?.carryUpNext(to: next)
         play(next)
     }
 

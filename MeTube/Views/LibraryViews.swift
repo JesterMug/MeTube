@@ -1058,7 +1058,7 @@ struct ChannelView: View {
             banner(page)
             #if os(iOS)
             // iPhone and iPad: the picture overlapping the banner's foot, the name and figures under it,
-            // then Subscribe and Play Latest side by side.
+            // then Subscribe.
             VStack(alignment: .leading, spacing: 14) {
                 AvatarView(url: page.avatar, name: page.name, size: avatarSize)
                     .padding(3)
@@ -1072,13 +1072,6 @@ struct ChannelView: View {
                 }
                 HStack(spacing: 10) {
                     SubscribeButton(channelId: page.id, name: page.name, avatarURL: page.avatar)
-                    if let latest = latestVideo {
-                        NavigationLink(value: Route.video(latest)) {
-                            Label("Play Latest", systemImage: "play.fill")
-                        }
-                        .buttonStyle(.glass)
-                        .accessibilityHint("Plays \(latest.displayTitle)")
-                    }
                     Spacer(minLength: 0)
                 }
                 if let description = page.description, !description.isEmpty {
@@ -1096,16 +1089,6 @@ struct ChannelView: View {
                         .lineLimit(2)
                 }
                 Spacer(minLength: 12)
-                #if os(macOS)
-                if let latest = latestVideo {
-                    NavigationLink(value: Route.video(latest)) {
-                        Label("Play Latest", systemImage: "play.fill")
-                    }
-                    .buttonStyle(.glass)
-                    .controlSize(.large)
-                    .help("Play \(latest.displayTitle)")
-                }
-                #endif
                 SubscribeButton(channelId: page.id, name: page.name, avatarURL: page.avatar)
             }
             .padding(.horizontal, Layout.pagePadding)
@@ -1211,14 +1194,6 @@ struct ChannelView: View {
     private var listKey: String { "\(showingShorts)|\(sort.rawValue)" }
 
     /// "Videos" (or a Videos/Shorts switch when Shorts are on), and how they're sorted.
-    #if !os(tvOS)
-    /// The newest video, for Play Latest (only while the list is the videos, newest first).
-    private var latestVideo: VideoSummary? {
-        guard !showingShorts, sort == .latest else { return nil }
-        return videos.first
-    }
-    #endif
-
     private var listHeader: some View {
         HStack(alignment: .center, spacing: 12) {
             if shortsEnabled {

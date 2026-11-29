@@ -253,7 +253,7 @@ struct HistoryView: View {
             ForEach(groups, id: \.day) { group in
                 Section {
                     ForEach(group.records) { record in
-                        HistoryRow(record: record) { remove([record]) }
+                        HistoryRow(record: record, isSelecting: isSelecting) { remove([record]) }
                             .tag(record.persistentModelID)
                             .listRowInsets(EdgeInsets(top: 6, leading: Layout.pagePadding, bottom: 6, trailing: Layout.pagePadding))
                             .listRowSeparator(.hidden)
@@ -494,6 +494,8 @@ struct HistoryView: View {
 /// title, and how much is left (or that it's been watched).
 private struct HistoryRow: View {
     let record: WatchRecord
+    /// In Select, a tap picks the row (the list's own selection) instead of opening the video.
+    var isSelecting = false
     let remove: () -> Void
     @Environment(\.videoTransition) private var transition
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -501,7 +503,19 @@ private struct HistoryRow: View {
     private var video: VideoSummary { record.summary }
 
     var body: some View {
-        NavigationLink(value: Route.video(video)) {
+        if isSelecting {
+            content
+        } else {
+            NavigationLink(value: Route.video(video)) { content }
+                .buttonStyle(.plain)
+                .videoMenu(video) {
+                    Button("Remove from History", systemImage: "minus.circle", role: .destructive, action: remove)
+                    Divider()
+                }
+        }
+    }
+
+    private var content: some View {
             HStack(spacing: 12) {
                 if !typeSize.isAccessibilitySize {
                     Text(record.lastWatched, format: .dateTime.hour().minute())
@@ -523,12 +537,6 @@ private struct HistoryRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .videoMenu(video) {
-            Button("Remove from History", systemImage: "minus.circle", role: .destructive, action: remove)
-            Divider()
-        }
     }
 
     /// "Slow Workshop · 20 min left", or "· Watched" once it's finished.

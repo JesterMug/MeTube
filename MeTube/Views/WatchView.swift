@@ -775,11 +775,17 @@ struct WatchView: View {
     }
 
     /// Mac and iPad. Default, wide and theatre layouts are one view tree whose containers change
-    /// shape (AnyLayout), so switching (T, resizing past 1100 pt) keeps the same player and comments:
-    /// no restarted PiP, lost focus, reset countdown or re-fetched comments.
+    /// shape (AnyLayout), so switching (T, resizing) keeps the same player and comments: no restarted
+    /// PiP, lost focus, reset countdown or re-fetched comments.
+    ///
+    /// Up Next sits beside the video whenever there's room for both: the player at least 560 points
+    /// wide next to a column of 300 to 380 (growing with the window). It used to wait for 1100 points,
+    /// which with the sidebar open took a very wide window, so it was usually down below.
     private var regularPage: some View {
         GeometryReader { geo in
-            let wide = !isTheatre && geo.size.width > 1100
+            let room = geo.size.width - 2 * Layout.pagePadding - 40
+            let sideWidth = min(380, max(300, room * 0.3))
+            let wide = !isTheatre && room - sideWidth >= 560
             let outer = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 40))
                              : AnyLayout(VStackLayout(alignment: .leading, spacing: isTheatre ? 24 : 28))
             let below = isTheatre ? AnyLayout(HStackLayout(alignment: .top, spacing: 40))
@@ -797,7 +803,7 @@ struct WatchView: View {
                         .padding(.horizontal, isTheatre ? Layout.pagePadding : 0)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    if !isTheatre { relatedColumn.frame(width: wide ? 352 : nil) }
+                    if !isTheatre { relatedColumn.frame(width: wide ? sideWidth : nil) }
                 }
                 .padding(isTheatre ? EdgeInsets(top: 16, leading: 0, bottom: 16, trailing: 0)
                                    : EdgeInsets(top: Layout.pagePadding, leading: Layout.pagePadding,

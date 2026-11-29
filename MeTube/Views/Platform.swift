@@ -47,6 +47,11 @@ extension View {
                     #endif
                 }
             }
+            #if os(macOS)
+            // The window's own Back and Forward (in the toolbar) take its place.
+            .navigationBarBackButtonHidden(true)
+            .windowHistoryButtons()
+            #endif
         }
     }
 }

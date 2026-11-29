@@ -24,6 +24,8 @@ struct MacSplitView: View {
     @State private var channelsExpanded = Self.channelsExpandedSetting
     private static let channelsExpandedSetting = WatchedSetting("sidebar.channelsExpanded", default: true)
     @State private var recountQueued = false
+    /// Where you've been in this window, for Back and Forward in the toolbar (`WindowHistory`).
+    @State private var history = WindowHistory()
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columns) {
@@ -194,7 +196,18 @@ struct MacSplitView: View {
         NavigationStack(path: $feedPath) {
             root.withRoutes()
         }
-        .onChange(of: selection) { feedPath = [] }
+        .environment(history)
+        .onChange(of: selection) { if !history.isRevisiting { feedPath = [] } }
+        .onChange(of: WindowHistory.Place(selection: selection, path: feedPath), initial: true) {
+            history.note { WindowHistory.Place(selection: selection, path: feedPath) }
+        }
+        .onAppear {
+            WindowHistory.current = history
+            history.apply = { place in
+                selection = place.selection
+                feedPath = place.path
+            }
+        }
         // The mini player floats along the bottom while a video plays and you're elsewhere.
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if NowPlaying.shared.showsMiniPlayer {
@@ -209,6 +222,10 @@ struct MacSplitView: View {
     }
 
     @ViewBuilder private var rootPage: some View {
+        rootChoice.windowHistoryButtons()
+    }
+
+    @ViewBuilder private var rootChoice: some View {
         switch selection {
         case .watchLater:
             PlaylistView(playlistId: Playlist.watchLaterId).id(selection)
@@ -234,6 +251,86 @@ struct MacSplitView: View {
             FeedView()
         }
     }
+}
+
+/// Where you've been in a Mac window (each sidebar choice and the pages opened in it), for Back and
+/// Forward in the toolbar, as in Finder or Safari. Going somewhere new drops what was ahead.
+@MainActor @Observable
+final class WindowHistory {
+    struct Place: Equatable {
+        let selection: AppTab
+        let path: [Route]
+    }
+
+    private(set) var places: [Place] = []
+    private(set) var index = -1
+    /// Going Back or Forward: what that changes isn't a new place (and keeps its pages).
+    @ObservationIgnored private(set) var isRevisiting = false
+    /// Shows a place (set by the window).
+    @ObservationIgnored var apply: (Place) -> Void = { _ in }
+    @ObservationIgnored private var noting: Task<Void, Never>?
+
+    /// The window shown most recently (pages pushed inside the window's stack don't always get the
+    /// environment it sets, and fall back on this).
+    static weak var current: WindowHistory?
+
+    var canGoBack: Bool { index > 0 }
+    var canGoForward: Bool { index < places.count - 1 }
+
+    /// The window moved: noted once the change has settled (choosing in the sidebar changes the
+    /// selection and then empties the pages, which is one place, not two).
+    func note(_ current: @escaping () -> Place) {
+        guard !isRevisiting else { return }
+        noting?.cancel()
+        noting = Task { @MainActor in
+            await Task.yield()
+            guard !Task.isCancelled, !self.isRevisiting else { return }
+            let place = current()
+            if self.places.indices.contains(self.index), self.places[self.index] == place { return }
+            self.places = Array(self.places.prefix(self.index + 1).suffix(99)) + [place]
+            self.index = self.places.count - 1
+        }
+    }
+
+    /// Back (-1) or Forward (+1).
+    func go(_ step: Int) {
+        let target = index + step
+        guard places.indices.contains(target) else { return }
+        noting?.cancel()
+        isRevisiting = true
+        index = target
+        apply(places[target])
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(50))
+            self.isRevisiting = false
+        }
+    }
+}
+
+private struct WindowHistoryButtons: ViewModifier {
+    @Environment(WindowHistory.self) private var given: WindowHistory?
+
+    func body(content: Content) -> some View {
+        content.toolbar {
+            if let history = given ?? WindowHistory.current {
+                ToolbarItemGroup(placement: .navigation) {
+                    Button { history.go(-1) } label: { Label("Back", systemImage: "chevron.backward") }
+                        .disabled(!history.canGoBack)
+                        .keyboardShortcut("[", modifiers: .command)
+                        .help("Back")
+                    Button { history.go(1) } label: { Label("Forward", systemImage: "chevron.forward") }
+                        .disabled(!history.canGoForward)
+                        .keyboardShortcut("]", modifiers: .command)
+                        .help("Forward")
+                }
+            }
+        }
+    }
+}
+
+extension View {
+    /// The window's Back and Forward, on every page (a page's own toolbar would otherwise hide them).
+    func windowHistoryButtons() -> some View { modifier(WindowHistoryButtons()) }
 }
 
 /// A sidebar row's symbol: the text colour rather than the accent, and white with the title on the

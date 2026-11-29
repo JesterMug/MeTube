@@ -347,11 +347,11 @@ struct GlassPlayer: View {
             if isFullScreen, Self.isPhone, !session.isBuffering {
                 // As in YouTube's full screen: big back, play/pause and forward in the middle, within thumb reach.
                 HStack(spacing: 56) {
-                    circleButton("gobackward.10", "Back 10 seconds", size: 60) { session.skip(by: -10) }
+                    circleButton("gobackward.10", "Back 10 seconds", size: 60, pulse: skipPulses.back) { session.skip(by: -10); skipPulses.back += 1 }
                     circleButton(session.playSymbol, session.playLabel, size: 80) {
                         session.togglePlayPause()
                     }
-                    circleButton("goforward.10", "Forward 10 seconds", size: 60) { session.skip(by: 10) }
+                    circleButton("goforward.10", "Forward 10 seconds", size: 60, pulse: skipPulses.forward) { session.skip(by: 10); skipPulses.forward += 1 }
                 }
                 .padding(safeInsets)
             }
@@ -383,8 +383,8 @@ struct GlassPlayer: View {
                         iconButton(session.playSymbol, session.playLabel, size: 22) {
                             session.togglePlayPause()
                         }
-                        iconButton("gobackward.10", "Back 10 seconds", pulse: skipPulses.back) { session.skip(by: -10) }
-                        iconButton("goforward.10", "Forward 10 seconds", pulse: skipPulses.forward) { session.skip(by: 10) }
+                        iconButton("gobackward.10", "Back 10 seconds", pulse: skipPulses.back) { session.skip(by: -10); skipPulses.back += 1 }
+                        iconButton("goforward.10", "Forward 10 seconds", pulse: skipPulses.forward) { session.skip(by: 10); skipPulses.forward += 1 }
                     }
                     // Next sits with the transport, where every player keeps it. (On iPhone in full
                     // screen the transport is big in the middle, so it leads the bar instead.)
@@ -442,11 +442,11 @@ struct GlassPlayer: View {
             // While loading, the spinner has the middle to itself.
             if !session.isBuffering {
             HStack(spacing: 34) {
-                circleButton("gobackward.10", "Back 10 seconds", size: 54, pulse: skipPulses.back) { session.skip(by: -10) }
+                circleButton("gobackward.10", "Back 10 seconds", size: 54, pulse: skipPulses.back) { session.skip(by: -10); skipPulses.back += 1 }
                 circleButton(session.playSymbol, session.playLabel, size: 72) {
                     session.togglePlayPause()
                 }
-                circleButton("goforward.10", "Forward 10 seconds", size: 54, pulse: skipPulses.forward) { session.skip(by: 10) }
+                circleButton("goforward.10", "Forward 10 seconds", size: 54, pulse: skipPulses.forward) { session.skip(by: 10); skipPulses.forward += 1 }
             }
             .transition(.opacity)
             }
@@ -576,8 +576,7 @@ struct GlassPlayer: View {
             Image(systemName: symbol)
                 .contentTransition(.symbolEffect(.replace))
                 .font(.system(size: size, weight: .semibold))
-                .symbolEffect(.bounce, value: pulse)
-                .modifier(SkipPop(pulse: pulse))
+                .modifier(SkipTurn(symbol: symbol, pulse: pulse))
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
@@ -594,12 +593,11 @@ struct GlassPlayer: View {
             Image(systemName: symbol)
                 .contentTransition(.symbolEffect(.replace))
                 .font(.system(size: size * 0.4, weight: .semibold))
-                .symbolEffect(.bounce, value: pulse)
+                .modifier(SkipTurn(symbol: symbol, pulse: pulse))
                 .frame(width: size, height: size)
         }
         .buttonStyle(.bouncy)
         .glassEffect(.regular.interactive(), in: .circle)
-        .modifier(SkipPop(pulse: pulse))
         .accessibilityLabel(label)
     }
 
@@ -687,10 +685,9 @@ struct GlassPlayer: View {
         return Image(systemName: forward ? "goforward.10" : "gobackward.10")
             .font(.system(size: place.size * 0.4, weight: .semibold))
             .foregroundStyle(.white)
-            .symbolEffect(.bounce, value: forward ? skipPulses.forward : skipPulses.back)
+            .modifier(SkipTurn(symbol: forward ? "goforward.10" : "gobackward.10", pulse: forward ? skipPulses.forward : skipPulses.back))
             .frame(width: place.size, height: place.size)
             .glassEffect(.regular, in: .circle)
-            .modifier(SkipPop(pulse: forward ? skipPulses.forward : skipPulses.back))
             .offset(x: forward ? place.offset : -place.offset)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .accessibilityHidden(true)
@@ -739,16 +736,19 @@ struct GlassPlayer: View {
 
 }
 
-/// A skip button popping when a double tap on its side used it: a quick swell and settle.
-private struct SkipPop: ViewModifier {
+/// A skip symbol's arrow turning (Apple's own rotate animation) when it's used: clockwise forward,
+/// anticlockwise back. Other symbols are left as they are.
+private struct SkipTurn: ViewModifier {
+    let symbol: String
     let pulse: Int
 
     func body(content: Content) -> some View {
-        content.keyframeAnimator(initialValue: 1.0, trigger: pulse) { view, scale in
-            view.scaleEffect(scale)
-        } keyframes: { _ in
-            SpringKeyframe(1.22, duration: 0.14, spring: .snappy)
-            SpringKeyframe(1.0, duration: 0.32, spring: .bouncy)
+        if symbol.hasPrefix("goforward") {
+            content.symbolEffect(.rotate.clockwise.byLayer, value: pulse)
+        } else if symbol.hasPrefix("gobackward") {
+            content.symbolEffect(.rotate.counterClockwise.byLayer, value: pulse)
+        } else {
+            content
         }
     }
 }

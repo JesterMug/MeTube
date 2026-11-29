@@ -68,6 +68,8 @@ struct WatchingActivity: View {
                 // KoTube's own index covers search.
                 activity.isEligibleForSearch = false
                 activity.isEligibleForHandoff = true
+                // Taken over on another device: it pauses here, so it isn't playing in two places.
+                activity.delegate = HandoffHandover.shared
                 var info: [String: Any] = ["videoId": id, "title": title, "position": position]
                 if !model.author.isEmpty { info["author"] = model.author }
                 if let channel = model.channelId { info["channelId"] = channel }
@@ -78,6 +80,21 @@ struct WatchingActivity: View {
                 components?.queryItems = [URLQueryItem(name: "v", value: id)] + (position >= 5 ? [URLQueryItem(name: "t", value: "\(Int(position))s")] : [])
                 activity.webpageURL = components?.url
             }
+    }
+}
+#endif
+
+#if !os(tvOS)
+/// Hears when the video page's activity is continued on another device (Handoff), and pauses the
+/// video here: it carries on there from the same moment.
+final class HandoffHandover: NSObject, NSUserActivityDelegate, @unchecked Sendable {
+    static let shared = HandoffHandover()
+
+    func userActivityWasContinued(_ userActivity: NSUserActivity) {
+        Task { @MainActor in
+            PlaybackSession.current?.pause()
+            NowPlaying.shared.model?.embedded?.pause()
+        }
     }
 }
 #endif

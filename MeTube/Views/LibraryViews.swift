@@ -60,7 +60,13 @@ struct VideoSections<Card: View, Item: Identifiable>: View {
                     header(section.title, index: index)
                     ScrollView(.horizontal) {
                         LazyHStack(alignment: .top, spacing: Layout.gridSpacing) {
-                            ForEach(section.items) { card($0).frame(width: Self.tvCardWidth) }
+                            // Three cards and a third of the next across, so a shelf with more to see
+                            // shows it peeking in at the edge (as Apple TV's own shelves do).
+                            ForEach(section.items) { item in
+                                card(item).containerRelativeFrame(.horizontal) { width, _ in
+                                    section.items.count > 3 ? (width - 3 * Layout.gridSpacing) / 3.3 : min(Self.tvCardWidth, (width - 2 * Layout.gridSpacing) / 3)
+                                }
+                            }
                         }
                         .padding(.vertical, 30)  // room for the focused card to lift
                     }

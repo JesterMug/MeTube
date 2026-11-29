@@ -774,6 +774,9 @@ struct RootView: View {
     #if DEBUG
     private func applyDemoLaunch() {
         DemoLaunch.seedIfNeeded(context)
+        #if os(tvOS)
+        if let count = DemoLaunch.value("--demo-history").flatMap(Int.init) { DemoLaunch.fillHistory(count, in: context) }
+        #endif
         #if !os(tvOS)
         if CommandLine.arguments.contains("--hang-log") { DemoLaunch.logHangs() }
         #if os(macOS)

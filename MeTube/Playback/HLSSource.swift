@@ -199,6 +199,26 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
         return (group, renditions, url, codec(of: group))
     }
 
+    /// The sound to transcribe (`DeviceCaptions`): the smallest audio stream (speech needs no more,
+    /// and it's a third of the data), its default rendition, and the language YouTube gives for it.
+    static func speechAudio(in master: String, relativeTo base: URL) -> (url: URL, language: String?)? {
+        let renditions = master.components(separatedBy: "\n").filter { $0.hasPrefix("#EXT-X-MEDIA:") && $0.contains("TYPE=AUDIO") && $0.contains("URI=") }
+        /// The lowest-bandwidth variant using each audio group.
+        var bandwidth: [String: Int] = [:]
+        for line in master.split(separator: "\n") where line.hasPrefix("#EXT-X-STREAM-INF:") {
+            guard let group = attribute("AUDIO", in: line), let value = attribute("BANDWIDTH", in: line).flatMap(Int.init) else { continue }
+            bandwidth[group] = min(bandwidth[group] ?? .max, value)
+        }
+        let groups = Set(renditions.compactMap { attribute("GROUP-ID", in: Substring($0)) })
+        guard let group = groups.min(by: { (bandwidth[$0] ?? .max, $0) < (bandwidth[$1] ?? .max, $1) }) else { return nil }
+        let inGroup = renditions.filter { attribute("GROUP-ID", in: Substring($0)) == group }
+        guard let chosen = inGroup.first(where: { $0.contains("DEFAULT=YES") }) ?? inGroup.first,
+              let uri = attribute("URI", in: Substring(chosen)),
+              let url = URL(string: uri, relativeTo: base)?.absoluteURL else { return nil }
+        let language = attribute("LANGUAGE", in: Substring(chosen)).map { String($0.split(separator: "-").first ?? Substring($0)) }
+        return (url, language?.isEmpty == false ? language : nil)
+    }
+
     // MARK: Qualities
 
     /// One choice in the quality menu: a resolution and its best frame rate.

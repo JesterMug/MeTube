@@ -47,7 +47,8 @@ final class PlaybackSession {
     /// Holds the session (and its PiP layer) while PiP runs after its page has closed.
     @ObservationIgnored private(set) static var pictureInPicture: (PlaybackSession, AnyObject)?
     private(set) var audioOptions: [AVMediaSelectionOption] = []
-    /// YouTube's caption tracks for this video.
+    /// YouTube's caption tracks for this video; for one with none (iPhone, iPad and Mac), captions
+    /// made on this device (`DeviceCaptions`).
     let captionTracks: [CaptionTrack]
     private(set) var selectedAudio: AVMediaSelectionOption?
     private(set) var selectedCaption: CaptionTrack?
@@ -55,6 +56,15 @@ final class PlaybackSession {
     /// shows the same tracks from the stream's subtitle group.
     private(set) var captionText: String?
     @ObservationIgnored private var captionCues: [HLSSource.Cue] = []
+    /// Where captions made on this device stand, in the caption's place while there's no line to
+    /// show: "Getting captions ready…", or why they can't be made.
+    private(set) var captionStatus: String?
+    #if !os(tvOS)
+    @ObservationIgnored private var deviceCaptions: Task<Void, Never>?
+    @ObservationIgnored private var deviceCaptionsDone = false
+    /// Where the captions being made now started (they work on from there to the end first).
+    @ObservationIgnored private var deviceCaptionsFrom = 0.0
+    #endif
     private(set) var skipSegments: [SponsorBlock.Segment] = []
     /// The segment just skipped; shown as "Skipped Sponsor · Undo" for a few seconds.
     private(set) var lastSkip: SponsorBlock.Segment?
@@ -111,7 +121,16 @@ final class PlaybackSession {
            let width = format.width, let height = format.height {
             aspectRatio = Double(width) / Double(height)
         }
+        #if os(tvOS)
         captionTracks = details.captions
+        #else
+        var tracks = details.captions.isEmpty && !details.isLive ? (DeviceCaptions.track.map { [$0] } ?? []) : details.captions
+        #if DEBUG
+        // `--demo-device-captions`: offered for every video, to try them on any.
+        if CommandLine.arguments.contains("--demo-device-captions"), !tracks.contains(where: DeviceCaptions.isDeviceTrack), let track = DeviceCaptions.track { tracks.append(track) }
+        #endif
+        captionTracks = tracks
+        #endif
         let cap = PlaybackPreferences.quality.rawValue
         // In a SharePlay session for this video the group decides position, play state and speed.
         let followsGroup = SharePlayModel.shared.isWatching(details.id)
@@ -254,6 +273,9 @@ final class PlaybackSession {
     /// Makes this the playing session: whatever was playing before (another watch page still in the
     /// navigation stack, say) is paused so two videos never play at once.
     func activate() {
+        #if !os(tvOS)
+        if deviceCaptions == nil { followDeviceCaptions(to: currentPosition) }
+        #endif
         guard PlaybackSession.current !== self else { return }
         PlaybackSession.current?.pause()
         PlaybackSession.current = self
@@ -308,6 +330,11 @@ final class PlaybackSession {
         let clamped = max(0, min(seconds, (duration ?? seconds) - 1))
         time = clamped
         updateCurrentChapter()
+        // The caption for where it lands, at once (paused, nothing else would change it).
+        updateCaption(at: clamped)
+        #if !os(tvOS)
+        followDeviceCaptions(to: clamped)
+        #endif
         defer { onStateChange?() }
         // A little tolerance lets AVPlayer start from a nearby keyframe instead of decoding up to the
         // exact frame: seeks land almost instantly and are still within a fraction of a second. Not in
@@ -323,6 +350,9 @@ final class PlaybackSession {
     func leave() {
         if SharePlayModel.shared.isWatching(details.id) { stop(); return }
         pause()
+        #if !os(tvOS)
+        pauseDeviceCaptions()
+        #endif
         // Menu commands and keys shouldn't reach a page that isn't on screen; `activate()` brings it back.
         if PlaybackSession.current === self { PlaybackSession.current = nil }
     }
@@ -348,6 +378,9 @@ final class PlaybackSession {
         timeObserver = nil
         heatTasks.forEach { $0.cancel() }
         heatTasks = []
+        #if !os(tvOS)
+        pauseDeviceCaptions()
+        #endif
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         endObserver = nil
         if let backgroundObserver { NotificationCenter.default.removeObserver(backgroundObserver) }
@@ -598,6 +631,13 @@ final class PlaybackSession {
         selectedCaption = track
         captionCues = []
         captionText = nil
+        captionStatus = nil
+        #if !os(tvOS)
+        deviceCaptions?.cancel()
+        deviceCaptions = nil
+        deviceCaptionsDone = false
+        if let track, DeviceCaptions.isDeviceTrack(track) { return makeDeviceCaptions(from: currentPosition) }
+        #endif
         guard let track else { return }
         Task {
             let cues = (try? await HLSSource.captionCues(for: track, videoId: videoId)) ?? []
@@ -615,6 +655,65 @@ final class PlaybackSession {
             selectCaption(captionTracks.first { !$0.isAuto } ?? captionTracks.first)
         }
     }
+
+    #if !os(tvOS)
+    /// Captions made on this device, from `position` on, joining any made already; lines are shown as
+    /// they come. Stopped when captions change, the page goes away or the session ends.
+    private func makeDeviceCaptions(from position: Double) {
+        deviceCaptions?.cancel()
+        deviceCaptionsFrom = position
+        let known = captionCues
+        let stream = DeviceCaptions.make(videoId: videoId, manifest: details.hlsManifestUrl.flatMap(URL.init(string:)), from: position, keeping: known)
+        deviceCaptions = Task { [weak self] in
+            do {
+                for try await event in stream {
+                    guard let self, let selected = self.selectedCaption, DeviceCaptions.isDeviceTrack(selected) else { return }
+                    switch event {
+                    case .preparing:
+                        self.captionStatus = "Getting captions ready…"
+                    case .cues(let cues):
+                        let first = self.captionCues.isEmpty && !cues.isEmpty
+                        if !cues.isEmpty { self.captionStatus = nil }
+                        self.captionCues = cues
+                        self.updateCaption(at: self.currentPosition)
+                        // A jump made while they were starting is acted on now.
+                        if first { self.followDeviceCaptions(to: self.currentPosition) }
+                    case .finished:
+                        self.deviceCaptionsDone = true
+                    }
+                }
+            } catch is CancellationError {
+            } catch {
+                guard let self, let selected = self.selectedCaption, DeviceCaptions.isDeviceTrack(selected) else { return }
+                Log.playback.error("device captions: \(error.localizedDescription, privacy: .public)")
+                let message = (error as? DeviceCaptions.Failure)?.errorDescription ?? DeviceCaptions.Failure.noAudio.errorDescription
+                self.captionStatus = message
+                try? await Task.sleep(for: .seconds(4))
+                if self.captionStatus == message { self.selectCaption(nil) }
+            }
+        }
+    }
+
+    /// A jump to somewhere nothing's been made for, and that the captions being made won't reach in
+    /// a moment (just ahead of them), starts making them from there, keeping what's made. Not while
+    /// they're still starting (no lines yet: two at once would both fetch the speech model); the first
+    /// lines check again.
+    private func followDeviceCaptions(to seconds: Double) {
+        guard let selected = selectedCaption, DeviceCaptions.isDeviceTrack(selected), !deviceCaptionsDone else { return }
+        if deviceCaptions != nil, captionCues.isEmpty { return }
+        let ms = Int(seconds * 1000)
+        if captionCues.contains(where: { $0.start >= ms - 5_000 && $0.start <= ms + 30_000 }) { return }
+        let madeThrough = captionCues.filter { $0.start >= Int(deviceCaptionsFrom * 1000) }.last?.end ?? Int(deviceCaptionsFrom * 1000)
+        let comingUp = deviceCaptions != nil && seconds >= deviceCaptionsFrom && ms <= madeThrough + 30_000
+        if !comingUp { makeDeviceCaptions(from: seconds) }
+    }
+
+    /// The page went away: making captions stops until it's back.
+    private func pauseDeviceCaptions() {
+        deviceCaptions?.cancel()
+        deviceCaptions = nil
+    }
+    #endif
 
     private func updateCaption(at seconds: Double) {
         guard !captionCues.isEmpty else { return }

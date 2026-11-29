@@ -103,6 +103,7 @@ struct RootView: View {
         }
         .task { await refreshProgress() }
         #if !os(tvOS)
+        .task { await DeviceCaptions.findLanguages() }
         // Once the launch has settled: Watch Later's newest videos read for Pick for Me's moods.
         .task {
             try? await Task.sleep(for: .seconds(30))

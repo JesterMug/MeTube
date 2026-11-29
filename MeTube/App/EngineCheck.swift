@@ -6,7 +6,7 @@ import SwiftData
 /// HLS index, related, comments, channel) and exits. Used after engine updates and in CI-style runs.
 enum EngineCheck {
     static var isRequested: Bool {
-        ["--engine-check", "--feed-check", "--engine-update", "--takeout-check", "--library-check", "--hls-dump", "--download-test", "--find-in-info", "--license-check", "--recap-write-check", "--search-check", "--autoplay-check", "--widget-render", "--cloud-schema", "--shared-playlist-check", "--intelligence-bench", "--mood-bench", "--thumbnail-check", "--dns-check", "--route-check"].contains { CommandLine.arguments.contains($0) }
+        ["--engine-check", "--feed-check", "--engine-update", "--takeout-check", "--library-check", "--hls-dump", "--download-test", "--find-in-info", "--license-check", "--recap-write-check", "--search-check", "--autoplay-check", "--widget-render", "--cloud-schema", "--shared-playlist-check", "--intelligence-bench", "--mood-bench", "--thumbnail-check", "--subtitle-check", "--dns-check", "--route-check"].contains { CommandLine.arguments.contains($0) }
     }
 
     static func runAndExit() -> Never {
@@ -34,6 +34,7 @@ enum EngineCheck {
         #endif
         #if DEBUG && !os(tvOS)
         if CommandLine.arguments.contains("--download-test") { DownloadTest.run() }
+        if CommandLine.arguments.contains("--subtitle-check") { subtitleCheckAndExit() }
         #endif
         #if !os(tvOS)
         if CommandLine.arguments.contains("--takeout-check") { takeoutCheckAndExit() }

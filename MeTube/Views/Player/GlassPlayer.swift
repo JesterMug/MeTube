@@ -133,11 +133,12 @@ struct GlassPlayer: View {
             if session.isBuffering {
                 ProgressView().controlSize(.large).tint(.white)
             }
-            if let caption = session.captionText {
+            if let caption = session.captionText ?? session.captionStatus {
                 Text(caption)
                     .font(isCompact ? .callout.weight(.semibold) : .title3.weight(.semibold))
                     .multilineTextAlignment(.center)
-                    .foregroundStyle(.white)
+                    // A status ("Getting captions ready…") is quieter than a caption.
+                    .foregroundStyle(session.captionText == nil ? .white.opacity(0.75) : .white)
                     .padding(.horizontal, 12).padding(.vertical, 6)
                     .background(.black.opacity(0.6), in: .rect(cornerRadius: 8, style: .continuous))
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
@@ -1008,7 +1009,8 @@ struct PlaybackSettingsPanel: View {
                     header(session.selectedCaption == nil ? "Captions · Off" : "Captions · On")
                     qualityRow("Off", note: nil, selected: session.selectedCaption == nil) { session.selectCaption(nil) }
                     ForEach(session.captionTracks, id: \.self) { track in
-                        qualityRow(track.name, note: track.isAuto ? "Auto-generated" : nil, selected: session.selectedCaption == track) {
+                        qualityRow(track.name, note: DeviceCaptions.isDeviceTrack(track) ? "On this device" : track.isAuto ? "Auto-generated" : nil,
+                                   selected: session.selectedCaption == track) {
                             session.selectCaption(track)
                         }
                     }

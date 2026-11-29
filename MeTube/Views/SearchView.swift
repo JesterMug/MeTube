@@ -84,6 +84,8 @@ struct SearchView: View {
             }
             .onSubmit(of: .search) { submit(query) }
             .task(id: query) { await loadSuggestions() }
+            // ⌘R: the results searched again.
+            .reloadsOnRequest { if !submitted.isEmpty { submit(submitted) } }
             .task {
                 if let initialQuery, submitted.isEmpty { submit(initialQuery) }
                 runPendingSearch()  // the palette may have asked before this tab first appeared

@@ -56,6 +56,27 @@ extension View {
     }
 }
 
+/// Library › Refresh (⌘R) reloads the page showing: this page's own reload, run only while it's the
+/// one on screen (pages covered by another in the stack stay as they are).
+private struct ReloadsOnRequest: ViewModifier {
+    let reload: () async -> Void
+    @Environment(AppState.self) private var appState
+    @State private var onScreen = false
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { onScreen = true }
+            .onDisappear { onScreen = false }
+            .onChange(of: appState.feedRefreshRequests) { if onScreen { Task { await reload() } } }
+    }
+}
+
+extension View {
+    func reloadsOnRequest(_ reload: @escaping () async -> Void) -> some View {
+        modifier(ReloadsOnRequest(reload: reload))
+    }
+}
+
 /// Play All / Shuffle: fills the queue once from the playlist, then shows the first video's watch page.
 private struct PlayAllView: View {
     let playlistId: String

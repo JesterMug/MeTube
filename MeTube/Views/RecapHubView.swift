@@ -51,6 +51,7 @@ struct RecapHubView: View {
         // the Mac's Refresh, asks for them now.
         #if !os(tvOS)
         .refreshable { await refresh() }
+        .reloadsOnRequest { await refresh() }
         #endif
         #if os(macOS)
         .navigationSubtitle("Your watching, looked back on")

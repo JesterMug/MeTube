@@ -231,6 +231,7 @@ struct BrowsePage: View {
         .navigationSubtitle(subtitle)
         #endif
         .task { await load() }
+        .reloadsOnRequest { await load(force: true) }
     }
 
     private var isForYou: Bool { if case .forYou = destination { true } else { false } }

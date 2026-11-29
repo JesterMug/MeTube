@@ -225,6 +225,7 @@ struct SharedPlaylistView: View {
         }
         #if !os(tvOS)
         .refreshable { await store.refresh() }
+        .reloadsOnRequest { await store.refresh() }
         #endif
     }
 

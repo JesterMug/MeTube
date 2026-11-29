@@ -1023,7 +1023,7 @@ struct ChannelView: View {
             #endif
         }
         // Library › Refresh (⌘R) refreshes the page showing.
-        .onChange(of: appState.feedRefreshRequests) { Task { await refresh() } }
+        .reloadsOnRequest { await refresh() }
     }
 
     /// Pull to refresh (iPhone), the toolbar's Refresh or Library › Refresh ⌘R (Mac): the channel and the list showing

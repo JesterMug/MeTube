@@ -169,7 +169,7 @@ struct FeedView: View {
             #endif
             await TopPicksModel.shared.refresh(feed: feed.videos, subscribed: Set(subscriptions.map(\.channelId)))
         }
-        .onChange(of: appState.feedRefreshRequests) { Task { await feed.refresh(channels: channels) } }
+        .reloadsOnRequest { await feed.refresh(channels: channels) }
     }
 
     private var content: some View {

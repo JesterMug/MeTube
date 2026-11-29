@@ -217,6 +217,7 @@ struct YouTubePlaylistView: View {
             Text(addFailed ?? "")
         }
         .task { if playlist == nil { await load() } }
+        .reloadsOnRequest { await load() }
     }
 
     private func header(_ playlist: YouTubePlaylist) -> some View {

@@ -383,6 +383,7 @@ private struct TopPickCard: View {
                         .frame(width: TopPicksRow.cardWidth, height: TopPicksRow.cardWidth * 9 / 16)
                         #endif
                         .shadow(color: .black.opacity(0.3), radius: 14, y: 8)
+                        .hoverLift()  // as the feed's cards do
                     captions
                         .frame(height: TopPicksRow.captionHeight, alignment: .top)
                 }

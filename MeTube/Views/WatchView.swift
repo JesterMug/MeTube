@@ -645,6 +645,9 @@ struct WatchView: View {
         .onKeyPress(phases: .down) { press in model.playback?.handle(press) ?? .ignored }
         .onAppear { pageAppeared() }
         .onDisappear { pageDisappeared() }
+        // ⌘R: a video that couldn't play, or that's in YouTube's own player, is tried again from the
+        // start of the routes (a video playing in KoTube's player is left playing).
+        .reloadsOnRequest { retryIfNotPlayingHere() }
         #if os(macOS)
         // The window's Back and Forward step through the videos played here first.
         .onChange(of: [NowPlaying.shared.backVideos.count, NowPlaying.shared.forwardVideos.count, isOnScreen ? 1 : 0], initial: true) {
@@ -740,6 +743,19 @@ struct WatchView: View {
         appState.immersiveScreens -= 1
         NowPlaying.shared.pageDisappeared()
         model.hide()
+    }
+
+    /// Tries the video again in KoTube's own player: after it couldn't play, or when it's playing in
+    /// YouTube's (Retry on that note, or ⌘R). Nothing for one already playing here.
+    private func retryIfNotPlayingHere() {
+        #if os(tvOS)
+        let elsewhere = false
+        #else
+        let elsewhere = model.embedded != nil
+        #endif
+        guard model.problem != nil || elsewhere else { return }
+        model.prepareRetry()
+        reloads += 1
     }
 
     /// Plays `video` on this same page (queue, autoplay, Play Now): no pile of pages. The video it
@@ -931,9 +947,22 @@ struct WatchView: View {
     private var description: String? { model.extras?.description ?? model.details?.description }
 
     /// Says why this video is in YouTube's player rather than KoTube's, and what that leaves out.
+    /// Try Again asks YouTube afresh: often it was a passing refusal (the bot check), and the video
+    /// plays in KoTube's player; one only YouTube's player may show (made for children) comes back here.
     private var embeddedNotice: some View {
         Label {
-            Text("Playing in YouTube's player: YouTube only lets its own player show this video in full. Skipping sponsors and KoTube's quality and playback controls aren't available for it.")
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Playing in YouTube's player: YouTube only lets its own player show this video in full. Skipping sponsors and KoTube's quality and playback controls aren't available for it.")
+                Button { retryIfNotPlayingHere() } label: {
+                    Label("Try Again in KoTube's Player", systemImage: "arrow.clockwise")
+                        .font(.footnote.weight(.semibold))
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(Color.metubeRed)
+                #if os(macOS)
+                .help("Ask YouTube again for this video's streams (⌘R)")
+                #endif
+            }
         } icon: {
             Image(systemName: "info.circle.fill").foregroundStyle(.secondary)
         }

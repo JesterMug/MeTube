@@ -274,8 +274,13 @@ final class WindowHistory {
     /// environment it sets, and fall back on this).
     static weak var current: WindowHistory?
 
-    var canGoBack: Bool { index > 0 }
-    var canGoForward: Bool { index < places.count - 1 }
+    /// The video page's own steps (the videos played on it, as Up Next changes the video in place):
+    /// Back and Forward take those first, then the window's places.
+    var pageBack: (() -> Void)?
+    var pageForward: (() -> Void)?
+
+    var canGoBack: Bool { pageBack != nil || index > 0 }
+    var canGoForward: Bool { pageForward != nil || index < places.count - 1 }
 
     /// The window moved: noted once the change has settled (choosing in the sidebar changes the
     /// selection and then empties the pages, which is one place, not two).
@@ -294,6 +299,8 @@ final class WindowHistory {
 
     /// Back (-1) or Forward (+1).
     func go(_ step: Int) {
+        if step < 0, let pageBack { return pageBack() }
+        if step > 0, let pageForward { return pageForward() }
         let target = index + step
         guard places.indices.contains(target) else { return }
         noting?.cancel()

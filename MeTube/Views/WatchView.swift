@@ -145,6 +145,8 @@ final class WatchModel {
         source.localPackage = package
         #endif
         self.details = details
+        // History shows the count too (it keeps none of its own).
+        if let views = details.viewCount { ViewCountStore.shared.learned(details.id, views: views) }
         playback = PlaybackSession(source: source, details: details, context: context, autoplay: autoplay && isVisible)
         playback?.onStreamFailed = { [weak self] in self?.streamFailed() }
         #if DEBUG

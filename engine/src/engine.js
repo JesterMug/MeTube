@@ -446,10 +446,11 @@ async function video({ id, avoid = [], route: only }) {
   };
 }
 
-// Just the length, for feed cards (the RSS feed has no durations). One lightweight player request.
+// Just the length (and view count), for feed cards and History (the RSS feed has no durations, and
+// History keeps no counts). One lightweight player request.
 async function duration({ id }) {
   const info = await (await yt()).getBasicInfo(id, { client: 'IOS' });
-  return { seconds: info.basic_info?.duration ?? null };
+  return { seconds: info.basic_info?.duration ?? null, views: info.basic_info?.view_count ?? null };
 }
 
 // Continuations (more results, more comments, more channel videos) are kept here between calls.

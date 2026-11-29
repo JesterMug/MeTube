@@ -548,6 +548,10 @@ private struct HistoryRow: View {
     }
 
     private var content: some View {
+        contentRow.asksForViewCount(record.videoId)
+    }
+
+    private var contentRow: some View {
             HStack(spacing: 12) {
                 if !typeSize.isAccessibilitySize {
                     Text(record.lastWatched, format: .dateTime.hour().minute())
@@ -576,6 +580,7 @@ private struct HistoryRow: View {
         var parts: [String] = []
         if typeSize.isAccessibilitySize { parts.append(record.lastWatched.formatted(.dateTime.hour().minute())) }
         if let author = video.author, !author.isEmpty { parts.append(author) }
+        if let views = ViewCountStore.shared.text(for: record.videoId) { parts.append(views) }
         if Watched.isFinished(progress: record.progress, length: record.lengthSeconds) {
             parts.append("Watched")
         } else if let length = record.lengthSeconds, length > 0, record.position > 0 {
@@ -886,6 +891,7 @@ private struct HistoryCard: View {
                 .foregroundStyle(.muted)
                 .lineLimit(2)
         }
+        .asksForViewCount(record.videoId)
     }
 
     /// Channel, how far it got and when: "Watched 16:38" once it's finished (see `Watched`),
@@ -903,7 +909,20 @@ private struct HistoryCard: View {
         } else {
             watched = time
         }
-        return [record.author, watched].compactMap { $0 }.joined(separator: " · ")
+        return [record.author, ViewCountStore.shared.text(for: record.videoId), watched].compactMap { $0 }.joined(separator: " · ")
+    }
+}
+
+extension View {
+    /// History's view count for this video, looked up once the row has stayed on screen a moment
+    /// (scrolling quickly past a hundred rows asks about none of them).
+    func asksForViewCount(_ videoId: String) -> some View {
+        task(id: videoId) {
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled else { return }
+            ViewCountStore.shared.request(videoId)
+        }
+        .onDisappear { ViewCountStore.shared.cancel(videoId) }
     }
 }
 

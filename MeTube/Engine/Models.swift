@@ -467,8 +467,13 @@ extension YouTubeEngine {
     }
 
     func duration(_ id: String) async throws -> Int? {
-        struct Result: Decodable { let seconds: Int? }
+        try await lengthAndViews(id).seconds
+    }
+
+    /// A video's length and view count, in one light request (`views` is nil from engines before it).
+    func lengthAndViews(_ id: String) async throws -> (seconds: Int?, views: Int?) {
+        struct Result: Decodable { let seconds: Int?; let views: Int? }
         let result: Result = try await call("duration", ["id": id])
-        return result.seconds
+        return (result.seconds, result.views)
     }
 }

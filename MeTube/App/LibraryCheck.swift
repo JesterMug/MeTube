@@ -618,6 +618,7 @@ extension EngineCheck {
                 let chosen = MusicMix.choose(from: evenings + mornings, now: mixNow, note: { $0.hasPrefix("e") ? calm : loud })
                 expect("mix: the evening's songs first in the evening", chosen.songs.prefix(3).map(\.video.id).sorted(), ["e1", "e2", "e3"])
                 expect("mix: how they feel", chosen.mood == .relaxing, true)
+                let newOnes = (0..<9).map { VideoSummary(id: "n\($0)", title: "New \($0)", author: $0 < 5 ? "Gil" : "Hal", channelId: nil, duration: nil, thumbnail: nil, views: nil, published: nil) }
                 let moment = MixNames.Moment(mood: .relaxing, genre: nil, now: mixNow)
                 var mixNames: [String] = []
                 for day in 0..<20 { mixNames.append(MixNames.composed(moment, avoiding: mixNames, seed: day)) }
@@ -633,11 +634,14 @@ extension EngineCheck {
                 }
                 expect("mix: songs and artists as a list has them",
                        [credited("PSY - GANGNAM STYLE", "officialpsy"), credited("Supernatural - Carry On Wayward Son (Music Video)", "John DeLaughs"),
-                        credited("AIYOU - Eve Music Video", "Eve"), credited("Hotel California - Remastered", "Eagles - Topic"), credited("Take On Me", "a-ha")],
-                       ["GANGNAM STYLE|PSY", "Carry On Wayward Son|Supernatural", "AIYOU|Eve", "Hotel California - Remastered|Eagles", "Take On Me|a-ha"])
+                        credited("AIYOU - Eve Music Video", "Eve"), credited("Hotel California - Remastered", "Eagles - Topic"), credited("Take On Me", "a-ha"),
+                        credited("米津玄師, 宇多田ヒカル  Kenshi Yonezu, Hikaru Utada - JANE DOE", "Kenshi Yonezu  米津玄師")],
+                       ["GANGNAM STYLE|PSY", "Carry On Wayward Son|Supernatural", "AIYOU|Eve", "Hotel California - Remastered|Eagles", "Take On Me|a-ha", "JANE DOE|Kenshi Yonezu"])
+                let whyMix = MusicMix.made(chosen, fresh: newOnes, radio: ["n0": "Ann"], now: mixNow)
+                expect("mix: why, and why each song", [whyMix?.why?.first?.text ?? "-", whyMix?.songWhy?["e1"] ?? "-", whyMix?.songWhy?["n0"] ?? "-"],
+                       ["3 songs you play in the evening", "You play it in the evening", "New, from Ann's radio"])
                 let unliked = MusicMix.choose(from: evenings, now: mixNow, said: [TasteSignals.Said(videoId: "e1", title: "", author: "Ann - Topic", channelId: nil, more: false, at: mixNow)], note: { _ in nil })
                 expect("mix: less of a song is none of its artist", unliked.songs.map(\.video.id).sorted(), ["e2", "e3"])
-                let newOnes = (0..<9).map { VideoSummary(id: "n\($0)", title: "New \($0)", author: $0 < 5 ? "Gil" : "Hal", channelId: nil, duration: nil, thumbnail: nil, views: nil, published: nil) }
                 let blended = MusicMix.blend(chosen, fresh: newOnes)
                 expect("mix: no artist more than three times, nor twice running while there's another",
                        [Dictionary(grouping: blended, by: { $0.author ?? "" }).values.map(\.count).max() ?? 0, zip(blended, blended.dropFirst()).prefix(7).filter { $0.author == $1.author }.count], [3, 0])

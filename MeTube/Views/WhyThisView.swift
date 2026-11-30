@@ -6,7 +6,7 @@ struct WhyThis: Identifiable {
     let reasons: [Reason]
     var id: String { video.id }
 
-    struct Reason: Hashable, Identifiable {
+    struct Reason: Codable, Sendable, Hashable, Identifiable {
         let symbol: String
         let text: String
         var id: String { text }

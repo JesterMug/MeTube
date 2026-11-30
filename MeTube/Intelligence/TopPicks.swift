@@ -352,9 +352,10 @@ struct TopPicksRow: View {
         }
     }
 
-    /// The mix's width beside another card's, and its front cover's side (a picture's height) beside that.
-    static let mixWidth: CGFloat = 0.66
-    static let mixHeight: CGFloat = 9 / 16 / mixWidth
+    /// The mix's front cover beside a picture's height (the rest is the covers rising behind it), and
+    /// its card, as wide as that cover, beside another card.
+    static let mixFront: CGFloat = 0.84
+    static let mixWidth = mixFront * 9 / 16
 
     #if os(tvOS)
     static let cardWidth: CGFloat = 560

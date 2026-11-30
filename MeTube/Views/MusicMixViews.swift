@@ -10,7 +10,6 @@ struct CoverDrawer: View {
     /// How far the rest rise above it.
     let rise: CGFloat
     var count = 4
-    @State private var opened = false
 
     var body: some View {
         let covers = Array(tracks.prefix(count).enumerated())
@@ -22,13 +21,10 @@ struct CoverDrawer: View {
                     .overlay { SquareCover.shape(size).fill(.black.opacity(0.12 * Double(index))) }
                     .overlay { SquareCover.shape(size).strokeBorder(.white.opacity(0.18), lineWidth: 0.5) }
                     .shadow(color: .black.opacity(0.45), radius: side * 0.04)
-                    .offset(y: rise - step * CGFloat(index) - (opened ? step * 0.2 * CGFloat(index) : 0))
+                    .offset(y: rise - step * CGFloat(index))
             }
         }
         .frame(width: side, height: side + rise, alignment: .top)
-        #if os(macOS)
-        .onHover { inside in withAnimation(.smooth(duration: 0.25)) { opened = inside } }
-        #endif
         .accessibilityHidden(true)
     }
 }
@@ -68,7 +64,7 @@ struct MusicMixCard: View {
     let mix: MusicMix
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(mix.reason).font(.caption.weight(.semibold)).foregroundStyle(.muted).lineLimit(1)
+            Text(mix.reason).font(.caption.weight(.semibold)).foregroundStyle(.muted).lineLimit(1).minimumScaleFactor(0.8)
             #if os(tvOS)
             NavigationLink(value: Route.playlist(MusicMix.id)) { drawer }.buttonStyle(MixDrawerStyle())
             captions
@@ -76,7 +72,7 @@ struct MusicMixCard: View {
             NavigationLink(value: Route.playlist(MusicMix.id)) {
                 VStack(alignment: .leading, spacing: 10) {
                     drawer.hoverLift()
-                    captions.frame(height: TopPicksRow.captionHeight - Self.rise, alignment: .top)
+                    captions.frame(height: TopPicksRow.captionHeight, alignment: .top)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
@@ -92,27 +88,20 @@ struct MusicMixCard: View {
         .accessibilityHint("\(mix.reason), \(counted(mix.tracks.count, "song"))")
     }
 
-    /// As tall as the other cards' pictures, and the rise besides (its title takes one line, not two).
+    /// Exactly as tall as the other cards' pictures, covers behind and all, and as wide as its card.
     private var drawer: some View {
         Color.clear
-            .aspectRatio(1 / TopPicksRow.mixHeight, contentMode: .fit)
+            .aspectRatio(TopPicksRow.mixFront, contentMode: .fit)
             .frame(maxWidth: .infinity)
-            .padding(.bottom, Self.rise)
-            .overlay(alignment: .topLeading) {
-                GeometryReader { geo in CoverDrawer(tracks: mix.tracks, side: geo.size.height - Self.rise, rise: Self.rise) }
+            .overlay {
+                GeometryReader { geo in CoverDrawer(tracks: mix.tracks, side: geo.size.width, rise: max(0, geo.size.height - geo.size.width)) }
             }
     }
 
-    #if os(tvOS)
-    private static let rise: CGFloat = 44
-    #else
-    private static let rise: CGFloat = 20
-    #endif
-
     private var captions: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(mix.title).font(.headline).lineLimit(1).minimumScaleFactor(0.8)
-            Text(mix.artists).font(.subheadline).foregroundStyle(.muted).lineLimit(1)
+            Text(mix.title).font(.headline).lineLimit(2).minimumScaleFactor(0.8).multilineTextAlignment(.leading)
+            Text(mix.shortArtists).font(.subheadline).foregroundStyle(.muted).lineLimit(1).minimumScaleFactor(0.8)
         }
     }
 }
@@ -140,6 +129,7 @@ struct MusicMixPage: View {
     @Query(filter: Playlist.inProfile) private var lists: [Playlist]
     private let model = MusicMixModel.shared
     @State private var saves = 0
+    @State private var showsWhy = false
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
     /// The name shows in the bar once the page's own has scrolled away.
@@ -164,6 +154,11 @@ struct MusicMixPage: View {
             }
         }
         .sensoryFeedback(.success, trigger: saves)
+        .sheet(isPresented: $showsWhy) { if let mix = model.mix { MixWhySheet(mix: mix) } }
+        #if DEBUG
+        // `--demo-mix-why`: with the mix's page open, why it was chosen.
+        .task { if CommandLine.arguments.contains("--demo-mix-why") { try? await Task.sleep(for: .seconds(3)); showsWhy = true } }
+        #endif
         .onPageShowing { showing in
             // (It isn't made again under your eyes.)
             model.isOpen = showing
@@ -187,7 +182,10 @@ struct MusicMixPage: View {
                 CoverDrawer(tracks: mix.tracks, side: 420, rise: 84)
                 titles(mix, .center)
                 HStack(spacing: 24) { playButtons(fill: false) }
-                saveButton(mix)
+                HStack(spacing: 24) {
+                    saveButton(mix)
+                    whyButton(mix).labelStyle(.iconOnly).actionButtonStyle()
+                }
             }
             .frame(width: 620)
             .frame(maxHeight: .infinity)
@@ -222,11 +220,21 @@ struct MusicMixPage: View {
         }
         .navigationTitle(barTitleShown ? mix.title : "")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { if isCompact { ToolbarItem(placement: .topBarTrailing) { saveButton(mix).labelStyle(.iconOnly) } } }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) { whyButton(mix) }
+            if isCompact {
+                ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                ToolbarItem(placement: .topBarTrailing) { saveButton(mix).labelStyle(.iconOnly) }
+            }
+        }
         #else
         .navigationTitle(mix.title)
         // (Its own large title is right there.)
         .toolbar(removing: .title)
+        .toolbar {
+            ToolbarSpacer(.flexible)
+            ToolbarItem { whyButton(mix) }
+        }
         #endif
     }
 
@@ -295,6 +303,15 @@ struct MusicMixPage: View {
         .actionButtonStyle()
     }
 
+    @ViewBuilder private func whyButton(_ mix: MusicMix) -> some View {
+        if mix.why?.isEmpty == false {
+            Button { showsWhy = true } label: { Label("Why This Mix?", systemImage: "exclamationmark.circle") }
+                #if os(macOS)
+                .help("Why This Mix?")
+                #endif
+        }
+    }
+
     /// Kept already: leads to it.
     @ViewBuilder private func saveButton(_ mix: MusicMix) -> some View {
         Group {
@@ -356,6 +373,69 @@ struct MusicMixPage: View {
         try? context.save()
         withAnimation(.smooth) { model.saved(as: list.playlistId) }
         saves += 1
+    }
+}
+
+/// Why the mix was chosen, and each of its songs.
+private struct MixWhySheet: View {
+    let mix: MusicMix
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        #if os(tvOS)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 40) {
+                Text("Why This Mix?").font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
+                VStack(alignment: .leading, spacing: 24) { ForEach(mix.why ?? []) { reason($0) } }
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(mix.tracks) { track in
+                        // (Focusable, so the remote moves down the list.)
+                        Button {} label: { song(track) }.buttonStyle(.tvRow)
+                    }
+                }
+            }
+            .padding(70)
+        }
+        .frame(width: 1100, height: 900)
+        #else
+        NavigationStack {
+            Form {
+                Section { ForEach(mix.why ?? []) { reason($0) } }
+                Section("Songs") { ForEach(mix.tracks) { song($0) } }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("Why This Mix?")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+        #if os(macOS)
+        .frame(width: 460, height: 560)
+        #else
+        .presentationDetents([.medium, .large])
+        #endif
+        #endif
+    }
+
+    private func reason(_ reason: WhyThis.Reason) -> some View {
+        Label {
+            Text(reason.text).fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: reason.symbol).foregroundStyle(Color.metubeRed).frame(width: 26)
+        }
+    }
+
+    private func song(_ track: VideoSummary) -> some View {
+        HStack(spacing: 14) {
+            SquareCover(video: track, side: MixSongRow.coverSide * 0.88)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(MusicMix.credit(track).name).font(.body.weight(.medium)).lineLimit(1)
+                Text(mix.songWhy?[track.id] ?? MusicMix.credit(track).artist).font(.subheadline).foregroundStyle(.muted).lineLimit(2)
+            }
+            Spacer(minLength: 0)
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 

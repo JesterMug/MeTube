@@ -97,8 +97,11 @@ final class DurationStore {
         saveTask = Task {
             try? await Task.sleep(for: .seconds(3))
             guard !Task.isCancelled else { return }
-            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? JSONEncoder().encode(seconds).write(to: file, options: .atomic)
+            let known = seconds, file = file
+            await Task.detached(priority: .utility) {
+                try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try? JSONEncoder().encode(known).write(to: file, options: .atomic)
+            }.value
         }
     }
 }

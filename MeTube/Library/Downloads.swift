@@ -404,7 +404,10 @@ final class DownloadManager: NSObject {
         items = saved
     }
 
+    @ObservationIgnored private var lastSaved = Date.distantPast
+
     private func save() {
+        lastSaved = .now
         if let data = try? JSONEncoder().encode(items) { try? data.write(to: Self.indexURL, options: .atomic) }
         #if os(iOS)
         DownloadActivity.shared.update(items)
@@ -415,7 +418,18 @@ final class DownloadManager: NSObject {
 
     private func update(_ id: String, _ change: (inout Item) -> Void) {
         guard let i = index(id) else { return }
+        let before = items[i]
         change(&items[i])
+        // Only further along (many times a second): shown at once, written now and then.
+        let now = items[i]
+        let onlyProgress = now.state == .downloading && before.state == .downloading && now.packagePath == before.packagePath
+            && now.error == before.error && now.progress > before.progress
+        if onlyProgress, items[i].progress < 1, Date.now.timeIntervalSince(lastSaved) < 3 {
+            #if os(iOS)
+            DownloadActivity.shared.update(items)
+            #endif
+            return
+        }
         save()
     }
 

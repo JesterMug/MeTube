@@ -70,7 +70,7 @@ extension EngineCheck {
                 let start = Date.now
                 guard let note = await VideoNotes.read(video.id, title: video.title) else { print("\(arg): not read"); continue }
                 let fits = calm.map { PickForMe.match(video, $0, note: note) != nil } ?? false
-                print("\n\(video.title.isEmpty ? video.id : video.title)  [\(String(format: "%.1f", Date.now.timeIntervalSince(start))) s]\n   \(note.kind) · \(note.topics.joined(separator: " ")) · \(note.moods.joined(separator: " ")) · energy \(note.energy) serious \(note.seriousness) dark \(note.isDark) · \(note.people.joined(separator: ", ")) \(note.genre ?? "")\n   inside: \(note.outline.map { $0.map { $0.joined(separator: " ") }.joined(separator: " | ") } ?? "-")\n   calm: \(fits)")
+                print("\n\(video.title.isEmpty ? video.id : video.title)  [\(String(format: "%.1f", Date.now.timeIntervalSince(start))) s]\n   \(note.kind) · \(note.topics.joined(separator: " ")) · \(note.moods.joined(separator: " ")) · energy \(note.energy) serious \(note.seriousness) dark \(note.isDark) · \(note.people.joined(separator: ", ")) \(note.genre ?? "")\n   \(note.style ?? "-") level \(note.level.map(String.init) ?? "-")\n   inside: \(note.outline.map { $0.map { $0.joined(separator: " ") }.joined(separator: " | ") } ?? "-")\n   calm: \(fits)")
             }
             exit(0)
         }

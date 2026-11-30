@@ -215,6 +215,14 @@ final class GetToKnow {
                 }
                 try? await Task.sleep(for: .seconds(1))
             }
+            // With time left: those read before their style and level were, a few a night.
+            if videos.count < 40, !Task.isCancelled {
+                for video in await LibraryMaintenance.background().unrefined(profile: profile).prefix(60) {
+                    guard !Task.isCancelled, AppleIntelligence.mayWorkNow, case .note(let note) = await VideoNotes.attempt(video.id, title: video.title) else { break }
+                    VideoNotes.add(note, for: video.id)
+                    try? await Task.sleep(for: .seconds(1))
+                }
+            }
             VideoNotes.save()
         }
         #endif
@@ -260,6 +268,10 @@ extension LibraryMaintenance {
     func unread(profile: String) -> [(id: String, title: String)] {
         let left = readable(profile: profile).filter { !VideoNotes.isDone($0.id) }
         return left.filter { VideoNotes.of($0.id) == nil } + left.filter { VideoNotes.of($0.id) != nil }
+    }
+
+    func unrefined(profile: String) -> [(id: String, title: String)] {
+        readable(profile: profile).filter { VideoNotes.of($0.id).map { $0.style == nil && !$0.topics.isEmpty } ?? false }
     }
 
     func readingStatus(profile: String) -> GetToKnow.Status {

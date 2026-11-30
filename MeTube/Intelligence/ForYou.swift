@@ -14,7 +14,7 @@ enum ForYou {
             guard let date = video.publishedDate, now.timeIntervalSince(date) < window else { continue }
             let fitsInterest = interests.contains { $0.fits(video) }
             let freshness = 1 - max(0, now.timeIntervalSince(date)) / window
-            let score = taste.affinity(video.channelId) * 0.6 + (fitsInterest ? 0.3 : 0) + freshness * 0.1 + mine.fit(video) * 0.25
+            let score = taste.affinity(video.channelId) * 0.6 + (fitsInterest ? 0.3 : 0) + freshness * 0.1 + mine.fit(video) * 0.25 - TastePassedOver.weariness(video.id)
             if score >= 0.2 { scored.append((video, score)) }
         }
         var perChannel: [String: Int] = [:]

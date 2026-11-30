@@ -49,5 +49,8 @@ final class AudioOnlyCarry {
         return true
     }
 
+    /// Listed after one of the last few videos.
+    func wasOffered(_ id: String) -> Bool { offered.values.contains { $0.contains(id) } }
+
     func isFromRadio(_ id: String) -> Bool { songs.contains(id) }
 }

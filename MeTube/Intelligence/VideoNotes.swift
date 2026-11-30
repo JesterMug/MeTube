@@ -33,6 +33,10 @@ struct VideoNote: Codable, Sendable, Hashable {
     var language: String?
     /// What's named in each sixth of it, from what's said; nil where that isn't known.
     var outline: [[String]]?
+    /// For something that teaches: 0 for beginners … 2 advanced.
+    var level: Int?
+    /// How it's presented (`VideoNotes.Style`).
+    var style: String?
     var read = Date.now
 
     /// What's named at a moment of it.
@@ -212,6 +216,12 @@ enum VideoNotes {
     enum Tone: Int, CaseIterable { case light, balanced, serious }
 
     @Generable
+    enum Level: String, CaseIterable { case notTeaching, beginner, intermediate, advanced }
+
+    @Generable
+    enum Style: String, CaseIterable { case talkingToCamera, narrated, conversation, onLocation, screenRecording, performance, wordless }
+
+    @Generable
     struct Reading {
         @Guide(description: "The kind of video.")
         var kind: Kind
@@ -227,6 +237,10 @@ enum VideoNotes {
         var isDark: Bool
         @Guide(description: "People it is about or features by name, if any.", .maximumCount(3))
         var people: [String]
+        @Guide(description: "Who it teaches, when it teaches something; notTeaching otherwise.")
+        var level: Level
+        @Guide(description: "How it is presented. talkingToCamera only when the stills show a person speaking to the viewer; narrated when a voice speaks over drawings, animation, footage or gameplay; performance for songs and comedy on stage; wordless when nobody speaks.")
+        var style: Style
         @Guide(description: "For music: its genre in one or two lowercase words (j-pop, rock, lo-fi). Empty otherwise.")
         var genre: String
     }
@@ -292,7 +306,8 @@ enum VideoNotes {
                       energy: reading.energy.rawValue, seriousness: reading.tone.rawValue,
                       isDark: reading.isDark || [.trueCrime, .horror].contains(reading.kind) || reading.moods.contains(.dark) || reading.moods.contains(.scary),
                       people: reading.people.map { String($0.prefix(40)) }.filter { !$0.isEmpty },
-                      genre: music || [.music, .musicLive].contains(reading.kind) ? genre(reading.genre) : nil, era: era, language: language, outline: said?.outline)
+                      genre: music || [.music, .musicLive].contains(reading.kind) ? genre(reading.genre) : nil, era: era, language: language, outline: said?.outline,
+                      level: [.beginner: 0, .intermediate: 1, .advanced: 2][reading.level], style: reading.style.rawValue)
         }
         // With its picture, then (the model's caution is as often about the picture) in words alone, then in few.
         var last: Error?

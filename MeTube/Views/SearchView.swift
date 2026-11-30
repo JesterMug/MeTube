@@ -625,6 +625,7 @@ struct SearchView: View {
     private func show(_ page: SearchResults, kind: SearchFilters.Kind) {
         shownKind = kind
         results = page.videos
+        FoundBy.showed(results: page.videos.map(\.id))
         channelResults = page.channels ?? []
         playlistResults = page.playlists ?? []
     }

@@ -529,6 +529,7 @@ final class PlaybackSession {
         if isBuffering != buffering { isBuffering = buffering }
         if !placeNoted, playing, seconds > 45 {
             placeNoted = true
+            TasteMoment.watched(videoId, music: VideoKinds.tag(for: videoId) == WatchKind.music || VideoKinds.tag(for: videoId) == WatchKind.categoryPrefix + "Music")
             #if !os(tvOS)
             VideoInside.hear(details)
             #endif

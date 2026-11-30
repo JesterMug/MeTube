@@ -179,6 +179,7 @@ struct TasteProfilePage: View {
                         }
                     }
                     part("Languages", .languages, record.languages)
+                    TasteHabitsSections(habits: record.habits, kindName: Self.kindName)
                     if !record.milestones.isEmpty {
                         Section("Milestones") {
                             ForEach(record.milestones) { milestone in
@@ -258,6 +259,40 @@ struct TasteProfilePage: View {
             name.append(letter)
         }
         return name.prefix(1).uppercased() + name.dropFirst()
+    }
+}
+
+/// How it's watched, in the record's page.
+private struct TasteHabitsSections: View {
+    let habits: TasteHabits
+    let kindName: (String) -> String
+
+    private var finished: [TasteHabits.Finish] { habits.finishes.filter { $0.part == .kind || $0.part == .channel } .sorted { $0.share > $1.share } }
+
+    var body: some View {
+        rows("Finish Most", finished.filter { $0.share >= 0.6 }.prefix(5).map { (name($0), percent($0.share)) })
+        rows("Leave Early", finished.reversed().filter { $0.share <= 0.35 }.prefix(5).map { (name($0), percent($0.share)) })
+        rows("After Watching", habits.follows.prefix(5).map { (kindName($0.first), $0.then.map { kindName($0.name) }.joined(separator: ", ")) })
+        rows("How You Find Videos", habits.found.compactMap { entry in FoundWay(rawValue: entry.name).map { ($0.name, percent(entry.weight)) } })
+        rows("Presented As", habits.styles.prefix(4).map { (kindName($0.name), counted($0.evidence, "video")) })
+        rows("Level", habits.levels.prefix(6).map { ($0.topic.prefix(1).uppercased() + $0.topic.dropFirst(), $0.level < 0.6 ? "Beginner" : $0.level < 1.5 ? "Intermediate" : "Advanced") })
+        rows("Every Year", habits.seasons.prefix(6).map { ($0.name, months($0.months)) })
+    }
+
+    @ViewBuilder private func rows(_ title: String, _ rows: [(String, String)]) -> some View {
+        if !rows.isEmpty {
+            Section(title) {
+                ForEach(rows, id: \.0) { row in LabeledContent(row.0, value: row.1) }
+            }
+        }
+    }
+
+    private func name(_ finish: TasteHabits.Finish) -> String { finish.part == .kind ? kindName(finish.name) : finish.name }
+    private func percent(_ share: Double) -> String { share.formatted(.percent.precision(.fractionLength(0))) }
+    private func months(_ months: [Int]) -> String {
+        let names = Calendar.current.shortMonthSymbols
+        guard let first = months.first, let last = months.last, names.indices.contains(first - 1), names.indices.contains(last - 1) else { return "" }
+        return "\(names[first - 1]) to \(names[last - 1])"
     }
 }
 

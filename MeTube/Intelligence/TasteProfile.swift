@@ -52,7 +52,7 @@ struct TasteProfile: Codable, Sendable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case version, built, viewings, understood, music, topics, formats, channels, channelIds, people, moods, lengths, rhythms, avoid, current, themes, languages, places, milestones
+        case version, built, viewings, understood, music, topics, formats, channels, channelIds, people, moods, lengths, rhythms, avoid, current, themes, languages, places, milestones, habits
     }
 
     init() {}
@@ -79,6 +79,7 @@ struct TasteProfile: Codable, Sendable, Equatable {
         languages = try values.decodeIfPresent([Entry].self, forKey: .languages) ?? []
         places = try values.decodeIfPresent([Rhythm].self, forKey: .places) ?? []
         milestones = try values.decodeIfPresent([Milestone].self, forKey: .milestones) ?? []
+        habits = try values.decodeIfPresent(TasteHabits.self, forKey: .habits) ?? TasteHabits()
     }
 
     var version = TasteProfile.version
@@ -110,6 +111,8 @@ struct TasteProfile: Codable, Sendable, Equatable {
     /// What's played where: through headphones, a speaker, the car, a TV (`Rhythm.part`).
     var places: [Rhythm] = []
     var milestones: [Milestone] = []
+    /// How it's watched.
+    var habits = TasteHabits()
 
     struct Theme: Codable, Sendable, Equatable, Identifiable {
         var name: String
@@ -139,6 +142,7 @@ struct TasteProfile: Codable, Sendable, Equatable {
             if let language = note.language, languages.reduce(0, { $0 + $1.evidence }) >= 30, !languages.contains(where: { $0.name == language }) { score -= 0.08 }
             score += min(0.15, moods.filter { note.moods.contains($0.name) }.reduce(0) { $0 + $1.weight * 0.08 })
         }
+        score += habits.fit(video, note: note, now: now, after: TasteMoment.kind)
         let avoided = avoid.filter { about($0.name) || $0.name == note?.kind || $0.name == video.author?.lowercased() }
         score -= min(1, avoided.reduce(0) { $0 + $1.weight * 0.6 })
         return max(-1, min(1, score))
@@ -238,6 +242,7 @@ extension TasteProfile {
         cache.withLock { $0[profile] = TasteProfile() }
         try? FileManager.default.removeItem(at: file(profile))
         TasteSignals.erase(profile)
+        TastePassedOver.erase(profile)
     }
 }
 
@@ -290,6 +295,13 @@ enum TasteSignals {
         var length: Double?
     }
 
+    struct Found: Codable, Sendable, Equatable {
+        var videoId: String
+        /// `FoundWay`.
+        var how: String
+        var at: Date
+    }
+
     struct Play: Codable, Sendable, Equatable {
         var videoId: String
         var place: String
@@ -303,6 +315,8 @@ enum TasteSignals {
         var signs: [Sign] = []
         /// Where videos were played (the last few hundred).
         var plays: [Play] = []
+        /// How videos were come to (the last few hundred).
+        var found: [Found] = []
         /// When it was all erased: anything older, from any device, stays gone.
         var erased: Date?
 
@@ -316,10 +330,11 @@ enum TasteSignals {
             // (One from a newer version, of a kind this one doesn't know, is passed over.)
             signs = try values.decodeIfPresent([Known<Sign>].self, forKey: .signs)?.compactMap(\.value) ?? []
             plays = try values.decodeIfPresent([Play].self, forKey: .plays) ?? []
+            found = try values.decodeIfPresent([Found].self, forKey: .found) ?? []
             erased = try values.decodeIfPresent(Date.self, forKey: .erased)
         }
 
-        private enum CodingKeys: String, CodingKey { case said, removed, signs, plays, erased }
+        private enum CodingKeys: String, CodingKey { case said, removed, signs, plays, found, erased }
 
         func encode(to encoder: Encoder) throws {
             var values = encoder.container(keyedBy: CodingKeys.self)
@@ -328,10 +343,11 @@ enum TasteSignals {
             try values.encode(removed.sorted(), forKey: .removed)
             try values.encode(signs, forKey: .signs)
             try values.encode(plays, forKey: .plays)
+            try values.encode(found, forKey: .found)
             try values.encodeIfPresent(erased, forKey: .erased)
         }
 
-        var isEmpty: Bool { said.isEmpty && removed.isEmpty && signs.isEmpty && plays.isEmpty && erased == nil }
+        var isEmpty: Bool { said.isEmpty && removed.isEmpty && signs.isEmpty && plays.isEmpty && found.isEmpty && erased == nil }
     }
 
     private struct Known<Value: Decodable>: Decodable {
@@ -357,6 +373,7 @@ enum TasteSignals {
             store.said = Array(store.said.sorted { $0.at < $1.at }.suffix(300))
             store.signs = Array(store.signs.sorted { $0.at < $1.at }.suffix(400))
             store.plays = Array(store.plays.sorted { $0.at < $1.at }.suffix(300))
+            store.found = Array(store.found.sorted { $0.at < $1.at }.suffix(300))
             if let data = try? JSONEncoder().encode(store) { TasteProfile.write(data, to: file(profile)) }
         }
     }
@@ -394,6 +411,12 @@ enum TasteSignals {
         }
     }
 
+    static func came(to videoId: String, by way: FoundWay, profile: String = Profiles.currentId) {
+        guard TasteProfile.isEnabled, WatchLog.isEnabled else { return }
+        let found = Found(videoId: videoId, how: way.rawValue, at: .now)
+        Task.detached(priority: .utility) { change(profile) { $0.found.append(found) } }
+    }
+
     static func remove(_ name: String, profile: String = Profiles.currentId) {
         change(profile) { $0.removed.insert(name) }
     }
@@ -412,10 +435,12 @@ enum TasteSignals {
             store.removed.formUnion(theirs.removed)
             for sign in theirs.signs where !store.signs.contains(sign) { store.signs.append(sign) }
             for play in theirs.plays where !store.plays.contains(play) { store.plays.append(play) }
+            for way in theirs.found where !store.found.contains(way) { store.found.append(way) }
             if let erased {
                 store.said.removeAll { $0.at < erased }
                 store.signs.removeAll { $0.at < erased }
                 store.plays.removeAll { $0.at < erased }
+                store.found.removeAll { $0.at < erased }
             }
         }
         return load(profile)
@@ -446,12 +471,14 @@ extension TasteProfile {
         var isMusic: Bool
         /// Liked or saved on purpose, not only watched.
         var liked = false
+        /// Its time was measured, not guessed at.
+        var isMeasured = true
     }
 
     private static let halfLife: TimeInterval = 45 * 86_400
 
     /// Pure: the same viewings always make the same record.
-    static func build(from viewings: [Viewing], said: [TasteSignals.Said] = [], signs: [TasteSignals.Sign] = [], plays: [TasteSignals.Play] = [], artists library: [String: Double] = [:],
+    static func build(from viewings: [Viewing], said: [TasteSignals.Said] = [], signs: [TasteSignals.Sign] = [], plays: [TasteSignals.Play] = [], found ways: [TasteSignals.Found] = [], passedOver: [String: Date] = [:], artists library: [String: Double] = [:],
                       removed: Set<String> = [], now: Date = .now,
                       note: (String) -> VideoNote? = VideoNotes.of) -> TasteProfile {
         struct Tally { var weight = 0.0, recent = 0.0, before = 0.0, count = 0, first = Date.distantFuture, last = Date.distantPast, videos: [String: Int] = [:] }
@@ -496,6 +523,7 @@ extension TasteProfile {
         }
         func spelled(_ key: String) -> String { spellings[key]?.max { ($0.value, $1.key) < ($1.value, $0.key) }?.key ?? key }
 
+        let cameBy = Dictionary(ways.map { ($0.videoId, $0.how) }, uniquingKeysWith: { _, last in last })
         var record = TasteProfile()
         record.built = now
         for viewing in viewings where viewing.startedAt <= now.addingTimeInterval(60) {
@@ -503,7 +531,9 @@ extension TasteProfile {
             let fade = pow(0.5, age / halfLife)
             // How much of it was watched; an import says only that it was.
             let share = viewing.seconds <= 0 ? 0.5 : min(1, viewing.seconds / max(60, Double(viewing.length ?? 600)))
-            let weight = fade * ((viewing.liked ? 1.2 : 0.25) + share)
+            // Looked for, or only what came next.
+            let how = viewing.liked ? 1 : cameBy[viewing.videoId].flatMap(FoundWay.worth) ?? 1
+            let weight = fade * ((viewing.liked ? 1.2 : 0.25) + share) * how
             record.viewings += 1
             let found = note(viewing.videoId)
             if let found, !found.topics.isEmpty || found.genre != nil { record.understood += 1 }
@@ -573,6 +603,11 @@ extension TasteProfile {
             guard let found = note(play.videoId), found.kind != "other" else { continue }
             add(found.kind, pow(0.5, now.timeIntervalSince(play.at) / halfLife), at: play.at, to: &places[play.place, default: [:]])
         }
+        // Shown for days and never opened: a little against what they're about.
+        let opened = Set(viewings.map(\.videoId))
+        for (id, since) in passedOver where !opened.contains(id) {
+            for topic in note(id)?.topics ?? [] { addTopic(topic, 0.2, at: since, to: &avoid, video: id) }
+        }
         // The Apple Music library, where it was allowed: artists someone chose to keep.
         for (artist, weight) in library { add(artist, weight, at: now.addingTimeInterval(-15 * 86_400), to: &artists) }
 
@@ -609,6 +644,7 @@ extension TasteProfile {
         }
         record.languages = entries(languages, limit: 8, least: 2)
         record.places = places.keys.sorted().map { Rhythm(part: $0, kinds: entries(places[$0] ?? [:], limit: 4)) }
+        record.habits = TasteHabits.build(from: viewings, found: ways, removed: removed, now: now, note: note)
         record.milestones = milestones(in: viewings, names: names.filter { !removed.contains($0.value) }, now: now)
         // Avoided only when it's plainly more than it's watched.
         let wanted = Dictionary(record.topics.map { ($0.name, $0.weight) }, uniquingKeysWith: { first, _ in first })
@@ -694,7 +730,7 @@ extension LibraryMaintenance {
         var viewings = log.map { session in
             TasteProfile.Viewing(videoId: session.videoId, title: session.title, channelId: session.channelId, channelName: session.channelName,
                                  startedAt: session.startedAt, seconds: session.countedSeconds, length: session.knownLength,
-                                 isMusic: classifier.kind(of: session.viewing) == WatchKind.music)
+                                 isMusic: classifier.kind(of: session.viewing) == WatchKind.music, isMeasured: !session.isEstimated && session.seconds > 0)
         }
         let liked = Playlist.likedId
         var likes = FetchDescriptor<PlaylistItem>(predicate: #Predicate { $0.profileId == profile && $0.playlistId == liked },
@@ -709,12 +745,24 @@ extension LibraryMaintenance {
         return viewings
     }
 
+    /// Over all the years there are.
+    private func seasons(profile: String) -> [TasteHabits.Season] {
+        var all = FetchDescriptor<WatchSession>(predicate: #Predicate { $0.profileId == profile && $0.channelId != nil }, sortBy: [SortDescriptor(\.startedAt, order: .reverse)])
+        all.fetchLimit = 20_000
+        all.propertiesToFetch = [\.channelId, \.channelName, \.startedAt]
+        return TasteHabits.seasons(((try? modelContext.fetch(all)) ?? []).compactMap { session in
+            session.channelId.map { ($0, session.channelName ?? "", session.startedAt) }
+        }.filter { !$0.0.isEmpty && !$0.1.isEmpty })
+    }
+
     /// Builds and saves the record. Plain arithmetic: well under a second, on this background worker.
     func buildTasteProfile(profile: String) -> TasteProfile {
         syncSignals(profile: profile)
         let signals = TasteSignals.load(profile)
-        var record = TasteProfile.build(from: tasteViewings(profile: profile), said: signals.said, signs: signals.signs, plays: signals.plays,
+        var record = TasteProfile.build(from: tasteViewings(profile: profile), said: signals.said, signs: signals.signs, plays: signals.plays, found: signals.found,
+                                        passedOver: TastePassedOver.left(profile),
                                         artists: AppleMusicLibrary.artists(profile), removed: signals.removed)
+        record.habits.seasons = seasons(profile: profile)
         record.themes = TasteProfile.saved(profile).themes.filter { theme in theme.topics.contains { name in record.topics.contains { $0.name == name } } }
         if let theirs = syncedTaste(profile: profile, over: record) {
             // Another device has read more of the videos: its record is used here, as it is.

@@ -361,6 +361,8 @@ final class WatchModel {
         if !announcedOpening {
             announcedOpening = true
             carriesAudioOnly = AudioOnlyCarry.shared.opening(summary.id)
+            TasteSignals.came(to: summary.id, by: FoundBy.how(summary))
+            TastePassedOver.opened(summary.id)
             PlayQueue.shared.opening(summary.id)
             // Autoplay chooses by what has played and what the library says (read now, off the main thread).
             AutoplayMemory.shared.note(summary)

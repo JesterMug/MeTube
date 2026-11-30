@@ -454,6 +454,39 @@ extension EngineCheck {
                 }, now: tasteNow, note: { partNotes[$0] })
                 expect("inside: the parts replayed", parts.topics.map(\.name), ["castle"])
                 #endif
+                // Habits: what's finished, what follows what, how it's come to, level, style and seasons.
+                var habitNotes: [String: VideoNote] = [:]
+                var habitViewings: [TasteProfile.Viewing] = []
+                for index in 0..<8 {
+                    habitNotes["talk\(index)"] = VideoNote(kind: "lecture", topics: ["chess"], moods: [], energy: 0, seriousness: 1, isDark: false, level: 2, style: "narrated")
+                    habitNotes["joke\(index)"] = VideoNote(kind: "comedy", topics: ["cats"], moods: [], energy: 2, seriousness: 0, isDark: false)
+                    habitViewings.append(viewing("talk\(index)", Double(index) + 1, seconds: 590))
+                    var joke = viewing("joke\(index)", Double(index) + 1, channel: "Jokes", seconds: 60)
+                    joke.startedAt = habitViewings[habitViewings.count - 1].startedAt.addingTimeInterval(650)
+                    habitViewings.append(joke)
+                }
+                let ways = (0..<9).map { TasteSignals.Found(videoId: "talk\($0)", how: $0 < 6 ? "search" : "upNext", at: tasteNow) }
+                let habitRecord = TasteProfile.build(from: habitViewings, found: ways, now: tasteNow, note: { habitNotes[$0] })
+                let habits = habitRecord.habits
+                func finish(_ key: String) -> Double { habits.finishes.first { $0.part == .kind && $0.key == key }?.share ?? -1 }
+                expect("habits: finished and left", [finish("lecture") > 0.8, finish("comedy") < 0.2], [true, true])
+                expect("habits: what follows what", habits.follows.first { $0.first == "lecture" }?.then.first?.name ?? "", "comedy")
+                expect("habits: how they're found", habits.found.map(\.name), ["search", "upNext"])
+                expect("habits: level and style", [habits.levels.map { "\($0.topic) \(Int($0.level))" }.joined(), habits.styles.map(\.name).joined()], ["chess 2", "narrated"])
+                let lecture = VideoNote(kind: "lecture", topics: ["chess"], moods: [], energy: 0, seriousness: 1, isDark: false, level: 2, style: "narrated")
+                var easy = lecture
+                easy.level = 0
+                expect("habits: suited at its level, less below it",
+                       habits.fit(noteVideo("n", "N"), note: lecture, now: tasteNow, after: nil) > habits.fit(noteVideo("n", "N"), note: easy, now: tasteNow, after: nil), true)
+                expect("habits: the record survives being saved", (try? JSONDecoder().decode(TasteProfile.self, from: JSONEncoder().encode(habitRecord))) == habitRecord, true)
+                let calendar = Calendar.current
+                let winters = [2023, 2024, 2025].flatMap { year in (0..<4).compactMap { calendar.date(from: DateComponents(year: year, month: 12, day: 5 + $0)).map { ("UCski", "Ski", $0) } } }
+                let steady = (0..<30).compactMap { calendar.date(from: DateComponents(year: 2024, month: 1 + $0 % 12, day: 5)).map { ("UCall", "All Year", $0) } }
+                expect("habits: what comes round each year", TasteHabits.seasons(winters + steady).map { "\($0.name) \($0.months.contains(12))" }, ["Ski true"])
+                let passer = "passed-check-\(UUID().uuidString)"
+                for day in 0..<5 { for _ in 0..<3 { TastePassedOver.note("left", profile: passer, now: tasteNow.addingTimeInterval(Double(day) * 86_400)) } }
+                expect("habits: shown for days and left", [TastePassedOver.weariness("left", profile: passer) > 0.2, TastePassedOver.weariness("new", profile: passer) == 0, TastePassedOver.left(passer)["left"] != nil], [true, true, true])
+                TastePassedOver.erase(passer)
                 // Captions to learn from: few, well apart, and none for a day after being refused.
                 let refusedBefore = UserDefaults.standard.double(forKey: "captions.refusedUntil")
                 UserDefaults.standard.removeObject(forKey: "captions.refusedUntil")

@@ -1029,6 +1029,7 @@ struct ChannelView: View {
             }
         }
         #endif
+        .onAppear { FoundBy.opened(channel: channelId) }
         .task(id: channelId) {
             await load()
             #if !os(tvOS)

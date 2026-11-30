@@ -19,6 +19,7 @@ final class DeepLinkRouter {
     private(set) var serial = 0
 
     func open(_ link: DeepLink) {
+        if case .video(let id, _) = link { FoundBy.linked(to: id) }
         pending = link
         serial += 1
     }

@@ -74,7 +74,7 @@ enum TopPicks {
             let topic = interests.first { $0.fits(video) }
             let age = video.publishedDate.map { max(0, now.timeIntervalSince($0)) / 86_400 } ?? 30
             // Your channels' own videos are yours to judge, so bait only nudges them down the row.
-            let score = affinity * 0.55 + (topic != nil ? 0.3 : 0) + max(0, 1 - age / 60) * 0.15 - Clickbait.score(video.title) * 0.15 + mine.fit(video) * 0.3
+            let score = affinity * 0.55 + (topic != nil ? 0.3 : 0) + max(0, 1 - age / 60) * 0.15 - Clickbait.score(video.title) * 0.15 + mine.fit(video) * 0.3 - TastePassedOver.weariness(video.id)
             guard score >= 0.25 else { continue }
             let isOlder = age > 14
             let reason: String
@@ -147,7 +147,7 @@ enum TopPicks {
             // About one of your topics by its own title or channel, not merely returned for the search.
             let topic = candidate.interest.flatMap { $0.fits(video) ? $0 : nil } ?? interests.first { $0.fits(video) }
             guard topic != nil || affinity >= 0.2 else { continue }
-            let score = (topic != nil ? 0.5 : 0) + affinity * 0.5 - bait * 0.4 + mine.fit(video) * 0.3
+            let score = (topic != nil ? 0.5 : 0) + affinity * 0.5 - bait * 0.4 + mine.fit(video) * 0.3 - TastePassedOver.weariness(video.id)
             let reason: String
             if affinity >= 0.2, let author = video.author {
                 reason = "You watch \(author), but don't follow"
@@ -326,6 +326,10 @@ struct TopPicksRow: View {
                 LazyHStack(alignment: .top, spacing: Self.spacing) {
                     ForEach(picks) { pick in
                         TopPickCard(pick: pick, progress: progress[pick.id])
+                            .task(id: pick.id) {
+                                try? await Task.sleep(for: .seconds(2))
+                                if !Task.isCancelled { TastePassedOver.showed(pick.id) }
+                            }
                             #if os(macOS)
                             // Four exactly across the page (the rest a scroll away), in any window width.
                             .containerRelativeFrame(.horizontal, count: 4, spacing: Self.spacing)

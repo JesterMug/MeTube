@@ -516,6 +516,19 @@ extension EngineCheck {
                 let left = (try? ModelContext(pairBox).fetchCount(FetchDescriptor<WatchRecord>())) ?? -1
                 expect("library: the two at once lose nothing", [refused, seen.count, left], [0, 300, 300])
                 for suffix in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(at: URL(fileURLWithPath: pairURL.path + suffix)) }
+                let hanami = "088 // Hanami - 1 Hour Sakura Ambient Soundfield"
+                expect("Apple Music: the words a title is about", [AppleMusic.tellingWords(inTitle: hanami, artists: ["OBSIDIAN SOUNDFIELDS"]) ?? "", AppleMusic.tellingWords(inTitle: "1 Hour Ambient Music", artists: []) ?? ""], ["088 hanami", ""])
+                func alike(_ track: String, _ seconds: Int, _ by: String = "OBSIDIAN SOUNDFIELDS") -> Bool {
+                    AppleMusic.wordedAlike(track: track, by: by, seconds: seconds, title: hanami, artist: "OBSIDIAN SOUNDFIELDS", length: 3600)
+                }
+                expect("Apple Music: the same track worded otherwise, and no other",
+                       [alike("OSF (088 \"Hanami\")", 3600), alike("OSF (089 \"Hanami\")", 3600), alike("OSF (088 \"Hanami\")", 300), alike("OSF (088 \"Hanami\")", 3600, "Somebody"), alike("Hanami", 3600)],
+                       [true, false, false, false, false])
+                #if !os(tvOS)
+                func heard(_ id: String, _ offset: Double, _ at: Double) -> SongFinder.Heard { SongFinder.Heard(id: id, offset: offset, at: at) }
+                expect("Shazam: two parts have to agree", [SongFinder.agree(heard("a", 60, 70), heard("a", 105, 115)), SongFinder.agree(heard("a", 60, 70), heard("b", 105, 115)), SongFinder.agree(heard("a", 60, 70), heard("a", 220, 115))],
+                       [true, false, false])
+                #endif
                 // Captions to learn from: few, well apart, and none for a day after being refused.
                 let refusedBefore = UserDefaults.standard.double(forKey: "captions.refusedUntil")
                 UserDefaults.standard.removeObject(forKey: "captions.refusedUntil")

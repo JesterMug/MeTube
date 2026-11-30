@@ -42,7 +42,7 @@ actor AppleMusic {
     private var looking: [String: Task<AppleMusicSong??, Never>] = [:]
     private static let limit = 600
 
-    private static var file: URL { URL.cachesDirectory.appending(path: "MeTube/apple-music-2.json") }
+    private static var file: URL { URL.cachesDirectory.appending(path: "MeTube/apple-music-3.json") }
 
     /// The song for a video, or nil. `title` and `channel` are the video's; `length` its seconds.
     /// Forgets every lookup (with Clear History: the file is, in effect, a list of songs watched).
@@ -57,7 +57,16 @@ actor AppleMusic {
             // The file the earlier matching kept: its "not there" answers no longer hold.
             try? FileManager.default.removeItem(at: URL.cachesDirectory.appending(path: "MeTube/apple-music.json"))
         }
-        if known == nil { known = (try? JSONDecoder().decode([String: Entry].self, from: Data(contentsOf: Self.file))) ?? [:] }
+        if known == nil {
+            known = (try? JSONDecoder().decode([String: Entry].self, from: Data(contentsOf: Self.file)))
+            if known == nil {
+                // The last matching's answers: what it found stands, what it didn't is looked for again.
+                let last = URL.cachesDirectory.appending(path: "MeTube/apple-music-2.json")
+                known = ((try? JSONDecoder().decode([String: Entry].self, from: Data(contentsOf: last))) ?? [:]).filter { $0.value.song != nil }
+                try? FileManager.default.removeItem(at: last)
+                save()
+            }
+        }
         if let entry = known?[videoId], entry.song != nil || Date.now.timeIntervalSince(entry.date) < Self.notFoundLasts { return entry.song }
         if let task = looking[videoId] { return await task.value ?? nil }
         let task = Task { await Self.find(title: title, channel: channel, length: length, credits: credits) }
@@ -245,7 +254,49 @@ actor AppleMusic {
                 return .some(Self.song(found))
             }
         }
+        // Named otherwise there ("088 // Hanami - 1 Hour …" is `OSF (088 "Hanami")`): by the artist and its telling
+        // words, taken only when one track alone has them.
+        if !failed, let term = tellingWords(inTitle: title, artists: names.artists) {
+            guard let tracks = await search(["term": "\(artist) \(term)", "entity": "song", "limit": "25"], store: storefront) else { return nil }
+            let alike = tracks.filter { track in
+                guard let name = track.trackName, let by = track.artistName, track.trackViewUrl != nil else { return false }
+                return names.artists.contains { wordedAlike(track: name, by: by, seconds: track.trackTimeMillis.map { $0 / 1000 }, title: title, artist: $0, length: length) }
+            }
+            if Set(alike.map { plain($0.trackName ?? "") }).count == 1, let found = alike.first { return .some(Self.song(found)) }
+        }
         return failed ? nil : .some(nil)
+    }
+
+    private static let labels: Set<String> = ["hour", "hours", "hr", "min", "minutes", "ambient", "soundfield", "soundscape", "music", "mix", "official", "video", "audio", "lyric", "lyrics",
+                                              "visualizer", "visualiser", "relaxing", "focus", "sleep", "study", "loop", "extended", "full", "album", "ost", "soundtrack", "mv", "hd", "4k", "hq"]
+
+    nonisolated private static func words(_ text: String) -> [String] {
+        text.folding(options: [.diacriticInsensitive, .caseInsensitive, .widthInsensitive], locale: nil)
+            .components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
+    }
+
+    /// A title's own words, up to where it starts describing itself: "088 hanami". Nil when that says too little.
+    nonisolated static func tellingWords(inTitle title: String, artists: [String]) -> String? {
+        let known = Set(artists.flatMap(words))
+        var kept: [String] = []
+        for piece in title.components(separatedBy: CharacterSet(charactersIn: "/|-–—:•·()[]")) {
+            let own = words(piece).filter { !known.contains($0) }
+            if own.contains(where: labels.contains) { if kept.contains(where: { $0.count >= 4 }) { break } else { continue } }
+            kept += own
+            if kept.count >= 4 { break }
+        }
+        kept = Array(kept.prefix(5))
+        return kept.count >= 2 && kept.contains { $0.count >= 4 } ? kept.joined(separator: " ") : nil
+    }
+
+    /// The same track under another wording: exactly the same artist and length, and every word of the
+    /// track's name (the artist's initials aside) in the video's title, one of them its number.
+    nonisolated static func wordedAlike(track: String, by: String, seconds: Int?, title: String, artist: String, length: Int?) -> Bool {
+        guard plain(by) == plain(artist), let seconds, let length, abs(seconds - length) <= 5, versions(in: track) == versions(in: title) else { return false }
+        let initials = words(by).compactMap(\.first).map(String.init).joined()
+        let mine = words(track).filter { word in !(word.count >= 2 && word.count <= 4 && word.first == initials.first && word.allSatisfy(\.isLetter) && !words(title).contains(word)) }
+        let theirs = Set(words(title))
+        return mine.count >= 2 && mine.contains { $0.count >= 4 } && mine.contains { $0.allSatisfy(\.isNumber) } && mine.allSatisfy(theirs.contains)
     }
 
     private static func isArtist(_ id: Int, among names: [String], stores: [String]) async -> Bool {
@@ -292,10 +343,10 @@ actor AppleMusic {
 
     /// Words that make a recording a different one: a title carrying one of these that the other
     /// doesn't is a remix, a live take, a karaoke backing, not the same song.
-    private static let versionWords = ["instrumental", "karaoke", "acapella", "a cappella", "sped up", "slowed", "remix", "live", "cover",
+    nonisolated private static let versionWords = ["instrumental", "karaoke", "acapella", "a cappella", "sped up", "slowed", "remix", "live", "cover",
                                        "acoustic", "demo", "8d", "nightcore", "tribute", "tour", "concert", "inst", "replica"]
 
-    private static func versions(in title: String) -> Set<String> {
+    nonisolated private static func versions(in title: String) -> Set<String> {
         let lowered = title.lowercased()
         return Set(versionWords.filter { lowered.range(of: "\\b\(NSRegularExpression.escapedPattern(for: $0))\\b", options: .regularExpression) != nil })
     }

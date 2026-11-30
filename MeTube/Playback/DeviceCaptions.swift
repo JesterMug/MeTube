@@ -227,7 +227,8 @@ enum DeviceCaptions {
     }
 
     /// A few seconds of a video's sound, for naming a song by it (`SongFinder`).
-    static func sample(manifest: URL, at position: Double, seconds: Double) async throws -> AVAudioPCMBuffer? {
+    /// `start`: where in the video it really begins (a piece of the stream's own).
+    static func sample(manifest: URL, at position: Double, seconds: Double) async throws -> (sound: AVAudioPCMBuffer, start: Double)? {
         let master = String(decoding: try await PrivateNetwork.session.data(from: manifest).0, as: UTF8.self)
         guard let audio = HLSSource.speechAudio(in: master, relativeTo: manifest) else { return nil }
         let segments = try await mediaSegments(audio.url)
@@ -238,7 +239,8 @@ enum DeviceCaptions {
             adts.append(TransportStream.adtsAudio(in: try await PrivateNetwork.session.data(from: segment.url).0))
             length += segment.duration
         }
-        return try decode(adts, to: format, lasting: min(length, seconds))
+        guard let sound = try decode(adts, to: format, lasting: min(length, seconds)) else { return nil }
+        return (sound, segments[first].start)
     }
 
     private static func endsSentence(_ text: String) -> Bool {

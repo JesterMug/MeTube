@@ -119,6 +119,9 @@ struct ProfileMenu: View {
     @Environment(\.modelContext) private var context
     @Environment(AppState.self) private var appState
     @Environment(\.displayScale) private var displayScale
+    #if os(macOS)
+    @Environment(\.openSettings) private var openSettings
+    #endif
     @Query(sort: \Profile.createdAt) private var profiles: [Profile]
     private let state = ProfileState.shared
     var size: CGFloat = 30
@@ -140,6 +143,8 @@ struct ProfileMenu: View {
                 #if os(iOS)
                 // Settings as a page on Home's stack, as Library's gear opens it.
                 Button("Settings", systemImage: "gearshape") { appState.open(.settings) }
+                #elseif os(macOS)
+                Button("Settings…", systemImage: "gearshape") { openSettings() }
                 #endif
             }
         } label: {

@@ -146,19 +146,36 @@ struct DownloadMenuItems: View {
     }
 }
 
-/// A small "downloaded" mark in a thumbnail's corner.
+/// A small mark in a thumbnail's corner: downloaded, downloading (how far along), or waiting its turn.
 struct DownloadedBadge: View {
     let id: String
 
     var body: some View {
-        if DownloadManager.shared.isDownloaded(id) {
-            Image(systemName: "arrow.down.circle.fill")
+        let item = DownloadManager.shared.item(id)
+        switch item?.state {
+        case .queued?:
+            mark("clock.fill", label: "Waiting to Download")
+        case .preparing?, .downloading?, .paused?:
+            ProgressRing(progress: item?.progress ?? 0, paused: item?.state == .paused, size: 12)
+                .padding(4)
+                .background(.black.opacity(0.55), in: .circle)
+                .padding(6)
+                .accessibilityElement()
+                .accessibilityLabel(item?.state == .paused ? "Download Paused" : "Downloading")
+        case .finished?:
+            mark("arrow.down.circle.fill", label: "Downloaded")
+        default:
+            EmptyView()
+        }
+    }
+
+    private func mark(_ symbol: String, label: String) -> some View {
+            Image(systemName: symbol)
                 .font(.system(size: 15, weight: .semibold))
                 .symbolRenderingMode(.palette)
                 .foregroundStyle(.white, Color.black.opacity(0.55))
                 .padding(6)
-                .accessibilityLabel("Downloaded")
-        }
+                .accessibilityLabel(label)
     }
 }
 
@@ -207,6 +224,7 @@ struct DownloadsView: View {
                         }
                     } footer: {
                         Text("\(downloads.items.count) video\(downloads.items.count == 1 ? "" : "s") · \(formatBytes(downloads.totalBytes))"
+                             + (downloads.savedBytes > 0 ? " · \(formatBytes(downloads.savedBytes)) saved" : "")
                              + (downloads.autoTidy ? " · Watched videos are removed automatically." : ""))
                     }
                 }

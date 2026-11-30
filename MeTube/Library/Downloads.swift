@@ -80,6 +80,10 @@ final class DownloadManager: NSObject {
         var license: String?
         /// The playlist it was downloaded with ("Download All"), if it was.
         var group: String?
+        /// Made smaller (see `DownloadShrinker`), or looked at and kept as it is.
+        var shrinkTried: Bool?
+        /// How much space that saved.
+        var saved: Int64?
         var id: String { summary.id }
         /// Only the sound was downloaded.
         var isAudio: Bool { height == DownloadManager.audio }
@@ -192,7 +196,10 @@ final class DownloadManager: NSObject {
             } else {
                 let asset = AVURLAsset(url: master)
                 configuration = AVAssetDownloadConfiguration(asset: asset, title: details.title)
-                configuration.primaryContentConfiguration.variantQualifiers = [AVAssetVariantQualifier(
+                let text = (try? await PrivateNetwork.session.data(from: master)).map { String(decoding: $0.0, as: UTF8.self) } ?? ""
+                let chosen = await DownloadCodec.qualifier(of: asset, master: text, height: height)
+                guard item(video.id) != nil else { return }  // cancelled meanwhile
+                configuration.primaryContentConfiguration.variantQualifiers = [chosen ?? AVAssetVariantQualifier(
                     predicate: AVAssetVariantQualifier.predicate(forPresentationHeight: CGFloat(height), operatorType: .lessThanOrEqualTo))]
                 // The original soundtrack, not an auto-dubbed one picked by system language.
                 if let group = try? await asset.loadMediaSelectionGroup(for: .audible),
@@ -283,6 +290,17 @@ final class DownloadManager: NSObject {
         for id in ids where item(id).map({ $0.state != .finished }) == true { remove(id) }
     }
 
+    /// The last of a list has downloaded: bumped, so the app can say so (see `RootView`).
+    private(set) var finishedGroup: (id: String, count: Int, serial: Int)?
+
+    private func groupMayHaveFinished(_ group: String) {
+        let mine = items.filter { $0.group == group }
+        guard mine.allSatisfy({ $0.state == .finished || $0.state == .failed }) else { return }
+        finishedGroup = (group, mine.count { $0.state == .finished }, (finishedGroup?.serial ?? 0) + 1)
+        // Said once: the list is done, and what's added to it later is a run of its own.
+        for item in mine { update(item.id) { $0.group = nil } }
+    }
+
     /// Starts the next queued video when nothing else is downloading.
     private func startNextQueued() {
         guard !items.contains(where: { $0.state == .preparing || $0.state == .downloading }),
@@ -290,6 +308,22 @@ final class DownloadManager: NSObject {
         update(next.id) { $0.state = .preparing }
         Task { await start(next.summary, height: next.height) }
     }
+
+    /// A finished download was made smaller (its new file), or is kept as it is (nil).
+    func shrunk(_ id: String, to file: URL?) {
+        guard let before = item(id) else { return }
+        guard let file else { update(id) { $0.shrinkTried = true }; return }
+        let size = Int64((try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        update(id) {
+            $0.packagePath = Self.storable(file)
+            $0.shrinkTried = true
+            $0.saved = max(0, before.bytes - size)
+            $0.bytes = size
+        }
+        if let path = before.packagePath { try? FileManager.default.removeItem(at: Self.resolve(path)) }
+    }
+
+    var savedBytes: Int64 { items.reduce(0) { $0 + ($1.saved ?? 0) } }
 
     /// A video was watched to the end: with auto-tidy on, its download goes.
     func finishedWatching(_ id: String) {
@@ -315,8 +349,10 @@ final class DownloadManager: NSObject {
                   let height = Int(line[res].split(separator: "x").last ?? ""),
                   let bw = line.range(of: #"(?<![A-Z-])BANDWIDTH=(\d+)"#, options: .regularExpression),
                   let bits = Int(line[bw].split(separator: "=").last ?? "") else { continue }
-            if !line.contains("avc1") && bandwidth[height] != nil { continue }  // prefer H.264's figure
-            bandwidth[height] = line.contains("avc1") ? bits : max(bandwidth[height] ?? 0, bits)
+            // What would be downloaded: the smaller of the formats this device plays in hardware.
+            let efficient = line.contains("vp09") && DownloadCodec.playsVP9 || line.contains("av01") && DownloadCodec.playsAV1
+            guard line.contains("avc1") || efficient, line.contains("mp4a.40.2") || bandwidth[height] == nil else { continue }
+            bandwidth[height] = min(bandwidth[height] ?? .max, bits)
         }
         // The video's own resolutions, up to 1080p, as offered choices (most videos: 1080/720/480/360).
         var result: [Int: Int64] = [:]
@@ -469,6 +505,8 @@ extension DownloadManager: AVAssetDownloadDelegate {
                 retried.remove(id)
                 let size = item(id)?.packagePath.map { Self.size(of: Self.resolve($0)) } ?? 0
                 update(id) { $0.state = .finished; $0.progress = 1; $0.bytes = size }
+                if let group = item(id)?.group { groupMayHaveFinished(group) }
+                if !items.contains(where: { $0.state == .downloading || $0.state == .preparing || $0.state == .queued }) { DownloadShrinker.shared.start() }
             }
             startNextQueued()
         }

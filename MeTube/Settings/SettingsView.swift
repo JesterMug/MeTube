@@ -581,12 +581,17 @@ private struct EngineSection: View {
 private struct DownloadsSettingsSection: View {
     private let downloads = DownloadManager.shared
     @State private var confirmDeleteAll = false
+    @AppStorage(DownloadShrinker.enabledKey) private var shrinks = true
 
     var body: some View {
         Section {
+            Toggle("Optimise Downloads", isOn: $shrinks)
+                .tint(.metubeRed)
+                .onChange(of: shrinks) { _, on in if on { DownloadShrinker.shared.start() } else { DownloadShrinker.shared.stop() } }
             Toggle("Remove Watched Downloads", isOn: Binding(get: { downloads.autoTidy }, set: { downloads.autoTidy = $0 }))
                 .tint(.metubeRed)
             LabeledContent("Space Used", value: downloads.totalBytes > 0 ? formatBytes(downloads.totalBytes) : "None")
+            if downloads.savedBytes > 0 { LabeledContent("Space Saved", value: formatBytes(downloads.savedBytes)) }
             Button("Delete All Downloads…", role: .destructive) { confirmDeleteAll = true }
                 .disabled(downloads.items.isEmpty)
                 .confirmationDialog("Delete all downloads?", isPresented: $confirmDeleteAll, titleVisibility: .visible) {
@@ -596,6 +601,8 @@ private struct DownloadsSettingsSection: View {
                 }
         } header: {
             Text("Downloads")
+        } footer: {
+            Text("Finished downloads are made smaller at the same quality while charging.")
         }
     }
 }

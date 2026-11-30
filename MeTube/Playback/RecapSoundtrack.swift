@@ -24,8 +24,7 @@ import CoreAudio
 /// comes up (the next card's while this one plays), so it starts at once and in step.
 ///
 /// It keeps out of the way: KoTube's own video is paused while the story is open (see the story), it
-/// never plays over another app's audio, an iPhone's silent switch silences it, and it can be turned
-/// off from the story or in Settings. If a stream can't be had, the story simply goes on with what it has.
+/// never plays over another app's audio, and it can be turned off from the story or in Settings. If a stream can't be had, the story simply goes on with what it has.
 @MainActor
 @Observable
 final class RecapSoundtrack {
@@ -293,8 +292,9 @@ final class RecapSoundtrack {
         guard !PlaybackSession.anythingPlaying else { return }
         #if !os(macOS)
         if !tookAudioSession {
-            // Ambient: silent when the iPhone's switch is, and never the reason another app's audio stops.
-            tookAudioSession = (try? AVAudioSession.sharedInstance().setCategory(.ambient)) != nil
+            // Heard whatever the silent switch says (through AirPods too), as a video is. It only ever
+            // starts when nothing else is playing (see `mayStart`).
+            tookAudioSession = (try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)) != nil
         }
         #endif
         if let last = playing, let old = tracks[last.videoId] {

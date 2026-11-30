@@ -1410,6 +1410,29 @@ struct WatchView: View {
             HStack {
                 Text("Up Next").font(.system(size: 19 * titleScale, weight: .semibold)).accessibilityAddTraits(.isHeader)
                 Spacer()
+                if queue.canUndoUpNext {
+                    Button("Undo") { withAnimation(.smooth) { queue.undoUpNextChange() } }
+                        .font(.system(size: 13 * titleScale, weight: .semibold))
+                        .buttonStyle(.plain)
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: 30)
+                        .contentShape(.rect)
+                        .transition(.opacity)
+                } else if queue.autoplay, !model.upNextList.isEmpty {
+                    Menu {
+                        Button("Clear Up Next", systemImage: "trash", role: .destructive) {
+                            withAnimation(.smooth) { queue.clearUpNext(playing: model.summary.id, shown: model.upNextList) }
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis").frame(width: 34, height: 30).contentShape(.rect)
+                    }
+                    .menuIndicator(.hidden)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
+                    .accessibilityLabel("Up Next Options")
+                    .transition(.opacity)
+                }
                 // A small capsule, red while on: a full-size switch would outweigh the heading.
                 Button { withAnimation(.morph) { queue.autoplay.toggle() } } label: {
                     Label("Autoplay", systemImage: queue.autoplay ? "play.circle.fill" : "play.circle")
@@ -1456,6 +1479,7 @@ struct WatchView: View {
             }
         }
         .animation(.smooth, value: queue.revision)
+        .animation(.smooth, value: queue.canUndoUpNext)
     }
 }
 

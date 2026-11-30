@@ -6,6 +6,19 @@ import Foundation
 final class DownloadTest: NSObject, AVAssetDownloadDelegate {
     static func run() -> Never {
         let args = CommandLine.arguments
+        if let at = args.firstIndex(of: "--shrink-test"), args.indices.contains(at + 1) {
+            let package = URL(filePath: args[at + 1])
+            Task {
+                let start = Date.now
+                do {
+                    let file = try await DownloadConverter.convert(package, into: URL.temporaryDirectory.appending(path: "shrink-test")) { true }
+                    let size = (try? file?.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+                    print("shrunk to \(size / 1024) KB in \(Int(Date.now.timeIntervalSince(start))) s: \(file?.path ?? "not H.264")")
+                } catch { print("kept: \(error.localizedDescription)") }
+                exit(0)
+            }
+            dispatchMain()
+        }
         let i = args.firstIndex(of: "--download-test")!
         let id = args.indices.contains(i + 1) ? args[i + 1] : "jNQXAC9IVRw"
         let height = args.indices.contains(i + 2) ? Int(args[i + 2]) ?? 720 : 720
@@ -34,7 +47,10 @@ final class DownloadTest: NSObject, AVAssetDownloadDelegate {
                 configuration = AVAssetDownloadConfiguration(asset: AVURLAsset(url: best.url), title: details.title)
             } else {
                 let asset = AVURLAsset(url: master)
-                let qualifier = AVAssetVariantQualifier(predicate: AVAssetVariantQualifier.predicate(forPresentationHeight: CGFloat(height), operatorType: .lessThanOrEqualTo))
+                let text = String(decoding: try await PrivateNetwork.session.data(from: master).0, as: UTF8.self)
+                let chosen = CommandLine.arguments.contains("--plain") ? nil : await DownloadCodec.qualifier(of: asset, master: text, height: height)
+                print("chosen:", chosen.map { "\($0)" } ?? "none")
+                let qualifier = chosen ?? AVAssetVariantQualifier(predicate: AVAssetVariantQualifier.predicate(forPresentationHeight: CGFloat(height), operatorType: .lessThanOrEqualTo))
                 configuration = AVAssetDownloadConfiguration(asset: asset, title: details.title)
                 configuration.primaryContentConfiguration.variantQualifiers = [qualifier]
             }

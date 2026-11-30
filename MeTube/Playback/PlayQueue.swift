@@ -286,6 +286,43 @@ final class PlayQueue {
     /// How many videos came along to `playing` from the one before it.
     func carried(for playing: String) -> Int { upNextOwner == playing ? upNextHead.count : 0 }
 
+    /// Up Next as it was before the last removal, for Undo (a few seconds, and only for this video).
+    private(set) var canUndoUpNext = false
+    @ObservationIgnored private var undoUpNext: (owner: String?, head: [VideoSummary], removed: Set<String>)?
+    @ObservationIgnored private var undoEnds: Task<Void, Never>?
+
+    private func rememberUpNext() {
+        undoUpNext = (upNextOwner, upNextHead, upNextRemoved)
+        canUndoUpNext = true
+        undoEnds?.cancel()
+        undoEnds = Task {
+            try? await Task.sleep(for: .seconds(8))
+            if !Task.isCancelled { forgetUndo() }
+        }
+    }
+
+    private func forgetUndo() {
+        undoEnds?.cancel()
+        undoUpNext = nil
+        if canUndoUpNext { canUndoUpNext = false }
+    }
+
+    func undoUpNextChange() {
+        guard let before = undoUpNext else { return }
+        (upNextOwner, upNextHead, upNextRemoved) = before
+        forgetUndo()
+        revision += 1
+    }
+
+    /// Takes everything out of Up Next.
+    func clearUpNext(playing: String, shown: [VideoSummary]) {
+        rememberUpNext()
+        arranging(playing)
+        upNextRemoved.formUnion(shown.map(\.id))
+        upNextHead = []
+        revision += 1
+    }
+
     private func arranging(_ playing: String) {
         guard upNextOwner != playing else { return }
         upNextOwner = playing
@@ -295,6 +332,7 @@ final class PlayQueue {
 
     /// Takes a video out of Up Next (`shown` is the list as it is now).
     func removeFromUpNext(_ id: String, playing: String, shown: [VideoSummary]) {
+        rememberUpNext()
         arranging(playing)
         upNextRemoved.insert(id)
         upNextHead = shown.filter { $0.id != id }
@@ -314,6 +352,7 @@ final class PlayQueue {
 
     /// Autoplay (or its Next) is moving from `playing` to `next`: the rest of Up Next comes along.
     func carryUpNext(from playing: String, to next: String, shown: [VideoSummary]) {
+        forgetUndo()
         upNextOwner = next
         upNextHead = Array(shown.filter { $0.id != next && $0.id != playing }.prefix(Self.carriedLimit))
         upNextRemoved = []

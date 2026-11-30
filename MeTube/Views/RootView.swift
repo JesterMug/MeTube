@@ -117,6 +117,15 @@ struct RootView: View {
         #endif
         #if !os(tvOS)
         .task { LibraryIndex.refreshIfStale() }
+        .task {
+            try? await Task.sleep(for: .seconds(20))
+            DownloadShrinker.shared.start()
+        }
+        // Download All has finished: said once, with how many.
+        .onChange(of: DownloadManager.shared.finishedGroup?.serial) {
+            guard let done = DownloadManager.shared.finishedGroup, done.count > 0 else { return }
+            appState.announce("\(videoCount(done.count)) Downloaded")
+        }
         #endif
         #if !os(tvOS)
         .task { await WidgetShelfWriter.updateRecap() }

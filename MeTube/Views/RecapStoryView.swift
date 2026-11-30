@@ -142,10 +142,14 @@ struct RecapStoryView: View {
     /// A video or channel picked on a card, open over the story.
     @State private var opened: RecapOpened?
     @State private var channelOpener = RecapChannelOpener()
+    /// The floating video: the corner it was dragged to (-1: never moved) and the height it was pinched to (0: never).
+    @AppStorage("recap.window.corner") private var windowPlace = -1
+    @AppStorage("recap.window.height") private var windowHeight = 0.0
+    @State private var windowHeld = false
 
     /// Not moving on: held, in the background, with VoiceOver (it reads at its own pace), or at the end.
     private var paused: Bool {
-        pressing || pausedByUser || showingPersonality || opened != nil || scenePhase != .active || voiceOver || card == nil || card == .summary
+        pressing || windowHeld || pausedByUser || showingPersonality || opened != nil || scenePhase != .active || voiceOver || card == nil || card == .summary
     }
 
     var body: some View {
@@ -176,6 +180,7 @@ struct RecapStoryView: View {
             // A video on the soundtrack is seen too: a small picture floating in the corner below the
             // card's words, as large as the room there allows; with too little room, in the top bar
             // where its name is. Under the gestures, so a tap on it still turns the card.
+            #if os(tvOS)
             .overlay(alignment: .bottomTrailing) {
                 if let height = floatingHeight, let playing = soundtrack.playing {
                     RecapMiniPicture(pick: playing, height: height)
@@ -185,12 +190,22 @@ struct RecapStoryView: View {
                         .transition(.scale(scale: 0.85, anchor: .bottomTrailing).combined(with: .opacity))
                 }
             }
+            #endif
             .onPreferenceChange(RecapPictureRoom.self) { pictureRoom = $0 }
             .animation(.smooth(duration: 0.45), value: soundtrack.playing?.videoId)
             .contentShape(Rectangle())
             #if !os(tvOS)
             .storyGestures(width: geometry.size.width, pressing: $pressing,
                            tap: { touched(forward: $0, isTap: true) }, swipe: { touched(forward: $0, isTap: false) }, close: close)
+            // Over the story's own gestures: it's dragged to any corner, pinched larger or smaller, and
+            // stays where it was put on every card.
+            .overlay {
+                if let height = floatingHeight, let playing = soundtrack.playing {
+                    RecapFloatingWindow(pick: playing, height: height, top: barHeight + RecapMetrics.barGap, held: $windowHeld,
+                                        place: $windowPlace, customHeight: $windowHeight)
+                        .transition(.scale(scale: 0.85, anchor: .bottomTrailing).combined(with: .opacity))
+                }
+            }
             #endif
         }
         .foregroundStyle(.white)
@@ -248,7 +263,10 @@ struct RecapStoryView: View {
             if on { followSoundtrack() } else { soundtrack.stop() }
         }
         .onChange(of: index) { followSoundtrack() }
+        // The story plays by itself: the device stays awake for it, unless it's been paused.
+        .onChange(of: pausedByUser, initial: true) { _, resting in StayAwake.shared.set(!resting, for: soundtrack) }
         .onDisappear {
+            StayAwake.shared.set(false, for: soundtrack)
             let carryOn = heldVideos.filter { !$0.isStopped }
             heldVideos = []
             if carryOn.isEmpty {
@@ -407,8 +425,13 @@ struct RecapStoryView: View {
     /// in the top bar beside its name instead (see `RecapNowPlaying`). Only ever one of the two.
     private var floatingHeight: CGFloat? {
         guard recap?.hasEnough == true, soundtrack.playing?.showsPicture == true else { return nil }
+        #if !os(tvOS)
+        // Always a window of its own here, at the size it was pinched to or the room there is.
+        return windowHeight > 0 ? windowHeight : min(RecapMiniPicture.maxHeight, max(RecapMiniPicture.minHeight, pictureRoom ?? 0))
+        #else
         let height = min(RecapMiniPicture.maxHeight, pictureRoom ?? 0)
         return height >= RecapMiniPicture.minHeight ? height : nil
+        #endif
     }
 
     /// The card showing decides what plays (and the one after is fetched ahead).
@@ -671,10 +694,100 @@ private struct RecapMiniPicture: View {
         .clipShape(.rect(cornerRadius: Self.corner, style: .continuous))
         .overlay { RoundedRectangle(cornerRadius: Self.corner, style: .continuous).strokeBorder(.white.opacity(0.22), lineWidth: 1) }
         .shadow(color: .black.opacity(0.4), radius: 18, y: 8)
+        #if os(tvOS)
         .allowsHitTesting(false)
+        #endif
         .accessibilityHidden(true)
     }
 }
+
+#if !os(tvOS)
+/// The soundtrack's video in a floating window of its own, as Picture in Picture is: dragged (or
+/// flicked) to a corner, pinched to a size, and out of the way of the cards' words wherever it's put.
+private struct RecapFloatingWindow: View {
+    let pick: RecapSoundtrack.Pick
+    let height: CGFloat
+    /// Below the story's bar.
+    let top: CGFloat
+    @Binding var held: Bool
+    @Binding var place: Int
+    @Binding var customHeight: Double
+    @State private var drag: CGSize = .zero
+    @State private var pinch: CGFloat = 1
+    #if os(macOS)
+    @State private var hovering = false
+    #endif
+
+    private static let smallest: CGFloat = 60 * RecapMetrics.scale
+    private static let largest: CGFloat = 220 * RecapMetrics.scale
+
+    var body: some View {
+        GeometryReader { geometry in
+            let most = min(Self.largest, (geometry.size.width - 32) * 9 / 16)
+            let shown = min(max(height * pinch, Self.smallest), most)
+            let size = CGSize(width: shown * 16 / 9, height: shown)
+            let home = centre(of: place < 0 ? 3 : place, size: size, in: geometry.size)
+            RecapMiniPicture(pick: pick, height: shown)
+                .id(pick.videoId)
+                .contentShape(.rect)
+                .scaleEffect(held ? 1.03 : 1)
+                .position(x: home.x + drag.width, y: home.y + drag.height)
+                .gesture(DragGesture(minimumDistance: 4)
+                    .onChanged { value in
+                        held = true
+                        drag = value.translation
+                    }
+                    .onEnded { value in
+                        // Where it was going, as Picture in Picture lands: the nearest corner to that.
+                        let end = CGPoint(x: home.x + value.predictedEndTranslation.width, y: home.y + value.predictedEndTranslation.height)
+                        let corner = (end.x < geometry.size.width / 2 ? 0 : 1) + (end.y < geometry.size.height / 2 ? 0 : 2)
+                        withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) {
+                            place = corner
+                            drag = .zero
+                            held = false
+                        }
+                    })
+                .simultaneousGesture(MagnifyGesture()
+                    .onChanged { value in
+                        held = true
+                        pinch = value.magnification
+                    }
+                    .onEnded { _ in
+                        withAnimation(.smooth(duration: 0.25)) {
+                            customHeight = shown
+                            pinch = 1
+                            held = false
+                        }
+                    })
+                .onTapGesture(count: 2) {
+                    // Larger and smaller, as a double tap does to Picture in Picture.
+                    withAnimation(.smooth(duration: 0.3)) { customHeight = shown < most * 0.8 ? most : RecapMiniPicture.maxHeight * 0.8 }
+                }
+                // A tap on it isn't a tap on the card behind.
+                .onTapGesture {}
+                #if os(macOS)
+                .onHover { hovering = $0 }
+                .pointerStyle(hovering ? .grabIdle : nil)
+                #endif
+                .accessibilityElement()
+                .accessibilityLabel("Video: \(pick.title)")
+                .accessibilityAction(named: "Move to Top Left") { place = 0 }
+                .accessibilityAction(named: "Move to Top Right") { place = 1 }
+                .accessibilityAction(named: "Move to Bottom Left") { place = 2 }
+                .accessibilityAction(named: "Move to Bottom Right") { place = 3 }
+        }
+        .onDisappear { held = false }
+    }
+
+    /// The window's centre in a corner: 0 top left, 1 top right, 2 bottom left, 3 bottom right.
+    private func centre(of corner: Int, size: CGSize, in room: CGSize) -> CGPoint {
+        let side = max(RecapMetrics.sidePadding - 6, 12)
+        let x = corner % 2 == 0 ? side + size.width / 2 : room.width - side - size.width / 2
+        let y = corner < 2 ? top + size.height / 2 : room.height - RecapMetrics.miniPictureBottom - size.height / 2
+        return CGPoint(x: x, y: y)
+    }
+}
+#endif
 
 #if !os(tvOS)
 /// The story's close button: a small frosted circle with a crisp white cross, the same on every card

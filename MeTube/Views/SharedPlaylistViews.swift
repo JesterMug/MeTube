@@ -164,7 +164,8 @@ struct SharedPlaylistView: View {
         }
         // A video opened from this page plays the playlist from there. Just made by sharing one of
         // your playlists: straight to inviting people.
-        .onAppear {
+        .onPageShowing { showing in
+            guard showing else { return PlayQueue.shared.stopBrowsing(id) }
             browse()
             if store.inviteOnOpen == id {
                 store.inviteOnOpen = nil
@@ -176,7 +177,6 @@ struct SharedPlaylistView: View {
             if old == nil { browse() }
             if let list { PlayQueue.shared.browsedPlaylistChanged(playlistId: id, name: list.name, videos: list.videos) }
         }
-        .onDisappear { PlayQueue.shared.stopBrowsing(id) }
     }
 
     private func browse() {

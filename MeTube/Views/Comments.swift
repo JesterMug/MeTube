@@ -213,6 +213,7 @@ struct ExpandableText: View {
             }
         }
         .richTextLinks()
+        .collapsesInPlace(isOpen: expanded)
     }
 }
 
@@ -496,6 +497,7 @@ private struct CommentsSheet: View {
                     .padding(.horizontal, Layout.pagePadding)
                     .padding(.vertical, 12)
             }
+            .returnsOnCollapse()
             .navigationTitle("Comments")
             .navigationSubtitle(feed.count ?? "")
             #if os(iOS)

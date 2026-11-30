@@ -586,6 +586,19 @@ extension EngineCheck {
 
                 // The same song in another script, or another store's name for it.
                 expect("music: a song's name from a title in Japanese quotation marks", AppleMusic.songName(inTitle: "YOASOBI「アイドル」 Official Music Video", artists: ["YOASOBI"]), "アイドル")
+                // What one device read is known on the others.
+                let synced = (0..<40).map { "sync\($0)" }
+                for id in synced { VideoNotes.add(VideoNote(kind: "music", topics: [], moods: ["relaxing"], energy: 0, seriousness: 0, isDark: false, read: Date(timeIntervalSince1970: 1_700_000_000)), for: id) }
+                let device = TasteSync.Notes(notes: VideoNotes.known(Set(synced)).notes, tried: ["gone": 2])
+                expect("notes: packed and unpacked the same", device.packed.flatMap(TasteSync.Notes.unpacked) == device, true)
+                var fuller = device.notes["sync1"]!
+                fuller.outline = [["sea"]]
+                let both = device.merged(with: TasteSync.Notes(notes: ["sync1": fuller, "sync99": fuller]), since: nil)
+                expect("notes: the fuller of two, and both devices' together", [both.notes["sync1"]?.outline == [["sea"]], both.notes.count == 41, both.merged(with: device, since: nil) == both], [true, true, true])
+                expect("notes: none from before everything was erased", both.merged(with: device, since: Date(timeIntervalSince1970: 1_800_000_000)).notes.count, 0)
+                VideoNotes.learn(TasteSync.Notes(notes: ["sync1": fuller, "other": fuller], tried: ["gone": 2]))
+                expect("notes: another device's reading counts as done here", [VideoNotes.isDone("other"), VideoNotes.isDone("gone"), VideoNotes.of("sync1")?.outline != nil], [true, true, true])
+                expect("notes: spread over every row", Set((0..<600).map { TasteSync.shard("video\($0)") }).count, 12)
                 expect("music: a song's name before its artist", AppleMusic.songName(inTitle: "AIYOU - Eve Music Video", artists: ["Eve"]), "AIYOU")
                 // The music mix: what's played at this time of day and how that feels, new ones among it.
                 let mixNow = Calendar.current.date(bySettingHour: 20, minute: 0, second: 0, of: .now)!
@@ -601,7 +614,24 @@ extension EngineCheck {
                 let mornings = heard("m1", "Di", daysAgo: 1, hour: 8, times: 4) + heard("m2", "Ed", daysAgo: 2, hour: 9, times: 3) + heard("m3", "Flo", daysAgo: 2, hour: 9, times: 3)
                 let chosen = MusicMix.choose(from: evenings + mornings, now: mixNow, note: { $0.hasPrefix("e") ? calm : loud })
                 expect("mix: the evening's songs first in the evening", chosen.songs.prefix(3).map(\.video.id).sorted(), ["e1", "e2", "e3"])
-                expect("mix: named for how they feel", MusicMix.name(mood: chosen.mood, genre: chosen.genre, now: mixNow), "Relaxing Evening")
+                expect("mix: how they feel", chosen.mood == .relaxing, true)
+                let moment = MixNames.Moment(mood: .relaxing, genre: nil, now: mixNow)
+                var mixNames: [String] = []
+                for day in 0..<20 { mixNames.append(MixNames.composed(moment, avoiding: mixNames, seed: day)) }
+                expect("mix: twenty names, no two the same, none too long", [Set(mixNames).count, mixNames.filter { $0.count > 22 }.count], [20, 0])
+                print("   names: \(mixNames.prefix(6).joined(separator: ", "))")
+                let byAnn = [VideoSummary(id: "x", title: "Ann Lee - Paper Moon", author: "Ann Lee", channelId: nil, duration: nil, thumbnail: nil, views: nil, published: nil)]
+                expect("mix: a name that's a song, an artist, used, or not a name won't do",
+                       ["Velvet Afterglow.", "Paper Moon", "Ann Lee", "Soft Dusk", "Evening Mix", "One", "It's a lovely quiet evening playlist"].map { MixNames.tidy($0, tracks: byAnn, avoiding: ["soft dusk"]) ?? "-" },
+                       ["Velvet Afterglow", "-", "-", "-", "-", "-", "-"])
+                func credited(_ title: String, _ channel: String) -> String {
+                    let credit = MusicMix.credit(VideoSummary(id: "c", title: title, author: channel, channelId: nil, duration: nil, thumbnail: nil, views: nil, published: nil))
+                    return "\(credit.name)|\(credit.artist)"
+                }
+                expect("mix: songs and artists as a list has them",
+                       [credited("PSY - GANGNAM STYLE", "officialpsy"), credited("Supernatural - Carry On Wayward Son (Music Video)", "John DeLaughs"),
+                        credited("AIYOU - Eve Music Video", "Eve"), credited("Hotel California - Remastered", "Eagles - Topic"), credited("Take On Me", "a-ha")],
+                       ["GANGNAM STYLE|PSY", "Carry On Wayward Son|Supernatural", "AIYOU|Eve", "Hotel California - Remastered|Eagles", "Take On Me|a-ha"])
                 let unliked = MusicMix.choose(from: evenings, now: mixNow, said: [TasteSignals.Said(videoId: "e1", title: "", author: "Ann - Topic", channelId: nil, more: false, at: mixNow)], note: { _ in nil })
                 expect("mix: less of a song is none of its artist", unliked.songs.map(\.video.id).sorted(), ["e2", "e3"])
                 let newOnes = (0..<9).map { VideoSummary(id: "n\($0)", title: "New \($0)", author: $0 < 5 ? "Gil" : "Hal", channelId: nil, duration: nil, thumbnail: nil, views: nil, published: nil) }

@@ -95,6 +95,8 @@ struct PersonalisationSection: View {
         } header: {
             Text("Personalisation")
                 .task(id: know.rebuilt) { await know.refreshStatus() }
+                // As another device reads, and iCloud brings what it read.
+                .onReceive(NotificationCenter.libraryChanged) { Task { await know.refreshStatus() } }
         } footer: {
             Text("Learned on your devices from what you watch, and end-to-end encrypted in iCloud.")
         }
@@ -321,7 +323,7 @@ private struct TasteEntryPage: View {
             }
             if let evidence {
                 if evidence.isEmpty, words.isEmpty {
-                    Section { Text(part == .artists ? "From your Apple Music library, or another of your devices." : "From another of your devices.").foregroundStyle(.muted) }
+                    Section { Text(part == .artists ? "From your Apple Music library." : "From another of your devices, whose history hasn't reached this one yet.").foregroundStyle(.muted) }
                 } else if !evidence.isEmpty {
                     Section("From \(counted(evidence.count, "Video"))") {
                         ForEach(evidence.prefix(50)) { item in

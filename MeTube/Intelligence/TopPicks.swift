@@ -340,7 +340,7 @@ struct TopPicksRow: View {
                             .modifier(TopPickWidth())
                         // Second: music.
                         if pick.id == picks.first?.id, let mix = MusicMixModel.shared.mix {
-                            MusicMixCard(mix: mix).modifier(TopPickWidth())
+                            MusicMixCard(mix: mix).modifier(TopPickWidth(isMix: true))
                         }
                     }
                 }
@@ -351,6 +351,10 @@ struct TopPicksRow: View {
             .scrollClipDisabled()
         }
     }
+
+    /// The mix's width beside another card's, and its front cover's side (a picture's height) beside that.
+    static let mixWidth: CGFloat = 0.66
+    static let mixHeight: CGFloat = 9 / 16 / mixWidth
 
     #if os(tvOS)
     static let cardWidth: CGFloat = 560
@@ -370,12 +374,18 @@ struct TopPicksRow: View {
 }
 
 private struct TopPickWidth: ViewModifier {
+    var isMix = false
+
     func body(content: Content) -> some View {
         #if os(macOS)
-        // Four exactly across the page (the rest a scroll away), in any window width.
-        content.containerRelativeFrame(.horizontal, count: 4, spacing: TopPicksRow.spacing)
+        // Four exactly across the page (the rest a scroll away), in any window width; the mix, square, is narrower.
+        let hasMix = MusicMixModel.shared.mix != nil
+        content.containerRelativeFrame(.horizontal) { length, _ in
+            let card = (length - 3 * TopPicksRow.spacing) / (hasMix ? 3 + TopPicksRow.mixWidth : 4)
+            return isMix ? card * TopPicksRow.mixWidth : card
+        }
         #else
-        content.frame(width: TopPicksRow.cardWidth)
+        content.frame(width: isMix ? TopPicksRow.cardWidth * TopPicksRow.mixWidth : TopPicksRow.cardWidth)
         #endif
     }
 }

@@ -807,10 +807,10 @@ struct WatchView: View {
                 }
                 .transition(.opacity)
             } else {
-                page
+                page.returnsOnCollapse()
             }
             #else
-            page
+            page.returnsOnCollapse()
             #endif
         }
         // The video showing is what "this" means to Siri while the page is up, and (iPhone, iPad and
@@ -1712,6 +1712,7 @@ struct DescriptionBox: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         // Content layer: a quiet fill, not glass (HIG: Materials).
         .background(.quaternary.opacity(0.55), in: .rect(cornerRadius: 18, style: .continuous))
+        .collapsesInPlace(isOpen: expanded)
     }
 }
 

@@ -77,8 +77,8 @@ extension LibraryMaintenance {
     /// Reset Recap: everything Apple Intelligence wrote for the profile's recaps, on all devices.
     func forgetReadings(profile: String) {
         // (The taste record shares these rows: it isn't a recap's.)
-        let taste = TasteSync.recordPeriod, signals = TasteSync.signalsPeriod
-        try? modelContext.delete(model: RecapNote.self, where: #Predicate { $0.profileId == profile && $0.periodId != taste && $0.periodId != signals })
+        let taste = "taste"
+        try? modelContext.delete(model: RecapNote.self, where: #Predicate { $0.profileId == profile && !$0.periodId.starts(with: taste) })
         keepChanges()
     }
 }

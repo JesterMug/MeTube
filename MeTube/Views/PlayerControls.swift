@@ -296,6 +296,7 @@ struct PlayingListSection: View {
             }
             .padding(14)
             .background(.primary.opacity(0.05), in: .rect(cornerRadius: 20, style: .continuous))
+            .collapsesInPlace(isOpen: showsAll)
             .animation(.smooth, value: queue.revision)
         }
     }
@@ -370,17 +371,15 @@ struct QueueSection: View {
                     }
                 }
             }
-            if queue.items.count > shown.count {
-                Button(showsAll ? "\(queue.items.count - shown.count) more" : "Show all \(queue.items.count)") {
-                    withAnimation(.smooth) { showsAll = true }
-                }
-                .buttonStyle(.borderless)
-                .font(.callout.weight(.semibold))
-                .disabled(showsAll)
+            if queue.items.count > 10 {
+                Button(showsAll ? "Show Less" : "Show All \(queue.items.count)") { withAnimation(.smooth) { showsAll.toggle() } }
+                    .buttonStyle(.borderless)
+                    .font(.callout.weight(.semibold))
             }
         }
         .padding(14)
         .background(.quaternary.opacity(0.55), in: .rect(cornerRadius: 18, style: .continuous))
+        .collapsesInPlace(isOpen: showsAll)
     }
 }
 

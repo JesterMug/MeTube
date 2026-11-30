@@ -218,18 +218,17 @@ struct PlaylistView: View {
         .fillsInPlaylistLengths(of: playlistId)
         // A video opened from this page plays the playlist from there. (Changes to a playlist while
         // it plays are followed from the root view, whether or not its page is open.)
-        .onAppear { PlayQueue.shared.browse(playlistId: playlistId, name: pageTitle, videos: items.map(\.summary)) }
         .onChange(of: items.map(\.videoId)) {
             PlayQueue.shared.browsedPlaylistChanged(playlistId: playlistId, name: pageTitle, videos: items.map(\.summary))
         }
-        .onDisappear { PlayQueue.shared.stopBrowsing(playlistId) }
         // Asked for from Control Center: opened by the Watch Later page on screen (as it appears, or
         // at once if it's already there), never by one covered by another page.
-        .onAppear {
-            isShowing = true
+        .onPageShowing { showing in
+            isShowing = showing
+            guard showing else { return PlayQueue.shared.stopBrowsing(playlistId) }
+            PlayQueue.shared.browse(playlistId: playlistId, name: pageTitle, videos: items.map(\.summary))
             if isWatchLater, DeepLinkRouter.shared.takePickForMe(), !items.isEmpty { pickingForMe = true }
         }
-        .onDisappear { isShowing = false }
         .onChange(of: DeepLinkRouter.shared.pickForMeRequests) {
             // (With nothing saved, the page's own message says so instead.)
             if isShowing, isWatchLater, DeepLinkRouter.shared.takePickForMe(), !items.isEmpty { pickingForMe = true }

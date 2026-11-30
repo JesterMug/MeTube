@@ -20,6 +20,8 @@ struct MusicMix: Codable, Sendable, Equatable {
     /// The time of day it was made for.
     var part: String
     var built = Date.now
+    /// The playlist it's been kept as.
+    var savedAs: String?
 
     /// A song of yours, as the choosing sees it.
     struct Song: Sendable {
@@ -75,7 +77,7 @@ struct MusicMix: Codable, Sendable, Equatable {
         let total = here.values.reduce(0, +), totalAll = all.values.reduce(0, +)
         let feels = Dictionary(uniqueKeysWithValues: here.map { ($0.key, total > 0 ? $0.value / total : 0) })
         // Named for its mood when that's plain, and not just how everything you play feels.
-        let mood = total < 2 ? nil : feels.filter { $0.value >= 0.16 && named[$0.key] != nil }
+        let mood = total < 2 ? nil : feels.filter { $0.value >= 0.16 }
             .max { ($0.value * lift($0, all, totalAll), $1.key) < ($1.value * lift($1, all, totalAll), $0.key) }
             .flatMap { VideoMood(rawValue: $0.key) }
         let genre = genres.max { ($0.value, $1.key) < ($1.value, $0.key) }.flatMap { $0.value >= 1.5 ? $0.key : nil }
@@ -168,29 +170,25 @@ struct MusicMix: Codable, Sendable, Equatable {
         return found
     }
 
-    /// The song alone, without its artist and "(Official Video)".
-    @MainActor static func songName(_ video: VideoSummary) -> String {
-        let name = AppleMusic.songName(inTitle: video.title, artists: [WatchKind.artistName(fromChannel: video.author ?? "")])
-        return name.isEmpty ? video.displayTitle : name
-    }
-
-    // MARK: Its name
-
-    private static let named: [String: String] = [
-        "relaxing": "Relaxing", "cosy": "Cosy", "funny": "Playful", "uplifting": "Uplifting", "inspiring": "Inspiring", "exciting": "Upbeat",
-        "intense": "Intense", "thoughtful": "Thoughtful", "nostalgic": "Nostalgic", "sad": "Melancholy", "dark": "Dark", "romantic": "Romantic",
-        "energetic": "Energetic", "focus": "Focus"]
-
-    static func name(mood: VideoMood?, genre: String?, now: Date = .now) -> String {
-        let when = part(now)
-        if let mood, let word = named[mood.rawValue] { return "\(word) \(when)" }
-        if let genre { return "\(when) \(spelled(genre))" }
-        return "\(now.formatted(.dateTime.weekday(.wide))) \(when)"
-    }
-
-    private static func spelled(_ genre: String) -> String {
-        let kept = ["j-pop": "J-Pop", "k-pop": "K-Pop", "r&b": "R&B", "edm": "EDM", "lo-fi": "Lo-Fi", "hip-hop": "Hip-Hop", "rnb": "R&B"]
-        return kept[genre] ?? genre.capitalized
+    /// The song and who it's by, as a list of songs has them: without "(Official Video)", the artist as
+    /// the title spells it ("PSY", not "officialpsy"), and from someone else's upload, the title's own.
+    static func credit(_ video: VideoSummary) -> (name: String, artist: String) {
+        let channel = video.author ?? ""
+        var artist = WatchKind.artistName(fromChannel: channel)
+        for separator in [" - ", " – ", " — "] {
+            guard let range = video.title.range(of: separator) else { continue }
+            let before = video.title[..<range.lowerBound].trimmingCharacters(in: .whitespaces)
+            let after = WatchKind.songTitle(video.title[range.upperBound...].trimmingCharacters(in: .whitespaces), artist: "")
+            if AppleMusic.plain(before) == AppleMusic.plain(artist) {
+                artist = before
+            } else if !channel.hasSuffix(" - Topic"), !before.isEmpty, !after.isEmpty,
+                      !AppleMusic.plain(video.title).contains(AppleMusic.plain(artist)) {
+                return (after, before)
+            }
+            break
+        }
+        let name = AppleMusic.songName(inTitle: video.title, artists: [artist])
+        return (name.isEmpty ? video.title : name, artist)
     }
 
     private static func part(_ date: Date) -> String {
@@ -202,13 +200,13 @@ struct MusicMix: Codable, Sendable, Equatable {
         }
     }
 
-    static func made(_ choice: Choice, fresh: [VideoSummary], now: Date = .now) -> MusicMix? {
+    static func made(_ choice: Choice, fresh: [VideoSummary], title: String? = nil, now: Date = .now) -> MusicMix? {
         let tracks = blend(choice, fresh: fresh)
         guard tracks.count >= least else { return nil }
         var seen = Set<String>()
-        let artists = tracks.compactMap { $0.author.map(WatchKind.artistName(fromChannel:)) }.filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
+        let artists = tracks.map { credit($0).artist }.filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
         let names = artists.count > 2 ? "\(artists[0]), \(artists[1]) and more" : artists.joined(separator: " and ")
-        return MusicMix(title: name(mood: choice.mood, genre: choice.genre, now: now), reason: "Your mix for this \(part(now).lowercased())",
+        return MusicMix(title: title ?? MixNames.composed(.init(mood: choice.mood, genre: choice.genre, now: now), seed: 0), reason: "Your \(part(now).lowercased()) mix",
                         artists: names, tracks: tracks, part: TasteProfile.part(of: now), built: now)
     }
 }
@@ -227,6 +225,8 @@ final class MusicMixModel {
     static let shared = MusicMixModel()
 
     private(set) var mix: MusicMix?
+    /// Its page is on screen.
+    @ObservationIgnored var isOpen = false
     private var profile: String
     private var working = false
     private static let maxAge: TimeInterval = 4 * 3600
@@ -236,7 +236,7 @@ final class MusicMixModel {
         mix = Self.kept(profile)
     }
 
-    private static func file(_ profile: String) -> URL { URL.cachesDirectory.appending(path: "MeTube/music-mix-v1\(profile.isEmpty ? "" : "-\(profile)").json") }
+    private static func file(_ profile: String) -> URL { URL.cachesDirectory.appending(path: "MeTube/music-mix-v2\(profile.isEmpty ? "" : "-\(profile)").json") }
 
     private static func kept(_ profile: String) -> MusicMix? {
         guard TasteProfile.isEnabled else { return nil }
@@ -255,7 +255,7 @@ final class MusicMixModel {
         }
         guard TasteProfile.isEnabled else { return show(nil) }
         // (Not changed while it's being played.)
-        guard !working, PlayQueue.shared.list?.playlistId != MusicMix.id else { return }
+        guard !working, !isOpen, PlayQueue.shared.list?.playlistId != MusicMix.id else { return }
         if let mix, mix.part == TasteProfile.part(of: .now), Date.now.timeIntervalSince(mix.built) < Self.maxAge { return }
         working = true
         defer { working = false }
@@ -274,18 +274,33 @@ final class MusicMixModel {
         }
         guard current == Profiles.currentId else { return }
         // Offline, say: what there was stays.
-        guard let made = MusicMix.made(choice, fresh: fresh) else { return }
+        guard var made = MusicMix.made(choice, fresh: fresh) else { return }
+        made.title = await MixNames.name(for: .init(mood: choice.mood, genre: choice.genre, place: ListeningPlace.current), tracks: made.tracks, profile: current)
+        guard current == Profiles.currentId else { return }
+        // (Opened, or started, while it was being made.)
+        guard !isOpen, PlayQueue.shared.list?.playlistId != MusicMix.id else { return }
         show(made)
-        if let data = try? JSONEncoder().encode(made) {
-            let file = Self.file(current)
-            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? data.write(to: file, options: .atomic)
-        }
+        keep(made)
+    }
+
+    func saved(as playlistId: String) {
+        guard var mix else { return }
+        mix.savedAs = playlistId
+        self.mix = mix
+        keep(mix)
+    }
+
+    private func keep(_ mix: MusicMix) {
+        guard let data = try? JSONEncoder().encode(mix) else { return }
+        let file = Self.file(profile)
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: file, options: .atomic)
     }
 
     /// With Clear History, or when what's known is erased.
     func forget() {
         try? FileManager.default.removeItem(at: Self.file(profile))
+        MixNames.forget(profile)
         show(nil)
     }
 

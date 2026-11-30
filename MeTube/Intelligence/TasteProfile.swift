@@ -758,6 +758,7 @@ extension LibraryMaintenance {
     /// Builds and saves the record. Plain arithmetic: well under a second, on this background worker.
     func buildTasteProfile(profile: String) -> TasteProfile {
         syncSignals(profile: profile)
+        syncNotes(profile: profile, ids: readableIds(profile: profile))
         let signals = TasteSignals.load(profile)
         var record = TasteProfile.build(from: tasteViewings(profile: profile), said: signals.said, signs: signals.signs, plays: signals.plays, found: signals.found,
                                         passedOver: TastePassedOver.left(profile),

@@ -119,6 +119,44 @@ enum VideoNotes {
         try? FileManager.default.removeItem(at: file)
     }
 
+    // MARK: Other devices'
+
+    static func known(_ ids: Set<String>) -> TasteSync.Notes {
+        store.withLock { known in
+            TasteSync.Notes(notes: known.notes.filter { ids.contains($0.key) }, tried: (known.tried ?? [:]).filter { ids.contains($0.key) })
+        }
+    }
+
+    /// What another device read, where it's fuller than what's known here.
+    static func learn(_ theirs: TasteSync.Notes) {
+        let changed = store.withLock { known in
+            var changed = false
+            for (id, note) in theirs.notes where known.notes[id].map({ note != $0 && note.isFuller(than: $0) }) ?? true {
+                known.add(note, for: id)
+                changed = true
+            }
+            for (id, times) in theirs.tried where known.notes[id] == nil && (known.tried?[id] ?? 0) < times {
+                known.tried = (known.tried ?? [:]).merging([id: times]) { $1 }
+                changed = true
+            }
+            return changed
+        }
+        if changed { save() }
+    }
+
+    /// Erased on another device since: what was known from before goes here too.
+    static func forgetIfErased(_ erased: Date?, profile: String) {
+        let key = "taste.erased.\(profile)"
+        guard let erased, erased.timeIntervalSince1970 > UserDefaults.standard.double(forKey: key) else { return }
+        UserDefaults.standard.set(erased.timeIntervalSince1970, forKey: key)
+        store.withLock { known in
+            known.notes = known.notes.filter { $0.value.read > erased }
+            known.order.removeAll { known.notes[$0] == nil }
+            known.tried = nil
+        }
+        save()
+    }
+
     // MARK: Keeping
 
     fileprivate struct Known: Codable {

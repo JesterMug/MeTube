@@ -136,7 +136,9 @@ final class GetToKnow {
     private func run(profile: String) async {
         #if !os(tvOS)
         if AppleIntelligence.isReady {
-            let videos = await LibraryMaintenance.background().unread(profile: profile)
+            let library = await LibraryMaintenance.background()
+            await library.syncNotes(profile: profile, ids: library.readableIds(profile: profile))
+            let videos = await library.unread(profile: profile)
             progress = Progress(done: 0, total: videos.count)
             var index = 0, unsaved = 0, away = 0
             // The next few are fetched while the model reads this one, so it's never waiting for them.
@@ -150,6 +152,13 @@ final class GetToKnow {
                 await cool()
                 guard !Task.isCancelled else { break }
                 let video = videos[index], began = Date.now
+                // Read on another device since.
+                if away == 0, VideoNotes.isDone(video.id) {
+                    ahead.removeValue(forKey: video.id)?.cancel()
+                    index += 1
+                    progress = Progress(done: index, total: videos.count, minutesLeft: progress?.minutesLeft)
+                    continue
+                }
                 for next in videos[index..<min(index + 3, videos.count)] where ahead[next.id] == nil {
                     ahead[next.id] = Task.detached(priority: .utility) { await VideoNotes.gather(next.id, title: next.title) }
                 }
@@ -191,6 +200,8 @@ final class GetToKnow {
                 index += 1
                 unsaved += 1
                 if unsaved >= 20 { VideoNotes.save(); unsaved = 0 }
+                // Told to the other devices, and theirs heard of, every few minutes.
+                if index % 60 == 30 { await library.syncNotes(profile: profile, ids: library.readableIds(profile: profile)) }
                 lastStep = .now
                 pace.append(Date.now.timeIntervalSince(began) + 0.2)
                 if pace.count > 30 { pace.removeFirst() }
@@ -202,6 +213,7 @@ final class GetToKnow {
                 #endif
             }
             VideoNotes.save()
+            await library.syncNotes(profile: profile, ids: library.readableIds(profile: profile))
             if index >= videos.count, !stoppedEarly { UserDefaults.standard.removeObject(forKey: Self.unfinishedKey) }
         }
         #endif
@@ -363,7 +375,10 @@ extension LibraryMaintenance {
         readable(profile: profile).filter { VideoNotes.of($0.id).map { $0.style == nil && !$0.topics.isEmpty } ?? false }
     }
 
+    func readableIds(profile: String) -> Set<String> { Set(readable(profile: profile).map(\.id)) }
+
     func readingStatus(profile: String) -> GetToKnow.Status {
+        syncNotes(profile: profile, ids: readableIds(profile: profile))
         let all = readable(profile: profile)
         let waiting = all.count { !VideoNotes.isDone($0.id) }
         return GetToKnow.Status(read: all.count - waiting, waiting: waiting)

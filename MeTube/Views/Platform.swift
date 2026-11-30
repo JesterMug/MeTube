@@ -960,3 +960,83 @@ extension EnvironmentValues {
     @Entry var pageRoute: Route?
 }
 #endif
+
+/// Told as a page comes on screen and as it leaves or is covered by another. (On the Mac a page opened
+/// over another doesn't make it disappear: the window's own stack says which is in front.)
+private struct PageShowing: ViewModifier {
+    let changed: (Bool) -> Void
+    @State private var appeared = false
+    @State private var told = false
+    #if os(macOS)
+    @Environment(\.pageRoute) private var route
+    private var isCovered: Bool { WindowHistory.current.map { $0.front != route } ?? false }
+    #else
+    private var isCovered: Bool { false }
+    #endif
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { appeared = true; tell() }
+            .onDisappear { appeared = false; tell() }
+            .onChange(of: isCovered) { tell() }
+    }
+
+    private func tell() {
+        let showing = appeared && !isCovered
+        guard showing != told else { return }
+        told = showing
+        changed(showing)
+    }
+}
+
+extension View {
+    func onPageShowing(_ changed: @escaping (Bool) -> Void) -> some View { modifier(PageShowing(changed: changed)) }
+}
+
+// MARK: - Collapsing
+
+extension EnvironmentValues {
+    /// Scrolls the page to something in it, by its ID (a page marked `returnsOnCollapse`).
+    @Entry var scrollBackTo: ScrollBack?
+}
+
+struct ScrollBack: Equatable {
+    /// Its scroll view's, which stays the same.
+    let proxy: ScrollViewProxy
+    static func == (_: ScrollBack, _: ScrollBack) -> Bool { true }
+    @MainActor func callAsFunction(_ id: UUID) { proxy.scrollTo(id, anchor: UnitPoint(x: 0, y: 0.03)) }
+}
+
+/// Something that opens out and collapses: collapsed from far down it, the page goes back to where it
+/// starts, rather than being left somewhere further down.
+private struct CollapsesInPlace: ViewModifier {
+    let isOpen: Bool
+    @State private var id = UUID()
+    /// Its start has been scrolled out of view.
+    @State private var startsAbove = false
+    @Environment(\.scrollBackTo) private var scrollBack
+
+    func body(content: Content) -> some View {
+        content
+            .id(id)
+            .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView(axis: .vertical)).minY < 8 } action: { startsAbove = $0 }
+            .onChange(of: isOpen) { _, open in
+                guard !open, startsAbove, let scrollBack else { return }
+                withAnimation(.smooth) { scrollBack(id) }
+            }
+    }
+}
+
+private struct ReturnsOnCollapse: ViewModifier {
+    func body(content: Content) -> some View {
+        ScrollViewReader { proxy in
+            content.environment(\.scrollBackTo, ScrollBack(proxy: proxy))
+        }
+    }
+}
+
+extension View {
+    func collapsesInPlace(isOpen: Bool) -> some View { modifier(CollapsesInPlace(isOpen: isOpen)) }
+    /// On a scrolling page with things in it that collapse.
+    func returnsOnCollapse() -> some View { modifier(ReturnsOnCollapse()) }
+}

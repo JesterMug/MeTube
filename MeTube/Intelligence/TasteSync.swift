@@ -4,9 +4,56 @@ import SwiftData
 /// The taste record and what was said outright ("More Like This", things removed), on every device of
 /// the same Apple Account: kept end-to-end encrypted in iCloud beside Recap's notes, whose record it
 /// shares (a period of its own). Apple TV, which can't read videos itself, uses what the others learned.
+///
+/// So is what each video was found to be: a video read on one device is read for them all, so what's
+/// left to read is the same everywhere, and what's behind the record can be seen on any of them.
 enum TasteSync {
     static let recordPeriod = "taste", signalsPeriod = "taste.signals"
-    static let periods: Set<String> = [recordPeriod, signalsPeriod]
+    /// The videos' notes, spread over a few rows so that reading a few more sends little.
+    static let notePeriods = (0..<shards).map { "taste.notes.\($0)" }
+    static let periods: Set<String> = Set([recordPeriod, signalsPeriod] + notePeriods)
+
+    private static let shards = 12
+    /// The same on every device (Swift's own hashes aren't).
+    static func shard(_ id: String) -> Int { id.utf8.reduce(0) { ($0 &* 31 &+ Int($1)) % 100_003 } % shards }
+    static let mostInShard = 250
+
+    struct Notes: Codable, Sendable, Equatable {
+        var notes: [String: VideoNote] = [:]
+        /// Given up on, and how often they were tried.
+        var tried: [String: Int] = [:]
+
+        /// The fuller of each, then the later. The oldest go when there are too many.
+        func merged(with other: Notes, since erased: Date?) -> Notes {
+            var all = Notes(notes: notes.merging(other.notes) { $1.isFuller(than: $0) ? $1 : $0 }, tried: tried.merging(other.tried, uniquingKeysWith: max))
+            if let erased { all.notes = all.notes.filter { $0.value.read > erased } }
+            if all.notes.count > TasteSync.mostInShard {
+                all.notes = Dictionary(uniqueKeysWithValues: all.notes.sorted { ($0.value.read, $0.key) > ($1.value.read, $1.key) }.prefix(TasteSync.mostInShard).map { ($0.key, $0.value) })
+            }
+            all.tried = all.tried.filter { all.notes[$0.key] == nil }
+            return all
+        }
+
+        var packed: Data? {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = .sortedKeys
+            return (try? encoder.encode(self)).flatMap { try? ($0 as NSData).compressed(using: .lzfse) as Data }
+        }
+
+        static func unpacked(_ data: Data) -> Notes? {
+            (try? (data as NSData).decompressed(using: .lzfse) as Data).flatMap { try? JSONDecoder().decode(Notes.self, from: $0) }
+        }
+    }
+}
+
+extension VideoNote {
+    /// Read by a later version, or with what's said in it, or later.
+    func isFuller(than other: VideoNote) -> Bool {
+        if version != other.version { return version > other.version }
+        if (outline != nil) != (other.outline != nil) { return outline != nil }
+        if (style != nil) != (other.style != nil) { return style != nil }
+        return read > other.read
+    }
 }
 
 extension LibraryMaintenance {
@@ -50,6 +97,26 @@ extension LibraryMaintenance {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         if let data = try? encoder.encode(merged) { put(data, TasteSync.signalsPeriod, profile) }
+    }
+
+    /// Both ways: what other devices read is known here, and what was read here is told to them. `ids`:
+    /// this profile's own videos (a note is about a video, whoever watched it).
+    func syncNotes(profile: String, ids: Set<String>) {
+        let erased = TasteSignals.load(profile).erased
+        VideoNotes.forgetIfErased(erased, profile: profile)
+        let mine = VideoNotes.known(ids)
+        var byShard = [TasteSync.Notes](repeating: TasteSync.Notes(), count: TasteSync.notePeriods.count)
+        for (id, note) in mine.notes { byShard[TasteSync.shard(id)].notes[id] = note }
+        for (id, times) in mine.tried { byShard[TasteSync.shard(id)].tried[id] = times }
+        for (index, period) in TasteSync.notePeriods.enumerated() {
+            let row = tasteNote(period, profile)
+            let theirs = row.flatMap { TasteSync.Notes.unpacked($0.payload) } ?? TasteSync.Notes()
+            let all = theirs.merged(with: byShard[index], since: erased)
+            VideoNotes.learn(all)
+            // (Compared as they are, not as packed.)
+            guard all != theirs, let data = all.packed else { continue }
+            put(data, period, profile)
+        }
     }
 
     /// Erased: from iCloud too, so no device puts it back.

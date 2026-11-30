@@ -207,6 +207,8 @@ struct WelcomeView: View {
         #endif
         var newest = [
             Feature(symbol: "music.quarternote.3", color: Color(red: 0.98, green: 0.3, blue: 0.4), title: "Up Next knows music", detail: music, since: "0.41.0"),
+            Feature(symbol: "square.stack.fill", color: .pink, title: "A mix for the moment",
+                    detail: "Songs for the time of day and your mood, in Top Picks.", since: "0.41.0"),
         ]
         #if !os(tvOS)
         if AppleIntelligence.isReady {

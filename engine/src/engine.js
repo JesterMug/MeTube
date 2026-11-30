@@ -577,7 +577,10 @@ function kindOf(info) {
 // Also its length, which an import doesn't carry (Recap estimates imported time from it).
 async function videoKind({ id }) {
   const info = await (await yt()).getInfo(id);
-  return { ...kindOf(info), lengthSeconds: info.basic_info?.duration ?? null };
+  const owner = info.secondary_info?.owner?.author;
+  return { ...kindOf(info), lengthSeconds: info.basic_info?.duration ?? null, title: info.basic_info?.title ?? null,
+           author: owner?.name ?? info.basic_info?.author ?? null, channelId: owner?.id ?? info.basic_info?.channel_id ?? null,
+           channelAvatar: thumb(owner?.thumbnails) };
 }
 
 // Chapters from the player bar (creator or auto-generated), else from "0:00 Intro" lines in the description.

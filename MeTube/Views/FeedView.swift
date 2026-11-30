@@ -7,6 +7,7 @@ struct FeedView: View {
     @Environment(FeedModel.self) private var feed
     @Environment(AppState.self) private var appState
     @Environment(\.modelContext) private var context
+    @Environment(\.channelAvatars) private var channelAvatars
     @Query(filter: Subscription.inProfile, sort: \Subscription.name) private var subscriptions: [Subscription]
     @Query(filter: ChannelGroup.inProfile) private var groupList: [ChannelGroup]
     /// Only the most recent history (for Continue Watching); progress for everything else comes from
@@ -217,6 +218,12 @@ struct FeedView: View {
     }
 
     private var page: some View {
+        pageContent
+            // Whose each started video is, where that's missing.
+            .task(id: inProgress.map(\.videoId)) { await ChannelAvatars.shared.fill(inProgress, followed: channelAvatars, in: context) }
+    }
+
+    private var pageContent: some View {
         ScrollView {
             #if !os(tvOS)
             Color.clear.frame(height: 0).id(Self.topID)
@@ -705,8 +712,10 @@ private struct HeroPage: View {
                     .buttonBorderShape(.circle)
             }
             .padding(.top, 6)
+            .frame(maxWidth: 480)
         }
-        .frame(maxWidth: 560, alignment: .leading)
+        // The title has the page's width (an iPad's too); the buttons stay a comfortable size.
+        .frame(maxWidth: 900, alignment: .leading)
     }
 
     private var remaining: String? {

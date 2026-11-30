@@ -443,6 +443,7 @@ struct HistoryView: View {
             Task {
                 await AppleMusic.shared.forgetAll()
                 await HeroFraming.shared.forgetAll()
+                ChannelAvatars.shared.forgetAll()
             }
             try? context.save()
         }

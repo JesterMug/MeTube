@@ -607,7 +607,7 @@ struct RootView: View {
     }
 
     private var avatarsByChannel: [String: String] {
-        Dictionary(subscriptions.compactMap { sub in sub.avatarURL.map { (sub.channelId, $0) } }, uniquingKeysWith: { first, _ in first })
+        ChannelAvatars.shared.known.merging(subscriptions.compactMap { sub in sub.avatarURL.map { (sub.channelId, $0) } }, uniquingKeysWith: { _, followed in followed })
     }
 
     #if !os(tvOS)

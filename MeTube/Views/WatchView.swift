@@ -334,6 +334,7 @@ final class WatchModel {
         if radioPending { radioPending = wantsRadio }
         // What YouTube says this is (a song, a podcast episode, its category), for the watch log.
         if let extras { VideoKinds.remember(extras.kind, for: summary.id) }
+        ChannelAvatars.shared.learned(channelId, avatar: extras?.channelAvatar)
         #if !os(tvOS)
         // Offline: what was saved with the download (no related videos or comments).
         if extras == nil { extras = download?.extras }

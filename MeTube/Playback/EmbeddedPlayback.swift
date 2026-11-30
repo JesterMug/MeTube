@@ -9,6 +9,9 @@ import WebKit
 /// time are kept the same way as for KoTube's player; the controls are YouTube's.
 @MainActor @Observable
 final class EmbeddedPlayback {
+    /// The one on screen (the last made, while its page is up).
+    private(set) static weak var current: EmbeddedPlayback?
+
     let videoId: String
     /// Where it starts: where you left it, unless that was the end.
     let start: Double
@@ -53,15 +56,20 @@ final class EmbeddedPlayback {
         record.lastWatched = .now
         if !title.isEmpty { record.title = title }
         record.lengthSeconds = lengthSeconds ?? record.lengthSeconds
+        record.author = author ?? record.author
+        record.channelId = channelId ?? record.channelId
         self.record = record
         try? context.save()
         // Picks up where you left off, as KoTube's player does, unless it was nearly finished.
-        if let length = lengthSeconds, record.position > 5, !Watched.isFinished(position: record.position, length: Double(length)) {
+        if let chosen = PlaybackSession.start(for: videoId) {
+            start = chosen
+        } else if let length = lengthSeconds, record.position > 5, !Watched.isFinished(position: record.position, length: Double(length)) {
             start = record.position
         } else {
             start = 0
         }
         position = start
+        Self.current = self
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(20))
             guard let self, !self.heard else { return }

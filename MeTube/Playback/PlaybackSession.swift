@@ -44,6 +44,13 @@ final class PlaybackSession {
     private(set) var isStopped = false
     /// Playing in a Picture in Picture window, which outlives the page.
     private(set) var isInPictureInPicture = false
+    /// A video opening now carries on from here, wherever it was last left (a stream that's refused and
+    /// tried again on another route included).
+    @ObservationIgnored static var nextStart: (videoId: String, seconds: Double, at: Date)?
+    static func start(for videoId: String) -> Double? {
+        guard let nextStart, nextStart.videoId == videoId, Date.now.timeIntervalSince(nextStart.at) < 25 else { return nil }
+        return nextStart.seconds
+    }
     /// Holds the session (and its PiP layer) while PiP runs after its page has closed.
     @ObservationIgnored private(set) static var pictureInPicture: (PlaybackSession, AnyObject)?
     private(set) var audioOptions: [AVMediaSelectionOption] = []
@@ -165,12 +172,18 @@ final class PlaybackSession {
         record.lastWatched = .now
         record.title = details.title
         record.lengthSeconds = details.lengthSeconds ?? record.lengthSeconds
+        // (A record can have come without them: an import, a link, another device.)
+        record.author = details.author ?? record.author
+        record.channelId = details.channelId ?? record.channelId
         self.record = record
         try? context.save()
 
 
         // Resume automatically, without asking (HIG: Playing video), unless it was nearly finished.
-        if !followsGroup, let length = details.lengthSeconds, record.position > 5,
+        if !followsGroup, let start = Self.start(for: details.id) {
+            player.seek(to: CMTime(seconds: start, preferredTimescale: 600))
+            time = start
+        } else if !followsGroup, let length = details.lengthSeconds, record.position > 5,
            !Watched.isFinished(position: record.position, length: Double(length)) {
             player.seek(to: CMTime(seconds: record.position, preferredTimescale: 600))
             time = record.position

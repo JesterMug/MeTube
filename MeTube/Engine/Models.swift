@@ -196,6 +196,11 @@ struct VideoKind: Codable, Sendable, Hashable {
     var isPodcast = false
     /// The video's length, when asked about on its own (`videoKind`); 0 for a live stream.
     var lengthSeconds: Int?
+    /// Who it's by (asked about on its own).
+    var title: String?
+    var author: String?
+    var channelId: String?
+    var channelAvatar: String?
 }
 
 /// YouTube's preview frames for scrubbing: sheets of small thumbnails, `columns` × `rows` per sheet,

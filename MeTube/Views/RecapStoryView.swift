@@ -146,6 +146,7 @@ struct RecapStoryView: View {
     @AppStorage("recap.window.corner") private var windowPlace = -1
     @AppStorage("recap.window.height") private var windowHeight = 0.0
     @State private var windowHeld = false
+    @Namespace private var windowSpace
 
     /// Not moving on: held, in the background, with VoiceOver (it reads at its own pace), or at the end.
     private var paused: Bool {
@@ -202,7 +203,7 @@ struct RecapStoryView: View {
             .overlay {
                 if let height = floatingHeight, let playing = soundtrack.playing {
                     RecapFloatingWindow(pick: playing, height: height, top: barHeight + RecapMetrics.barGap, held: $windowHeld,
-                                        place: $windowPlace, customHeight: $windowHeight)
+                                        place: $windowPlace, customHeight: $windowHeight, namespace: windowSpace) { openWindow(playing) }
                         .transition(.scale(scale: 0.85, anchor: .bottomTrailing).combined(with: .opacity))
                 }
             }
@@ -226,7 +227,10 @@ struct RecapStoryView: View {
         #if os(tvOS)
         .fullScreenCover(item: $opened, onDismiss: backToStory) { RecapOpenedPage(opened: $0) }
         #else
-        .sheet(item: $opened, onDismiss: backToStory) { RecapOpenedPage(opened: $0) }
+        .sheet(item: $opened, onDismiss: backToStory) { page in
+            RecapOpenedPage(opened: page).modifier(GrowsFromWindow(opened: page, namespace: windowSpace))
+        }
+        .onChange(of: opened?.id) { old, new in if new == nil, let old { backToWindow(old) } }
         #endif
         #if os(tvOS)
         // The whole screen on Apple TV, like the story it comes from.
@@ -508,6 +512,31 @@ struct RecapStoryView: View {
         _ = PlaybackSession.pauseEverything()
     }
 
+    #if !os(tvOS)
+    /// The floating video, opened: it carries on in its own page from this moment.
+    private func openWindow(_ pick: RecapSoundtrack.Pick) {
+        PlaybackSession.nextStart = soundtrack.place(of: pick.videoId).map { (pick.videoId, $0, .now) }
+        opened = .window(VideoSummary(id: pick.videoId, title: pick.title, author: pick.byline, channelId: nil, duration: nil,
+                                      thumbnail: thumbnailURL(for: pick.videoId), views: nil, published: nil))
+    }
+
+    /// Its page is closing: the window carries on from where the page got to.
+    private func backToWindow(_ closed: String) {
+        PlaybackSession.nextStart = nil
+        guard closed.hasPrefix("window:") else { return }
+        let id = String(closed.dropFirst("window:".count))
+        if let session = PlaybackSession.current ?? NowPlaying.shared.model?.playback, session.videoId == id {
+            let place = session.currentPosition
+            session.pause()
+            soundtrack.move(id, to: place)
+        } else if let embedded = EmbeddedPlayback.current, embedded.videoId == id, embedded.position > 0 {
+            let place = embedded.position
+            embedded.pause()
+            soundtrack.move(id, to: place)
+        }
+    }
+    #endif
+
     private func close() {
         if let onClose { onClose() } else { dismiss() }
     }
@@ -702,6 +731,24 @@ private struct RecapMiniPicture: View {
 }
 
 #if !os(tvOS)
+/// The floating video's page grows out of it, and folds back into it (iPhone and iPad).
+private struct GrowsFromWindow: ViewModifier {
+    let opened: RecapOpened
+    let namespace: Namespace.ID
+
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        if case .window = opened {
+            content.navigationTransition(.zoom(sourceID: "recap.window", in: namespace))
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
+    }
+}
+
 /// The soundtrack's video in a floating window of its own, as Picture in Picture is: dragged (or
 /// flicked) to a corner, pinched to a size, and out of the way of the cards' words wherever it's put.
 private struct RecapFloatingWindow: View {
@@ -712,6 +759,8 @@ private struct RecapFloatingWindow: View {
     @Binding var held: Bool
     @Binding var place: Int
     @Binding var customHeight: Double
+    let namespace: Namespace.ID
+    let onOpen: () -> Void
     @State private var drag: CGSize = .zero
     @State private var pinch: CGFloat = 1
     #if os(macOS)
@@ -759,18 +808,22 @@ private struct RecapFloatingWindow: View {
                             held = false
                         }
                     })
+                #if os(iOS)
+                .matchedTransitionSource(id: "recap.window", in: namespace) { $0.clipShape(.rect(cornerRadius: 14, style: .continuous)) }
+                #endif
                 .onTapGesture(count: 2) {
                     // Larger and smaller, as a double tap does to Picture in Picture.
                     withAnimation(.smooth(duration: 0.3)) { customHeight = shown < most * 0.8 ? most : RecapMiniPicture.maxHeight * 0.8 }
                 }
-                // A tap on it isn't a tap on the card behind.
-                .onTapGesture {}
+                .onTapGesture(perform: onOpen)
                 #if os(macOS)
                 .onHover { hovering = $0 }
                 .pointerStyle(hovering ? .grabIdle : nil)
                 #endif
                 .accessibilityElement()
                 .accessibilityLabel("Video: \(pick.title)")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction(.default, onOpen)
                 .accessibilityAction(named: "Move to Top Left") { place = 0 }
                 .accessibilityAction(named: "Move to Top Right") { place = 1 }
                 .accessibilityAction(named: "Move to Bottom Left") { place = 2 }
@@ -837,7 +890,7 @@ enum RecapMetrics {
     #elseif os(iOS)
     /// iPad's bigger screen gets bigger cards; iPhone stays at 1.
     static let scale: CGFloat = UIDevice.current.userInterfaceIdiom == .pad ? 1.3 : 1
-    static let columnWidth: CGFloat = 520 * scale
+    static let columnWidth: CGFloat = UIDevice.current.userInterfaceIdiom == .pad ? 860 : 520
     static let sidePadding: CGFloat = 26
     static let topPadding: CGFloat = 96
     static let bottomPadding: CGFloat = 36
@@ -2354,11 +2407,14 @@ private struct PlayerPicture: UIViewRepresentable {
 /// What a card opened: a video's page, or a channel's.
 enum RecapOpened: Identifiable {
     case video(RecapVideo)
+    /// The floating video, carrying on from where it is.
+    case window(VideoSummary)
     case channel(RecapChannel)
 
     var id: String {
         switch self {
         case .video(let video): "video:\(video.id)"
+        case .window(let video): "window:\(video.id)"
         case .channel(let channel): "channel:\(channel.id)"
         }
     }
@@ -2411,6 +2467,7 @@ private struct RecapOpenedPage: View {
             Group {
                 switch opened {
                 case .video(let video): WatchView(summary: video.summary)
+                case .window(let video): WatchView(summary: video)
                 case .channel(let channel): ChannelView(channelId: channel.id, fallbackName: channel.name)
                 }
             }

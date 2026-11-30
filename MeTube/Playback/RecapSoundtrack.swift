@@ -85,6 +85,19 @@ final class RecapSoundtrack {
         return tracks[videoId]?.player
     }
 
+    /// Where a video on the soundtrack is, to carry on from in its own page, and back again.
+    func place(of videoId: String) -> Double? {
+        guard let seconds = tracks[videoId]?.player.currentTime().seconds, seconds.isFinite else { return nil }
+        return seconds
+    }
+
+    func move(_ videoId: String, to seconds: Double) {
+        guard let player = tracks[videoId]?.player else { return }
+        // Near its end there'd be nothing left to show.
+        if let length = player.currentItem?.duration.seconds, length.isFinite, seconds > length - 5 { return }
+        player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: CMTime(value: 1, timescale: 2))
+    }
+
     private struct Track {
         let player: AVPlayer
         /// Kept alive while it plays: the stream's playlists are served through it.

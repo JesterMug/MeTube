@@ -13,6 +13,9 @@ enum TasteSync {
     static let notePeriods = (0..<shards).map { "taste.notes.\($0)" }
     static let periods: Set<String> = Set([recordPeriod, signalsPeriod, mixPeriod] + notePeriods)
 
+    /// Kept as a file on each device, and only passed between them here.
+    static func isShared(_ period: String) -> Bool { period == signalsPeriod || notePeriods.contains(period) }
+
     private static let shards = 12
     /// The same on every device (Swift's own hashes aren't).
     static func shard(_ id: String) -> Int { id.utf8.reduce(0) { ($0 &* 31 &+ Int($1)) % 100_003 } % shards }

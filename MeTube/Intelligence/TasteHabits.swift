@@ -294,6 +294,20 @@ enum TastePassedOver {
         if let changed, let data = try? JSONEncoder().encode(changed) { TasteProfile.write(data, to: file(profile)) }
     }
 
+    static func everything(_ profile: String) -> [String: Seen] { all(profile) }
+
+    /// A backup's: the more days of each.
+    static func restore(_ theirs: [String: Seen], profile: String, since erased: Date?) {
+        _ = all(profile)
+        let merged: [String: Seen] = store.withLock { store in
+            let kept = theirs.filter { seen in erased.map { seen.value.since > $0 } ?? true }
+            let merged = (store[profile] ?? [:]).merging(kept) { $0.days >= $1.days ? $0 : $1 }
+            store[profile] = merged
+            return merged
+        }
+        if let data = try? JSONEncoder().encode(merged) { TasteProfile.write(data, to: file(profile)) }
+    }
+
     static func opened(_ videoId: String, profile: String = Profiles.currentId) {
         Task.detached(priority: .utility) {
             _ = all(profile)

@@ -131,5 +131,10 @@ enum MixNames {
         return chosen
     }
 
+    static func used(_ profile: String) -> [String] { UserDefaults.standard.stringArray(forKey: usedKey(profile)) ?? [] }
+    static func restore(_ names: [String], _ profile: String) {
+        let mine = used(profile)
+        UserDefaults.standard.set(Array((names.filter { !mine.contains($0) } + mine).suffix(30)), forKey: usedKey(profile))
+    }
     static func forget(_ profile: String) { UserDefaults.standard.removeObject(forKey: usedKey(profile)) }
 }

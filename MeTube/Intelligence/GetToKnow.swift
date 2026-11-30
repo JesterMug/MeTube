@@ -353,6 +353,13 @@ final class GetToKnow {
         TasteChanges.shared.changed()
     }
 
+    /// A backup or an import has brought more: every profile's record is made again, this one's now.
+    func libraryRestored() async {
+        for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix(Self.builtKey) { UserDefaults.standard.removeObject(forKey: key) }
+        await rebuild(Profiles.currentId)
+        await refreshStatus()
+    }
+
     /// Everything learned about a profile goes, here and on its other devices.
     func erase(_ profile: String) async {
         stop()

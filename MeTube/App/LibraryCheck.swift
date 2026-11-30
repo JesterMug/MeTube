@@ -1047,11 +1047,59 @@ extension EngineCheck {
                 let restoring = LibraryMaintenance(modelContainer: restored)
                 let (restoredOnce, _) = try await restoring.restore(data)
                 print(restoredOnce.summary.replacingOccurrences(of: "\n\n", with: " / "))
+                // (What this copy of the app itself has learned is put beside it, as iCloud would want it.)
+                try restored.mainContext.delete(model: RecapNote.self, where: #Predicate { $0.periodId.starts(with: "taste") })
                 for model in LibraryStore.models {
                     expect("restored \(model)", try count(model, in: restored.mainContext), try count(model, in: context))
                 }
                 let (again, _) = try await restoring.restore(data)
                 expect("restoring again adds nothing", again.added.map(\.count).reduce(0, +), 0)
+                // What's learned: kept beside the library, in a profile of its own here.
+                let learner = "backup-check-\(UUID().uuidString)"
+                let noteId = "backupcheck\(Int.random(in: 1000...9999))"
+                let liked = VideoSummary(id: noteId, title: "A video", author: "Alpha", channelId: nil, duration: nil, thumbnail: nil, views: nil, published: nil)
+                TasteSignals.say(more: true, liked, profile: learner)
+                TasteSignals.remove("Chess", profile: learner)
+                TastePassedOver.note("passedover1", profile: learner, now: .now)
+                MixNames.restore(["Night Drive"], learner)
+                VideoNotes.add(VideoNote(kind: "explainer", topics: ["chess"], moods: ["funny"], energy: 1, seriousness: 1, isDark: false), for: noteId)
+                TakeoutImporter.Snapshot(importedAt: .now, subscriptions: ["UCalpha"], playlists: [:]).save(profile: learner)
+                let packed = try LibraryBackup.encoder().encode(LibraryBackup.Learned.current(profiles: [learner]))
+                TasteSignals.erase(learner)
+                TastePassedOver.erase(learner)
+                MixNames.forget(learner)
+                VideoNotes.forgetAll()
+                // (As on a new device, where nothing was ever erased.)
+                let fresh = TasteProfile.folder.appending(path: "signals-\(learner).json")
+                try? FileManager.default.removeItem(at: fresh)
+                expect("learned: gone before it's restored", [TasteSignals.load(learner).said.count, TastePassedOver.everything(learner).count, VideoNotes.count], [0, 0, 0])
+                let learned = try LibraryBackup.decoder().decode(LibraryBackup.Learned.self, from: packed)
+                learned.restore()
+                expect("learned: what was said and removed come back", [TasteSignals.load(learner).said.first?.videoId ?? "-", TasteSignals.load(learner).removed.first?.lowercased() ?? "-"], [noteId, "chess"])
+                expect("learned: notes, passed over, mix names, the last import come back",
+                       [VideoNotes.of(noteId)?.topics.first ?? "-", TastePassedOver.everything(learner).keys.first ?? "-", MixNames.used(learner).first ?? "-", learned.takeout[learner]?.subscriptions?.first ?? "-"], ["chess", "passedover1", "Night Drive", "UCalpha"])
+                learned.restore()
+                expect("learned: restoring again adds nothing", [TasteSignals.load(learner).said.count, MixNames.used(learner).count], [1, 1])
+                // Erased here: a backup from before doesn't undo it.
+                TasteSignals.erase(learner)
+                learned.restore()
+                expect("learned: what's erased stays erased", TasteSignals.load(learner).said.count, 0)
+                for name in ["signals-\(learner).json", "passed-\(learner).json"] { try? FileManager.default.removeItem(at: TasteProfile.folder.appending(path: name)) }
+                MixNames.forget(learner)
+                let old = String(decoding: data, as: UTF8.self).replacingOccurrences(of: "\"learned\"", with: "\"unknownLater\"")
+                expect("a backup from before any of that still restores", (try? LibraryBackup.decoder().decode(LibraryBackup.self, from: Data(old.utf8)))?.learned == nil, true)
+                // Every choice made in Settings.
+                let choices = [PlaybackPreferences.qualityKey, PlaybackPreferences.speedKey, PlaybackPreferences.sponsorBlockKey, PlaybackPreferences.backgroundKey,
+                               PlaybackPreferences.miniPlayerKey, PlaybackPreferences.showShortsKey, PlaybackPreferences.appearanceKey, PlaybackPreferences.showDislikesKey,
+                               PlaybackPreferences.deArrowKey, HeroPicture.stillKey, AppleMusic.enabledKey, WatchLog.enabledKey, RecapSoundtrack.enabledKey,
+                               AppleIntelligence.enabledKey, DataSaver.key, DownloadShrinker.enabledKey, UploadNotifier.allChannelsKeyForProfile, "notify.urgent",
+                               TasteProfile.enabledKey, PrivateCloud.enabledKey, AppleMusicLibrary.enabledKey, EncryptedDNS.providerKey, "autoplay", "downloads.autoTidy",
+                               "pickForMe.minutes", "feed.hideWatched"]
+                expect("every setting is backed up", choices.filter { !LibraryBackup.isBackedUpSetting($0) }, [String]())
+                expect("a device's own state isn't", ["playback.volume", "recap.window.corner", "taste.trail", "profile.current", "whatsNew.seenVersion"].filter(LibraryBackup.isBackedUpSetting), [String]())
+                let unnamed = Profile(profileId: "", name: Profiles.mainDefaultName, colorIndex: 0)
+                let jo = Profile(profileId: "", name: "Jo", colorIndex: 3)
+                expect("a new device's profile takes the backup's name", [unnamed.merge(jo.backup), unnamed.name == "Jo", jo.merge(unnamed.backup)], [true, true, false])
                 expect("not a backup is refused", (try? await restoring.restore(Data("{}".utf8))) == nil, true)
                 #if os(macOS)
                 // FreeTube: a made-up folder (history alone, as for someone who never subscribed there),

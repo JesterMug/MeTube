@@ -127,6 +127,32 @@ enum VideoNotes {
         }
     }
 
+    /// Everything, for a backup.
+    static func packed() -> Data? {
+        let known = store.withLock { $0 }
+        guard !known.isEmpty else { return nil }
+        return (try? JSONEncoder().encode(known)).flatMap { try? ($0 as NSData).compressed(using: .lzfse) as Data }
+    }
+
+    /// A backup's, less what's been erased here since it was read.
+    static func learn(packed data: Data, since erased: Date?) {
+        guard let data = try? (data as NSData).decompressed(using: .lzfse) as Data, let theirs = try? JSONDecoder().decode(Known.self, from: data) else { return }
+        learn(TasteSync.Notes(notes: theirs.notes, tried: theirs.tried ?? [:]), since: erased)
+        #if !os(tvOS)
+        guard erased == nil, let heard = theirs.heard, !heard.isEmpty else { return }
+        store.withLock { known in
+            let wanted = heard.filter { id, _ in known.notes[id]?.outline == nil }
+            known.heard = (known.heard ?? [:]).merging(wanted) { mine, _ in mine }
+        }
+        save()
+        #endif
+    }
+
+    static func learn(_ theirs: TasteSync.Notes, since erased: Date?) {
+        guard let erased else { return learn(theirs) }
+        learn(TasteSync.Notes(notes: theirs.notes.filter { $0.value.read > erased }))
+    }
+
     /// What another device read, where it's fuller than what's known here.
     static func learn(_ theirs: TasteSync.Notes) {
         let changed = store.withLock { known in
@@ -169,6 +195,13 @@ enum VideoNotes {
         /// What's said in videos watched but not yet read.
         var heard: [String: VideoInside.Said]?
         #endif
+
+        var isEmpty: Bool {
+            #if !os(tvOS)
+            if heard?.isEmpty == false { return false }
+            #endif
+            return notes.isEmpty && (tried ?? [:]).isEmpty
+        }
 
         mutating func add(_ note: VideoNote, for id: String) {
             if notes.updateValue(note, forKey: id) == nil { order.append(id) }

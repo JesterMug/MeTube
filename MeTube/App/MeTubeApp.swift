@@ -318,6 +318,7 @@ final class AppState {
                     }
                 snapshot.save(profile: profile)
                 alert = AlertMessage(title: "YouTube Import Complete", message: result.summary)
+                Task { await GetToKnow.shared.libraryRestored() }
                 TakeoutBackfill.run(in: context) { done, total in
                     self.titlesWork = done < total ? (done, total) : nil
                 }
@@ -355,6 +356,7 @@ final class AppState {
                 let data = try await Task.detached { try Data(contentsOf: url, options: .mappedIfSafe) }.value
                 let (result, preferences) = try await LibraryMaintenance.background().restore(data)
                 LibraryBackup.apply(preferences)
+                await GetToKnow.shared.libraryRestored()
                 alert = AlertMessage(title: "Backup Restored", message: result.summary)
             } catch {
                 alert = AlertMessage(title: "Couldn't Restore", message: error.localizedDescription)
@@ -437,6 +439,7 @@ final class AppState {
         do {
             let result = try FreeTubeImporter.run(into: context, from: folder, historyOnly: answer == .alertFirstButtonReturn)
             alert = AlertMessage(title: "Import Complete", message: result.summary)
+            Task { await GetToKnow.shared.libraryRestored() }
         } catch {
             alert = AlertMessage(title: "Import Failed", message: error.localizedDescription)
         }

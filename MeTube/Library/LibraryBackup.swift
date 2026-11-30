@@ -4,8 +4,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// A backup of the whole library, for safekeeping: every profile's subscriptions, history, playlists,
-/// groups, channel settings, watch time and Recap captions, the profiles themselves, and KoTube's
-/// settings. One JSON file; restoring merges it into the library (nothing is duplicated, and what's
+/// groups, channel settings, watch time and Recap captions, the profiles themselves, what KoTube has
+/// learned (`Learned`), and KoTube's settings. (Not the downloaded videos.) One JSON file; restoring merges it into the library (nothing is duplicated, and what's
 /// already there is kept, or updated where the backup is newer).
 ///
 /// Complete by construction: every model in `LibraryStore.models` is `Backupable` (or the app doesn't
@@ -24,6 +24,57 @@ struct LibraryBackup: Sendable {
     var appVersion: String
     var sections: [any BackupSection]
     var preferences: [String: Preference]
+    /// (Absent from backups made before it was kept.)
+    var learned: Learned?
+
+    /// What's kept beside the library rather than in it.
+    struct Learned: Codable, Sendable {
+        /// What each video was found to be (`VideoNotes`, packed).
+        var notes: Data?
+        /// By profile: what was said outright and the small signs; picks left unopened; what the last import from YouTube held.
+        var signals: [String: TasteSignals.Store] = [:]
+        var passedOver: [String: [String: TastePassedOver.Seen]] = [:]
+        #if !os(tvOS)
+        var takeout: [String: TakeoutImporter.Snapshot] = [:]
+        #endif
+        /// Names its music mixes have had.
+        var mixNames: [String: [String]]?
+
+        static func current(profiles: [String]) -> Learned {
+            var learned = Learned(notes: VideoNotes.packed())
+            for profile in profiles {
+                let signals = TasteSignals.load(profile)
+                if !signals.isEmpty { learned.signals[profile] = signals }
+                let passed = TastePassedOver.everything(profile)
+                if !passed.isEmpty { learned.passedOver[profile] = passed }
+                #if !os(tvOS)
+                if let snapshot = TakeoutImporter.Snapshot.load(profile: profile) { learned.takeout[profile] = snapshot }
+                #endif
+                let names = MixNames.used(profile)
+                if !names.isEmpty { learned.mixNames = (learned.mixNames ?? [:]).merging([profile: names]) { $1 } }
+            }
+            return learned
+        }
+
+        /// Added to what's known here. What was erased here since stays erased; an erasure in the
+        /// backup's own past erases nothing here.
+        func restore() {
+            for (profile, theirs) in signals {
+                var theirs = theirs
+                theirs.erased = nil
+                _ = TasteSignals.merge(theirs, profile: profile)
+            }
+            let profiles = Set(signals.keys).union([Profiles.mainId, Profiles.currentId])
+            if let notes { VideoNotes.learn(packed: notes, since: profiles.compactMap { TasteSignals.load($0).erased }.max()) }
+            for (profile, passed) in passedOver { TastePassedOver.restore(passed, profile: profile, since: TasteSignals.load(profile).erased) }
+            #if !os(tvOS)
+            for (profile, snapshot) in takeout where TakeoutImporter.Snapshot.load(profile: profile).map({ $0.importedAt < snapshot.importedAt }) ?? true {
+                snapshot.save(profile: profile)
+            }
+            #endif
+            for (profile, names) in mixNames ?? [:] { MixNames.restore(names, profile) }
+        }
+    }
 
     /// "KoTube Backup 2026-11-26.json"
     static var fileName: String {
@@ -111,11 +162,12 @@ struct LibraryBackup: Sendable {
     /// The settings backed up: everything under these prefixes (each a group of KoTube's settings),
     /// except what belongs to one device.
     private static let settingPrefixes = ["playback.", "content.", "display.", "sponsorBlock.", "notify.", "feed.hideWatched",
-                                          "intelligence.", "watchLog.enabled", "recap.", "autoplay", "downloads.", "pickForMe.", "search.recent"]
-    private static let deviceSettings: Set<String> = ["playback.volume"]
+                                          "intelligence.", "personalisation.", "watchLog.enabled", "recap.", "autoplay", "downloads.", "data.saver",
+                                          "network.", "home.continueStill", "pickForMe.", "search.recent"]
+    private static let devicePrefixes = ["playback.volume", "downloads.activityBatch", "recap.window.", "pickForMe.moodWords", "notify.watching."]
 
     static func isBackedUpSetting(_ key: String) -> Bool {
-        !deviceSettings.contains(key) && settingPrefixes.contains { key.hasPrefix($0) }
+        !devicePrefixes.contains { key.hasPrefix($0) } && settingPrefixes.contains { key.hasPrefix($0) }
     }
 
     static func currentPreferences(_ defaults: UserDefaults = .standard) -> [String: Preference] {
@@ -130,6 +182,20 @@ struct LibraryBackup: Sendable {
         for (key, preference) in preferences where isBackedUpSetting(key) {
             defaults.set(preference.value, forKey: key)
         }
+        guard defaults == .standard else { return }
+        // Those held in memory.
+        EncryptedDNS.shared.provider = defaults.string(forKey: EncryptedDNS.providerKey).flatMap(EncryptedDNS.Provider.init) ?? .off
+        PlayQueue.shared.autoplay = defaults.object(forKey: "autoplay") as? Bool ?? true
+        RecentSearches.shared.profileChanged()
+        #if !os(tvOS)
+        DownloadManager.shared.autoTidy = defaults.bool(forKey: "downloads.autoTidy")
+        // (Allowed on the device it was made on; here it has to be asked for.)
+        if AppleMusicLibrary.isEnabled {
+            Task {
+                if await AppleMusicLibrary.requestAccess() { await AppleMusicLibrary.refresh(Profiles.currentId) } else { defaults.set(false, forKey: AppleMusicLibrary.enabledKey) }
+            }
+        }
+        #endif
     }
 
     // MARK: Coverage
@@ -145,7 +211,7 @@ struct LibraryBackup: Sendable {
 
 extension LibraryBackup: Codable {
     private enum CodingKeys: String, CodingKey {
-        case format, version, createdAt, appVersion, library, preferences
+        case format, version, createdAt, appVersion, library, preferences, learned
     }
 
     init(from decoder: Decoder) throws {
@@ -157,6 +223,8 @@ extension LibraryBackup: Codable {
         let library = try container.nestedContainer(keyedBy: BackupKey.self, forKey: .library)
         sections = try LibraryStore.models.compactMap { try $0.decodeSection(from: library) }
         preferences = try container.decodeIfPresent([String: Preference].self, forKey: .preferences) ?? [:]
+        // (One from a newer version that can't be made sense of isn't a reason to refuse the rest.)
+        learned = try? container.decodeIfPresent(Learned.self, forKey: .learned)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -168,6 +236,7 @@ extension LibraryBackup: Codable {
         var library = container.nestedContainer(keyedBy: BackupKey.self, forKey: .library)
         for section in sections { try section.encode(into: &library) }
         try container.encode(preferences, forKey: .preferences)
+        try container.encodeIfPresent(learned, forKey: .learned)
     }
 
     static func encoder() -> JSONEncoder {
@@ -348,6 +417,8 @@ extension WatchRecord: Backupable {
         var changed = false
         if title.isEmpty, !backup.title.isEmpty { title = backup.title; changed = true }
         if lengthSeconds == nil, let length = backup.lengthSeconds { lengthSeconds = length; changed = true }
+        if author == nil, let name = backup.author { author = name; changed = true }
+        if channelId == nil, let id = backup.channelId { channelId = id; changed = true }
         if backup.lastWatched > lastWatched {
             lastWatched = backup.lastWatched
             position = backup.position
@@ -474,9 +545,15 @@ extension Profile: Backupable {
     }
     static func key(of backup: Backup) -> String { backup.profileId }
     func merge(_ backup: Backup) -> Bool {
-        guard photo == nil, let picture = backup.photo else { return false }
-        photo = picture
-        return true
+        var changed = false
+        // A new device's blank one takes the backup's name and colour.
+        if !isSetUp, !backup.name.isEmpty, backup.name != name || backup.colorIndex != colorIndex {
+            name = backup.name
+            colorIndex = backup.colorIndex
+            changed = true
+        }
+        if photo == nil, let picture = backup.photo { photo = picture; changed = true }
+        return changed
     }
 }
 
@@ -509,10 +586,14 @@ extension WatchSession: Backupable {
     static func key(of backup: Backup) -> String { backup.sessionId }
     /// The longer copy of a sitting (one device may have saved it before it ended).
     func merge(_ backup: Backup) -> Bool {
-        guard backup.seconds > seconds else { return false }
-        seconds = backup.seconds
-        skippedSeconds = max(skippedSeconds, backup.skippedSeconds)
-        return true
+        var changed = false
+        if kind == nil, let known = backup.kind { kind = known; changed = true }
+        if backup.seconds > seconds {
+            seconds = backup.seconds
+            skippedSeconds = max(skippedSeconds, backup.skippedSeconds)
+            changed = true
+        }
+        return changed
     }
 }
 
@@ -533,9 +614,9 @@ extension RecapNote: Backupable {
         return model
     }
     static func key(of backup: Backup) -> String { backup.noteId }
-    /// The newer captions win.
+    /// The newer captions win. (What was read and said is both's: `LibraryBackup.Learned`.)
     func merge(_ backup: Backup) -> Bool {
-        guard backup.writtenAt > writtenAt else { return false }
+        guard !TasteSync.isShared(backup.periodId), backup.writtenAt > writtenAt else { return false }
         fingerprint = backup.fingerprint
         payload = backup.payload
         writtenAt = backup.writtenAt
@@ -549,10 +630,12 @@ extension LibraryMaintenance {
     /// The whole library and KoTube's settings, as a backup file's contents. On the background context:
     /// a long history is tens of thousands of records.
     func makeBackup() throws -> Data {
+        let profiles = Set(try modelContext.fetch(FetchDescriptor<Profile>()).map(\.profileId)).union([Profiles.mainId]).sorted()
         let backup = LibraryBackup(createdAt: .now,
                                    appVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "",
                                    sections: try LibraryStore.models.map { try $0.section(in: modelContext) },
-                                   preferences: LibraryBackup.currentPreferences())
+                                   preferences: LibraryBackup.currentPreferences(),
+                                   learned: .current(profiles: profiles))
         return try LibraryBackup.encoder().encode(backup)
     }
 
@@ -569,7 +652,20 @@ extension LibraryMaintenance {
         }
         var result = LibraryBackup.Result()
         do {
+            // (Read, and kept with what's known here, rather than put in its place.)
+            let notes = backup.sections.compactMap { ($0 as? BackupRecords<RecapNote>)?.records }.joined()
+            for note in notes where TasteSync.isShared(note.periodId) {
+                if note.periodId == TasteSync.signalsPeriod {
+                    guard var theirs = try? JSONDecoder().decode(TasteSignals.Store.self, from: note.payload) else { continue }
+                    theirs.erased = nil
+                    _ = TasteSignals.merge(theirs, profile: note.profileId)
+                } else if let theirs = TasteSync.Notes.unpacked(note.payload) {
+                    VideoNotes.learn(theirs, since: TasteSignals.load(note.profileId).erased)
+                }
+            }
+            backup.learned?.restore()
             for section in backup.sections {
+                let section = (section as? BackupRecords<RecapNote>).map { $0.withoutErased() } ?? section
                 let (added, updated) = try section.restore(into: modelContext)
                 if let noun = section.noun { result.added.append((noun, added)) }
                 result.updated += updated
@@ -578,6 +674,10 @@ extension LibraryMaintenance {
         } catch {
             modelContext.rollback()
             throw error
+        }
+        for profile in Set(((try? modelContext.fetch(FetchDescriptor<Profile>())) ?? []).map(\.profileId)).union([Profiles.mainId]) {
+            syncSignals(profile: profile)
+            syncNotes(profile: profile, ids: readableIds(profile: profile))
         }
         result.restoredSettings = !backup.preferences.isEmpty
         return (result, backup.preferences)
@@ -602,3 +702,14 @@ struct LibraryBackupDocument: FileDocument {
     }
 }
 #endif
+
+extension BackupRecords where Model == RecapNote {
+    /// What's read and said is kept another way; the rest of what was learned, only if it's not been erased here since.
+    fileprivate func withoutErased() -> Self {
+        Self(records: records.filter { note in
+            guard TasteSync.periods.contains(note.periodId) else { return true }
+            guard !TasteSync.isShared(note.periodId) else { return false }
+            return TasteSignals.load(note.profileId).erased.map { note.writtenAt > $0 } ?? true
+        })
+    }
+}

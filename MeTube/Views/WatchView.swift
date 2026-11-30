@@ -19,6 +19,16 @@ final class WatchModel {
 
     init(summary: VideoSummary) { self.summary = summary }
 
+    /// Another video has taken its place for good: nothing of it plays, or starts playing when it's loaded.
+    func retire() {
+        isVisible = false
+        loading?.cancel()
+        playback?.stop()
+        #if !os(tvOS)
+        embedded?.pause()
+        #endif
+    }
+
     func hide() {
         isVisible = false
         #if !os(tvOS)
@@ -208,7 +218,12 @@ final class WatchModel {
         self.details = details
         // History shows the count too (it keeps none of its own).
         if let views = details.viewCount { ViewCountStore.shared.learned(details.id, views: views) }
-        playback = PlaybackSession(source: source, details: details, context: context, autoplay: autoplay && isVisible,
+        // (Fetched again in the mini player, with no page up: it carries on there.)
+        let isWanted = isVisible || NowPlaying.shared.model === self
+        #if !os(tvOS)
+        if autoplay, isWanted { EmbeddedPlayback.current?.pause() }
+        #endif
+        playback = PlaybackSession(source: source, details: details, context: context, autoplay: autoplay && isWanted,
                                    audioOnly: carriesAudioOnly && failedRoutes.isEmpty && !details.isLive && isForListening)
         playback?.onStreamFailed = { [weak self] trouble in self?.streamFailed(trouble) }
         playback?.onNearEnd = { [weak self] in if let next = self?.upNext {
@@ -237,6 +252,12 @@ final class WatchModel {
 
     private func startEmbedded(context: ModelContext, autoplay: Bool) {
         let known = known
+        // One video at a time, whichever player it's in.
+        if autoplay, isVisible {
+            // (Its page, come back to, carries on with it.)
+            if let other = NowPlaying.shared.model, other !== self, other.playback?.isPlaying == true { other.wasPlayingWhenHidden = !other.isVisible }
+            PlaybackSession.current?.pause()
+        }
         let player = EmbeddedPlayback(videoId: summary.id, title: known?.title ?? summary.title, author: known?.author ?? summary.author,
                                       channelId: known?.channelId ?? summary.channelId, lengthSeconds: known?.lengthSeconds,
                                       context: context, autoplay: autoplay && isVisible)
@@ -388,6 +409,7 @@ final class WatchModel {
             #else
             details = try await fetchDetails()
             #endif
+            try Task.checkCancellation()
             #if !os(tvOS)
             if !isOffline, Self.forcedRoute == nil, Self.demoEmbedded || ["ios", "tv"].contains(details.route ?? "") {
                 // These streams stop about a minute in (YouTube serves them in full only to its own
@@ -405,10 +427,12 @@ final class WatchModel {
             AutoplayMemory.shared.note(VideoSummary(id: summary.id, title: details.title, author: details.author, channelId: details.channelId,
                                                     duration: nil, thumbnail: nil, views: nil, published: nil), music: isMusic)
             #if !os(tvOS)
-            if isVisible, playback != nil { NowPlaying.shared.adopt(self) }
+            if playback != nil, isVisible || NowPlaying.shared.model === self { NowPlaying.shared.adopt(self) }
             #endif
             UnavailableVideos.shared.cleared(summary.id)
         } catch {
+            // Left, or another video chosen, before it had loaded: there's nothing to say or play.
+            guard !Task.isCancelled else { return }
             #if !os(tvOS)
             // Refused (the bot check, a video YouTube won't serve to other players): YouTube's own
             // player is tried before giving up. Offline it fails too, and says so.
@@ -731,6 +755,15 @@ struct WatchView: View {
     private var appleMusic: Bool { Self.appleMusicSetting.value }
     #if os(macOS)
     @State private var isOnScreen = false
+    @Environment(\.pageRoute) private var route
+    /// How many pages deep in the window it was opened.
+    @State private var depth: Int?
+
+    /// On top of the window's pages (the same video can be open further down as well).
+    private var isInFront: Bool {
+        guard let route, let history = WindowHistory.current else { return true }
+        return history.front == route && (depth == nil || depth == history.depth)
+    }
     #endif
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -791,9 +824,7 @@ struct WatchView: View {
         // The title is large right under the video; the toolbar keeps just its buttons.
         .toolbar(removing: .title)
         .toolbar(appState.playerFullScreen && isOnScreen ? .hidden : .automatic, for: .windowToolbar)
-        .onAppear { isOnScreen = true }
         .onDisappear {
-            isOnScreen = false
             if appState.playerFullScreen {
                 setFullScreen(false)
                 // The exit notification is observed by this page, which is going away: reset here.
@@ -823,17 +854,26 @@ struct WatchView: View {
         .labelStyle(.titleAndIcon)
         #endif
         // Player keys also work while focus is elsewhere on the page (but not while typing).
-        .onKeyPress(phases: .down) { press in model.playback?.handle(press) ?? .ignored }
+        .onKeyPress(phases: .all) { press in model.playback?.handle(press) ?? .ignored }
         .onAppear { pageAppeared() }
         .onDisappear { pageDisappeared() }
+        #if os(macOS)
+        // A page opened over this one doesn't make it disappear here: the window's place says so.
+        .onChange(of: isInFront, initial: true) { _, inFront in
+            if inFront, depth == nil { depth = WindowHistory.current?.depth }
+            if inFront { pageAppeared() } else if depth != nil { pageDisappeared() }
+        }
+        #endif
         // ⌘R: a video that couldn't play, or that's in YouTube's own player, is tried again from the
         // start of the routes (a video playing in KoTube's player is left playing).
         .reloadsOnRequest { retryIfNotPlayingHere() }
         #if os(macOS)
         // The window's Back and Forward step through the videos played here first.
         .onChange(of: [NowPlaying.shared.backVideos.count, NowPlaying.shared.forwardVideos.count, isOnScreen ? 1 : 0], initial: true) {
-            WindowHistory.current?.pageBack = isOnScreen ? goBack : nil
-            WindowHistory.current?.pageForward = isOnScreen ? goForward : nil
+            guard isOnScreen else { return }
+            WindowHistory.current?.stepsFor = summary.id
+            WindowHistory.current?.pageBack = goBack
+            WindowHistory.current?.pageForward = goForward
         }
         #endif
         #if os(iOS)
@@ -857,6 +897,9 @@ struct WatchView: View {
         .onChange(of: NowPlaying.shared.changedOutsidePages) {
             guard counted, let playing = NowPlaying.shared.model, playing !== model else { return }
             showUpNext = false
+            #if !os(tvOS)
+            model.embedded?.pause()
+            #endif
             withAnimation(.smooth(duration: 0.35)) { model = playing }
         }
         .onChange(of: model.playback?.isPlaying) { _, playing in if playing == true { showUpNext = false } }
@@ -908,8 +951,13 @@ struct WatchView: View {
     private func pageAppeared() {
         guard !counted else { return }
         counted = true
+        #if os(macOS)
+        isOnScreen = true
+        #endif
         appState.immersiveScreens += 1
         NowPlaying.shared.pageAppeared()
+        // Come back to: the video come back from stops, rather than playing on until this one has loaded.
+        if model.playback != nil, let other = NowPlaying.shared.model, other !== model { other.playback?.pause() }
         if model.show() { reloads += 1 }
         // Back on an older page: its video becomes the one playing again.
         if model.playback != nil { NowPlaying.shared.adopt(model) }
@@ -921,6 +969,11 @@ struct WatchView: View {
         #endif
         guard counted else { return }
         counted = false
+        #if os(macOS)
+        isOnScreen = false
+        // (A page in front by now has set its own.)
+        if WindowHistory.current?.stepsFor == summary.id { WindowHistory.current?.clearSteps() }
+        #endif
         appState.immersiveScreens -= 1
         NowPlaying.shared.pageDisappeared()
         model.hide()
@@ -947,7 +1000,7 @@ struct WatchView: View {
             model.carryUpNext(to: video)
         }
         showUpNext = false
-        model.playback?.stop()
+        model.retire()
         withAnimation(.smooth(duration: 0.35)) { model = WatchModel(summary: video) }
     }
 
@@ -983,9 +1036,9 @@ struct WatchView: View {
         }
     }
 
-    /// Mac and iPad. Default, wide and theatre layouts are one view tree whose containers change
-    /// shape (AnyLayout), so switching (T, resizing) keeps the same player and comments: no restarted
-    /// PiP, lost focus, reset countdown or re-fetched comments.
+    /// Mac and iPad. Default, wide and theatre are one view tree arranged by one layout, so switching
+    /// (T, resizing) keeps the same player, comments and Up Next: no restarted PiP, lost focus, reset
+    /// countdown or re-fetched comments, and nothing made again.
     ///
     /// Up Next sits beside the video whenever there's room for both: the player at least 560 points
     /// wide next to a column of 300 to 380 (growing with the window). It used to wait for 1100 points,
@@ -995,24 +1048,11 @@ struct WatchView: View {
             let room = geo.size.width - 2 * Layout.pagePadding - 40
             let sideWidth = min(380, max(300, room * 0.3))
             let wide = !isTheatre && room - sideWidth >= 560
-            let outer = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 40))
-                             : AnyLayout(VStackLayout(alignment: .leading, spacing: isTheatre ? 24 : 28))
-            let below = isTheatre ? AnyLayout(HStackLayout(alignment: .top, spacing: 40))
-                                  : AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
             ScrollView {
-                outer {
-                    VStack(alignment: .leading, spacing: isTheatre ? 24 : 18) {
-                        player
-                            .frame(maxHeight: isTheatre ? geo.size.height - 40 : nil)
-                            .frame(maxWidth: .infinity)
-                        below {
-                            infoColumn
-                            if isTheatre { relatedColumn.frame(width: 360) }
-                        }
-                        .padding(.horizontal, isTheatre ? Layout.pagePadding : 0)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    if !isTheatre { relatedColumn.frame(width: wide ? sideWidth : nil) }
+                WatchPageLayout(shape: isTheatre ? .theatre(height: geo.size.height - 40) : wide ? .beside(width: sideWidth) : .below) {
+                    player
+                    VStack(alignment: .leading, spacing: 0) { infoColumn }.frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(spacing: 0) { relatedColumn }
                 }
                 .padding(isTheatre ? EdgeInsets(top: 16, leading: 0, bottom: 16, trailing: 0)
                                    : EdgeInsets(top: Layout.pagePadding, leading: Layout.pagePadding,
@@ -1042,7 +1082,19 @@ struct WatchView: View {
 
     #if os(macOS)
     private func toggleTheatre() {
-        withAnimation(.smooth(duration: 0.35)) { appState.theatreMode.toggle() }
+        var instant = Transaction(animation: nil)
+        instant.disablesAnimations = true
+        // The sidebar goes (or comes back) in the same step, and both are laid out before anything is
+        // drawn: the split view only answers to the next layout, which showed the page at an in-between size.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        withTransaction(instant) {
+            appState.theatreMode.toggle()
+            appState.sidebar = appState.hidesSidebar ? .detailOnly : .all
+        }
+        WindowControl.setSidebar(hidden: appState.hidesSidebar)
+        WindowControl.keyWindow?.contentView?.layoutSubtreeIfNeeded()
+        CATransaction.commit()
     }
 
     private func setFullScreen(_ on: Bool) {
@@ -1847,3 +1899,61 @@ private struct SavePill: View {
     }
 }
 #endif
+
+/// The watch page's player, details and Up Next, arranged: Up Next beside the video or below it, or
+/// (theatre) the video across the whole page with the two side by side under it.
+private struct WatchPageLayout: SwiftUI.Layout {
+    enum Shape: Equatable {
+        case beside(width: CGFloat)
+        case below
+        case theatre(height: CGFloat)
+    }
+
+    let shape: Shape
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? 800
+        return CGSize(width: width, height: frames(width, subviews).map(\.maxY).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (view, frame) in zip(subviews, frames(bounds.width, subviews)) {
+            view.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                       proposal: ProposedViewSize(width: frame.width, height: frame.height))
+        }
+    }
+
+    private func frames(_ width: CGFloat, _ views: Subviews) -> [CGRect] {
+        guard views.count == 3 else { return views.map { CGRect(origin: .zero, size: $0.sizeThatFits(.init(width: width, height: nil))) } }
+        func size(_ view: LayoutSubview, _ width: CGFloat, _ height: CGFloat? = nil) -> CGSize {
+            let width = max(0, width)
+            return CGSize(width: width, height: view.sizeThatFits(ProposedViewSize(width: width, height: height)).height)
+        }
+        switch shape {
+        case .beside(let side):
+            let main = width - side - 40
+            let player = size(views[0], main), info = size(views[1], main), related = size(views[2], side)
+            return [CGRect(origin: .zero, size: player), CGRect(origin: CGPoint(x: 0, y: player.height + 18), size: info),
+                    CGRect(origin: CGPoint(x: main + 40, y: 0), size: related)]
+        case .below:
+            let player = size(views[0], width), info = size(views[1], width), related = size(views[2], width)
+            let under = player.height + 18 + info.height
+            return [CGRect(origin: .zero, size: player), CGRect(origin: CGPoint(x: 0, y: player.height + 18), size: info),
+                    CGRect(origin: CGPoint(x: 0, y: under + 28), size: related)]
+        case .theatre(let height):
+            let player = views[0].sizeThatFits(ProposedViewSize(width: width, height: height))
+            let pad = Layout.pagePadding, main = width - 2 * pad - 40 - 360
+            let place = CGPoint(x: (width - player.width) / 2, y: 0)
+            // Too narrow for two: one under the other.
+            guard main >= 560 else {
+                let info = size(views[1], width - 2 * pad), related = size(views[2], width - 2 * pad)
+                return [CGRect(origin: place, size: player), CGRect(origin: CGPoint(x: pad, y: player.height + 24), size: info),
+                        CGRect(origin: CGPoint(x: pad, y: player.height + 24 + info.height + 28), size: related)]
+            }
+            let info = size(views[1], main), related = size(views[2], 360)
+            return [CGRect(origin: place, size: player),
+                    CGRect(origin: CGPoint(x: pad, y: player.height + 24), size: info),
+                    CGRect(origin: CGPoint(x: pad + main + 40, y: player.height + 24), size: related)]
+        }
+    }
+}

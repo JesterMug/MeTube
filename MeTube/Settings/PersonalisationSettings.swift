@@ -43,6 +43,10 @@ struct PersonalisationSection: View {
                                 .buttonStyle(.borderless)
                         }
                         ProgressView(value: progress.fraction).tint(.metubeRed)
+                        if let minutes = progress.minutesLeft, !know.isResting {
+                            Text(minutes < 60 ? "About \(minutes) min left" : "About \(minutes / 60) hr \(minutes % 60) min left")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
                     }
                     .animation(.smooth, value: progress)
                 } else if AppleIntelligence.isReady, let status = know.status {

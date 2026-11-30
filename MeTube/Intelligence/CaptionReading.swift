@@ -27,12 +27,12 @@ enum CaptionReading {
             }
             switch reason {
             case .watching:
-                guard state.watched < 40, now.timeIntervalSince(state.last) >= 20 else { return (false, nil) }
+                guard state.watched < 15, now.timeIntervalSince(state.last) >= 20 else { return (false, nil) }
                 state.watched += 1
                 state.last = now
                 return (true, nil)
             case .catchingUp:
-                guard state.caughtUp < 12, now.timeIntervalSince(state.last) >= 120 else { return (false, nil) }
+                guard state.caughtUp < 6, now.timeIntervalSince(state.last) >= 120 else { return (false, nil) }
                 state.caughtUp += 1
                 state.last = now
                 return (true, state.caughtUp)

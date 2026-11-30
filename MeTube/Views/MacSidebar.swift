@@ -11,7 +11,6 @@ struct MacSplitView: View {
 
     @Environment(FeedModel.self) private var feed
     @Environment(AppState.self) private var appState
-    @State private var columns: NavigationSplitViewVisibility = .all
     @Query(filter: Subscription.inProfile, sort: \Subscription.name) private var subscriptions: [Subscription]
     @Query(filter: Playlist.inProfile, sort: \Playlist.name) private var playlists: [Playlist]
     @Environment(\.modelContext) private var context
@@ -26,9 +25,11 @@ struct MacSplitView: View {
     @State private var recountQueued = false
     /// Where you've been in this window, for Back and Forward in the toolbar (`WindowHistory`).
     @State private var history = WindowHistory()
+    @State private var wasFullScreen = false
 
     var body: some View {
-        NavigationSplitView(columnVisibility: $columns) {
+        @Bindable var appState = appState
+        NavigationSplitView(columnVisibility: $appState.sidebar) {
             List(selection: Binding<AppTab?>(get: { selection }, set: { if let new = $0 { selection = new } })) {
                 Section {
                     row(.feed, "Home", "house")
@@ -88,7 +89,15 @@ struct MacSplitView: View {
             }
         }
         .onChange(of: appState.hidesSidebar) { _, hide in
-            withAnimation(.smooth(duration: 0.3)) { columns = hide ? .detailOnly : .all }
+            let isFullScreen = appState.playerFullScreen
+            defer { wasFullScreen = isFullScreen }
+            if isFullScreen != wasFullScreen {
+                withAnimation(.smooth(duration: 0.3)) { appState.sidebar = hide ? .detailOnly : .all }
+            } else {
+                var instant = Transaction(animation: nil)
+                instant.disablesAnimations = true
+                withTransaction(instant) { appState.sidebar = hide ? .detailOnly : .all }
+            }
         }
     }
 
@@ -194,27 +203,22 @@ struct MacSplitView: View {
     /// stacks while one has pages pushed trips SwiftUI's path bookkeeping.)
     private var detail: some View {
         NavigationStack(path: $feedPath) {
-            root.withRoutes()
+            root.modifier(MacMiniPlayer(route: nil)).withRoutes()
         }
         .environment(history)
         .onChange(of: selection) { if !history.isRevisiting { feedPath = [] } }
         .onChange(of: WindowHistory.Place(selection: selection, path: feedPath), initial: true) {
             history.note { WindowHistory.Place(selection: selection, path: feedPath) }
         }
+        .onChange(of: feedPath, initial: true) { history.showing(feedPath) }
         .onAppear {
             WindowHistory.current = history
+            history.openNowPlaying = onOpenNowPlaying
             history.apply = { place in
                 selection = place.selection
                 feedPath = place.path
             }
         }
-        // The mini player floats along the bottom while a video plays and you're elsewhere.
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if NowPlaying.shared.showsMiniPlayer {
-                MacMiniPlayerBar(onOpen: onOpenNowPlaying)
-            }
-        }
-        .animation(.smooth(duration: 0.3), value: NowPlaying.shared.showsMiniPlayer)
     }
 
     @ViewBuilder private var root: some View {
@@ -278,6 +282,26 @@ final class WindowHistory {
     /// Back and Forward take those first, then the window's places.
     var pageBack: (() -> Void)?
     var pageForward: (() -> Void)?
+    /// The page they're for (the video it was opened with).
+    @ObservationIgnored var stepsFor: String?
+
+    func clearSteps() {
+        pageBack = nil
+        pageForward = nil
+        stepsFor = nil
+    }
+
+    /// Opens the playing video's page (set by the window).
+    @ObservationIgnored var openNowPlaying: () -> Void = {}
+
+    /// The pages opened in the window, the last on top.
+    private(set) var front: Route?
+    private(set) var depth = 0
+
+    func showing(_ path: [Route]) {
+        if front != path.last { front = path.last }
+        if depth != path.count { depth = path.count }
+    }
 
     var canGoBack: Bool { pageBack != nil || index > 0 }
     var canGoForward: Bool { pageForward != nil || index < places.count - 1 }
@@ -311,6 +335,23 @@ final class WindowHistory {
             try? await Task.sleep(for: .milliseconds(50))
             self.isRevisiting = false
         }
+    }
+}
+
+/// The mini player along the bottom of a page, while a video plays and you're elsewhere. On each page,
+/// as one on the whole stack was under the pages opened in it.
+struct MacMiniPlayer: ViewModifier {
+    /// The page's place in the window's stack (nil for a sidebar choice's own page).
+    let route: Route?
+
+    private var isShown: Bool { NowPlaying.shared.showsMiniPlayer && WindowHistory.current?.front == route }
+
+    func body(content: Content) -> some View {
+        content
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if isShown { MacMiniPlayerBar(onOpen: { WindowHistory.current?.openNowPlaying() }) }
+            }
+            .animation(.smooth(duration: 0.3), value: NowPlaying.shared.showsMiniPlayer)
     }
 }
 

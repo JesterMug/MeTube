@@ -32,7 +32,7 @@ enum ThumbnailWords {
         let fresh = videos.filter { VideoNotes.of($0.id) == nil && !VideoNotes.isDone($0.id) && !$0.title.isEmpty }
         let waiting = Set(queue.map(\.id))
         queue = (fresh.filter { !waiting.contains($0.id) }.map { (id: $0.id, title: $0.title) } + queue).prefix(queueLimit).map { $0 }
-        guard reader == nil, !queue.isEmpty, readThisLaunch < launchLimit else { return }
+        guard reader == nil, !queue.isEmpty, readThisLaunch < launchLimit, !GetToKnow.shared.isRunning else { return }
         reader = Task(priority: .utility) {
             await readQueue()
             reader = nil
@@ -53,7 +53,7 @@ enum ThumbnailWords {
 
     @MainActor private static func readQueue() async {
         var unsaved = 0
-        while let video = queue.first, readThisLaunch < launchLimit, AppleIntelligence.isReady, !Connection.shared.isMobile, !Connection.shared.isLowData,
+        while let video = queue.first, readThisLaunch < launchLimit, !GetToKnow.shared.isRunning, AppleIntelligence.isReady, !Connection.shared.isMobile, !Connection.shared.isLowData,
               await AppleIntelligence.rest() {
             queue.removeFirst()
             guard let note = await VideoNotes.read(video.id, title: video.title) else { continue }  // not fetched: tried another time

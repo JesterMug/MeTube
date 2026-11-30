@@ -30,13 +30,29 @@ enum PlayerShortcut: CaseIterable {
         }
     }
 
+    /// Arrow keys go on while they're held.
+    var canBeHeld: Bool { [.back5, .forward5, .volumeUp, .volumeDown].contains(self) }
+    var isVolume: Bool { self == .volumeUp || self == .volumeDown }
+
+    #if os(macOS)
+    var keyCode: CGKeyCode? {
+        switch self {
+        case .back5: 123
+        case .forward5: 124
+        case .volumeDown: 125
+        case .volumeUp: 126
+        default: nil
+        }
+    }
+    #endif
+
     var title: String {
         switch self {
         case .playPause: "Play or pause"
         case .back10: "Back 10 seconds"
         case .forward10: "Forward 10 seconds"
-        case .back5: "Back 5 seconds"
-        case .forward5: "Forward 5 seconds"
+        case .back5: "Back 5 seconds, or hold to scrub"
+        case .forward5: "Forward 5 seconds, or hold to scrub"
         case .slower: "Slower"
         case .faster: "Faster"
         case .previousChapter: "Previous chapter"
@@ -118,7 +134,13 @@ extension PlaybackSession {
 
     func handle(_ press: KeyPress) -> KeyPress.Result {
         guard let shortcut = PlayerShortcut(press) else { return .ignored }
-        perform(shortcut)
+        switch press.phase {
+        case .up: keyUp(shortcut)
+        case .repeat: break
+        default:
+            perform(shortcut)
+            keyDown(shortcut)
+        }
         return .handled
     }
 }

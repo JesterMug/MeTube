@@ -39,6 +39,8 @@ struct GlassPlayer: View {
     @State private var showingSettings = false
     @State private var showingShortcuts = false
     /// The control bar is too short for everything (small window): drop the total time and PiP.
+    @State private var volumeOpen = false
+    @State private var barWidth: CGFloat = 1000
     @State private var narrowBar = false
     /// The big play/pause (or ±10) symbol that pops in the middle after a click.
     @State private var flash: Flash?
@@ -251,11 +253,16 @@ struct GlassPlayer: View {
         .focusable()
         .focusEffectDisabled()
         .focused($focused)
-        .onKeyPress(phases: .down) { press in
-            if press.key == .escape, isFullScreen { onExitFullScreen?(); return .handled }
+        .onKeyPress(phases: .all) { press in
+            if press.key == .escape, isFullScreen { if press.phase == .down { onExitFullScreen?() }; return .handled }
             let result = session.handle(press)
-            if result == .handled { revealControls() }
+            if result == .handled, press.phase == .down { revealControls() }
             return result
+        }
+        // The bar stays up while an arrow key is held.
+        .onChange(of: session.isKeyScrubbing || session.isKeyingVolume) { _, held in
+            revealControls()
+            if held { hideTask?.cancel() }
         }
         #if os(macOS)
         .onContinuousHover { phase in if case .active = phase { revealControls() } }
@@ -412,11 +419,15 @@ struct GlassPlayer: View {
                             .opacity(onForward == nil ? 0.35 : 1)
                             .accessibilityHint("Plays the video you went back from")
                     }
-                    VolumeControl(session: session, onChange: revealControls)
-                    Group {
-                        if session.isLive { liveBadge } else { PlayerTimeLabel(session: session, short: narrowBar && !(isFullScreen && Self.isPhone), active: showControls) }
+                    VolumeControl(session: session, onChange: revealControls, onOpen: { volumeOpen = $0 })
+                    // The volume's slider takes the time's place where there isn't room for both: the bar
+                    // (and the page with it) never grows for it.
+                    if !volumeOpen || barWidth > 820 {
+                        Group {
+                            if session.isLive { liveBadge } else { PlayerTimeLabel(session: session, short: narrowBar && !(isFullScreen && Self.isPhone), active: showControls) }
+                        }
+                        .padding(.leading, 8)
                     }
-                    .padding(.leading, 8)
                     Spacer(minLength: 12)
                     if !session.captionTracks.isEmpty {
                         iconButton(session.selectedCaption == nil ? "captions.bubble" : "captions.bubble.fill",
@@ -442,6 +453,7 @@ struct GlassPlayer: View {
                 .frame(height: 58)
                 .glassEffect(.regular, in: .capsule)
                 .onGeometryChange(for: Bool.self) { $0.size.width < 720 } action: { narrowBar = $0 }
+                .onGeometryChange(for: CGFloat.self) { ($0.size.width / 20).rounded() * 20 } action: { barWidth = $0 }
             }
         }
         .padding(.horizontal, 18)
@@ -795,9 +807,12 @@ private struct FlashBadge: View {
 struct VolumeControl: View {
     let session: PlaybackSession
     var onChange: () -> Void = {}
+    /// The slider has come out, or gone back in.
+    var onOpen: (Bool) -> Void = { _ in }
     @State private var hovering = false
     @State private var dragging = false
 
+    private var isOpen: Bool { hovering || dragging || session.isKeyingVolume }
     private var level: Float { session.isMuted ? 0 : session.volume }
 
     private var symbol: String {
@@ -821,13 +836,14 @@ struct VolumeControl: View {
             .buttonStyle(.bouncy)
             .accessibilityLabel(level == 0 ? "Unmute" : "Mute")
             .help(level == 0 ? "Unmute (M)" : "Mute (M)")
-            if hovering || dragging {
+            if isOpen {
                 slider
                     .transition(.move(edge: .leading).combined(with: .opacity))
             }
         }
         .contentShape(Rectangle())
         .onHover { inside in withAnimation(.smooth(duration: 0.25)) { hovering = inside } }
+        .onChange(of: isOpen) { _, open in withAnimation(.smooth(duration: 0.25)) { onOpen(open) } }
         .accessibilityElement(children: .contain)
     }
 
@@ -888,7 +904,7 @@ struct PlayerTimeLabel: View {
 
     var body: some View {
         // Hidden: the time as it stands, read without following it (never 0:00 on the way out).
-        let now = formatDuration(Int(active ? session.time : session.currentPosition))
+        let now = formatDuration(Int(session.heldTime ?? (active ? session.time : session.currentPosition)))
         let length = formatDuration(Int(session.duration ?? 0))
         if compact {
             let base = "\(now) / \(length)"
@@ -922,8 +938,8 @@ struct PlayerScrubber: View {
         GeometryReader { geo in
             let width = geo.size.width
             let duration = max(session.duration ?? 1, 1)
-            let shown = dragTime ?? (active ? session.time : session.currentPosition)
-            let dragging = dragTime != nil
+            let shown = dragTime ?? session.heldTime ?? (active ? session.time : session.currentPosition)
+            let dragging = dragTime != nil || session.isKeyScrubbing
             let barHeight: CGFloat = compact ? (dragging ? 9 : 5) : (dragging || hoverX != nil ? 9 : 6)
             let knob: CGFloat = (compact ? 14 : 16) * (dragging ? 1.35 : 1)
             ZStack(alignment: .leading) {
@@ -991,7 +1007,7 @@ struct PlayerScrubber: View {
         .frame(height: compact ? 40 : 32)
         .padding(.vertical, compact ? -12 : -6)
         .animation(.easeOut(duration: 0.15), value: hoverX != nil)
-        .animation(.easeOut(duration: 0.15), value: dragTime != nil)
+        .animation(.easeOut(duration: 0.15), value: dragTime != nil || session.isKeyScrubbing)
         #if DEBUG
         // `--demo-scrub`: hold the preview open at 40% (for checking its look).
         .onAppear {
@@ -1027,7 +1043,7 @@ struct PlayerScrubber: View {
     private func previewLabel(width: CGFloat, duration: Double) -> (text: String, x: CGFloat, seconds: Double)? {
         let time: Double
         let x: CGFloat
-        if let dragTime { time = dragTime; x = width * dragTime / duration } else if let hoverX { time = Double(hoverX / width) * duration; x = hoverX } else { return nil }
+        if let held = dragTime ?? session.heldTime { time = held; x = width * held / duration } else if let hoverX { time = Double(hoverX / width) * duration; x = hoverX } else { return nil }
         let chapter = session.chapters.last { $0.start <= time }
         return (formatDuration(Int(time)) + (chapter.map { " · \($0.title)" } ?? ""), x, time)
     }

@@ -51,6 +51,8 @@ extension View {
             // The window's own Back and Forward (in the toolbar) take its place.
             .navigationBarBackButtonHidden(true)
             .windowHistoryButtons()
+            .environment(\.pageRoute, route)
+            .modifier(MacMiniPlayer(route: route))
             #endif
         }
     }
@@ -62,12 +64,25 @@ private struct ReloadsOnRequest: ViewModifier {
     let reload: () async -> Void
     @Environment(AppState.self) private var appState
     @State private var onScreen = false
+    #if os(macOS)
+    @Environment(\.pageRoute) private var route
+    #endif
 
     func body(content: Content) -> some View {
         content
             .onAppear { onScreen = true }
             .onDisappear { onScreen = false }
-            .onChange(of: appState.feedRefreshRequests) { if onScreen { Task { await reload() } } }
+            .onChange(of: appState.feedRefreshRequests) { if onScreen, !isCovered { Task { await reload() } } }
+    }
+
+    private var isCovered: Bool {
+        #if os(macOS)
+        // (A page opened over another doesn't make it disappear.)
+        guard let history = WindowHistory.current else { return false }
+        return history.front != route
+        #else
+        false
+        #endif
     }
 }
 
@@ -837,5 +852,12 @@ struct TVSidebarBackHook: UIViewRepresentable {
             return IndexPath(item: showing.row + titles, section: showing.group)
         }
     }
+}
+#endif
+
+#if os(macOS)
+extension EnvironmentValues {
+    /// The page this is on, as the window's stack has it (nil for a sidebar choice's own page).
+    @Entry var pageRoute: Route?
 }
 #endif

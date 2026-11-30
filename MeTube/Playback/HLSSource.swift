@@ -320,12 +320,16 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
         guard var components = URLComponents(string: track.url) else { throw URLError(.badURL) }
         components.queryItems = (components.queryItems ?? []).filter { $0.name != "fmt" } + [URLQueryItem(name: "fmt", value: "json3")]
         guard let url = components.url else { throw URLError(.badURL) }
-        let (data, response) = try await PrivateNetwork.session.data(from: url)
-        if let http = response as? HTTPURLResponse, http.statusCode != 200 {
-            if http.statusCode == 429 { CaptionReading.refused() }
-            throw URLError(.badServerResponse)
+        // The player's and what Personalisation reads are the same file, asked for once.
+        return try await RequestCache.shared.value("captions|\(url.absoluteString)", lasting: 600, keepIf: { (data: Data) in !data.isEmpty }) {
+            let (data, response) = try await PrivateNetwork.session.data(from: url)
+            if let http = response as? HTTPURLResponse, http.statusCode != 200 {
+                Log.playback.notice("captions: YouTube answered \(http.statusCode)")
+                if http.statusCode == 429 { CaptionReading.refused() }
+                throw URLError(.badServerResponse)
+            }
+            return data
         }
-        return data
     }
 
     // MARK: Stream timeline

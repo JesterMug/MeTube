@@ -141,8 +141,10 @@ final class NowPlaying {
 
     /// `model` is now the video: whatever was playing before is stopped for good.
     func adopt(_ new: WatchModel) {
-        guard model !== new else { return }
-        model?.playback?.stop()
+        // (The same video again, on a new stream: its player is a new one.)
+        guard model !== new else { attachCallbacks(); refreshInfo(); return }
+        // Still loading: it would have started, over this one, once it had.
+        if let old = model, old.playback == nil { old.retire() } else { model?.playback?.stop() }
         model = new
         attachCallbacks()
         refreshInfo()
@@ -187,7 +189,7 @@ final class NowPlaying {
 
     /// The mini player's close: stop and forget.
     func stop() {
-        model?.playback?.stop()
+        model?.retire()
         model = nil
         backVideos = []
         forwardVideos = []

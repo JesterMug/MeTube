@@ -5,6 +5,9 @@ import os
 import FoundationModels
 import ImageIO
 #endif
+#if os(iOS)
+import UIKit
+#endif
 
 /// What a video is, as a small record: its kind, what it's about, its moods, how lively and how
 /// serious it is, and whether it's dark or upsetting. Read once by Apple Intelligence on the device
@@ -273,8 +276,33 @@ enum VideoNotes {
         }
     }
 
+    /// What there is to read of a video, fetched ahead of the model's turn with it.
+    struct Material: Sendable {
+        let id: String
+        let text: String
+        let picture: CGImage?
+        let isMusic: Bool
+        let era: Int?
+        let language: String?
+        let outline: [[String]]?
+    }
+
+    enum Gathered: Sendable {
+        case ready(Material)
+        case unreadable
+        case later
+    }
+
     static func attempt(_ id: String, title: String) async -> Outcome {
         guard !Task.isCancelled, AppleIntelligence.isReady else { return .later }
+        switch await gather(id, title: title) {
+        case .ready(let material): return await read(material)
+        case .unreadable: return .unreadable
+        case .later: return .later
+        }
+    }
+
+    static func gather(_ id: String, title: String) async -> Gathered {
         let kind: VideoKind
         do { kind = try await YouTubeEngine.shared.videoKind(id) } catch {
             return Task.isCancelled || !Connection.isUp || error is CancellationError || error is URLError ? .later : .unreadable
@@ -292,7 +320,6 @@ enum VideoNotes {
             said = await VideoInside.said(id, title: kind.title ?? title, length: kind.lengthSeconds, replayed: kind.replayed)
             if let said, !said.lines.isEmpty { parts.append("Said in it, from start to end: " + said.lines.map { "“\($0)”" }.joined(separator: " ")) }
         }
-        let text = parts.joined(separator: "\n")
         var picture: CGImage?
         if SystemLanguageModel.default.capabilities.contains(.vision) {
             if kind.category != "Music", !isMobile {
@@ -303,13 +330,20 @@ enum VideoNotes {
         }
         let music = kind.category == "Music"
         let era = music ? decade(in: kind.description ?? "") : nil
-        let language = language(of: "\(kind.title ?? title)\n\(description.prefix(300))")
+        return .ready(Material(id: id, text: parts.joined(separator: "\n"), picture: picture, isMusic: music, era: era,
+                               language: language(of: "\(kind.title ?? title)\n\(description.prefix(300))"), outline: said?.outline))
+    }
+
+    static func read(_ material: Material) async -> Outcome {
+        guard !Task.isCancelled, AppleIntelligence.isReady else { return .later }
+        let (id, text, picture, music) = (material.id, material.text, material.picture, material.isMusic)
+        let (era, language, outline) = (material.era, material.language, material.outline)
         func note(_ reading: Reading) -> VideoNote {
             VideoNote(kind: reading.kind.rawValue, topics: Topic.tidy(reading.topics), moods: Array(Set(reading.moods.map(\.rawValue))).sorted(),
                       energy: reading.energy.rawValue, seriousness: reading.tone.rawValue,
                       isDark: reading.isDark || [.trueCrime, .horror].contains(reading.kind) || reading.moods.contains(.dark) || reading.moods.contains(.scary),
                       people: reading.people.map { String($0.prefix(40)) }.filter { !$0.isEmpty },
-                      genre: music || [.music, .musicLive].contains(reading.kind) ? genre(reading.genre) : nil, era: era, language: language, outline: said?.outline,
+                      genre: music || [.music, .musicLive].contains(reading.kind) ? genre(reading.genre) : nil, era: era, language: language, outline: outline,
                       level: [.beginner: 0, .intermediate: 1, .advanced: 2][reading.level], style: reading.style.rawValue)
         }
         // With its picture, then (the model's caution is as often about the picture) in words alone, then in few.
@@ -318,17 +352,20 @@ enum VideoNotes {
         if let picture { tries.insert((text, picture), at: 0) }
         for (words, shown) in tries {
             do { return .note(note(try await respond(words, picture: shown))) } catch {
-                Log.intelligence.info("video note \(id, privacy: .private): \(error.localizedDescription, privacy: .public)")
-                if isAway(error) { return .later }
+                Log.intelligence.notice("video note \(id, privacy: .private): \(String(describing: error).prefix(200), privacy: .public)")
+                if isAway(error) {
+                    // In the background the picture can be what isn't allowed: words alone, then.
+                    guard shown != nil, !Task.isCancelled, !isHeldBack(error), await isInBackground else { return .later }
+                }
                 last = error
             }
         }
         // The model's own caution is a word about the video: kept as dark and serious, with nothing else claimed.
         if case LanguageModelError.guardrailViolation? = last {
-            return .note(VideoNote(kind: "other", topics: [], moods: [], energy: 1, seriousness: 2, isDark: true, era: era, language: language, outline: said?.outline))
+            return .note(VideoNote(kind: "other", topics: [], moods: [], energy: 1, seriousness: 2, isDark: true, era: era, language: language, outline: outline))
         }
         if case LanguageModelError.unsupportedLanguageOrLocale? = last {
-            return .note(VideoNote(kind: "other", topics: [], moods: [], energy: 1, seriousness: 1, isDark: false, era: era, language: language, outline: said?.outline))
+            return .note(VideoNote(kind: "other", topics: [], moods: [], energy: 1, seriousness: 1, isDark: false, era: era, language: language, outline: outline))
         }
         return .unreadable
     }
@@ -345,6 +382,19 @@ enum VideoNotes {
         // (An answer that can't be made sense of is the video's doing; anything else, the model's.)
         default: return !(error is DecodingError)
         }
+    }
+
+    private static func isHeldBack(_ error: Error) -> Bool {
+        if case LanguageModelError.rateLimited = error { return true }
+        return error is CancellationError
+    }
+
+    @MainActor static var isInBackground: Bool {
+        #if os(iOS)
+        UIApplication.shared.applicationState == .background
+        #else
+        false
+        #endif
     }
 
     private static func respond(_ text: String, picture: CGImage?) async throws -> Reading {

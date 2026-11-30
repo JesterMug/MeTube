@@ -54,8 +54,8 @@ final class PlaybackSession {
     /// Holds the session (and its PiP layer) while PiP runs after its page has closed.
     @ObservationIgnored private(set) static var pictureInPicture: (PlaybackSession, AnyObject)?
     private(set) var audioOptions: [AVMediaSelectionOption] = []
-    /// YouTube's caption tracks for this video; for one with none (iPhone, iPad and Mac), captions
-    /// made on this device (`DeviceCaptions`).
+    /// YouTube's caption tracks for this video and, on iPhone, iPad and Mac, captions made on this
+    /// device (`DeviceCaptions`).
     let captionTracks: [CaptionTrack]
     private(set) var selectedAudio: AVMediaSelectionOption?
     private(set) var selectedCaption: CaptionTrack?
@@ -140,12 +140,7 @@ final class PlaybackSession {
         #if os(tvOS)
         captionTracks = details.captions
         #else
-        var tracks = details.captions.isEmpty && !details.isLive ? (DeviceCaptions.track.map { [$0] } ?? []) : details.captions
-        #if DEBUG
-        // `--demo-device-captions`: offered for every video, to try them on any.
-        if CommandLine.arguments.contains("--demo-device-captions"), !tracks.contains(where: DeviceCaptions.isDeviceTrack), let track = DeviceCaptions.track { tracks.append(track) }
-        #endif
-        captionTracks = tracks
+        captionTracks = details.captions + (details.isLive ? [] : DeviceCaptions.track.map { [$0] } ?? [])
         #endif
         let cap = PlaybackPreferences.quality.rawValue
         // In a SharePlay session for this video the group decides position, play state and speed.
@@ -866,14 +861,44 @@ final class PlaybackSession {
         deviceCaptions?.cancel()
         deviceCaptions = nil
         deviceCaptionsDone = false
-        if let track, DeviceCaptions.isDeviceTrack(track) { return makeDeviceCaptions(from: currentPosition) }
+        if let track, DeviceCaptions.isDeviceTrack(track) {
+            captionStatus = "Getting captions ready…"
+            return makeDeviceCaptions(from: currentPosition)
+        }
         #endif
         guard let track else { return }
         Task {
+            let waiting = Task {
+                try? await Task.sleep(for: .seconds(1))
+                if !Task.isCancelled, selectedCaption == track { captionStatus = "Getting captions ready…" }
+            }
             let cues = (try? await HLSSource.captionCues(for: track, videoId: videoId)) ?? []
+            waiting.cancel()
             guard selectedCaption == track else { return }
+            captionStatus = nil
             captionCues = cues
             updateCaption(at: currentPosition)
+            if cues.isEmpty { captionsUnavailable(track) }
+        }
+    }
+
+    /// YouTube gave none (it refuses at times): made on this device instead, when they'd say the same
+    /// thing (what's spoken, not a translation); otherwise said so.
+    private func captionsUnavailable(_ track: CaptionTrack) {
+        Log.playback.notice("captions: none from YouTube for \(track.language, privacy: .public)")
+        #if !os(tvOS)
+        let spoken = captionTracks.first { $0.isAuto && !DeviceCaptions.isDeviceTrack($0) }?.language
+        if let device = captionTracks.first(where: DeviceCaptions.isDeviceTrack), track.isAuto || spoken == nil || spoken == track.language {
+            selectCaption(device)
+            captionStatus = "Making captions on this device…"
+            return
+        }
+        #endif
+        let message = "YouTube’s captions aren’t available right now."
+        captionStatus = message
+        Task {
+            try? await Task.sleep(for: .seconds(4))
+            if captionStatus == message { selectCaption(nil) }
         }
     }
 
@@ -913,6 +938,7 @@ final class PlaybackSession {
                         if first { self.followDeviceCaptions(to: self.currentPosition) }
                     case .finished:
                         self.deviceCaptionsDone = true
+                        if self.captionCues.isEmpty { self.captionStatus = nil }
                     }
                 }
             } catch is CancellationError {
@@ -1078,6 +1104,93 @@ final class PlaybackSession {
         if resumeAfterScrub && !followsGroup { player.play() }
         resumeAfterScrub = false
     }
+
+    #if !os(tvOS)
+    // MARK: Keys held down
+
+    /// Where a held arrow key has got to; nil when none is held.
+    private(set) var heldTime: Double?
+    /// An arrow key is moving through the video.
+    private(set) var isKeyScrubbing = false
+    /// The volume is being changed by its keys (its slider shows).
+    private(set) var isKeyingVolume = false
+    @ObservationIgnored private var heldKey: PlayerShortcut?
+    @ObservationIgnored private var heldTask: Task<Void, Never>?
+    @ObservationIgnored private var lastHeldEvent = Date.distantPast
+    @ObservationIgnored private var hideVolume: Task<Void, Never>?
+
+    /// An arrow key went down: past a moment, it moves on until let go, faster the longer it's held.
+    func keyDown(_ key: PlayerShortcut) {
+        guard key.canBeHeld else { return }
+        keyUp(heldKey)
+        heldKey = key
+        lastHeldEvent = .now
+        if key.isVolume { showVolume() }
+        let before = heldTask
+        heldTask = Task { [weak self] in
+            await before?.value
+            try? await Task.sleep(for: .milliseconds(320))
+            guard let self, self.isHeld(key) else { return }
+            if key.isVolume { await self.holdVolume(key) } else { await self.holdScrub(key) }
+        }
+    }
+
+    func keyUp(_ key: PlayerShortcut?) { if key == heldKey { heldKey = nil } }
+
+    /// (Letting go can go unheard, with another window brought forward meanwhile.)
+    private func isHeld(_ key: PlayerShortcut) -> Bool {
+        guard heldKey == key, !isStopped, !Task.isCancelled else { return false }
+        #if os(macOS)
+        if let code = key.keyCode, CGEventSource.keyState(.combinedSessionState, key: code) { return true }
+        return Date.now.timeIntervalSince(lastHeldEvent) < 1
+        #else
+        return UIApplication.shared.applicationState == .active
+        #endif
+    }
+
+    private func holdScrub(_ key: PlayerShortcut) async {
+        guard let length = duration, length > 1 else { return }
+        let forward: Double = key == .forward5 ? 1 : -1
+        // From ten seconds a second to the whole video in about fifteen.
+        let fastest = min(max(length / 15, 15), 300)
+        var at = time, last = Date.now
+        let began = last
+        beginScrub()
+        isKeyScrubbing = true
+        while isHeld(key) {
+            let now = Date.now
+            let pace = min(10 + (fastest - 10) * min(now.timeIntervalSince(began) / 3, 1), fastest)
+            at = min(max(at + forward * pace * now.timeIntervalSince(last), 0), length - 1)
+            last = now
+            heldTime = at
+            scrub(to: at)
+            try? await Task.sleep(for: .milliseconds(33))
+        }
+        endScrub(at: at)
+        heldTime = nil
+        isKeyScrubbing = false
+    }
+
+    private func holdVolume(_ key: PlayerShortcut) async {
+        var last = Date.now
+        while isHeld(key) {
+            let now = Date.now
+            changeVolume(by: Float(now.timeIntervalSince(last)) * (key == .volumeUp ? 0.6 : -0.6))
+            last = now
+            showVolume()
+            try? await Task.sleep(for: .milliseconds(33))
+        }
+    }
+
+    private func showVolume() {
+        if !isKeyingVolume { withAnimation(.smooth(duration: 0.2)) { isKeyingVolume = true } }
+        hideVolume?.cancel()
+        hideVolume = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1.2))
+            if !Task.isCancelled { withAnimation(.smooth(duration: 0.25)) { self?.isKeyingVolume = false } }
+        }
+    }
+    #endif
 
     func setChapters(_ chapters: [Chapter]) {
         self.chapters = chapters

@@ -17,13 +17,20 @@ final class GetToKnow {
     struct Progress: Equatable {
         var done: Int
         var total: Int
+        /// How long is left at the pace so far, once that's known.
+        var minutesLeft: Int?
         var fraction: Double { total > 0 ? Double(done) / Double(total) : 0 }
     }
 
     /// The run asked for, while it goes.
     private(set) var progress: Progress?
-    /// Waiting for the device to cool.
+    /// Waiting: for the device to cool, or for Apple Intelligence.
     private(set) var isResting = false
+    #if os(iOS)
+    /// What keeps it going with KoTube in the background, while the system allows it.
+    @ObservationIgnored private var continued: ContinuedWork?
+    #endif
+    @ObservationIgnored private var lastStep = Date.now
     /// Bumped when a record has been rebuilt.
     private(set) var rebuilt = 0
 
@@ -72,23 +79,53 @@ final class GetToKnow {
         stoppedEarly = false
         progress = Progress(done: 0, total: 0)
         #if os(iOS)
-        let continued = asked ? ContinuedWork() : nil
+        continued = asked ? ContinuedWork() : nil
         continued?.begin()
+        continued?.onExpire = { [weak self] in self?.expired() }
         #endif
         task = Task(priority: .utility) { [weak self] in
             await self?.run(profile: profile)
             #if os(iOS)
-            continued?.end(success: !Task.isCancelled)
+            self?.continued?.end(success: !Task.isCancelled)
+            self?.continued = nil
             #endif
             self?.task = nil
             self?.progress = nil
             self?.isResting = false
             await self?.refreshStatus()
         }
-        #if os(iOS)
-        continued?.onExpire = { [weak self] in self?.task?.cancel() }
-        #endif
     }
+
+    #if os(iOS)
+    /// The system ended the time given in the background. Stopped from its own display (it was getting
+    /// on, with the device in use), it stays stopped; otherwise it waits for KoTube to be open again.
+    private func expired() {
+        if UIApplication.shared.isProtectedDataAvailable, Date.now.timeIntervalSince(lastStep) < 20, !isResting {
+            continued?.end(success: true)
+            stop()
+        } else {
+            pauseInBackground()
+        }
+    }
+
+    private func pauseInBackground() {
+        continued?.pause()
+        VideoNotes.save()
+    }
+
+    /// Nothing runs in the background without the system's leave: goes on when KoTube is open.
+    private func waitForForeground() async {
+        guard UIApplication.shared.applicationState == .background, continued?.isOver ?? true else { return }
+        isResting = true
+        while !Task.isCancelled, UIApplication.shared.applicationState == .background { try? await Task.sleep(for: .seconds(2)) }
+        isResting = false
+        // Open again: it can go on in the background once more.
+        guard !Task.isCancelled else { return }
+        continued = ContinuedWork()
+        continued?.begin()
+        continued?.onExpire = { [weak self] in self?.expired() }
+    }
+    #endif
 
     /// Stopped by hand: it doesn't start again by itself.
     func stop() {
@@ -102,14 +139,42 @@ final class GetToKnow {
             let videos = await LibraryMaintenance.background().unread(profile: profile)
             progress = Progress(done: 0, total: videos.count)
             var index = 0, unsaved = 0, away = 0
+            // The next few are fetched while the model reads this one, so it's never waiting for them.
+            var ahead: [String: Task<VideoNotes.Gathered, Never>] = [:]
+            defer { ahead.values.forEach { $0.cancel() } }
+            var pace: [Double] = []
             while index < videos.count, !Task.isCancelled, profile == Profiles.currentId {
+                #if os(iOS)
+                await waitForForeground()
+                #endif
                 await cool()
                 guard !Task.isCancelled else { break }
-                let video = videos[index]
-                switch await VideoNotes.attempt(video.id, title: video.title) {
+                let video = videos[index], began = Date.now
+                for next in videos[index..<min(index + 3, videos.count)] where ahead[next.id] == nil {
+                    ahead[next.id] = Task.detached(priority: .utility) { await VideoNotes.gather(next.id, title: next.title) }
+                }
+                let outcome: VideoNotes.Outcome = switch await ahead.removeValue(forKey: video.id)?.value ?? .later {
+                case .ready(let material): await read(material, keepingIn: &ahead)
+                case .unreadable: .unreadable
+                case .later: .later
+                }
+                guard !Task.isCancelled else { break }
+                switch outcome {
                 case .note(let note): VideoNotes.add(note, for: video.id)
                 case .unreadable: VideoNotes.couldNotRead(video.id)
                 case .later:
+                    #if os(iOS)
+                    if UIApplication.shared.applicationState == .background {
+                        // Refused in the background, again and again: it goes on when KoTube is open,
+                        // rather than being ended for getting nowhere.
+                        away += 1
+                        if away >= 3 { pauseInBackground() }
+                        isResting = true
+                        try? await Task.sleep(for: .seconds(8))
+                        isResting = false
+                        continue
+                    }
+                    #endif
                     // Nothing wrong with the video: it's tried again, unless it goes on and on.
                     away += 1
                     if away >= 6 { stoppedEarly = true }
@@ -125,8 +190,12 @@ final class GetToKnow {
                 away = 0
                 index += 1
                 unsaved += 1
-                if unsaved >= 40 { VideoNotes.save(); unsaved = 0 }
-                progress = Progress(done: index, total: videos.count)
+                if unsaved >= 20 { VideoNotes.save(); unsaved = 0 }
+                lastStep = .now
+                pace.append(Date.now.timeIntervalSince(began) + 0.2)
+                if pace.count > 30 { pace.removeFirst() }
+                let left = pace.reduce(0, +) / Double(pace.count) * Double(videos.count - index) / 60
+                progress = Progress(done: index, total: videos.count, minutesLeft: pace.count >= 5 ? max(1, Int(left.rounded(.up))) : nil)
                 if index % 60 == 0 { await rebuild(profile) }
                 #if os(iOS)
                 ContinuedWork.report(index, of: videos.count)
@@ -140,22 +209,41 @@ final class GetToKnow {
         await rebuild(profile, themes: !Task.isCancelled)
     }
 
+    #if !os(tvOS)
+    /// (Kept for another try, when that's wanted, rather than fetched again.)
+    private func read(_ material: VideoNotes.Material, keepingIn ahead: inout [String: Task<VideoNotes.Gathered, Never>]) async -> VideoNotes.Outcome {
+        let outcome = await VideoNotes.read(material)
+        if case .later = outcome { ahead[material.id] = Task { .ready(material) } }
+        return outcome
+    }
+    #endif
+
     /// A breath between videos, longer as the device warms; none go while it's hot.
     private func cool() async {
         let process = ProcessInfo.processInfo
+        #if os(macOS)
+        let breath = 0.05, warm = 0.4
+        #else
+        let breath = 0.15, warm = 2.0
+        #endif
         switch process.thermalState {
-        case .nominal: try? await Task.sleep(for: .milliseconds(250))
-        case .fair: try? await Task.sleep(for: .seconds(2))
+        case .nominal: try? await Task.sleep(for: .seconds(breath))
+        case .fair: try? await Task.sleep(for: .seconds(warm))
         default:
             isResting = true
             while !Task.isCancelled, [.serious, .critical].contains(process.thermalState) { try? await Task.sleep(for: .seconds(10)) }
             isResting = false
         }
-        // A video playing has the chip to itself.
-        while !Task.isCancelled, PlaybackSession.anythingPlaying {
-            isResting = true
-            try? await Task.sleep(for: .seconds(10))
+        #if !os(macOS)
+        // Beside a video, at a gentler pace, and not at all once that has warmed it. (A Mac has room for both.)
+        if PlaybackSession.anythingPlaying {
+            try? await Task.sleep(for: .seconds(2))
+            while !Task.isCancelled, PlaybackSession.anythingPlaying, process.thermalState != .nominal {
+                isResting = true
+                try? await Task.sleep(for: .seconds(10))
+            }
         }
+        #endif
         if isResting { isResting = false }
     }
 
@@ -351,6 +439,9 @@ final class ContinuedWork {
     private var task: BGContinuedProcessingTask?
     private var ended = false
     var onExpire: (() -> Void)?
+    /// Finished, refused or taken back: nothing keeps it going in the background.
+    var isOver: Bool { ended || (task == nil && Date.now.timeIntervalSince(asked) > 5) }
+    private var asked = Date.now
 
     static func register() {
         BGTaskScheduler.shared.register(forTaskWithIdentifier: taskId, using: .main) { task in
@@ -358,7 +449,11 @@ final class ContinuedWork {
                 guard let task = task as? BGContinuedProcessingTask else { return }
                 guard let work = current, !work.ended else { task.setTaskCompleted(success: true); return }
                 work.task = task
-                task.expirationHandler = { Task { @MainActor in work.onExpire?() } }
+                task.expirationHandler = { Task { @MainActor in
+                    work.onExpire?()
+                    // (Answered at once, whatever else: an unanswered one is ended as a failure.)
+                    work.end(success: true)
+                } }
             }
         }
     }
@@ -379,7 +474,14 @@ final class ContinuedWork {
         task.progress.completedUnitCount = Int64(done)
     }
 
+    /// Gives the time back, saying it isn't finished.
+    func pause() {
+        task?.updateTitle("Getting to Know You", subtitle: "Continues when KoTube is open")
+        end(success: true)
+    }
+
     func end(success: Bool) {
+        guard !ended else { return }
         ended = true
         task?.setTaskCompleted(success: success)
         task = nil

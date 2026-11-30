@@ -116,11 +116,21 @@ final class WatchModel {
         if found != nil { withAnimation(.smooth) { appleMusicSong = found } }
         #if !os(tvOS)
         // A song nothing names (an upload with no credits): named by its sound.
-        if found == nil, AppleMusic.isEnabled, extras?.song == nil, !isOffline, !DataSaver.isActive, let length = details.lengthSeconds, length < 12 * 60,
-           !Connection.shared.isMobile, let heard = await SongFinder.song(videoId: details.id, manifest: details.hlsManifestUrl.flatMap(URL.init(string:)), length: length),
-           self.details?.id == details.id {
-            await AppleMusic.shared.remember(heard, for: details.id)
-            withAnimation(.smooth) { appleMusicSong = heard }
+        guard found == nil, AppleMusic.isEnabled, extras?.song == nil, !isOffline, let length = details.lengthSeconds, length < 12 * 60 else { return }
+        // Apple refuses some of these for a moment: asked again while the video is open.
+        for wait in [0, 15, 45, 120, 240] {
+            if wait > 0 {
+                try? await Task.sleep(for: .seconds(wait))
+                guard playback?.isStopped == false, isVisible || NowPlaying.shared.model === self else { return }
+            }
+            guard !DataSaver.isActive, !Connection.shared.isMobile else { return }
+            if let heard = await SongFinder.song(videoId: details.id, manifest: details.hlsManifestUrl.flatMap(URL.init(string:)), length: length) {
+                guard self.details?.id == details.id else { return }
+                await AppleMusic.shared.remember(heard, for: details.id)
+                withAnimation(.smooth) { appleMusicSong = heard }
+                return
+            }
+            guard length > 60, SongFinder.isUnanswered(details.id) else { return }
         }
         #endif
     }
@@ -562,6 +572,7 @@ struct WatchView: View {
                         LikeButton(video: model.shareSummary, style: .tv)
                         SharePlayButton(video: model.shareSummary)
                             .labelStyle(.iconOnly)
+                        TVTasteButtons(video: model.shareSummary)
                     }
                     .actionButtonStyle()
                     .tint(.white)
@@ -1456,6 +1467,7 @@ struct WatchView: View {
                 .glassCapsule()
                 .contentShape(.capsule)
                 .help("Save to Watch Later, or take it out again")
+            TastePill(video: model.shareSummary).fixedSize()
         }
     }
     #endif
@@ -1477,6 +1489,7 @@ struct WatchView: View {
                 SharePlayButton(video: model.shareSummary).modifier(IconPill())
                 DownloadButton(video: model.shareSummary, details: model.details, pill: true)
                     .menuStyle(.button).buttonStyle(.plain)
+                TastePill(video: model.shareSummary)
             }
             // Room for a pressed pill to grow without being cut off by the scroll view's edges.
             .padding(.vertical, 8)

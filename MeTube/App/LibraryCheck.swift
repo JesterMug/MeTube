@@ -586,6 +586,28 @@ extension EngineCheck {
 
                 // The same song in another script, or another store's name for it.
                 expect("music: a song's name from a title in Japanese quotation marks", AppleMusic.songName(inTitle: "YOASOBI「アイドル」 Official Music Video", artists: ["YOASOBI"]), "アイドル")
+                expect("music: a song's name before its artist", AppleMusic.songName(inTitle: "AIYOU - Eve Music Video", artists: ["Eve"]), "AIYOU")
+                // The music mix: what's played at this time of day and how that feels, new ones among it.
+                let mixNow = Calendar.current.date(bySettingHour: 20, minute: 0, second: 0, of: .now)!
+                func heard(_ id: String, _ artist: String, daysAgo: Int, hour: Int, times: Int = 1) -> [TasteProfile.Viewing] {
+                    (0..<times).map { time in
+                        TasteProfile.Viewing(videoId: id, title: "Song \(id)", channelId: artist, channelName: "\(artist) - Topic",
+                                             startedAt: Calendar.current.date(bySettingHour: hour, minute: 0, second: 0, of: mixNow.addingTimeInterval(-Double(daysAgo + time) * 86_400))!,
+                                             seconds: 200, length: 210, isMusic: true, isMeasured: true)
+                    }
+                }
+                let calm = VideoNote(kind: "music", topics: [], moods: ["relaxing"], energy: 0, seriousness: 1, isDark: false), loud = VideoNote(kind: "music", topics: [], moods: ["energetic"], energy: 2, seriousness: 1, isDark: false)
+                let evenings = heard("e1", "Ann", daysAgo: 1, hour: 20, times: 4) + heard("e2", "Bo", daysAgo: 2, hour: 21, times: 3) + heard("e3", "Cy", daysAgo: 3, hour: 19, times: 3)
+                let mornings = heard("m1", "Di", daysAgo: 1, hour: 8, times: 4) + heard("m2", "Ed", daysAgo: 2, hour: 9, times: 3) + heard("m3", "Flo", daysAgo: 2, hour: 9, times: 3)
+                let chosen = MusicMix.choose(from: evenings + mornings, now: mixNow, note: { $0.hasPrefix("e") ? calm : loud })
+                expect("mix: the evening's songs first in the evening", chosen.songs.prefix(3).map(\.video.id).sorted(), ["e1", "e2", "e3"])
+                expect("mix: named for how they feel", MusicMix.name(mood: chosen.mood, genre: chosen.genre, now: mixNow), "Relaxing Evening")
+                let unliked = MusicMix.choose(from: evenings, now: mixNow, said: [TasteSignals.Said(videoId: "e1", title: "", author: "Ann - Topic", channelId: nil, more: false, at: mixNow)], note: { _ in nil })
+                expect("mix: less of a song is none of its artist", unliked.songs.map(\.video.id).sorted(), ["e2", "e3"])
+                let newOnes = (0..<9).map { VideoSummary(id: "n\($0)", title: "New \($0)", author: $0 < 5 ? "Gil" : "Hal", channelId: nil, duration: nil, thumbnail: nil, views: nil, published: nil) }
+                let blended = MusicMix.blend(chosen, fresh: newOnes)
+                expect("mix: no artist more than three times, nor twice running while there's another",
+                       [Dictionary(grouping: blended, by: { $0.author ?? "" }).values.map(\.count).max() ?? 0, zip(blended, blended.dropFirst()).prefix(7).filter { $0.author == $1.author }.count], [3, 0])
                 expect("music: a song's name beside its artist", AppleMusic.songName(inTitle: "怪獣の花唄 / Vaundy ： MUSIC VIDEO", artists: ["Vaundy"]), "怪獣の花唄")
                 expect("music: both scripts of an artist", AppleMusic.names(title: "米津玄師  Kenshi Yonezu  - Lemon", channel: "Kenshi Yonezu  米津玄師", credits: []).artists.contains("Kenshi Yonezu"), true)
                 expect("music: the song from both scripts", AppleMusic.names(title: "米津玄師  Kenshi Yonezu  - Lemon", channel: "Kenshi Yonezu  米津玄師", credits: []).songs, ["Lemon"])

@@ -27,6 +27,50 @@ struct SkipNotice: View {
     }
 }
 
+/// "More like this?" in a corner of the picture for the video's last ten seconds.
+struct TastePrompt: View {
+    let session: PlaybackSession
+    var compact = false
+    @Environment(AppState.self) private var appState
+
+    var body: some View {
+        if session.asksTaste, session.lastSkip == nil {
+            HStack(spacing: compact ? 2 : 6) {
+                Text("More like this?").font((compact ? Font.footnote : .callout).weight(.semibold)).padding(.leading, 4)
+                button("plus.circle", "More Like This") { answer(true) }
+                button("minus.circle", "Less Like This") { answer(false) }
+                button("xmark", "Close") { session.answerTaste(more: nil) }
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: compact ? 38 : 44)
+            .glassEffect(.regular, in: .capsule)
+            .padding(compact ? 10 : 14)
+            .transition(.move(edge: .leading).combined(with: .opacity))
+            .accessibilityElement(children: .contain)
+        }
+    }
+
+    private func answer(_ more: Bool) {
+        session.answerTaste(more: more)
+        appState.announce(more ? "You'll See More Like This" : "You'll See Less Like This")
+    }
+
+    private func button(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: symbol == "xmark" ? 12 : 17, weight: .semibold))
+                .frame(width: compact ? 34 : 38, height: compact ? 38 : 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        #if os(macOS)
+        .help(label)
+        #endif
+    }
+}
+
 /// Chapters as a scrolling row of cards under the player; the playing chapter is highlighted
 /// and scrolled into view.
 struct ChaptersRow: View {

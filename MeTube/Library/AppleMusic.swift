@@ -42,7 +42,7 @@ actor AppleMusic {
     private var looking: [String: Task<AppleMusicSong??, Never>] = [:]
     private static let limit = 600
 
-    private static var file: URL { URL.cachesDirectory.appending(path: "MeTube/apple-music-3.json") }
+    private static var file: URL { URL.cachesDirectory.appending(path: "MeTube/apple-music-4.json") }
 
     /// The song for a video, or nil. `title` and `channel` are the video's; `length` its seconds.
     /// Forgets every lookup (with Clear History: the file is, in effect, a list of songs watched).
@@ -61,7 +61,7 @@ actor AppleMusic {
             known = (try? JSONDecoder().decode([String: Entry].self, from: Data(contentsOf: Self.file)))
             if known == nil {
                 // The last matching's answers: what it found stands, what it didn't is looked for again.
-                let last = URL.cachesDirectory.appending(path: "MeTube/apple-music-2.json")
+                let last = URL.cachesDirectory.appending(path: "MeTube/apple-music-3.json")
                 known = ((try? JSONDecoder().decode([String: Entry].self, from: Data(contentsOf: last))) ?? [:]).filter { $0.value.song != nil }
                 try? FileManager.default.removeItem(at: last)
                 save()
@@ -180,6 +180,8 @@ actor AppleMusic {
             guard let range = bare.range(of: separator) else { continue }
             let before = String(bare[..<range.lowerBound]), after = String(bare[range.upperBound...])
             if artists.contains(where: { sameArtist($0, before) }) { return WatchKind.songTitle(after.trimmingCharacters(in: .whitespaces), artist: "") }
+            // The other way about: "AIYOU - Eve Music Video".
+            if artists.contains(where: { plain($0) == plain(after) }) { return WatchKind.songTitle(before.trimmingCharacters(in: .whitespaces), artist: "") }
         }
         let artist = artists.first { name in bare.lowercased().hasPrefix(name.lowercased()) } ?? artists.first ?? ""
         return WatchKind.songTitle(bare.isEmpty ? title : bare, artist: artist)

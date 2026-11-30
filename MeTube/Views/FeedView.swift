@@ -175,6 +175,14 @@ struct FeedView: View {
             #endif
             await TopPicksModel.shared.refresh(feed: feed.videos, subscribed: Set(subscriptions.map(\.channelId)))
         }
+        // Once the launch has settled, and as the time of day changes.
+        .task {
+            try? await Task.sleep(for: .seconds(3))
+            while !Task.isCancelled {
+                await MusicMixModel.shared.refresh()
+                try? await Task.sleep(for: .seconds(600))
+            }
+        }
         .reloadsOnRequest { await feed.refresh(channels: channels) }
     }
 

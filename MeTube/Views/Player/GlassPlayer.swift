@@ -200,6 +200,11 @@ struct GlassPlayer: View {
                 .padding(.bottom, showControls ? controlsHeight : 0)
                 .padding(safeInsets)
                 .animation(.smooth, value: session.lastSkip)
+            TastePrompt(session: session, compact: isCompact && !isFullScreen)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                .padding(.bottom, showControls ? controlsHeight : 0)
+                .padding(safeInsets)
+                .animation(.smooth, value: showControls)
         }
         .clipShape(.rect(cornerRadius: isFullScreen ? 0 : cornerRadius, style: .continuous))
         // The controls sit on the picture at a fixed scale: large text sizes mustn't push them into each other.

@@ -767,6 +767,7 @@ extension ModelContext {
             RecapWriter.shared.forgetInFlight()
             AutoplayMemory.shared.forget()
             TopPicksModel.shared.forget()
+            MusicMixModel.shared.forget()
             BrowseModel.shared.forget()
             #if !os(tvOS)
             WidgetShelfWriter.clearFeedShelves()

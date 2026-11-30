@@ -30,6 +30,7 @@ extension View {
                 switch route {
                 case .video(let video): WatchView(summary: video)
                 case .channel(let id, let name): ChannelView(channelId: id, fallbackName: name)
+                case .playlist(MusicMix.id): MusicMixPage()
                 case .playlist(let id): PlaylistView(playlistId: id)
                 case .sharedPlaylist(let id): SharedPlaylistView(id: id)
                 case .history: HistoryView()
@@ -509,7 +510,7 @@ struct PlayerView: UIViewControllerRepresentable {
         /// Near the end: the video shrinks into a corner beside what's next and a countdown.
         func playerViewController(_ playerViewController: AVPlayerViewController, shouldPresent proposal: AVContentProposal) -> Bool {
             guard let session, let upNext = session.upNext else { return false }
-            playerViewController.contentProposalViewController = TVUpNextProposal(upNext: upNext, remaining: { [weak session] in
+            playerViewController.contentProposalViewController = TVUpNextProposal(upNext: upNext, answer: session.mayAskTaste ? { [weak session] more in session?.answerTaste(more: more) } : nil, remaining: { [weak session] in
                 session.flatMap { session in session.duration.map { max(0, $0 - session.currentPosition) } }
             }) { [weak session] in
                 session?.declineUpNext()
@@ -539,11 +540,14 @@ struct PlayerView: UIViewControllerRepresentable {
 final class TVUpNextProposal: AVContentProposalViewController {
     private let upNext: PlaybackSession.UpNext
     private let onCancel: () -> Void
+    /// More (or less) like the video playing; nil when that's been said.
+    private let answer: ((Bool) -> Void)?
     /// Seconds left of the video playing.
     private let remaining: () -> Double?
 
-    init(upNext: PlaybackSession.UpNext, remaining: @escaping () -> Double?, onCancel: @escaping () -> Void) {
+    init(upNext: PlaybackSession.UpNext, answer: ((Bool) -> Void)?, remaining: @escaping () -> Double?, onCancel: @escaping () -> Void) {
         self.upNext = upNext
+        self.answer = answer
         self.remaining = remaining
         self.onCancel = onCancel
         super.init(nibName: nil, bundle: nil)
@@ -563,7 +567,7 @@ final class TVUpNextProposal: AVContentProposalViewController {
         super.viewDidLoad()
         // Clear, so the video shows through in its corner.
         view.backgroundColor = .clear
-        let content = TVUpNextScreen(upNext: upNext, playerFrame: preferredPlayerViewFrame,
+        let content = TVUpNextScreen(upNext: upNext, playerFrame: preferredPlayerViewFrame, answer: answer,
                                      acceptsAt: { [weak self] in
                                          // When it plays by itself, or when this video ends if that's sooner.
                                          guard let self, let accepts = self.dateOfAutomaticAcceptance else { return nil }
@@ -606,11 +610,31 @@ final class TVUpNextProposal: AVContentProposalViewController {
 private struct TVUpNextScreen: View {
     let upNext: PlaybackSession.UpNext
     let playerFrame: CGRect
+    let answer: ((Bool) -> Void)?
     let acceptsAt: () -> Date?
     let playNow: () -> Void
     let cancel: () -> Void
     let pick: (VideoSummary) -> Void
     @FocusState private var onPlayNow: Bool
+    @State private var answered: Bool?
+
+    /// About the video playing on above it.
+    @ViewBuilder private var taste: some View {
+        if let answer {
+            HStack(spacing: 20) {
+                Text(answered.map { $0 ? "You'll See More Like This" : "You'll See Less Like This" } ?? "More like this?")
+                    .font(.callout.weight(.semibold)).foregroundStyle(.secondary)
+                ForEach([true, false], id: \.self) { more in
+                    Button { answer(more); withAnimation(.smooth) { answered = more } } label: {
+                        Label(more ? "More Like This" : "Less Like This",
+                              systemImage: (more ? "plus.circle" : "minus.circle") + (answered == more ? ".fill" : ""))
+                    }
+                    .labelStyle(.iconOnly)
+                    .actionButtonStyle()
+                }
+            }
+        }
+    }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -630,7 +654,10 @@ private struct TVUpNextScreen: View {
             VStack(alignment: .leading, spacing: 50) {
                 HStack(alignment: .top, spacing: 60) {
                     // Room for the video playing on, which the player draws here.
-                    Color.clear.frame(width: playerFrame.width, height: playerFrame.height)
+                    VStack(alignment: .leading, spacing: 24) {
+                        Color.clear.frame(width: playerFrame.width, height: playerFrame.height)
+                        taste
+                    }
                     VStack(alignment: .leading, spacing: 18) {
                         TimelineView(.periodic(from: .now, by: 1)) { context in
                             let left = acceptsAt().map { max(0, Int(ceil($0.timeIntervalSince(context.date)))) }

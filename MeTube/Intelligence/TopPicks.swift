@@ -234,6 +234,10 @@ final class TopPicksModel {
 
     /// Rebuilds when the profile or the feed has changed since the last time, or it has been a while.
     func refresh(feed: [VideoSummary], subscribed: Set<String>) async {
+        #if DEBUG
+        // `--demo-picks`: what's kept stays as it is, to look at.
+        if CommandLine.arguments.contains("--demo-picks") { return }
+        #endif
         let profile = Profiles.currentId
         let key = (profile, feed.count)
         if let builtFor, builtFor == key, Date.now.timeIntervalSince(builtAt) < Self.maxAge { return }
@@ -333,12 +337,11 @@ struct TopPicksRow: View {
                                 try? await Task.sleep(for: .seconds(2))
                                 if !Task.isCancelled { TastePassedOver.showed(pick.id) }
                             }
-                            #if os(macOS)
-                            // Four exactly across the page (the rest a scroll away), in any window width.
-                            .containerRelativeFrame(.horizontal, count: 4, spacing: Self.spacing)
-                            #else
-                            .frame(width: Self.cardWidth)
-                            #endif
+                            .modifier(TopPickWidth())
+                        // Second: music.
+                        if pick.id == picks.first?.id, let mix = MusicMixModel.shared.mix {
+                            MusicMixCard(mix: mix).modifier(TopPickWidth())
+                        }
                     }
                 }
                 .scrollTargetLayout()
@@ -364,6 +367,17 @@ struct TopPicksRow: View {
     static let spacing: CGFloat = 18
     static let captionHeight: CGFloat = 62
     #endif
+}
+
+private struct TopPickWidth: ViewModifier {
+    func body(content: Content) -> some View {
+        #if os(macOS)
+        // Four exactly across the page (the rest a scroll away), in any window width.
+        content.containerRelativeFrame(.horizontal, count: 4, spacing: TopPicksRow.spacing)
+        #else
+        content.frame(width: TopPicksRow.cardWidth)
+        #endif
+    }
 }
 
 private struct TopPickCard: View {

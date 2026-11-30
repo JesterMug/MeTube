@@ -18,10 +18,12 @@ enum SongFinder {
         switch answer {
         case .song(let song): return song
         case .none: return nil
-        // Not answered: asked again another time.
+        // Not answered: asked again in a while (`isUnanswered`), or another time.
         case .unanswered: asked.remove(videoId); return nil
         }
     }
+
+    @MainActor static func isUnanswered(_ videoId: String) -> Bool { !asked.contains(videoId) }
 
     private enum Answer { case song(AppleMusicSong), none, unanswered }
 

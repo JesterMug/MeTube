@@ -1,0 +1,296 @@
+import Foundation
+import Observation
+import SwiftData
+import SwiftUI
+
+/// A music playlist made for now: songs you come back to at this time of day and in this mood, with
+/// new ones from the radio of the best of them. Chosen on the device; the radio is the only thing asked for.
+struct MusicMix: Codable, Sendable, Equatable {
+    /// Plays as a playlist (see `ModelContext.playable`).
+    static let id = "music-mix"
+    static let length = 25
+    /// Fewer isn't a playlist.
+    static let least = 8
+
+    var title: String
+    var reason: String
+    /// "Yorushika, Aimer and more"
+    var artists: String
+    var tracks: [VideoSummary]
+    /// The time of day it was made for.
+    var part: String
+    var built = Date.now
+
+    /// A song of yours, as the choosing sees it.
+    struct Song: Sendable {
+        var video: VideoSummary
+        var artist: String
+        var score: Double
+    }
+
+    struct Choice: Sendable {
+        var songs: [Song] = []
+        var mood: VideoMood?
+        var genre: String?
+        var heard: Set<String> = []
+        /// Their songs aren't chosen: left out, or asked for less of.
+        var unwanted: Set<String> = []
+    }
+
+    // MARK: Choosing
+
+    /// Your songs for this moment, the best first.
+    ///
+    /// Each time a song was played counts, less the longer ago; more at this time of day, on this kind
+    /// of day, and where you're listening. Then how it feels: the moods and energy of what you usually
+    /// play now, and of what you've just played.
+    static func choose(from viewings: [TasteProfile.Viewing], now: Date = .now, place: String? = nil, plays: [TasteSignals.Play] = [],
+                       said: [TasteSignals.Said] = [], artists: [String: Double] = [:], removed: Set<String> = [],
+                       note: (String) -> VideoNote? = { VideoNotes.of($0) }) -> Choice {
+        let calendar = Calendar.current
+        let part = TasteProfile.part(of: now), weekend = calendar.isDateInWeekend(now)
+        func fits(_ date: Date) -> Bool { TasteProfile.part(of: date) == part }
+        let songs = viewings.filter { $0.isMusic && ($0.length.map { $0 >= 60 && $0 <= 12 * 60 } ?? true) && !$0.title.isEmpty }
+
+        // How now feels: the moods of what's played at this time, against what's played at any.
+        var here: [String: Double] = [:], all: [String: Double] = [:], genres: [String: Double] = [:]
+        var energy = 0.0, energyWeight = 0.0
+        for play in songs where !play.liked {
+            guard let note = note(play.videoId) else { continue }
+            let age = now.timeIntervalSince(play.startedAt) / 86_400
+            let recent = exp(-age / 60)
+            // Just played: the mood you're in.
+            let just = now.timeIntervalSince(play.startedAt) < 3 * 3600 ? 3.0 : 0
+            let weight = recent * ((fits(play.startedAt) ? 1 : 0) * (calendar.isDateInWeekend(play.startedAt) == weekend ? 1.3 : 1) + just)
+            for mood in note.moods {
+                here[mood, default: 0] += weight
+                all[mood, default: 0] += recent
+            }
+            if weight > 0 {
+                energy += Double(note.energy) * weight
+                energyWeight += weight
+                if let genre = note.genre { genres[genre, default: 0] += weight }
+            }
+        }
+        let total = here.values.reduce(0, +), totalAll = all.values.reduce(0, +)
+        let feels = Dictionary(uniqueKeysWithValues: here.map { ($0.key, total > 0 ? $0.value / total : 0) })
+        // Named for its mood when that's plain, and not just how everything you play feels.
+        let mood = total < 2 ? nil : feels.filter { $0.value >= 0.16 && named[$0.key] != nil }
+            .max { ($0.value * lift($0, all, totalAll), $1.key) < ($1.value * lift($1, all, totalAll), $0.key) }
+            .flatMap { VideoMood(rawValue: $0.key) }
+        let genre = genres.max { ($0.value, $1.key) < ($1.value, $0.key) }.flatMap { $0.value >= 1.5 ? $0.key : nil }
+        let usualEnergy = energyWeight > 1 ? energy / energyWeight : nil
+
+        let disliked = Set(said.filter { !$0.more }.map(\.videoId)), wanted = Set(said.filter(\.more).map(\.videoId))
+        let unwanted = Set(said.filter { !$0.more }.compactMap { $0.author.map { WatchKind.artistName(fromChannel: $0).lowercased() } }).union(removed.map { $0.lowercased() })
+        let playedHere = Set(plays.filter { $0.place == place && place != nil }.map(\.videoId))
+        let highest = max(artists.values.max() ?? 1, 0.001)
+
+        var found: [String: Song] = [:], latest: [String: Date] = [:]
+        for play in songs {
+            let artist = WatchKind.artistName(fromChannel: play.channelName ?? "")
+            guard !disliked.contains(play.videoId), !unwanted.contains(artist.lowercased()) else { continue }
+            let age = max(0, now.timeIntervalSince(play.startedAt) / 86_400)
+            // Left almost at once says little for it.
+            let heardWell = play.liked || !play.isMeasured || play.seconds >= 45
+            var worth = play.liked ? 1.2 : heardWell ? exp(-age / 45) + 0.15 : -0.3
+            if !play.liked, heardWell {
+                if fits(play.startedAt) { worth *= 1.8 }
+                if calendar.isDateInWeekend(play.startedAt) == weekend { worth *= 1.15 }
+            }
+            let video = VideoSummary(id: play.videoId, title: play.title, author: play.channelName, channelId: play.channelId,
+                                     duration: play.length.map(formatDuration), thumbnail: nil, views: nil, published: nil)
+            var song = found[play.videoId] ?? Song(video: video, artist: artist, score: 0)
+            song.score += worth
+            if song.video.author == nil { song.video = video; song.artist = artist }
+            found[play.videoId] = song
+            if !play.liked { latest[play.videoId] = max(latest[play.videoId] ?? .distantPast, play.startedAt) }
+        }
+        var ranked: [Song] = []
+        for (id, entry) in found where entry.score > 0 {
+            var song = entry
+            // Played again and again counts, but not so one song drowns the rest.
+            song.score = log(1 + song.score)
+            if let note = note(id) {
+                song.score *= 0.75 + min(0.8, note.moods.reduce(0) { $0 + (feels[$1] ?? 0) } * 1.4)
+                if let usualEnergy { song.score *= 1 - abs(Double(note.energy) - usualEnergy) * 0.18 }
+                if let genre, note.genre == genre { song.score *= 1.1 }
+            }
+            if wanted.contains(id) { song.score *= 1.4 }
+            if playedHere.contains(id) { song.score *= 1.25 }
+            if let love = artists.first(where: { AppleMusic.sameArtist($0.key, song.artist) })?.value { song.score *= 1 + 0.3 * love / highest }
+            // Only just heard: something else first.
+            if let last = latest[id], now.timeIntervalSince(last) < 6 * 3600 { song.score *= 0.25 }
+            ranked.append(song)
+        }
+        ranked.sort { ($0.score, $1.video.id) > ($1.score, $0.video.id) }
+        return Choice(songs: ranked, mood: mood, genre: genre, heard: Set(found.keys).union(disliked), unwanted: unwanted)
+    }
+
+    private static func lift(_ mood: (key: String, value: Double), _ all: [String: Double], _ total: Double) -> Double {
+        guard total > 0, let usual = all[mood.key], usual > 0 else { return 1 }
+        return min(2, max(0.5, mood.value / (usual / total)))
+    }
+
+    /// Yours, with new ones among them: two, then one, never an artist twice running or more than three times.
+    static func blend(_ choice: Choice, fresh: [VideoSummary], length: Int = MusicMix.length) -> [VideoSummary] {
+        var mine = choice.songs.map { ($0.video, $0.artist.lowercased()) }
+        var new = fresh.filter { !choice.heard.contains($0.id) }.map { ($0, WatchKind.artistName(fromChannel: $0.author ?? "").lowercased()) }
+            .filter { !choice.unwanted.contains($0.1) }
+        var tracks: [VideoSummary] = [], counts: [String: Int] = [:], titles = Set<String>(), last = ""
+        func take(_ list: inout [(VideoSummary, String)]) -> Bool {
+            // The first that doesn't follow its own artist; failing that, the first there's room for.
+            func has(room artist: String) -> Bool { counts[artist, default: 0] < 3 }
+            let at = list.firstIndex { has(room: $0.1) && ($0.1 != last || $0.1.isEmpty) } ?? list.firstIndex { has(room: $0.1) }
+            guard let at else { list = []; return false }
+            let (video, artist) = list.remove(at: at)
+            // (The same song under two uploads.)
+            guard titles.insert(TitleWords.of(video.title).sorted().joined(separator: " ") + "|" + artist).inserted else { return true }
+            counts[artist, default: 0] += 1
+            last = artist
+            tracks.append(video)
+            return true
+        }
+        var slot = 0
+        while tracks.count < length, !(mine.isEmpty && new.isEmpty) {
+            let wantsNew = slot % 3 == 2 || mine.isEmpty
+            if wantsNew, !new.isEmpty { _ = take(&new) } else if !mine.isEmpty { _ = take(&mine) } else { _ = take(&new) }
+            slot += 1
+        }
+        return tracks
+    }
+
+    /// What to ask the radio of: the best few of different artists.
+    static func seeds(_ choice: Choice, count: Int = 2) -> [VideoSummary] {
+        var artists = Set<String>()
+        var found: [VideoSummary] = []
+        for song in choice.songs where found.count < count && artists.insert(song.artist.lowercased()).inserted { found.append(song.video) }
+        return found
+    }
+
+    /// The song alone, without its artist and "(Official Video)".
+    @MainActor static func songName(_ video: VideoSummary) -> String {
+        let name = AppleMusic.songName(inTitle: video.title, artists: [WatchKind.artistName(fromChannel: video.author ?? "")])
+        return name.isEmpty ? video.displayTitle : name
+    }
+
+    // MARK: Its name
+
+    private static let named: [String: String] = [
+        "relaxing": "Relaxing", "cosy": "Cosy", "funny": "Playful", "uplifting": "Uplifting", "inspiring": "Inspiring", "exciting": "Upbeat",
+        "intense": "Intense", "thoughtful": "Thoughtful", "nostalgic": "Nostalgic", "sad": "Melancholy", "dark": "Dark", "romantic": "Romantic",
+        "energetic": "Energetic", "focus": "Focus"]
+
+    static func name(mood: VideoMood?, genre: String?, now: Date = .now) -> String {
+        let when = part(now)
+        if let mood, let word = named[mood.rawValue] { return "\(word) \(when)" }
+        if let genre { return "\(when) \(spelled(genre))" }
+        return "\(now.formatted(.dateTime.weekday(.wide))) \(when)"
+    }
+
+    private static func spelled(_ genre: String) -> String {
+        let kept = ["j-pop": "J-Pop", "k-pop": "K-Pop", "r&b": "R&B", "edm": "EDM", "lo-fi": "Lo-Fi", "hip-hop": "Hip-Hop", "rnb": "R&B"]
+        return kept[genre] ?? genre.capitalized
+    }
+
+    private static func part(_ date: Date) -> String {
+        switch TasteProfile.part(of: date) {
+        case "morning": "Morning"
+        case "afternoon": "Afternoon"
+        case "evening": "Evening"
+        default: "Night"
+        }
+    }
+
+    static func made(_ choice: Choice, fresh: [VideoSummary], now: Date = .now) -> MusicMix? {
+        let tracks = blend(choice, fresh: fresh)
+        guard tracks.count >= least else { return nil }
+        var seen = Set<String>()
+        let artists = tracks.compactMap { $0.author.map(WatchKind.artistName(fromChannel:)) }.filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
+        let names = artists.count > 2 ? "\(artists[0]), \(artists[1]) and more" : artists.joined(separator: " and ")
+        return MusicMix(title: name(mood: choice.mood, genre: choice.genre, now: now), reason: "Your mix for this \(part(now).lowercased())",
+                        artists: names, tracks: tracks, part: TasteProfile.part(of: now), built: now)
+    }
+}
+
+extension LibraryMaintenance {
+    func musicChoice(profile: String, place: String?) -> MusicMix.Choice {
+        let signals = TasteSignals.load(profile)
+        return MusicMix.choose(from: tasteViewings(profile: profile), place: place, plays: signals.plays, said: signals.said,
+                               artists: AppleMusicLibrary.artists(profile), removed: signals.removed)
+    }
+}
+
+/// The mix on Home: made again as the time of day changes, or after a few hours, and kept meanwhile.
+@MainActor @Observable
+final class MusicMixModel {
+    static let shared = MusicMixModel()
+
+    private(set) var mix: MusicMix?
+    private var profile: String
+    private var working = false
+    private static let maxAge: TimeInterval = 4 * 3600
+
+    init() {
+        profile = Profiles.currentId
+        mix = Self.kept(profile)
+    }
+
+    private static func file(_ profile: String) -> URL { URL.cachesDirectory.appending(path: "MeTube/music-mix-v1\(profile.isEmpty ? "" : "-\(profile)").json") }
+
+    private static func kept(_ profile: String) -> MusicMix? {
+        guard TasteProfile.isEnabled else { return nil }
+        return (try? Data(contentsOf: file(profile))).flatMap { try? JSONDecoder().decode(MusicMix.self, from: $0) }
+    }
+
+    func refresh() async {
+        #if DEBUG
+        // `--demo-picks`: what's kept stays as it is, to look at.
+        if CommandLine.arguments.contains("--demo-picks") { return }
+        #endif
+        let current = Profiles.currentId
+        if current != profile {
+            profile = current
+            show(Self.kept(current))
+        }
+        guard TasteProfile.isEnabled else { return show(nil) }
+        // (Not changed while it's being played.)
+        guard !working, PlayQueue.shared.list?.playlistId != MusicMix.id else { return }
+        if let mix, mix.part == TasteProfile.part(of: .now), Date.now.timeIntervalSince(mix.built) < Self.maxAge { return }
+        working = true
+        defer { working = false }
+        let choice = await LibraryMaintenance.background().musicChoice(profile: current, place: ListeningPlace.current)
+        var fresh: [VideoSummary] = []
+        if choice.songs.count >= 3, !Connection.shared.isLowData {
+            // Taken in turn from each radio, so neither has it to itself.
+            var radios: [[VideoSummary]] = []
+            for seed in MusicMix.seeds(choice) {
+                if let tracks = try? await YouTubeEngine.shared.musicRadio(seed.id).tracks { radios.append(Array(tracks.dropFirst().prefix(20))) }
+            }
+            for index in 0..<(radios.map(\.count).max() ?? 0) { for radio in radios where radio.indices.contains(index) { fresh.append(radio[index]) } }
+            let matcher = TasteProfile.current().matcher()
+            var seen = Set<String>()
+            fresh = fresh.filter { seen.insert($0.id).inserted && matcher.fit($0) > -0.2 }
+        }
+        guard current == Profiles.currentId else { return }
+        // Offline, say: what there was stays.
+        guard let made = MusicMix.made(choice, fresh: fresh) else { return }
+        show(made)
+        if let data = try? JSONEncoder().encode(made) {
+            let file = Self.file(current)
+            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: file, options: .atomic)
+        }
+    }
+
+    /// With Clear History, or when what's known is erased.
+    func forget() {
+        try? FileManager.default.removeItem(at: Self.file(profile))
+        show(nil)
+    }
+
+    private func show(_ new: MusicMix?) {
+        guard new != mix else { return }
+        withAnimation(.smooth(duration: 0.35)) { mix = new }
+    }
+}

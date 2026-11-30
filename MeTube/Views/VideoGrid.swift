@@ -324,14 +324,14 @@ extension View {
         #if os(iOS)
         contextMenu {
             extra()
-            VideoContextMenu(video: video)
+            VideoContextMenu(video: video, note: note)
         } preview: {
             VideoPreviewCard(video: video, note: note)
         }
         #else
         contextMenu {
             extra()
-            VideoContextMenu(video: video)
+            VideoContextMenu(video: video, note: note)
         }
         #endif
     }
@@ -386,9 +386,12 @@ private struct VideoPreviewCard: View {
 /// "More Like This" and "Less Like This": said to have been heard, and the record rebuilt.
 @MainActor
 enum TasteFeedback {
-    static func say(more: Bool, _ video: VideoSummary, appState: AppState) {
+    /// What was said of a video last: more, less, or nothing.
+    static func said(_ id: String) -> Bool? { TasteSignals.load(Profiles.currentId).said.last { $0.videoId == id }?.more }
+
+    static func say(more: Bool, _ video: VideoSummary, appState: AppState?) {
         TasteSignals.say(more: more, video)
-        appState.announce(more ? "You'll See More Like This" : "You'll See Less Like This")
+        appState?.announce(more ? "You'll See More Like This" : "You'll See Less Like This")
         let profile = Profiles.currentId
         Task {
             #if !os(tvOS)
@@ -402,8 +405,76 @@ enum TasteFeedback {
     }
 }
 
+#if os(tvOS)
+/// More and Less Like This, as round buttons beside the rest.
+struct TVTasteButtons: View {
+    let video: VideoSummary
+    @Environment(AppState.self) private var appState
+    @State private var said: Bool?
+
+    var body: some View {
+        if TasteProfile.isEnabled {
+            Group {
+                Button { say(true) } label: { Label("More Like This", systemImage: said == true ? "plus.circle.fill" : "plus.circle") }
+                Button { say(false) } label: { Label("Less Like This", systemImage: said == false ? "minus.circle.fill" : "minus.circle") }
+            }
+            .labelStyle(.iconOnly)
+            .task(id: video.id) { said = TasteFeedback.said(video.id) }
+        }
+    }
+
+    private func say(_ more: Bool) {
+        TasteFeedback.say(more: more, video, appState: appState)
+        said = more
+    }
+}
+#else
+/// More and Less Like This for a video being watched, as one quiet capsule.
+struct TastePill: View {
+    let video: VideoSummary
+    @Environment(AppState.self) private var appState
+    @State private var said: Bool?
+
+    var body: some View {
+        if TasteProfile.isEnabled {
+            HStack(spacing: 10) {
+                button(more: true)
+                Rectangle().fill(.primary.opacity(0.2)).frame(width: 1, height: 18)
+                button(more: false)
+            }
+            .task(id: "\(video.id)\(appState.notice ?? "")") { said = TasteFeedback.said(video.id) }
+            #if os(iOS)
+            .pillStyle()
+            .sensoryFeedback(.selection, trigger: said)
+            #elseif os(macOS)
+            .font(.system(size: 13.5, weight: .semibold))
+            .padding(.horizontal, 12)
+            .frame(height: 36)
+            .glassCapsule()
+            .contentShape(.capsule)
+            #endif
+        }
+    }
+
+    private func button(more: Bool) -> some View {
+        Button { TasteFeedback.say(more: more, video, appState: appState); said = more } label: {
+            Image(systemName: said == more ? (more ? "plus.circle.fill" : "minus.circle.fill") : (more ? "plus.circle" : "minus.circle"))
+                .contentTransition(.symbolEffect(.replace))
+                .frame(minWidth: 22, minHeight: 36)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(more ? "More Like This" : "Less Like This")
+        .accessibilityAddTraits(said == more ? .isSelected : [])
+        .help(more ? "More Like This" : "Less Like This")
+    }
+}
+#endif
+
 struct VideoContextMenu: View {
     let video: VideoSummary
+    /// Why it was picked, for one that was.
+    var note: String?
     @Environment(AppState.self) private var appState
 
     var body: some View {
@@ -422,10 +493,12 @@ struct VideoContextMenu: View {
             Divider()
             Button("More Like This", systemImage: "plus.circle") { TasteFeedback.say(more: true, video, appState: appState) }
             Button("Less Like This", systemImage: "minus.circle") { TasteFeedback.say(more: false, video, appState: appState) }
-            Button("Why This?", systemImage: "questionmark.circle") {
-                let reasons = TasteProfile.current().reasons(for: video)
-                appState.alert = AppState.AlertMessage(title: "Why This?", message: reasons.isEmpty
-                    ? "It's from your channels, your library or YouTube's own suggestions." : reasons.joined(separator: "\n"))
+            // Only for what was picked: what's simply new, saved or searched for needs no reason.
+            if let note {
+                Button("Why This?", systemImage: "questionmark.circle") {
+                    let reasons = TasteProfile.current().reasons(for: video).filter { $0 != note }
+                    appState.alert = AppState.AlertMessage(title: "Why This?", message: ([note] + reasons).joined(separator: "\n"))
+                }
             }
         }
         Divider()

@@ -95,6 +95,9 @@ final class PlaybackSession {
     /// Told once, half a minute before the end.
     @ObservationIgnored var onNearEnd: (() -> Void)?
     @ObservationIgnored private var nearEndTold = false
+    /// In the last ten seconds: more or less like this can be said, in passing.
+    private(set) var asksTaste = false
+    @ObservationIgnored private var tasteAnswered = false
     /// It has been waiting for data for a few seconds: said over the picture.
     private(set) var isConnectionWeak = false
     /// Bytes of this item's traffic already counted (see `DataUsage`).
@@ -535,6 +538,7 @@ final class PlaybackSession {
             nearEndTold = true
             onNearEnd?()
         }
+        offerTaste(at: seconds)
         watchTime.tick(playing: playing && !buffering)
         if isMuted != player.isMuted { isMuted = player.isMuted }
         if let item = player.currentItem {
@@ -569,6 +573,32 @@ final class PlaybackSession {
             refreshTVControls()
         }
         #endif
+    }
+
+    private func offerTaste(at seconds: Double) {
+        #if !os(tvOS)
+        let left = (duration ?? 0) - seconds
+        let wanted = !tasteAnswered && !isLive && !loops && !hasEnded && left > 0.5 && left <= 10 && (duration ?? 0) > 90 && TasteProfile.isEnabled
+        guard wanted != asksTaste else { return }
+        // Said already, here or in a menu.
+        if wanted, TasteFeedback.said(videoId) != nil { tasteAnswered = true; return }
+        withAnimation(.smooth(duration: 0.35)) { asksTaste = wanted }
+        #endif
+        // (Apple TV: on the Up Next screen. Anything over the picture there takes the remote's focus, so a
+        // press meant for the video would answer it.)
+    }
+
+    /// Whether it can still be asked (not said already).
+    var mayAskTaste: Bool { TasteProfile.isEnabled && !tasteAnswered && TasteFeedback.said(videoId) == nil }
+
+    /// Answered, or waved away.
+    func answerTaste(more: Bool?) {
+        tasteAnswered = true
+        withAnimation(.smooth(duration: 0.25)) { asksTaste = false }
+        refreshTVControls()
+        guard let more else { return }
+        TasteFeedback.say(more: more, VideoSummary(id: videoId, title: details.title, author: details.author, channelId: channelId,
+                                                   duration: details.lengthSeconds.map(formatDuration), thumbnail: nil, views: nil, published: nil), appState: nil)
     }
 
     /// Every half minute, what's been fetched since (from the player's own log) joins the month's total.
@@ -1005,6 +1035,7 @@ final class PlaybackSession {
         // The end, by whichever measure is longest: the stream can be a second or two shorter than
         // the length YouTube gives, and a clip played to its end is watched.
         savePosition(max(duration ?? 0, Double(details.lengthSeconds ?? 0), currentPosition), force: true)
+        if asksTaste { asksTaste = false }
         // Sleep timer set to the end of this video: stop here (no loop, no next video).
         if SleepTimer.shared.stopsAtEndOfVideo() {
             hasEnded = true
@@ -1381,6 +1412,12 @@ final class PlaybackSession {
             self?.refreshTVControls()
             self?.autoplayChanged?()
         })
+        if TasteProfile.isEnabled {
+            items.append(UIMenu(title: "More or Less Like This", image: UIImage(systemName: "plus.forwardslash.minus"), children: [
+                UIAction(title: "More Like This", image: UIImage(systemName: "plus.circle")) { [weak self] _ in self?.answerTaste(more: true) },
+                UIAction(title: "Less Like This", image: UIImage(systemName: "minus.circle")) { [weak self] _ in self?.answerTaste(more: false) },
+            ]))
+        }
         controller.transportBarCustomMenuItems = items
         if let skip = lastSkip {
             controller.contextualActions = [UIAction(title: "Undo Skip \(skip.category.label)", image: UIImage(systemName: "arrow.uturn.backward")) { [weak self] _ in

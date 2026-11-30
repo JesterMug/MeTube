@@ -61,7 +61,8 @@ struct PersonalisationSection: View {
                                 .accessibilityLabel(status.read == 0 ? "Get to Know Me" : "Continue Getting to Know Me")
                         } label: {
                             Text("Get to Know Me")
-                            Text(know.stoppedEarly ? "Apple Intelligence was busy. Try again later." : "\(counted(status.waiting, "video")) to read")
+                            Text("\(counted(status.waiting, "video")) to read")
+                            if let why = know.stoppedEarly ? .busy : know.paused { Text(why.text) }
                         }
                     }
                 }

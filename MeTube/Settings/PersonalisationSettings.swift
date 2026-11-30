@@ -33,20 +33,17 @@ struct PersonalisationSection: View {
                 .sheet(isPresented: $showing) { TasteProfilePage() }
                 #endif
                 if let progress = know.progress {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text(know.isResting ? "Waiting…" : progress.total == 0 ? "Getting ready…" : "\(progress.done) of \(progress.total)")
+                    VStack(alignment: .leading, spacing: 10) {
+                        LabeledContent {
+                            Button("Stop", role: .cancel) { know.stop() }
+                                .settingsButton()
+                        } label: {
+                            Text("Getting to Know You")
+                            Text(Self.where(progress, resting: know.isResting))
                                 .monospacedDigit()
                                 .contentTransition(.numericText())
-                            Spacer()
-                            Button("Stop", role: .cancel) { know.stop() }
-                                .buttonStyle(.borderless)
                         }
-                        ProgressView(value: progress.fraction).tint(.metubeRed)
-                        if let minutes = progress.minutesLeft, !know.isResting {
-                            Text(minutes < 60 ? "About \(minutes) min left" : "About \(minutes / 60) hr \(minutes % 60) min left")
-                                .font(.footnote).foregroundStyle(.secondary)
-                        }
+                        ProgressView(value: progress.fraction).tint(.metubeRed).accessibilityHidden(true)
                     }
                     .animation(.smooth, value: progress)
                 } else if AppleIntelligence.isReady, let status = know.status {
@@ -58,23 +55,14 @@ struct PersonalisationSection: View {
                             }
                         }
                     } else {
-                        #if os(macOS)
                         LabeledContent {
-                            Button(status.read == 0 ? "Get to Know Me Now" : "Continue Getting to Know Me") { know.start() }
+                            Button(status.read == 0 ? "Start" : "Continue") { know.start() }
+                                .settingsButton(prominent: true)
+                                .accessibilityLabel(status.read == 0 ? "Get to Know Me" : "Continue Getting to Know Me")
                         } label: {
-                            Text("\(counted(status.waiting, "video")) to read")
-                            if know.stoppedEarly { Text("Apple Intelligence was busy. Try again later.") }
+                            Text("Get to Know Me")
+                            Text(know.stoppedEarly ? "Apple Intelligence was busy. Try again later." : "\(counted(status.waiting, "video")) to read")
                         }
-                        #else
-                        Button { know.start() } label: {
-                            LabeledContent {
-                                Text(counted(status.waiting, "video"))
-                            } label: {
-                                Text(status.read == 0 ? "Get to Know Me Now" : "Continue Getting to Know Me")
-                                if know.stoppedEarly { Text("Apple Intelligence was busy. Try again later.") }
-                            }
-                        }
-                        #endif
                     }
                 }
             }
@@ -100,6 +88,15 @@ struct PersonalisationSection: View {
         } footer: {
             Text("Learned on your devices from what you watch, and end-to-end encrypted in iCloud.")
         }
+    }
+
+    /// "12 of 340 · About 14 min left"
+    private static func `where`(_ progress: GetToKnow.Progress, resting: Bool) -> String {
+        guard progress.total > 0 else { return "Getting ready…" }
+        let place = "\(progress.done) of \(progress.total)"
+        if resting { return "\(place) · Waiting…" }
+        guard let minutes = progress.minutesLeft else { return place }
+        return "\(place) · About " + (minutes < 60 ? "\(minutes) min left" : "\(minutes / 60) hr \(minutes % 60) min left")
     }
 
     private func setAppleMusic(_ on: Bool) {
@@ -384,4 +381,21 @@ enum PrivateCloud {
     /// Apple's answer is awaited: nothing is sent until it's granted.
     static let isGranted = false
     static var isOn: Bool { isGranted && (UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true) }
+}
+
+extension View {
+    /// A button in a settings row that plainly is one (on iPhone and iPad a row's plain button is only its words).
+    @ViewBuilder func settingsButton(prominent: Bool = false) -> some View {
+        #if os(iOS)
+        if prominent {
+            buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(.metubeRed)
+        } else {
+            buttonStyle(.bordered).buttonBorderShape(.capsule)
+        }
+        #elseif os(macOS)
+        if prominent { buttonStyle(.borderedProminent).tint(.metubeRed) } else { self }
+        #else
+        self
+        #endif
+    }
 }

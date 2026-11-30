@@ -541,11 +541,13 @@ private struct EngineSection: View {
                 Button(updater.isChecking ? "Checking…" : "Check for Update") {
                     Task { await updater.checkEverything() }
                 }
+                .settingsButton()
                 .disabled(updater.isChecking)
                 if updater.isChecking { ProgressView().controlSize(.small) }
                 if let running = updater.running, !running.isBuiltIn, !running.isPack {
                     Spacer()
                     Button("Use Built-In Version") { updater.useBuiltIn() }
+                        .settingsButton()
                 }
             }
         } header: {
@@ -575,6 +577,7 @@ private struct EngineSection: View {
                       systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
                 Button("Try Again") { dns.start() }
+                    .settingsButton()
             }
         } footer: {
             Text("Looks up servers' addresses over an encrypted connection, so the network you're on can't see which ones KoTube contacts. Video streams are fetched by the system's player, which uses the network's own lookups.")

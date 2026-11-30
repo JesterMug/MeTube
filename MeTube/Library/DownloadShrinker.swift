@@ -194,6 +194,11 @@ enum DownloadConverter {
         let place = folder.appending(path: "video.mp4")
         try? files.removeItem(at: place)
         try files.moveItem(at: output, to: place)
+        // As the system's own downloads are: not in backups, as it can be downloaded again.
+        var saved = place
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? saved.setResourceValues(values)
         return place
     }
 

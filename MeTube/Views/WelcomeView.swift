@@ -200,6 +200,30 @@ struct WelcomeView: View {
         list.append(Feature(symbol: "lock.icloud.fill", color: .green, title: "Private in iCloud",
                             detail: "Your library's titles, channels and names are end-to-end encrypted in iCloud. Encrypted DNS is in Settings too.",
                             since: "0.40.0"))
+        var newest = [
+            Feature(symbol: "music.quarternote.3", color: Color(red: 0.98, green: 0.3, blue: 0.4), title: "Up Next knows music",
+                    detail: "After a song, Up Next is that song's radio: no live takes, covers or repeats.", since: "0.41.0"),
+        ]
+        #if !os(tvOS)
+        if AppleIntelligence.isReady {
+            newest.append(Feature(symbol: "person.crop.circle.badge.checkmark", color: .purple, title: "Made for you",
+                                  detail: "KoTube learns what you like from what your videos are about. See it, change it or turn it off in Settings.", since: "0.41.0"))
+            newest.append(Feature(symbol: "wand.and.stars", color: .indigo, title: "Pick for Me understands moods",
+                                  detail: "Calm means calm: picks go by what a video is, not the words in its title.", since: "0.41.0"))
+        }
+        newest += [
+            Feature(symbol: "appletv.fill", color: .blue, title: "Continue from Apple TV",
+                    detail: "Carry on with what's playing on your Apple TV, from the same moment.", since: "0.41.0"),
+            Feature(symbol: "pip.fill", color: .orange, title: "Move your Recap video",
+                    detail: "Drag it anywhere, pinch to resize it, and tap to open it.", since: "0.41.0"),
+            Feature(symbol: "arrow.down.circle.fill", color: .green, title: "Smaller downloads, Data Saver",
+                    detail: "Downloads take less space at the same quality, and Data Saver cuts data away from Wi-Fi.", since: "0.41.0"),
+        ]
+        #else
+        newest.append(Feature(symbol: "iphone", color: .blue, title: "Continue on iPhone",
+                              detail: "What's playing here can carry on on your iPhone, iPad or Mac.", since: "0.41.0"))
+        #endif
+        list.insert(contentsOf: newest, at: 0)
         return list
     }
 
@@ -478,7 +502,7 @@ extension View {
 enum WhatsNew {
     static let seenKey = "whatsNew.seenVersion"
     /// The last version with something to tell (the newest `since` in the list).
-    static let introducedIn = "0.40.0"
+    static let introducedIn = "0.41.0"
     static var current: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? introducedIn }
 
     /// Not seen yet: an earlier version's (or no) record of it.

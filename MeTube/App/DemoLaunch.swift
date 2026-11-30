@@ -196,7 +196,7 @@ enum DemoLaunch {
         // What the sample videos are about (kept in memory only), for Recap's subjects.
         for (index, subjects) in [["chess", "opening"], ["gaming", "hardware"], ["baking", "bread"]].enumerated() {
             for offset in 0..<4 {
-                VideoNotes.add(VideoNote(kind: "explainer", topics: subjects, moods: ["educational"], energy: 1, seriousness: 1, isDark: false), for: "demoSeen\(index)\(offset)a")
+                VideoNotes.add(VideoNote(kind: "explainer", topics: subjects, moods: ["educational"], energy: 1, seriousness: 1, isDark: false, level: 1, style: "narrated"), for: "demoSeen\(index)\(offset)a")
             }
         }
         guard ((try? context.fetchCount(FetchDescriptor<WatchSession>(predicate: WatchSession.inProfile))) ?? 0) == 0 else { return }

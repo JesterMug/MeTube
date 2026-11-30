@@ -487,6 +487,11 @@ extension EngineCheck {
                 for day in 0..<5 { for _ in 0..<3 { TastePassedOver.note("left", profile: passer, now: tasteNow.addingTimeInterval(Double(day) * 86_400)) } }
                 expect("habits: shown for days and left", [TastePassedOver.weariness("left", profile: passer) > 0.2, TastePassedOver.weariness("new", profile: passer) == 0, TastePassedOver.left(passer)["left"] != nil], [true, true, true])
                 TastePassedOver.erase(passer)
+                let titles = ["Chess openings & traps!", "GTA 6's BEST moments (PART 2)", "Boss glass", "a-b c_d 100%", "", "Ses sees s", "I'm 5's"]
+                expect("words: the quick way and the long way agree", titles.map { TitleWords.of($0) }, titles.map { TitleWords.any($0) })
+                let fitVideos = ["Chess openings", "A whale of a time", "Nothing much"].map { noteVideo($0, $0) }
+                expect("taste: judged many at once as one by one", fitVideos.map { record.matcher(now: tasteNow).fit($0) }, fitVideos.map { record.fit($0, now: tasteNow) })
+                expect("taste: and what's avoided", fitVideos.map { lessChess.matcher(now: tasteNow).fit($0) }, fitVideos.map { lessChess.fit($0, now: tasteNow) })
                 // Captions to learn from: few, well apart, and none for a day after being refused.
                 let refusedBefore = UserDefaults.standard.double(forKey: "captions.refusedUntil")
                 UserDefaults.standard.removeObject(forKey: "captions.refusedUntil")
@@ -540,6 +545,7 @@ extension EngineCheck {
                 let afterErase = TasteSignals.merge(wiped, profile: checkProfile)
                 expect("taste: erased on one device is erased on both", [afterErase.said.count, afterErase.removed.count], [0, 0])
                 TasteProfile.erase(checkProfile)
+                try? FileManager.default.removeItem(at: TasteProfile.folder.appending(path: "signals-\(checkProfile).json"))
 
                 // The same song in another script, or another store's name for it.
                 expect("music: a song's name from a title in Japanese quotation marks", AppleMusic.songName(inTitle: "YOASOBI「アイドル」 Official Music Video", artists: ["YOASOBI"]), "アイドル")

@@ -37,7 +37,7 @@ enum PickForMe {
         let budget = minutes.map { Double($0 * 60) }
         let oldest = candidates.map(\.addedAt).min() ?? now
         let span = max(now.timeIntervalSince(oldest), 1)
-        let mine = TasteProfile.current()
+        let mine = TasteProfile.current().matcher(now: now)
         return candidates.filter { candidate in
             guard !Watched.isFinished(progress: progress[candidate.video.id], length: nil) else { return false }
             guard let budget else { return true }
@@ -462,7 +462,8 @@ struct PickForMeView: View {
         defer { working = false }
         let taste = await LibraryMaintenance.background().taste(profile: Profiles.currentId)
         let candidates = items.map { PickForMe.Candidate(video: $0.summary, length: $0.lengthSeconds, addedAt: $0.addedAt) }
-        var ranked = PickForMe.ranked(candidates, minutes: minutes, taste: taste, progress: progress)
+        let limit = minutes, seen = progress
+        var ranked = await Task.detached(priority: .userInitiated) { PickForMe.ranked(candidates, minutes: limit, taste: taste, progress: seen) }.value
         // A second press offers different ones.
         if let previous = picks { ranked.removeAll { candidate in previous.contains { $0.video.id == candidate.video.id } } }
         guard !ranked.isEmpty else {

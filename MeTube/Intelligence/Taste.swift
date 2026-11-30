@@ -386,7 +386,32 @@ enum Interests {
 
 /// Lowercased words of a title, with plurals folded ("openings" → "opening") so they match either way.
 enum TitleWords {
-    static func of(_ text: String) -> [String] {
+    static func of(_ text: String) -> [String] { plain(text) ?? any(text) }
+
+    /// Plain English letters and figures, as most titles are: byte by byte, many times quicker. Nil for anything else.
+    private static func plain(_ text: String) -> [String]? {
+        var words: [String] = []
+        var word: [UInt8] = []
+        func end() {
+            if !word.isEmpty {
+                if word.count > 4, word[word.count - 1] == 115, word[word.count - 2] != 115 { word.removeLast() }
+                words.append(String(decoding: word, as: UTF8.self))
+                word.removeAll(keepingCapacity: true)
+            }
+        }
+        for byte in text.utf8 {
+            switch byte {
+            case 128...: return nil
+            case 97...122, 48...57: word.append(byte)
+            case 65...90: word.append(byte + 32)
+            default: end()
+            }
+        }
+        end()
+        return words
+    }
+
+    static func any(_ text: String) -> [String] {
         text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map { word in
             let word = String(word)
             return word.count > 4 && word.hasSuffix("s") && !word.hasSuffix("ss") ? String(word.dropLast()) : word

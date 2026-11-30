@@ -58,16 +58,19 @@ final class BrowseModel {
         // (deliberately), and the tiles follow if they come out different.
         guard mine == generation, key.0 == Profiles.currentId else { return }
         let last = Interests.saved(profile: key.0)
-        if !last.isEmpty { build(with: last, taste: taste, feed: feed, progress: progress) }
+        if !last.isEmpty { await build(with: last, taste: taste, feed: feed, progress: progress) }
         let interests = await Interests.current(for: taste, profile: key.0)
         guard mine == generation, key.0 == Profiles.currentId else { return }
         builtFor = key
         builtAt = .now
-        if interests != last || !isLoaded { build(with: interests, taste: taste, feed: feed, progress: progress) }
+        if interests != last || !isLoaded { await build(with: interests, taste: taste, feed: feed, progress: progress) }
     }
 
-    private func build(with interests: [Interest], taste: Taste, feed: [VideoSummary], progress: [String: Double]) {
-        let picks = ForYou.rank(feed, taste: taste, interests: interests, limit: 40).filter { !Watched.isFinished(progress: progress[$0.id], length: nil) }
+    private func build(with interests: [Interest], taste: Taste, feed: [VideoSummary], progress: [String: Double]) async {
+        let mine = generation
+        let picks = await Task.detached(priority: .userInitiated) { ForYou.rank(feed, taste: taste, interests: interests, limit: 40) }.value
+            .filter { !Watched.isFinished(progress: progress[$0.id], length: nil) }
+        guard mine == generation else { return }
 
         var tiles: [Tile] = []
         if picks.count >= 3 {

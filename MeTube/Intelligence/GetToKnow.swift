@@ -125,7 +125,7 @@ final class GetToKnow {
                 away = 0
                 index += 1
                 unsaved += 1
-                if unsaved >= 10 { VideoNotes.save(); unsaved = 0 }
+                if unsaved >= 40 { VideoNotes.save(); unsaved = 0 }
                 progress = Progress(done: index, total: videos.count)
                 if index % 60 == 0 { await rebuild(profile) }
                 #if os(iOS)
@@ -367,6 +367,8 @@ final class ContinuedWork {
         Self.current = self
         let request = BGContinuedProcessingTaskRequest(identifier: Self.taskId, title: "Getting to Know You", subtitle: "Reading what you've watched")
         request.strategy = .fail
+        // Apple Intelligence keeps its speed with KoTube in the background, where the device allows it.
+        if BGTaskScheduler.supportedResources.contains(.gpu) { request.requiredResources = .gpu }
         // Refused (the system is busy): it simply runs while KoTube is open.
         BGTaskScheduler.shared.submitTaskRequest(request) { _ in }
     }

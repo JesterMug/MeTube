@@ -200,17 +200,27 @@ struct WelcomeView: View {
         list.append(Feature(symbol: "lock.icloud.fill", color: .green, title: "Private in iCloud",
                             detail: "Your library's titles, channels and names are end-to-end encrypted in iCloud. Encrypted DNS is in Settings too.",
                             since: "0.40.0"))
+        #if os(tvOS)
+        let music = "After a song, Up Next is that song's radio: no live takes, covers or repeats."
+        #else
+        let music = "After a song comes its radio, and Audio Only carries on."
+        #endif
         var newest = [
-            Feature(symbol: "music.quarternote.3", color: Color(red: 0.98, green: 0.3, blue: 0.4), title: "Up Next knows music",
-                    detail: "After a song, Up Next is that song's radio: no live takes, covers or repeats.", since: "0.41.0"),
+            Feature(symbol: "music.quarternote.3", color: Color(red: 0.98, green: 0.3, blue: 0.4), title: "Up Next knows music", detail: music, since: "0.41.0"),
         ]
         #if !os(tvOS)
         if AppleIntelligence.isReady {
             newest.append(Feature(symbol: "person.crop.circle.badge.checkmark", color: .purple, title: "Made for you",
-                                  detail: "KoTube learns what you like on all your devices. Ask for more or less like a video, or why it's there.", since: "0.41.0"))
-            newest.append(Feature(symbol: "wand.and.stars", color: .indigo, title: "Pick for Me understands moods",
-                                  detail: "Calm means calm: picks go by what a video is, not the words in its title.", since: "0.41.0"))
+                                  detail: "KoTube learns what you like. See what it knows, and ask for more or less.", since: "0.41.0"))
+            newest.append(Feature(symbol: "wand.and.stars", color: .indigo, title: "Pick for Me understands you",
+                                  detail: "Ask for a mood or a subject: picks go by what a video is.", since: "0.41.0"))
+            newest.append(Feature(symbol: "sparkles", color: .orange, title: "What you were into",
+                                  detail: "Recap shows the subjects of your year.", since: "0.41.0"))
         }
+        #endif
+        newest.append(Feature(symbol: "play.circle.fill", color: .teal, title: "Videos that keep playing",
+                              detail: "A video that stops part-way carries on, and starts sooner on a weak connection.", since: "0.41.0"))
+        #if !os(tvOS)
         newest += [
             Feature(symbol: "appletv.fill", color: .blue, title: "Continue from Apple TV",
                     detail: "Carry on with what's playing on your Apple TV, from the same moment.", since: "0.41.0"),
@@ -238,8 +248,10 @@ struct WelcomeView: View {
 
     private var whatsNew: [Feature] {
         let titles = Set(Self.news(since: seenBefore))
-        // At most six: an update's own news first, older things only if there's room.
-        return Array(Self.everythingNew.filter { titles.contains($0.title) }.prefix(6))
+        let unseen = Self.everythingNew.filter { titles.contains($0.title) }
+        // All of the newest update's news; older things only if there's room (six).
+        let newest = unseen.filter { $0.since == WhatsNew.introducedIn }.count
+        return Array(unseen.prefix(max(6, newest)))
     }
 
     private var features: [Feature] {

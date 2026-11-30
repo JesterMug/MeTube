@@ -9,7 +9,7 @@ enum ForYou {
     static func rank(_ videos: [VideoSummary], taste: Taste, interests: [Interest], now: Date = .now, limit: Int = 10) -> [VideoSummary] {
         let window: TimeInterval = 14 * 86_400
         var scored: [(video: VideoSummary, score: Double)] = []
-        let mine = TasteProfile.current()
+        let mine = TasteProfile.current().matcher(now: now)
         for video in videos where video.isShort != true && !taste.watched.contains(video.id) {
             guard let date = video.publishedDate, now.timeIntervalSince(date) < window else { continue }
             let fitsInterest = interests.contains { $0.fits(video) }
@@ -38,6 +38,6 @@ enum ForYou {
         let interests = await Interests.current(for: taste, profile: profile)
         // Another profile by now: its picks are for whoever asks next.
         guard profile == Profiles.currentId else { return [] }
-        return rank(videos, taste: taste, interests: interests, limit: limit).filter { !Watched.isFinished(progress: progress[$0.id], length: nil) }
+        return await Task.detached(priority: .userInitiated) { rank(videos, taste: taste, interests: interests, limit: limit) }.value.filter { !Watched.isFinished(progress: progress[$0.id], length: nil) }
     }
 }

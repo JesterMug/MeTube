@@ -60,7 +60,7 @@ enum ThumbnailWords {
             VideoNotes.add(note, for: video.id)
             readThisLaunch += 1
             unsaved += 1
-            if unsaved >= 10 { VideoNotes.save(); unsaved = 0 }
+            if unsaved >= 20 { VideoNotes.save(); unsaved = 0 }
         }
         if unsaved > 0 { VideoNotes.save() }
     }

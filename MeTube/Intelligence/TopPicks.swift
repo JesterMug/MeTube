@@ -68,7 +68,7 @@ enum TopPicks {
     static func inside(_ feed: [VideoSummary], taste: Taste, interests: [Interest], now: Date = .now, limit: Int = 7) -> [TopPick] {
         struct Scored { let video: VideoSummary; let score: Double; let reason: String; let isOlder: Bool }
         var scored: [Scored] = []
-        let mine = TasteProfile.current()
+        let mine = TasteProfile.current().matcher(now: now)
         for video in feed where video.isShort != true && !taste.watched.contains(video.id) {
             let affinity = taste.affinity(video.channelId)
             let topic = interests.first { $0.fits(video) }
@@ -134,7 +134,7 @@ enum TopPicks {
         struct Scored { let pick: TopPick; let score: Double; let channel: String }
         var scored: [Scored] = []
         var seen = Set<String>()
-        let mine = TasteProfile.current()
+        let mine = TasteProfile.current().matcher()
         for candidate in candidates {
             let video = candidate.video
             guard video.isShort != true, !taste.watched.contains(video.id), !(video.channelId.map(subscribed.contains) ?? false),
@@ -247,7 +247,9 @@ final class TopPicksModel {
         // Shown at once with the topics already known. Finding them afresh (every few days, and on a
         // first launch) can take Apple Intelligence many seconds: the row used to stay empty for all of it.
         let known = Interests.quick(for: taste, profile: profile)
-        var inside = TopPicks.inside(feed, taste: taste, interests: known)
+        // (A thousand uploads to judge: not on the main thread.)
+        var inside = await Task.detached(priority: .userInitiated) { TopPicks.inside(feed, taste: taste, interests: known) }.value
+        guard mine == generation, profile == Profiles.currentId else { return }
 
         // What was found outside last time shows at once; a new search follows only when it's stale.
         let file = Self.outsideFile(profile)
@@ -264,7 +266,8 @@ final class TopPicksModel {
         let interests = await Interests.current(for: taste, profile: profile)
         guard mine == generation, profile == Profiles.currentId else { return }
         if interests != known {
-            inside = TopPicks.inside(feed, taste: taste, interests: interests)
+            inside = await Task.detached(priority: .utility) { TopPicks.inside(feed, taste: taste, interests: interests) }.value
+            guard mine == generation, profile == Profiles.currentId else { return }
             publish(TopPicks.mix(inside: inside, saved: saved, outside: usable))
         }
 

@@ -62,7 +62,8 @@ enum VideoInside {
             if let last = stretches.last, cue.at - last.at < 14, last.text.count + text.count < 200 { stretches[stretches.count - 1].text += " " + text } else { stretches.append((cue.at, text)) }
         }
         guard stretches.count >= 2 else { return nil }
-        let names = stretches.map { nouns(in: $0.text) }
+        let tagger = NLTagger(tagSchemes: [.lexicalClass])
+        let names = stretches.map { nouns(in: $0.text, with: tagger) }
         var spread: [String: Int] = [:]
         for words in names { for word in Set(words) { spread[word, default: 0] += 1 } }
         func part(_ at: Double) -> Int { min(sections - 1, max(0, Int(at / end * Double(sections)))) }
@@ -90,8 +91,7 @@ enum VideoInside {
         return Said(lines: lines, outline: outline)
     }
 
-    private static func nouns(in text: String) -> [String] {
-        let tagger = NLTagger(tagSchemes: [.lexicalClass])
+    private static func nouns(in text: String, with tagger: NLTagger) -> [String] {
         tagger.string = text
         var found: [String] = []
         tagger.enumerateTags(in: text.startIndex..<text.endIndex, unit: .word, scheme: .lexicalClass, options: [.omitPunctuation, .omitWhitespace]) { tag, range in

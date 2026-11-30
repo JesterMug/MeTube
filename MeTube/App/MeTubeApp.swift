@@ -83,7 +83,7 @@ struct MeTubeApp: App {
                     EngineUpdater.shared.start()
                     EnginePack.refreshInBackground()
                 }
-                .task { HLSSource.prepare() }
+                .task { HLSSource.prepare(); VideoNotes.prepare() }
         }
         .modelContainer(container)
         #if os(iOS)

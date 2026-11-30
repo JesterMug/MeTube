@@ -154,6 +154,9 @@ enum VideoNotes {
         return known
     }())
 
+    /// Reads them from their file ahead of the first need, off the main thread.
+    static func prepare() { Task.detached(priority: .userInitiated) { _ = count } }
+
     static func save() {
         let snapshot = store.withLock { $0 }
         Task.detached(priority: .utility) {

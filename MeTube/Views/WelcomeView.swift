@@ -214,8 +214,6 @@ struct WelcomeView: View {
         newest += [
             Feature(symbol: "appletv.fill", color: .blue, title: "Continue from Apple TV",
                     detail: "Carry on with what's playing on your Apple TV, from the same moment.", since: "0.41.0"),
-            Feature(symbol: "pip.fill", color: .orange, title: "Move your Recap video",
-                    detail: "Drag it anywhere, pinch to resize it, and tap to open it.", since: "0.41.0"),
             Feature(symbol: "arrow.down.circle.fill", color: .green, title: "Smaller downloads, Data Saver",
                     detail: "Downloads take less space at the same quality, and Data Saver cuts data away from Wi-Fi.", since: "0.41.0"),
         ]

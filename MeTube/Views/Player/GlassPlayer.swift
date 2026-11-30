@@ -1119,6 +1119,7 @@ struct PlaybackSettingsPanel: View {
                     ForEach(session.captionTracks, id: \.self) { track in
                         qualityRow(track.name, note: DeviceCaptions.isDeviceTrack(track) ? "On this device" : track.isAuto ? "Auto-generated" : nil,
                                    selected: session.selectedCaption == track) {
+                            session.noteCaptions()
                             session.selectCaption(track)
                         }
                     }

@@ -701,6 +701,7 @@ private struct HeroPage: View {
                         .font(.headline)
                         .frame(maxWidth: .infinity)
                 }
+                .simultaneousGesture(TapGesture().onEnded { SiriLearning.continuedWatching() })
                 .buttonStyle(.glassProminent)
                 .tint(.white)
                 .foregroundStyle(.black)
@@ -879,6 +880,7 @@ struct MacContinueHero: View {
                     NavigationLink(value: Route.video(record.summary)) {
                         Label("Resume", systemImage: "play.fill").padding(.horizontal, 6)
                     }
+                    .simultaneousGesture(TapGesture().onEnded { SiriLearning.continuedWatching() })
                     .buttonStyle(.glassProminent)
                     .tint(.metubeRed)
                     WatchLaterButton(video: record.summary)

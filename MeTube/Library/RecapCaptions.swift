@@ -346,7 +346,17 @@ struct RecapLines: Sendable, Hashable {
         if let long = recap.longestFinished, let length = long.lengthSeconds {
             lines.append(("checkmark.seal.fill", "You saw all \(RecapFormat.duration(Double(length))) of “\(long.title)” through to the end."))
         }
-        return lines
+        if let milestone = recap.milestone {
+            lines.append(("rosette", "Video number \(milestone.count.formatted()) came on \(milestone.date.formatted(.dateTime.day().month(.wide)))."))
+        }
+        return Array(lines.prefix(5))
+    }
+
+    /// Under the interests.
+    static func interestsCaption(_ recap: Recap) -> String {
+        guard recap.interests.count >= 2 else { return "" }
+        let first = recap.interests[0], second = recap.interests[1]
+        return second.weight >= 0.8 ? "\(first.name) and \(second.name.lowercased()), neck and neck." : "\(first.name) came first, and by some way."
     }
 
     /// Under the Moments: a line on what they add up to.

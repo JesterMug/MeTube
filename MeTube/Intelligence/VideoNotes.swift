@@ -1,4 +1,5 @@
 import Foundation
+import NaturalLanguage
 import os
 #if !os(tvOS)
 import FoundationModels
@@ -25,6 +26,10 @@ struct VideoNote: Codable, Sendable, Hashable {
     var people: [String] = []
     /// The genre, for music.
     var genre: String?
+    /// The decade a song came out (1980), where its description says.
+    var era: Int?
+    /// The language it's in ("ja"), where its title and description show one.
+    var language: String?
     var read = Date.now
 }
 
@@ -138,20 +143,23 @@ enum VideoNotes {
         if SystemLanguageModel.default.capabilities.contains(.vision), let url = URL(string: "https://i.ytimg.com/vi/\(id)/mqdefault.jpg") {
             picture = await ImageCache.shared.image(for: url, maxPixels: 320)
         }
+        let music = kind.category == "Music"
+        let era = music ? decade(in: kind.description ?? "") : nil
+        let language = language(of: "\(kind.title ?? title)\n\(description.prefix(300))")
         do {
             let reading = try await respond(text, picture: picture)
             return VideoNote(kind: reading.kind.rawValue, topics: tidy(reading.topics), moods: Array(Set(reading.moods.map(\.rawValue))).sorted(),
                              energy: reading.energy, seriousness: reading.seriousness,
                              isDark: reading.isDark || [.trueCrime, .horror].contains(reading.kind) || reading.moods.contains(.dark) || reading.moods.contains(.scary),
                              people: reading.people.map { String($0.prefix(40)) }.filter { !$0.isEmpty },
-                             genre: kind.category == "Music" || [.music, .musicLive].contains(reading.kind) ? genre(reading.genre) : nil)
+                             genre: music || [.music, .musicLive].contains(reading.kind) ? genre(reading.genre) : nil, era: era, language: language)
         } catch {
             Log.intelligence.info("video note \(id, privacy: .private): \(error.localizedDescription, privacy: .public)")
             // The model's own caution is a word about the video: kept as dark and serious, with nothing else claimed.
             if case LanguageModelError.guardrailViolation = error {
-                return VideoNote(kind: "other", topics: [], moods: [], energy: 1, seriousness: 2, isDark: true)
+                return VideoNote(kind: "other", topics: [], moods: [], energy: 1, seriousness: 2, isDark: true, era: era, language: language)
             }
-            return VideoNote(kind: "other", topics: [], moods: [], energy: 1, seriousness: 1, isDark: false)
+            return VideoNote(kind: "other", topics: [], moods: [], energy: 1, seriousness: 1, isDark: false, era: era, language: language)
         }
     }
 
@@ -183,6 +191,24 @@ enum VideoNotes {
               let data = try? await HLSSource.captionData(for: track) else { return nil }
         let words = HLSSource.cues(fromJSON3: data).prefix { $0.start < 150_000 }.map(\.text).joined(separator: " ")
         return words.isEmpty ? nil : String(words.prefix(600))
+    }
+
+    /// The decade a song came out: "Released on: 1984-10-29", "℗ 1975 …", "© 2011".
+    static func decade(in description: String) -> Int? {
+        for pattern in [#"Released on:\s*((?:19|20)\d\d)"#, #"℗\s*((?:19|20)\d\d)"#, #"(?:©|\(C\)|\(P\))\s*((?:19|20)\d\d)"#] {
+            guard let found = description.range(of: pattern, options: .regularExpression),
+                  let year = Int(description[found].suffix(4)), year >= 1920 else { continue }
+            return year / 10 * 10
+        }
+        return nil
+    }
+
+    /// The language a title and description are in, when it's plain.
+    static func language(of text: String) -> String? {
+        let recognizer = NLLanguageRecognizer()
+        recognizer.processString(text)
+        guard let best = recognizer.languageHypotheses(withMaximum: 1).first, best.value >= 0.75, best.key != .undetermined else { return nil }
+        return best.key.rawValue
     }
 
     private static func tidy(_ topics: [String]) -> [String] {

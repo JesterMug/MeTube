@@ -242,6 +242,8 @@ final class WatchModel {
         problem = nil
         failedRoutes = []
         details = nil
+        // Tried again from the start: nothing held from before.
+        for kind in ["video", "extras"] { RequestCache.shared.forget("\(kind)|\(summary.id)") }
         #if !os(tvOS)
         embedded = nil
         #endif

@@ -768,6 +768,7 @@ struct LibraryView: View {
     #if !os(tvOS)
     /// The video watched last: History's picture (nil with nothing watched).
     @State private var latestWatched: VideoSummary?
+    @State private var latestWatchedAt = Date.now
     #endif
     @State private var statsRefresh: Task<Void, Never>?
 
@@ -880,7 +881,8 @@ struct LibraryView: View {
         guard !Task.isCancelled else { return }
         if newStats != stats { stats = newStats }
         #if !os(tvOS)
-        if latest?.id != latestWatched?.id { latestWatched = latest }
+        if latest?.video.id != latestWatched?.id { latestWatched = latest?.video }
+        if let at = latest?.at, at != latestWatchedAt { latestWatchedAt = at }
         #endif
     }
 
@@ -903,7 +905,7 @@ struct LibraryView: View {
                  picture: stats[Playlist.watchLaterId]?.newest, route: .playlist(Playlist.watchLaterId))
             tile("Liked", "hand.thumbsup.fill", .pink, detail: videoCount(count(Playlist.likedId)),
                  picture: stats[Playlist.likedId]?.newest, route: .playlist(Playlist.likedId))
-            tile("History", "clock.arrow.circlepath", .teal, detail: latestWatched == nil ? "Nothing yet" : "Pick up again",
+            tile("History", "clock.arrow.circlepath", .teal, detail: latestWatched == nil ? "Nothing yet" : "Watched \(relativeDate(latestWatchedAt))",
                  picture: latestWatched, route: .history)
             tile("Downloads", "arrow.down.circle.fill", .green, detail: downloadsDetail,
                  picture: DownloadManager.shared.items.last(where: { $0.state == .finished })?.summary, route: .downloads)

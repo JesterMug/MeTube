@@ -24,6 +24,12 @@ final class NextVideo {
         })
     }
 
+    func forget() {
+        loading?.task.cancel()
+        loading = nil
+        held = nil
+    }
+
     /// What was fetched for this video, if it's still good (once: a refused stream asks afresh).
     func take(_ id: String) async -> VideoDetails? {
         if let loading, loading.id == id { await loading.task.value }

@@ -14,6 +14,7 @@ final class Connection {
     private(set) var isLowData = false
 
     @ObservationIgnored private let monitor = NWPathMonitor()
+    @ObservationIgnored var interfaces: [String]?
 
     /// Called at launch.
     func start() {
@@ -22,7 +23,12 @@ final class Connection {
             let mobile = path.isExpensive, low = path.isConstrained
             Task { @MainActor in
                 let connection = Connection.shared
-                if connection.isMobile != mobile { SpeedMeter.shared.forget() }
+                // Another network: what the last one managed says nothing of this one, and stream links were the last one's.
+                let names = path.availableInterfaces.map(\.name)
+                if connection.interfaces != names {
+                    if connection.interfaces != nil { SpeedMeter.shared.forget(); RequestCache.shared.forgetAll(); NextVideo.shared.forget() }
+                    connection.interfaces = names
+                }
                 if connection.isMobile != mobile { connection.isMobile = mobile }
                 if connection.isLowData != low { connection.isLowData = low }
                 DataSaver.refresh()

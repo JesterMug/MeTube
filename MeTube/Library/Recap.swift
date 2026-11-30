@@ -184,6 +184,15 @@ struct RecapShift: Sendable, Hashable {
 }
 
 /// What a period looked like. Everything a story card shows, precomputed.
+/// A subject of the period, from what its videos are about.
+struct RecapInterest: Sendable, Hashable {
+    let name: String
+    /// Against the strongest, 0…1.
+    let weight: Double
+    /// The one most watched.
+    let video: String
+}
+
 struct Recap: Sendable {
     let period: RecapPeriod
     /// Time watched: measured in KoTube and FreeTube, estimated from each video's length for viewings
@@ -263,6 +272,10 @@ struct Recap: Sendable {
     var longtime: RecapLongtime? = nil
     var previousTop: String? = nil
     var longestFinished: RecapVideo? = nil
+    /// What most of it was about, strongest first; empty unless enough of it is known.
+    var interests: [RecapInterest] = []
+    /// The largest round number of videos reached, and when.
+    var milestone: (count: Int, date: Date)? = nil
 
     /// The personality as shown: the strongest trait, described by the second ("The Late-Night
     /// Gamer"). Thirty traits, one about what you watch paired with one about how, make several
@@ -888,6 +901,13 @@ extension LibraryMaintenance {
             .max(by: { (($0.value.length ?? 0), $1.key) < (($1.value.length ?? 0), $0.key) }) {
             recap.longestFinished = video(id)
         }
+        if TasteProfile.isEnabled {
+            recap.interests = Self.interests(in: videos, removed: TasteSignals.load(profile).removed)
+        }
+        var reached: Set<String> = []
+        for session in sessions where reached.insert(session.videoId).inserted && [100, 250, 500, 1_000, 2_500, 5_000, 10_000].contains(reached.count) {
+            recap.milestone = (reached.count, session.startedAt)
+        }
         // The period before, led by another channel ("Last year belonged to …"): with enough of it to say.
         if previous.count >= 15 {
             var before: [String: Double] = [:]
@@ -928,6 +948,34 @@ extension LibraryMaintenance {
             }
         }
         return recap
+    }
+
+    /// The subjects of the videos that have been read: enough of them, each from several videos, no two
+    /// the same videos under another name, and nothing dark (it's a keepsake).
+    static func interests(in videos: [String: VideoTally], removed: Set<String> = [], note: (String) -> VideoNote? = VideoNotes.of) -> [RecapInterest] {
+        var read = 0
+        var subjects: [String: [String]] = [:]
+        for (id, _) in videos {
+            guard let found = note(id) else { continue }
+            read += 1
+            guard !found.isDark else { continue }
+            for topic in Set(found.topics) where !removed.contains(topic) { subjects[topic, default: []].append(id) }
+        }
+        guard read >= 10, Double(read) >= Double(videos.count) * 0.3 else { return [] }
+        let ranked = subjects.filter { $0.value.count >= 3 }
+            .map { name, ids in (name: name, ids: Set(ids), weight: ids.reduce(0) { $0 + max(videos[$1]?.weight ?? 0, 60) }) }
+            .sorted { ($0.weight, $1.name) > ($1.weight, $0.name) }
+        var chosen: [(name: String, ids: Set<String>, weight: Double)] = []
+        for subject in ranked where chosen.count < 5 {
+            guard !chosen.contains(where: { Double($0.ids.intersection(subject.ids).count) >= Double(min(subject.ids.count, $0.ids.count)) * 0.7 }) else { continue }
+            chosen.append(subject)
+        }
+        guard chosen.count >= 3, let most = chosen.first?.weight, most > 0 else { return [] }
+        return chosen.map { subject in
+            let best = subject.ids.max { (videos[$0]?.weight ?? 0, $1) < (videos[$1]?.weight ?? 0, $0) }
+            return RecapInterest(name: subject.name.prefix(1).uppercased() + subject.name.dropFirst(), weight: subject.weight / most,
+                                 video: best.flatMap { videos[$0]?.title } ?? "")
+        }
     }
 
     /// The songs saved in the Music Library (brought in from YouTube Music, or added since).

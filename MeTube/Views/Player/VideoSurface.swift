@@ -143,8 +143,35 @@ enum PictureInPictureOwner {
     }
 
     private static func update() {
-        for (index, entry) in stack.enumerated() { entry.host?.setStartsPictureInPictureAutomatically(index == stack.count - 1) }
+        for (index, entry) in stack.enumerated() { entry.host?.setStartsPictureInPictureAutomatically(!held && index == stack.count - 1) }
     }
+
+    private static var held = false
+
+    #if os(iOS)
+    /// Leaving for Apple Music: what's playing carries on as sound, with no picture floating over it.
+    /// Until the app is come back to, or it turns out not to have been left.
+    static func leavingForMusic() {
+        _ = entering
+        held = true
+        update()
+        Task {
+            try? await Task.sleep(for: .seconds(8))
+            if UIApplication.shared.applicationState == .active { release() }
+        }
+    }
+
+    private static func release() {
+        guard held else { return }
+        held = false
+        update()
+    }
+
+    private static let entering: NSObjectProtocol = NotificationCenter.default.addObserver(
+        forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { release() }
+        }
+    #endif
 }
 
 #if os(macOS)

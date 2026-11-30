@@ -176,7 +176,7 @@ final class DownloadManager: NSObject {
     private func start(_ video: VideoSummary, height: Int) async {
         do {
             async let extrasTask = try? YouTubeEngine.shared.watchExtras(video.id)
-            let details = try await YouTubeEngine.shared.video(video.id)
+            let details = try await YouTubeEngine.shared.video(video.id, fresh: true)
             guard !details.isLive else { throw DownloadError.live }
             // Best effort: a Creative Commons video is credited as such.
             var licenseLabel: String?

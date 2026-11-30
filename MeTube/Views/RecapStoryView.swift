@@ -16,7 +16,7 @@ struct RecapOwner {
 
 /// The cards of a recap, in the order they're told. Cards with nothing to say are left out.
 enum RecapCard: Int, CaseIterable, Identifiable {
-    case intro, time, topChannel, channels, videos, music, podcasts, noListening, clock, rhythm, binge, finish, koTube, discoveries, moments, personality, summary
+    case intro, time, topChannel, channels, videos, interests, music, podcasts, noListening, clock, rhythm, binge, finish, koTube, discoveries, moments, personality, summary
 
     var id: Int { rawValue }
 
@@ -26,6 +26,7 @@ enum RecapCard: Int, CaseIterable, Identifiable {
             case .topChannel: !recap.topChannels.isEmpty
             case .channels: recap.topChannels.count >= 3
             case .videos: !recap.topVideos.isEmpty
+            case .interests: !recap.interests.isEmpty
             case .music: recap.music != nil
             case .podcasts: recap.podcasts != nil
             // Neither: one short card says so, rather than the story passing over it.
@@ -48,7 +49,7 @@ enum RecapCard: Int, CaseIterable, Identifiable {
     var duration: TimeInterval {
         switch self {
         case .intro, .noListening: 5
-        case .channels, .videos, .music, .podcasts, .clock, .moments, .personality: 9
+        case .channels, .videos, .interests, .music, .podcasts, .clock, .moments, .personality: 9
         default: 7
         }
     }
@@ -71,6 +72,7 @@ enum RecapCard: Int, CaseIterable, Identifiable {
         case .topChannel: RecapTheme(1, 0.55, 0.15, 0.95, 0.25, 0.45, 0.35, 0.05, 0.25)
         case .channels: RecapTheme(0.55, 0.3, 0.95, 0.25, 0.2, 0.75, 0.08, 0.06, 0.3)
         case .videos: RecapTheme(0.95, 0.2, 0.25, 0.95, 0.5, 0.15, 0.3, 0.05, 0.1)
+        case .interests: RecapTheme(0.2, 0.45, 0.95, 0.5, 0.2, 0.7, 0.07, 0.05, 0.25)
         case .music: RecapTheme(0.1, 0.8, 0.45, 0.05, 0.45, 0.55, 0.02, 0.1, 0.14)
         case .podcasts: RecapTheme(0.95, 0.5, 0.15, 0.6, 0.2, 0.55, 0.14, 0.05, 0.22)
         case .noListening: RecapTheme(0.3, 0.42, 0.55, 0.16, 0.22, 0.4, 0.05, 0.07, 0.16)
@@ -1323,6 +1325,7 @@ private struct RecapCardView: View {
         case .topChannel: TopChannelCard(recap: recap, caption: captions.topChannel)
         case .channels: ChannelsCard(recap: recap, caption: captions.channels)
         case .videos: VideosCard(recap: recap, caption: captions.videos, onPlay: onPlay)
+        case .interests: InterestsCard(recap: recap)
         case .music: MusicCard(recap: recap, caption: captions.music, onPlay: onPlay)
         case .podcasts: PodcastsCard(recap: recap, caption: captions.podcasts, onPlay: onPlay)
         case .noListening: NoListeningCard(recap: recap, caption: captions.listening)
@@ -1501,6 +1504,29 @@ private struct ChannelsCard: View {
         // As the last bar settles.
         .haptic(.impact(weight: .light, intensity: 0.8),
                 after: RecapBar.landing(order: recap.topChannels.count - 1))
+    }
+}
+
+private struct InterestsCard: View {
+    let recap: Recap
+
+    var body: some View {
+        CardLayout(eyebrow: "What you were into", caption: RecapLines.interestsCaption(recap)) {
+            VStack(alignment: .leading, spacing: 18 * RecapMetrics.scale) {
+                ForEach(Array(recap.interests.enumerated()), id: \.element) { offset, interest in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(interest.name).font(RecapMetrics.font(offset == 0 ? 30 : 20, .heavy)).lineLimit(1).minimumScaleFactor(0.7)
+                        RecapBar(fraction: interest.weight, order: offset, opacity: offset == 0 ? 0.95 : 0.55, height: 6)
+                        if !interest.video.isEmpty {
+                            Text(interest.video).font(RecapMetrics.font(13, .semibold)).opacity(0.8).lineLimit(1)
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                    .entrance(offset + 1)
+                }
+            }
+        }
+        .haptic(.impact(weight: .light, intensity: 0.8), after: RecapBar.landing(order: recap.interests.count - 1))
     }
 }
 

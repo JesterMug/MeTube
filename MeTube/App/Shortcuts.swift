@@ -107,6 +107,18 @@ struct PlayWatchLaterIntent: AppIntent {
     }
 }
 
+struct PickForMeIntent: AppIntent {
+    static let title: LocalizedStringResource = "Pick for Me"
+    static let description = IntentDescription("Chooses something from Watch Later that fits the time you have.")
+    static let supportedModes: IntentModes = .foreground
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        DeepLinkRouter.shared.open(.pickForMe)
+        return .result()
+    }
+}
+
 struct PlayLikedIntent: AppIntent {
     static let title: LocalizedStringResource = "Play Liked Videos"
     static let description = IntentDescription("Plays the videos you've liked.")

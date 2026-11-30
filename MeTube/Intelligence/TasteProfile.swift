@@ -1,3 +1,6 @@
+#if !os(macOS)
+import AVFAudio
+#endif
 import Foundation
 import Observation
 import os
@@ -26,8 +29,19 @@ struct TasteProfile: Codable, Sendable, Equatable {
     struct Music: Codable, Sendable, Equatable {
         var artists: [Entry] = []
         var genres: [Entry] = []
+        /// Decades ("1980s").
+        var eras: [Entry] = []
         /// The usual length of a sitting with music, in minutes.
         var sittingMinutes = 0
+
+        fileprivate enum CodingKeys: String, CodingKey { case artists, genres, eras, sittingMinutes }
+    }
+
+    /// A round number reached, or a long attachment.
+    struct Milestone: Codable, Sendable, Equatable, Identifiable {
+        var text: String
+        var date: Date
+        var id: String { text }
     }
 
     struct Rhythm: Codable, Sendable, Equatable {
@@ -37,7 +51,7 @@ struct TasteProfile: Codable, Sendable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case version, built, viewings, understood, music, topics, formats, channels, channelIds, people, moods, lengths, rhythms, avoid, current, themes
+        case version, built, viewings, understood, music, topics, formats, channels, channelIds, people, moods, lengths, rhythms, avoid, current, themes, languages, places, milestones
     }
 
     init() {}
@@ -61,6 +75,9 @@ struct TasteProfile: Codable, Sendable, Equatable {
         avoid = try values.decode([Entry].self, forKey: .avoid)
         current = try values.decode([Entry].self, forKey: .current)
         themes = try values.decodeIfPresent([Theme].self, forKey: .themes) ?? []
+        languages = try values.decodeIfPresent([Entry].self, forKey: .languages) ?? []
+        places = try values.decodeIfPresent([Rhythm].self, forKey: .places) ?? []
+        milestones = try values.decodeIfPresent([Milestone].self, forKey: .milestones) ?? []
     }
 
     var version = TasteProfile.version
@@ -87,6 +104,11 @@ struct TasteProfile: Codable, Sendable, Equatable {
     var current: [Entry] = []
     /// The topics gathered under a few names (Apple Intelligence's wording; the topics are always this record's own).
     var themes: [Theme] = []
+    /// Languages, by code.
+    var languages: [Entry] = []
+    /// What's played where: through headphones, a speaker, the car, a TV (`Rhythm.part`).
+    var places: [Rhythm] = []
+    var milestones: [Milestone] = []
 
     struct Theme: Codable, Sendable, Equatable, Identifiable {
         var name: String
@@ -110,6 +132,9 @@ struct TasteProfile: Codable, Sendable, Equatable {
             if let kind = formats.first(where: { $0.name == note.kind }) { score += kind.weight * 0.15 }
             // What's usually watched at this time of day.
             if let usual = rhythms.first(where: { $0.part == Self.part(of: now) })?.kinds.first(where: { $0.name == note.kind }) { score += usual.weight * 0.08 }
+            if let place = ListeningPlace.current, let usual = places.first(where: { $0.part == place })?.kinds.first(where: { $0.name == note.kind }) { score += usual.weight * 0.05 }
+            // A language hardly ever watched counts a little against it.
+            if let language = note.language, languages.reduce(0, { $0 + $1.evidence }) >= 30, !languages.contains(where: { $0.name == language }) { score -= 0.08 }
             score += min(0.15, moods.filter { note.moods.contains($0.name) }.reduce(0) { $0 + $1.weight * 0.08 })
         }
         let avoided = avoid.filter { words.contains($0.name) || $0.name == note?.kind || $0.name == video.author?.lowercased() }
@@ -229,6 +254,8 @@ enum TasteSignals {
 
     enum Act: String, Codable, Sendable {
         case shared, downloaded, searched, rewound, watchedTogether
+        /// Jumped to a chapter or turned captions on by hand; skipped forward through most of it.
+        case chapter, captioned, skippedThrough
 
         /// Towards liking it: far less than saying so.
         var weight: Double {
@@ -237,6 +264,9 @@ enum TasteSignals {
             case .downloaded: 0.6
             case .rewound: 0.35
             case .searched: 0.3
+            case .chapter: 0.25
+            case .captioned: 0.2
+            case .skippedThrough: -0.4
             }
         }
     }
@@ -250,11 +280,19 @@ enum TasteSignals {
         var at: Date
     }
 
+    struct Play: Codable, Sendable, Equatable {
+        var videoId: String
+        var place: String
+        var at: Date
+    }
+
     struct Store: Codable, Sendable, Equatable {
         var said: [Said] = []
         /// Names removed in Settings: never put back.
         var removed: Set<String> = []
         var signs: [Sign] = []
+        /// Where videos were played (the last few hundred).
+        var plays: [Play] = []
         /// When it was all erased: anything older, from any device, stays gone.
         var erased: Date?
 
@@ -265,11 +303,13 @@ enum TasteSignals {
             let values = try decoder.container(keyedBy: CodingKeys.self)
             said = try values.decodeIfPresent([Said].self, forKey: .said) ?? []
             removed = try values.decodeIfPresent(Set<String>.self, forKey: .removed) ?? []
-            signs = try values.decodeIfPresent([Sign].self, forKey: .signs) ?? []
+            // (One from a newer version, of a kind this one doesn't know, is passed over.)
+            signs = try values.decodeIfPresent([Known<Sign>].self, forKey: .signs)?.compactMap(\.value) ?? []
+            plays = try values.decodeIfPresent([Play].self, forKey: .plays) ?? []
             erased = try values.decodeIfPresent(Date.self, forKey: .erased)
         }
 
-        private enum CodingKeys: String, CodingKey { case said, removed, signs, erased }
+        private enum CodingKeys: String, CodingKey { case said, removed, signs, plays, erased }
 
         func encode(to encoder: Encoder) throws {
             var values = encoder.container(keyedBy: CodingKeys.self)
@@ -277,10 +317,16 @@ enum TasteSignals {
             // In order, so the same thing is always the same bytes.
             try values.encode(removed.sorted(), forKey: .removed)
             try values.encode(signs, forKey: .signs)
+            try values.encode(plays, forKey: .plays)
             try values.encodeIfPresent(erased, forKey: .erased)
         }
 
-        var isEmpty: Bool { said.isEmpty && removed.isEmpty && signs.isEmpty && erased == nil }
+        var isEmpty: Bool { said.isEmpty && removed.isEmpty && signs.isEmpty && plays.isEmpty && erased == nil }
+    }
+
+    private struct Known<Value: Decodable>: Decodable {
+        var value: Value?
+        init(from decoder: Decoder) throws { value = try? Value(from: decoder) }
     }
 
     private static let lock = OSAllocatedUnfairLock()
@@ -300,6 +346,7 @@ enum TasteSignals {
             body(&store)
             store.said = Array(store.said.sorted { $0.at < $1.at }.suffix(300))
             store.signs = Array(store.signs.sorted { $0.at < $1.at }.suffix(400))
+            store.plays = Array(store.plays.sorted { $0.at < $1.at }.suffix(300))
             if let data = try? JSONEncoder().encode(store) { TasteProfile.write(data, to: file(profile)) }
         }
     }
@@ -325,6 +372,18 @@ enum TasteSignals {
         }
     }
 
+    /// Where a video was played, once a day for each video and place.
+    static func played(_ videoId: String, at place: String, profile: String = Profiles.currentId) {
+        guard TasteProfile.isEnabled, WatchLog.isEnabled else { return }
+        let play = Play(videoId: videoId, place: place, at: .now)
+        Task.detached(priority: .utility) {
+            change(profile) { store in
+                guard !store.plays.contains(where: { $0.videoId == videoId && $0.place == place && play.at.timeIntervalSince($0.at) < 86_400 }) else { return }
+                store.plays.append(play)
+            }
+        }
+    }
+
     static func remove(_ name: String, profile: String = Profiles.currentId) {
         change(profile) { $0.removed.insert(name) }
     }
@@ -342,9 +401,11 @@ enum TasteSignals {
             store.said = Array(words.values)
             store.removed.formUnion(theirs.removed)
             for sign in theirs.signs where !store.signs.contains(sign) { store.signs.append(sign) }
+            for play in theirs.plays where !store.plays.contains(play) { store.plays.append(play) }
             if let erased {
                 store.said.removeAll { $0.at < erased }
                 store.signs.removeAll { $0.at < erased }
+                store.plays.removeAll { $0.at < erased }
             }
         }
         return load(profile)
@@ -380,13 +441,14 @@ extension TasteProfile {
     private static let halfLife: TimeInterval = 45 * 86_400
 
     /// Pure: the same viewings always make the same record.
-    static func build(from viewings: [Viewing], said: [TasteSignals.Said] = [], signs: [TasteSignals.Sign] = [], artists library: [String: Double] = [:],
+    static func build(from viewings: [Viewing], said: [TasteSignals.Said] = [], signs: [TasteSignals.Sign] = [], plays: [TasteSignals.Play] = [], artists library: [String: Double] = [:],
                       removed: Set<String> = [], now: Date = .now,
                       note: (String) -> VideoNote? = VideoNotes.of) -> TasteProfile {
         struct Tally { var weight = 0.0, recent = 0.0, before = 0.0, count = 0, first = Date.distantFuture, last = Date.distantPast }
         var topics: [String: Tally] = [:], formats: [String: Tally] = [:], channels: [String: Tally] = [:], people: [String: Tally] = [:]
         var moods: [String: Tally] = [:], artists: [String: Tally] = [:], genres: [String: Tally] = [:], avoid: [String: Tally] = [:]
-        var parts: [String: [String: Tally]] = [:]
+        var parts: [String: [String: Tally]] = [:], places: [String: [String: Tally]] = [:]
+        var eras: [String: Tally] = [:], languages: [String: Tally] = [:]
         var names: [String: String] = [:]
         var lengths = ["short": 0.0, "medium": 0.0, "long": 0.0]
         var musicSittings: [Double] = []
@@ -425,6 +487,7 @@ extension TasteProfile {
                 let artist = WatchKind.artistName(fromChannel: viewing.channelName ?? "")
                 add(artist, weight, at: viewing.startedAt, to: &artists)
                 if let genre = found?.genre { add(genre, weight, at: viewing.startedAt, to: &genres) }
+                if let era = found?.era { add("\(era)s", weight, at: viewing.startedAt, to: &eras) }
                 if viewing.seconds > 60 { musicSittings.append(viewing.seconds / 60) }
             } else {
                 for topic in found?.topics ?? [] { add(topic, weight, at: viewing.startedAt, to: &topics) }
@@ -437,6 +500,7 @@ extension TasteProfile {
                     for topic in found?.topics ?? [] { add(topic, 0.25 * fade, at: viewing.startedAt, to: &avoid) }
                 }
             }
+            if let language = found?.language { add(language, weight, at: viewing.startedAt, to: &languages) }
             if let found {
                 add(viewing.isMusic ? "music" : found.kind, weight, at: viewing.startedAt, to: &parts[part(of: viewing.startedAt), default: [:]])
             }
@@ -457,7 +521,13 @@ extension TasteProfile {
         for sign in signs where sign.at <= now {
             let fade = pow(0.5, now.timeIntervalSince(sign.at) / halfLife)
             let subjects = note(sign.videoId)?.topics ?? TitleWords.of(sign.text).filter { $0.count >= 4 && !TitleWords.common.contains($0) }
-            for topic in subjects.prefix(6) { add(topic, sign.act.weight * fade, at: sign.at, to: &topics) }
+            for topic in subjects.prefix(6) {
+                if sign.act.weight >= 0 { add(topic, sign.act.weight * fade, at: sign.at, to: &topics) } else { add(topic, -sign.act.weight * fade, at: sign.at, to: &avoid) }
+            }
+        }
+        for play in plays where play.at <= now {
+            guard let found = note(play.videoId) else { continue }
+            add(found.kind, pow(0.5, now.timeIntervalSince(play.at) / halfLife), at: play.at, to: &places[play.place, default: [:]])
         }
         // The Apple Music library, where it was allowed: artists someone chose to keep.
         for (artist, weight) in library { add(artist, weight, at: now.addingTimeInterval(-15 * 86_400), to: &artists) }
@@ -475,7 +545,7 @@ extension TasteProfile {
             .prefix(limit).map { $0 }
         }
 
-        record.music = Music(artists: entries(artists, limit: 60), genres: entries(genres, limit: 15),
+        record.music = Music(artists: entries(artists, limit: 60), genres: entries(genres, limit: 15), eras: entries(eras, limit: 8),
                              sittingMinutes: musicSittings.isEmpty ? 0 : Int(musicSittings.sorted()[musicSittings.count / 2]))
         record.topics = entries(topics, limit: 80, least: 2)
         record.formats = entries(formats, limit: 20)
@@ -493,6 +563,9 @@ extension TasteProfile {
         record.rhythms = ["morning", "afternoon", "evening", "night"].compactMap { part in
             parts[part].map { Rhythm(part: part, kinds: entries($0, limit: 4)) }
         }
+        record.languages = entries(languages, limit: 8, least: 2)
+        record.places = places.keys.sorted().map { Rhythm(part: $0, kinds: entries(places[$0] ?? [:], limit: 4)) }
+        record.milestones = milestones(in: viewings, names: names.filter { !removed.contains($0.value) }, now: now)
         // Avoided only when it's plainly more than it's watched.
         let wanted = Dictionary(record.topics.map { ($0.name, $0.weight) }, uniquingKeysWith: { first, _ in first })
         record.avoid = avoid.filter { $0.value.weight >= 1 && $0.value.weight > (topics[$0.key]?.weight ?? 0) }
@@ -502,6 +575,66 @@ extension TasteProfile {
             .sorted { ($0.weight, $1.name) > ($1.weight, $0.name) }
         record.current = record.topics.filter { $0.trend > 0.25 && $0.last >= fortnight && (wanted[$0.name] ?? 0) > 0.15 }.prefix(10).map { $0 }
         return record
+    }
+}
+
+extension TasteProfile.Music {
+    /// (An earlier version's has no eras.)
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(artists: try values.decode([TasteProfile.Entry].self, forKey: .artists), genres: try values.decode([TasteProfile.Entry].self, forKey: .genres),
+                  eras: try values.decodeIfPresent([TasteProfile.Entry].self, forKey: .eras) ?? [], sittingMinutes: try values.decode(Int.self, forKey: .sittingMinutes))
+    }
+}
+
+extension TasteProfile {
+    /// Round numbers reached in the last year, newest first: viewings in all, and of one channel or artist.
+    static func milestones(in viewings: [Viewing], names: [String: String], now: Date) -> [Milestone] {
+        var found: [Milestone] = []
+        let watched = viewings.filter { !$0.liked && $0.startedAt <= now }.sorted { $0.startedAt < $1.startedAt }
+        for count in [100, 500, 1_000, 2_500, 5_000] where watched.count >= count {
+            found.append(Milestone(text: "\(count.formatted()) videos in a year", date: watched[count - 1].startedAt))
+        }
+        var counts: [String: Int] = [:]
+        for viewing in watched {
+            guard let id = viewing.channelId, !id.isEmpty, let name = names[id] else { continue }
+            counts[id, default: 0] += 1
+            if [50, 100, 250, 500].contains(counts[id] ?? 0) {
+                let who = viewing.isMusic ? WatchKind.artistName(fromChannel: name) : name
+                found.append(Milestone(text: viewing.isMusic ? "\(counts[id] ?? 0) plays of \(who)" : "\(counts[id] ?? 0) videos from \(who)", date: viewing.startedAt))
+            }
+        }
+        return Array(found.sorted { $0.date > $1.date }.prefix(8))
+    }
+}
+
+/// Where the sound is going just now: headphones, the device's speaker, the car, a TV. Nil where that
+/// can't be told.
+enum ListeningPlace {
+    static var current: String? {
+        #if os(tvOS)
+        return "tv"
+        #elseif os(macOS)
+        return nil
+        #else
+        guard let port = AVAudioSession.sharedInstance().currentRoute.outputs.first?.portType else { return nil }
+        switch port {
+        case .headphones, .bluetoothA2DP, .bluetoothLE, .bluetoothHFP: return "headphones"
+        case .builtInSpeaker, .builtInReceiver: return "speaker"
+        case .carAudio: return "car"
+        case .airPlay, .HDMI: return "tv"
+        default: return nil
+        }
+        #endif
+    }
+
+    static func name(_ place: String) -> String {
+        switch place {
+        case "headphones": "Headphones"
+        case "speaker": "Speaker"
+        case "car": "Car"
+        default: "TV"
+        }
     }
 }
 
@@ -536,7 +669,7 @@ extension LibraryMaintenance {
     func buildTasteProfile(profile: String) -> TasteProfile {
         syncSignals(profile: profile)
         let signals = TasteSignals.load(profile)
-        var record = TasteProfile.build(from: tasteViewings(profile: profile), said: signals.said, signs: signals.signs,
+        var record = TasteProfile.build(from: tasteViewings(profile: profile), said: signals.said, signs: signals.signs, plays: signals.plays,
                                         artists: AppleMusicLibrary.artists(profile), removed: signals.removed)
         record.themes = TasteProfile.saved(profile).themes.filter { theme in theme.topics.contains { name in record.topics.contains { $0.name == name } } }
         if let theirs = syncedTaste(profile: profile, over: record) {

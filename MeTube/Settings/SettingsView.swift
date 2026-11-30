@@ -371,6 +371,13 @@ struct SettingsView: View {
                 }
             Button("Restore from Backup…", systemImage: "clock.arrow.circlepath") { pick(.backup) }
                 .disabled(appState.libraryWork != nil)
+                .fileImporter(isPresented: $picking, allowedContentTypes: pickKind.types) { result in
+                    guard case .success(let url) = result else { return }
+                    switch pickKind {
+                    case .takeout: appState.importFromTakeout(at: url, into: context)
+                    case .backup: appState.restoreBackup(from: url)
+                    }
+                }
             if let work = appState.libraryWork {
                 if let fraction = appState.libraryProgress {
                     ProgressView(value: fraction) { Text(work).foregroundStyle(.muted) }
@@ -389,13 +396,6 @@ struct SettingsView: View {
             SettingsHeading("Import and Backup")
         } footer: {
             Text(Self.takeoutHint)
-        }
-        .fileImporter(isPresented: $picking, allowedContentTypes: pickKind.types) { result in
-            guard case .success(let url) = result else { return }
-            switch pickKind {
-            case .takeout: appState.importFromTakeout(at: url, into: context)
-            case .backup: appState.restoreBackup(from: url)
-            }
         }
     }
 
@@ -665,16 +665,16 @@ private struct NotificationsSection: View {
                     }
                 }
             }))
+                .alert("Notifications Are Off", isPresented: $deniedAlert) {
+                    Button("OK", role: .cancel) {}
+                } message: {
+                    Text("Allow notifications for KoTube in System Settings to hear about new videos.")
+                }
             if !allChannels {
                 LabeledContent("Channels with the Bell", value: belled.isEmpty ? "None" : "\(belled.count)")
             }
         } header: {
             Text("New Video Notifications")
-        }
-        .alert("Notifications Are Off", isPresented: $deniedAlert) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text("Allow notifications for KoTube in System Settings to hear about new videos.")
         }
     }
 }

@@ -47,7 +47,7 @@ struct ChaptersRow: View {
                         HStack(alignment: .top, spacing: 12) {
                             ForEach(session.chapters) { chapter in
                                 ChapterCard(chapter: chapter, isCurrent: chapter == session.currentChapter) {
-                                    session.seek(to: chapter.start)
+                                    session.jump(to: chapter)
                                 }
                                 .id(chapter.start)
                             }

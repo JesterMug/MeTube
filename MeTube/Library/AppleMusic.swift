@@ -389,6 +389,12 @@ struct AppleMusicRow: View {
         .hoverLift()
         .accessibilityLabel("\(song.title) by \(song.artist), found on Apple Music")
         .accessibilityHint("Opens the song in Apple Music")
+        #if os(iOS)
+        .environment(\.openURL, OpenURLAction { _ in
+            PictureInPictureOwner.leavingForMusic()
+            return .systemAction
+        })
+        #endif
     }
 }
 #endif

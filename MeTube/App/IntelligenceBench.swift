@@ -85,7 +85,7 @@ extension EngineCheck {
             print("Watch Later: \(candidates.count) videos, \(read.count) read")
             for candidate in read.prefix(8) { print("  \(candidate.video.title.prefix(55))  →  \(ThumbnailWords.of(candidate.video.id).joined(separator: " "))") }
             let ranked = PickForMe.ranked(candidates, minutes: nil, taste: taste, progress: [:])
-            for mood in ["something calm", "nature", "science", "design", "business", "self improvement", "philosophy", "programming"] {
+            for mood in ["something calm", "nature", "science", "design", "business", "self improvement", "philosophy", "programming", "funny videos about animals", "something to learn from", "something calm and relaxing", "psychology"] {
                 guard let words = try? await PickForMe.words(for: mood) else { print("\n“\(mood)”: no words"); continue }
                 let titled = ranked.filter { !Set(TitleWords.of($0.video.title) + TitleWords.of($0.video.author ?? "")).isDisjoint(with: words) }
                 let titledIds = Set(titled.map(\.video.id))

@@ -398,6 +398,50 @@ extension EngineCheck {
                 expect("taste: why a video was chosen", record.reasons(for: noteVideo("y", "Chess traps")), ["You've been watching more about chess"])
                 let coded = try? JSONDecoder().decode(TasteProfile.self, from: JSONEncoder().encode(record))
                 expect("taste: the record survives being saved", coded == record, true)
+                // A record kept by an earlier version, and a sign from a newer one.
+                if var old = try? JSONSerialization.jsonObject(with: JSONEncoder().encode(record)) as? [String: Any], var music = old["music"] as? [String: Any] {
+                    for key in ["languages", "places", "milestones", "themes"] { old[key] = nil }
+                    music["eras"] = nil
+                    old["music"] = music
+                    let read = (try? JSONSerialization.data(withJSONObject: old)).flatMap { try? JSONDecoder().decode(TasteProfile.self, from: $0) }
+                    expect("taste: an earlier version's record is read", read?.topics.map(\.name) ?? [], record.topics.map(\.name))
+                }
+                let newerSigns = try? JSONDecoder().decode(TasteSignals.Store.self, from: Data(#"{"signs":[{"act":"unheardOf","videoId":"a","text":"A","at":0},{"act":"shared","videoId":"b","text":"B","at":0}]}"#.utf8))
+                expect("taste: an unknown sign is passed over", newerSigns?.signs.map(\.videoId) ?? [], ["b"])
+                var eraNotes = tasteNotes
+                eraNotes["song"]?.era = 1980
+                eraNotes["song"]?.language = "ja"
+                let wider = TasteProfile.build(from: (0..<60).map { viewing("song", Double($0), channel: "YOASOBI", music: true, seconds: 200) },
+                                               signs: [TasteSignals.Sign(act: .skippedThrough, videoId: "whale", text: "", at: tasteNow), TasteSignals.Sign(act: .chapter, videoId: "chess", text: "", at: tasteNow)],
+                                               plays: [TasteSignals.Play(videoId: "song", place: "car", at: tasteNow)], now: tasteNow, note: { eraNotes[$0] })
+                expect("taste: decades, languages, places and milestones",
+                       [wider.music.eras.map(\.name), wider.languages.map(\.name), wider.places.map { "\($0.part) \($0.kinds.map(\.name).joined())" }, wider.milestones.map(\.text)],
+                       [["1980s"], ["ja"], ["car music"], ["50 plays of YOASOBI"]])
+                expect("taste: skipping through one video isn't disliking it", wider.avoid.count, 0)
+                #if !os(tvOS)
+                expect("notes: the decade a song came out", [VideoNotes.decade(in: "℗ 1984 EMI\nReleased on: 1975-10-31"), VideoNotes.decade(in: "© 2011 XL"), VideoNotes.decade(in: "Filmed in 1999")], [1970, 2010, nil])
+                expect("notes: the language", ["Comment préparer une bonne soupe à la maison", "夜に駆ける 歌ってみた"].compactMap { VideoNotes.language(of: $0) }, ["fr", "ja"])
+                expect("mood: a subject asked for must be what it's about, however it feels",
+                       PickForMe.picks(from: moodVideos, for: PickForMe.Ask(words: ["whale"], moods: ["relaxing"], subjects: ["whale"]), note: { notes[$0] }).count, 0)
+                expect("mood: and is found by subject",
+                       PickForMe.picks(from: moodVideos, for: PickForMe.Ask(words: ["whale"], moods: [], subjects: ["whale"]), note: { notes[$0] }).map(\.video.id), ["n3"])
+                let meant = PickForMe.Ask(words: ["space"], moods: [], near: ["galaxy": "space", "planet": "space"])
+                let spaceNotes = ["s1": VideoNote(kind: "documentary", topics: ["galaxy", "planet"], moods: [], energy: 1, seriousness: 1, isDark: false),
+                                  "s2": VideoNote(kind: "review", topics: ["galaxy", "phone"], moods: [], energy: 1, seriousness: 1, isDark: false)]
+                expect("mood: close in meaning counts, one near word alone doesn't",
+                       PickForMe.picks(from: [noteVideo("s1", "Beyond"), noteVideo("s2", "Hands On")].map { PickForMe.Candidate(video: $0, length: 600, addedAt: .now) }, for: meant, note: { spaceNotes[$0] }).map(\.video.id), ["s1"])
+                #endif
+                // Recap's subjects: several videos each, not the same videos twice, nothing dark.
+                var subjectVideos: [String: LibraryMaintenance.VideoTally] = [:]
+                for number in 0..<18 { subjectVideos["v\(number)"] = LibraryMaintenance.VideoTally(title: "Video \(number)", channel: nil, length: 600, weight: Double(600 - number)) }
+                func subjectNote(_ id: String) -> VideoNote? {
+                    guard let number = Int(id.dropFirst()) else { return nil }
+                    let topics = [["chess", "opening"], ["whale"], ["baking"], ["murder"]][min(number / 5, 3)]
+                    return VideoNote(kind: "other", topics: topics, moods: [], energy: 1, seriousness: 1, isDark: topics == ["murder"])
+                }
+                let subjects = LibraryMaintenance.interests(in: subjectVideos, note: subjectNote)
+                expect("recap: what it was about", subjects.map(\.name), ["Chess", "Whale", "Baking"])
+                expect("recap: too little known, nothing said", LibraryMaintenance.interests(in: subjectVideos, note: { _ in nil }).count, 0)
                 #if !os(tvOS)
                 expect("taste: themes hold only the record's own topics",
                        TasteThemes.accepted([("chess", ["chess", "opening", "invented"]), ("One", ["whale"]), ("Chess", ["tactic", "endgame"])],

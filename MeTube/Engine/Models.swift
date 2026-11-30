@@ -440,23 +440,43 @@ extension YouTubeEngine {
     /// - Parameters:
     ///   - avoid: routes that already failed for this video.
     ///   - route: only this route (debugging).
-    func video(_ id: String, avoid: [String] = [], route: String? = nil) async throws -> VideoDetails {
+    ///   - fresh: asked again whatever is held (a download, which needs its links for a long while).
+    func video(_ id: String, avoid: [String] = [], route: String? = nil, fresh: Bool = false) async throws -> VideoDetails {
+        // After a refused stream (`avoid`), or one route only: always afresh.
+        if !avoid.isEmpty || route != nil || fresh {
+            if isShared { RequestCache.shared.forget("video|\(id)") }
+            return try await fetchVideo(id, avoid: avoid, route: route)
+        }
+        return try await cached("video|\(id)", lasting: 180, keepIf: { !$0.isLive }) { try await self.fetchVideo(id, avoid: [], route: nil) }
+    }
+
+    private func fetchVideo(_ id: String, avoid: [String], route: String?) async throws -> VideoDetails {
         var args: [String: Any] = ["id": id, "avoid": avoid]
         if let route { args["route"] = route }
         return try await call("video", args)
     }
 
     func watchExtras(_ id: String) async throws -> WatchExtras {
-        try await call("watchExtras", ["id": id])
+        try await cached("extras|\(id)", lasting: 300) { try await self.call("watchExtras", ["id": id]) }
     }
 
     func musicRadio(_ id: String) async throws -> MusicRadio {
-        try await call("musicRadio", ["id": id])
+        try await cached("radio|\(id)", lasting: 900) { try await self.call("musicRadio", ["id": id]) }
     }
 
     func videoKind(_ id: String) async throws -> VideoKind {
-        try await call("videoKind", ["id": id])
+        try await cached("kind|\(id)", lasting: 900) { try await self.call("videoKind", ["id": id]) }
     }
+
+    /// The app's own engine's answers are shared and kept a little while; one being tried out
+    /// (an update being tested) always asks.
+    private func cached<Value: Sendable>(_ key: String, lasting seconds: TimeInterval, keepIf: @escaping @Sendable (Value) -> Bool = { _ in true },
+                                         fetch: @escaping @Sendable () async throws -> Value) async throws -> Value {
+        guard isShared else { return try await fetch() }
+        return try await RequestCache.shared.value(key, lasting: seconds, keepIf: keepIf, fetch: fetch)
+    }
+
+    private var isShared: Bool { self === YouTubeEngine.shared }
 
     func comments(_ id: String, continuation: String? = nil) async throws -> CommentPage {
         var args: [String: Any] = ["id": id]

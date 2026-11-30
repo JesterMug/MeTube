@@ -124,10 +124,29 @@ enum SiriLearning {
     private static var told = Set<String>()
 
     static func playedPlaylist(id: String, name: String, count: Int) {
+        guard id != Playlist.watchLaterId else {
+            if told.insert("watchLater").inserted { Task { _ = try? await IntentDonationManager.shared.donate(intent: PlayWatchLaterIntent()) } }
+            return
+        }
+        guard id != Playlist.likedId else {
+            if told.insert("liked").inserted { Task { _ = try? await IntentDonationManager.shared.donate(intent: PlayLikedIntent()) } }
+            return
+        }
         guard !id.hasPrefix(SharedPlaylist.idPrefix), told.insert("playlist:\(id)").inserted else { return }
         let intent = PlayPlaylistIntent()
         intent.playlist = PlaylistEntity(id: id, name: name, count: count)
         Task { _ = try? await IntentDonationManager.shared.donate(intent: intent) }
+    }
+
+    /// The video most recently watched, taken up again.
+    static func continuedWatching() {
+        guard told.insert("continue").inserted else { return }
+        Task { _ = try? await IntentDonationManager.shared.donate(intent: ContinueWatchingIntent()) }
+    }
+
+    static func pickedForMe() {
+        guard told.insert("pickForMe").inserted else { return }
+        Task { _ = try? await IntentDonationManager.shared.donate(intent: PickForMeIntent()) }
     }
 
     /// Channels you follow only: those are the ones Siri can name.

@@ -58,6 +58,7 @@ final class YouTubeEngine: @unchecked Sendable {
     /// Settings › Show Shorts changed: tell the loaded engine.
     func applyShortsPreference() {
         let shorts = PlaybackPreferences.showShorts
+        RequestCache.shared.forgetAll()
         queue.async { self.context?.evaluateScript("engine.configure({ shorts: \(shorts) })") }
     }
 
@@ -78,6 +79,7 @@ final class YouTubeEngine: @unchecked Sendable {
 
     /// Switch to another youtubei.js. Calls already running finish on the old context; new calls use the new one.
     func reload(with library: EngineLibrary) {
+        RequestCache.shared.forgetAll()
         queue.async {
             if let old = self.context { self.retired.append(old) }
             self.context = nil

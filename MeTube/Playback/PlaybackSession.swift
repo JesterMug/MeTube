@@ -378,15 +378,27 @@ final class PlaybackSession {
         player.seek(to: CMTime(seconds: clamped, preferredTimescale: 600), toleranceBefore: tolerance, toleranceAfter: tolerance)
     }
 
+    /// Chosen by hand: a part someone wanted.
+    func jump(to chapter: Chapter) {
+        TasteSignals.note(.chapter, videoId: videoId, text: details.title)
+        seek(to: chapter.start)
+    }
+
     func skip(by delta: Double) {
         if delta < 0 {
             rewinds += 1
             // Gone back over, again and again: something worth hearing twice.
             if rewinds == 3 { TasteSignals.note(.rewound, videoId: videoId, text: details.title) }
+        } else {
+            skipsForward += 1
+            // Hurried through: not so interesting after all (a long one, a lot of it).
+            if skipsForward == 12, let length = duration, length > 300, length < 3600 { TasteSignals.note(.skippedThrough, videoId: videoId, text: details.title) }
         }
         seek(to: currentPosition + delta)
     }
     @ObservationIgnored private var rewinds = 0
+    @ObservationIgnored private var skipsForward = 0
+    @ObservationIgnored private var placeNoted = false
 
     /// The watch page went away (or was covered by another): pause and remember the position. The
     /// player stays ready in case you come back. In SharePlay, detach instead so the group keeps going.
@@ -475,6 +487,10 @@ final class PlaybackSession {
         let buffering = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
         if isBuffering != buffering { isBuffering = buffering }
         noteConnection(buffering: buffering && playing)
+        if !placeNoted, playing, seconds > 45 {
+            placeNoted = true
+            if let place = ListeningPlace.current { TasteSignals.played(videoId, at: place) }
+        }
         countData()
         if !nearEndTold, playing, !isLive, let length = duration, length > 60, length - seconds < 30 {
             nearEndTold = true
@@ -791,11 +807,14 @@ final class PlaybackSession {
         }
     }
 
+    func noteCaptions() { TasteSignals.note(.captioned, videoId: videoId, text: details.title) }
+
     /// C key: captions on (preferring a human-made track) or off.
     func toggleCaptions() {
         if selectedCaption != nil {
             selectCaption(nil)
         } else {
+            noteCaptions()
             selectCaption(captionTracks.first { !$0.isAuto } ?? captionTracks.first)
         }
     }
@@ -1155,7 +1174,7 @@ final class PlaybackSession {
             let current = currentChapter
             let chapterActions = chapters.map { chapter in
                 UIAction(title: chapter.title, subtitle: formatDuration(Int(chapter.start)),
-                         state: chapter == current ? .on : .off) { [weak self] _ in self?.seek(to: chapter.start) }
+                         state: chapter == current ? .on : .off) { [weak self] _ in self?.jump(to: chapter) }
             }
             items.append(UIMenu(title: "Chapters", image: UIImage(systemName: "list.bullet"), children: chapterActions))
         }

@@ -191,8 +191,14 @@ enum DemoLaunch {
     /// months, weekdays and hours, so every recap card has something to show. Only when the log is empty.
     @MainActor
     static func seedWatchLog(_ context: ModelContext) {
-        guard CommandLine.arguments.contains("--demo-recap-seed"),
-              ((try? context.fetchCount(FetchDescriptor<WatchSession>(predicate: WatchSession.inProfile))) ?? 0) == 0 else { return }
+        guard CommandLine.arguments.contains("--demo-recap-seed") else { return }
+        // What the sample videos are about (kept in memory only), for Recap's subjects.
+        for (index, subjects) in [["chess", "opening"], ["gaming", "hardware"], ["baking", "bread"]].enumerated() {
+            for offset in 0..<4 {
+                VideoNotes.add(VideoNote(kind: "explainer", topics: subjects, moods: ["educational"], energy: 1, seriousness: 1, isDark: false), for: "demoSeen\(index)\(offset)a")
+            }
+        }
+        guard ((try? context.fetchCount(FetchDescriptor<WatchSession>(predicate: WatchSession.inProfile))) ?? 0) == 0 else { return }
         let videos: [(id: String, title: String, channel: String, channelName: String, length: Int)] = [
             ("aqz-KE-bpKQ", "Big Buck Bunny 60fps 4K", "UCSMOQeBJ2RAnuFungnQOxLg", "Blender", 635),
             ("jNQXAC9IVRw", "Me at the zoo", "UC4QobU6STFB0P71PMvOGN5A", "jawed", 19),
@@ -232,6 +238,7 @@ enum DemoLaunch {
             ("UCdemoChessCorner00000000", "ChessCorner", ["Chess opening traps you must know", "The Sicilian Defense explained", "Chess endgames beginners get wrong",
                                                           "World Chess Championship analysis"]),
             ("UCdemoCircuitLab000000000", "Circuit Lab", ["Building a silent gaming PC", "Is this GPU worth it?", "The gaming PC nobody asked for"]),
+            ("UCJHA_jMfCvEnv-3kRjTCQXw", "Babish Culinary Universe", ["Sourdough bread from scratch", "The perfect focaccia", "Every mistake in a first loaf", "Brioche, slowly"]),
         ]
         for (index, entry) in followed.enumerated() {
             for (offset, title) in entry.titles.enumerated() {

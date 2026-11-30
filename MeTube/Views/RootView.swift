@@ -139,6 +139,7 @@ struct RootView: View {
             // The widgets' lists, and on Apple TV the Top Shelf's.
             Task { await WidgetShelfWriter.update() }
             NowPlaying.shared.context = context
+            Connection.shared.start()
             // Off the main thread: nothing at launch should wait on the library being read.
             Task { await LibraryMaintenance.background().foldImportedLikes() }
             #if !os(tvOS)

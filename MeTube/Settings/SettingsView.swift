@@ -73,6 +73,7 @@ struct SettingsView: View {
                 macPage {
                     playbackSection
                     miniPlayerSection
+                    DataSaverSection()
                     sponsorSection
                 }
             }
@@ -125,6 +126,7 @@ struct SettingsView: View {
                 settingsLink("Playback", "play.fill", Color.red) {
                     playbackSection
                     miniPlayerSection
+                    DataSaverSection()
                     DownloadsSettingsSection()
                 }
                 settingsLink("Appearance and Content", "circle.lefthalf.filled", Color.orange) {
@@ -575,6 +577,32 @@ private struct EngineSection: View {
         .animation(.smooth, value: dns.status)
     }
 }
+
+#if !os(tvOS)
+/// Settings › Data Saver.
+private struct DataSaverSection: View {
+    @AppStorage(DataSaver.key) private var saves = false
+
+    var body: some View {
+        Section {
+            Toggle("Data Saver", isOn: $saves)
+                .tint(.metubeRed)
+                .onChange(of: saves) { DataSaver.refresh() }
+            #if os(iOS)
+            LabeledContent("Mobile Data This Month", value: DataUsage.mobileThisMonth > 0 ? formatBytes(DataUsage.mobileThisMonth) : "None")
+            #endif
+        } header: {
+            Text("Data")
+        } footer: {
+            #if os(iOS)
+            Text("On mobile data, a hotspot or in Low Data Mode, Auto plays up to 480p and pictures are smaller.")
+            #else
+            Text("On a hotspot or in Low Data Mode, Auto plays up to 480p and pictures are smaller.")
+            #endif
+        }
+    }
+}
+#endif
 
 #if !os(tvOS)
 /// Settings › Downloads: auto-tidy, space used, delete all.

@@ -91,6 +91,15 @@ final class PlaybackSession {
     @ObservationIgnored var onStreamFailed: (() -> Void)?
     @ObservationIgnored private var itemStatusObservation: NSKeyValueObservation?
     @ObservationIgnored var onStateChange: (() -> Void)?
+    /// Told once, half a minute before the end.
+    @ObservationIgnored var onNearEnd: (() -> Void)?
+    @ObservationIgnored private var nearEndTold = false
+    /// It has been waiting for data for a few seconds: said over the picture.
+    private(set) var isConnectionWeak = false
+    @ObservationIgnored private var bufferingSince: Date?
+    /// Bytes of this item's traffic already counted (see `DataUsage`).
+    @ObservationIgnored private var countedBytes: Int64 = 0
+    @ObservationIgnored private var lastCounted = Date.distantPast
     /// The length last reported, so the lock screen learns it once the stream has loaded.
     @ObservationIgnored private var reportedDuration: Double?
     @ObservationIgnored private var backgroundObserver: NSObjectProtocol?
@@ -207,7 +216,11 @@ final class PlaybackSession {
         // so a swipe-away or ⌘Q never loses where you were.
         backgroundObserver = NotificationCenter.default.addObserver(forName: Self.backgroundNotification, object: nil,
                                                                     queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { guard let self else { return }; self.savePosition(self.currentPosition, force: true) }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.savePosition(self.currentPosition, force: true)
+                self.setBehindScreen(true)
+            }
         }
         #if !os(macOS)
         // Back from the background: the system paused the video and may have let go of its picture,
@@ -215,12 +228,15 @@ final class PlaybackSession {
         foregroundObserver = NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification,
                                                                     object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, !self.isStopped, self.player.currentItem?.status == .readyToPlay else { return }
+                guard let self, !self.isStopped else { return }
+                self.setBehindScreen(false)
+                guard self.player.currentItem?.status == .readyToPlay else { return }
                 self.player.seek(to: self.player.currentTime(), toleranceBefore: .zero, toleranceAfter: .zero)
             }
         }
         #endif
         item.preferredMaximumResolution = resolution(forCap: cap)
+        applyBuffer()
         observe(item)
         watchDeviceHeat()
         updateAutoLimit()
@@ -446,6 +462,12 @@ final class PlaybackSession {
         if isPlaying != playing { isPlaying = playing; updateStayAwake() }
         let buffering = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
         if isBuffering != buffering { isBuffering = buffering }
+        noteConnection(buffering: buffering && playing)
+        countData()
+        if !nearEndTold, playing, !isLive, let length = duration, length > 60, length - seconds < 30 {
+            nearEndTold = true
+            onNearEnd?()
+        }
         watchTime.tick(playing: playing && !buffering)
         if isMuted != player.isMuted { isMuted = player.isMuted }
         if let item = player.currentItem {
@@ -480,6 +502,31 @@ final class PlaybackSession {
             refreshTVControls()
         }
         #endif
+    }
+
+    private func noteConnection(buffering: Bool) {
+        if buffering {
+            if bufferingSince == nil { bufferingSince = .now }
+        } else {
+            bufferingSince = nil
+        }
+        let weak = bufferingSince.map { Date.now.timeIntervalSince($0) > 4 } ?? false
+        if weak != isConnectionWeak { withAnimation(.smooth(duration: 0.25)) { isConnectionWeak = weak } }
+    }
+
+    /// Every half minute, what's been fetched since (from the player's own log) joins the month's total.
+    private func countData() {
+        guard Date.now.timeIntervalSince(lastCounted) > 30 else { return }
+        lastCounted = .now
+        guard let item = player.currentItem else { return }
+        item.fetchAccessLog { [weak self] log in
+            let total = log?.events.reduce(Int64(0)) { $0 + max(0, $1.numberOfBytesTransferred) } ?? 0
+            Task { @MainActor in
+                guard let self, self.player.currentItem === item else { return }
+                DataUsage.add(total - self.countedBytes)
+                self.countedBytes = total
+            }
+        }
     }
 
     private func savePosition(_ seconds: Double, force: Bool) {
@@ -553,12 +600,38 @@ final class PlaybackSession {
     /// - A device that's already hot, or in Low Power Mode: 720p.
     private var autoHeight: Int {
         #if os(iOS)
+        if isBehindScreen { return 240 }
+        if DataSaver.isActive { return DataSaver.height }
         let process = ProcessInfo.processInfo
         if process.isLowPowerModeEnabled || process.thermalState == .serious || process.thermalState == .critical { return 720 }
         guard isShownFullScreen else { return 0 }
         return UIDevice.current.userInterfaceIdiom == .phone ? 1080 : 1440
         #else
-        return 0
+        return DataSaver.isActive ? DataSaver.height : 0
+        #endif
+    }
+
+    /// Playing as sound alone, with the app in the background or the screen locked (not in Picture in
+    /// Picture, or on a TV through AirPlay): the smallest picture is fetched with the same sound, and
+    /// the picture is back at its own quality on return. The stream itself never stops.
+    @ObservationIgnored private var isBehindScreen = false
+
+    private func setBehindScreen(_ behind: Bool) {
+        #if os(iOS)
+        let alone = behind && !isInPictureInPicture && !player.isExternalPlaybackActive && qualityCap == 0
+        guard alone != isBehindScreen else { return }
+        // Picture in Picture starts as the app leaves: looked at again once it has had the chance.
+        if alone {
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(2))
+                guard let self, !self.isInPictureInPicture, UIApplication.shared.applicationState == .background else { return }
+                self.isBehindScreen = true
+                self.applyAutoCap()
+            }
+        } else {
+            isBehindScreen = false
+            applyAutoCap()
+        }
         #endif
     }
 
@@ -577,7 +650,9 @@ final class PlaybackSession {
         #if os(iOS)
         let process = ProcessInfo.processInfo
         if qualityCap == 0 {
-            if process.isLowPowerModeEnabled {
+            if DataSaver.isActive {
+                reason = "Data Saver"
+            } else if process.isLowPowerModeEnabled {
                 reason = "Low Power Mode"
             } else if process.thermalState == .serious || process.thermalState == .critical {
                 reason = UIDevice.current.userInterfaceIdiom == .pad ? "iPad is warm" : "iPhone is warm"
@@ -598,16 +673,27 @@ final class PlaybackSession {
     /// Auto follows the device: when it heats up or Low Power Mode comes on, the picture steps down,
     /// and back up afterwards.
     private func watchDeviceHeat() {
-        #if os(iOS)
-        heatTasks = [ProcessInfo.thermalStateDidChangeNotification, Notification.Name.NSProcessInfoPowerStateDidChange].map { name in
+        #if os(tvOS)
+        let names = [DataSaver.changed]
+        #elseif os(macOS)
+        let names = [DataSaver.changed]
+        #else
+        let names = [DataSaver.changed, ProcessInfo.thermalStateDidChangeNotification, Notification.Name.NSProcessInfoPowerStateDidChange]
+        #endif
+        heatTasks = names.map { name in
             Task { [weak self] in
                 for await _ in NotificationCenter.default.notifications(named: name).map({ _ in () }) {
                     guard let self, !self.isStopped else { return }
                     self.applyAutoCap()
+                    self.applyBuffer()
                 }
             }
         }
-        #endif
+    }
+
+    /// How far ahead is fetched: less while saving data, and what's fetched is what's watched.
+    private func applyBuffer() {
+        player.currentItem?.preferredForwardBufferDuration = DataSaver.isActive ? 10 : 30
     }
     @ObservationIgnored private var heatTasks: [Task<Void, Never>] = []
 
@@ -635,6 +721,8 @@ final class PlaybackSession {
         item.preferredMaximumResolution = resolution(forCap: qualityCap)
         observe(item)
         player.replaceCurrentItem(with: item)
+        countedBytes = 0
+        applyBuffer()
         player.seek(to: CMTime(seconds: position, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
         if wasPlaying { player.play() }
         Task { await loadMediaOptions() }

@@ -70,7 +70,7 @@ final class ImageCache: @unchecked Sendable {
             if let running = inFlight[key] { return running }
             let session = session, urlCache = urlCache
             let task = Task.detached(priority: .userInitiated) { [weak self] () -> CGImage? in
-                switch await Self.fetch(url, session: session, cache: urlCache) {
+                switch await Self.fetchSmallest(url, session: session, cache: urlCache) {
                 case .image(let data):
                     guard !Self.isPlaceholder(data, for: url) else {
                         self?.markMissing(url, cache: urlCache)
@@ -80,6 +80,9 @@ final class ImageCache: @unchecked Sendable {
                         // A picture that arrived damaged (cut short on the way): forgotten, not written
                         // off, so the next look fetches it afresh.
                         urlCache.removeCachedResponse(for: URLRequest(url: url))
+                        if let webp = URL(string: url.absoluteString.replacingOccurrences(of: "/vi/", with: "/vi_webp/").replacingOccurrences(of: ".jpg", with: ".webp")) {
+                            urlCache.removeCachedResponse(for: URLRequest(url: webp))
+                        }
                         return nil
                     }
                     self?.arrived()
@@ -104,6 +107,31 @@ final class ImageCache: @unchecked Sendable {
     }
 
     private enum Fetched { case image(Data), notFound, failed }
+
+    /// YouTube's bigger pictures also come as WebP, the same picture in about half the bytes; asked
+    /// for first, and the JPEG when a video has none. While saving data, the smaller JPEG there surely is.
+    private static func fetchSmallest(_ url: URL, session: URLSession, cache: URLCache) async -> Fetched {
+        let parts = url.pathComponents
+        guard url.host() == "i.ytimg.com", parts.count == 4, parts[1] == "vi", url.pathExtension == "jpg", url.query == nil else {
+            return await fetch(url, session: session, cache: cache)
+        }
+        let name = url.deletingPathExtension().lastPathComponent
+        guard ["hq720", "maxresdefault"].contains(name) || name.hasPrefix("maxres") || name.hasPrefix("sd") else {
+            return await fetch(url, session: session, cache: cache)
+        }
+        if DataSaver.isActive, let small = URL(string: "https://i.ytimg.com/vi/\(parts[2])/mqdefault.jpg"),
+           cache.cachedResponse(for: URLRequest(url: url)) == nil, ["hq720", "maxresdefault"].contains(name) {
+            return await fetch(small, session: session, cache: cache)
+        }
+        // A JPEG already here is used, not fetched again in another form.
+        if cache.cachedResponse(for: URLRequest(url: url)) == nil,
+           let webp = URL(string: "https://i.ytimg.com/vi_webp/\(parts[2])/\(name).webp"),
+           case .image(let data) = await fetch(webp, session: session, cache: cache), !isPlaceholder(data, for: url),
+           CGImageSourceCreateWithData(data as CFData, nil).map(CGImageSourceGetCount) ?? 0 > 0 {
+            return .image(data)
+        }
+        return await fetch(url, session: session, cache: cache)
+    }
 
     #if DEBUG
     /// `--demo-picture-outage <seconds>`: pictures fail for that long after launch, as if the

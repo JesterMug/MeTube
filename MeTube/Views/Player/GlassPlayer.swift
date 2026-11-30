@@ -133,6 +133,18 @@ struct GlassPlayer: View {
             if session.isBuffering {
                 ProgressView().controlSize(.large).tint(.white)
             }
+            if session.isConnectionWeak {
+                Label("Weak connection", systemImage: "wifi.exclamationmark")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .glassEffect(.regular, in: .capsule)
+                    .environment(\.colorScheme, .dark)
+                    .offset(y: 46)
+                    .transition(.opacity)
+                    .allowsHitTesting(false)
+            }
             if let caption = session.captionText ?? session.captionStatus {
                 Text(caption)
                     .font(isCompact ? .callout.weight(.semibold) : .title3.weight(.semibold))

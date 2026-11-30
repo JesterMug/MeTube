@@ -186,6 +186,7 @@ final class WatchModel {
         if let views = details.viewCount { ViewCountStore.shared.learned(details.id, views: views) }
         playback = PlaybackSession(source: source, details: details, context: context, autoplay: autoplay && isVisible)
         playback?.onStreamFailed = { [weak self] in self?.streamFailed() }
+        playback?.onNearEnd = { [weak self] in if let next = self?.upNext { NextVideo.shared.want(next.id) } }
         #if DEBUG
         NSLog("[playback] %@ via route %@", summary.id, details.route ?? "?")
         if DemoLaunch.value("--demo-route") != nil,
@@ -259,6 +260,11 @@ final class WatchModel {
     }
     @ObservationIgnored private var loading: Task<Void, Never>?
 
+    private func fetchDetails() async throws -> VideoDetails {
+        if failedRoutes.isEmpty, Self.forcedRoute == nil, let ready = await NextVideo.shared.take(summary.id) { return ready }
+        return try await YouTubeEngine.shared.video(summary.id, avoid: failedRoutes, route: Self.forcedRoute)
+    }
+
     private func loadNow(context: ModelContext, autoplay: Bool) async {
         guard details == nil else { return }
         #if !os(tvOS)
@@ -288,10 +294,10 @@ final class WatchModel {
                 print("[downloads] playing offline copy at \(package.lastPathComponent)")
                 #endif
             } else {
-                details = try await YouTubeEngine.shared.video(summary.id, avoid: failedRoutes, route: Self.forcedRoute)
+                details = try await fetchDetails()
             }
             #else
-            details = try await YouTubeEngine.shared.video(summary.id, avoid: failedRoutes, route: Self.forcedRoute)
+            details = try await fetchDetails()
             #endif
             #if !os(tvOS)
             if !isOffline, Self.forcedRoute == nil, Self.demoEmbedded || ["ios", "tv"].contains(details.route ?? "") {

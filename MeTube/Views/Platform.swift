@@ -821,28 +821,100 @@ extension View {
 }
 
 #if os(tvOS)
-/// Back with the sidebar open closes it, instead of leaving KoTube for the Home Screen. Neither
+/// Back with the sidebar open closes it, and Back on Home leaves for the Home Screen (it would open the
+/// sidebar, so there'd be no way out). The sidebar, which opens as KoTube does, is closed again. Neither
 /// SwiftUI nor UIKit says on tvOS whether the sidebar is open, but focus does: the sidebar is a narrow
 /// list the height of the screen, and focus inside one is focus in the sidebar. Back is caught then.
 struct TVSidebarBackHook: UIViewRepresentable {
     /// The section showing: its group in the sidebar, its row there, and how many rows the group has.
     let showing: (group: Int, row: Int, count: Int)
+    /// Home itself, with nothing opened from it.
+    let isHome: Bool
 
     func makeUIView(context: Context) -> Hook { Hook() }
-    func updateUIView(_ view: Hook, context: Context) { view.showing = showing }
+    func updateUIView(_ view: Hook, context: Context) {
+        view.showing = showing
+        view.isHome = isHome
+    }
 
     final class Hook: UIView, UIGestureRecognizerDelegate {
         var showing: (group: Int, row: Int, count: Int)?
+        var isHome = false
+        private var opening: Task<Void, Never>?
         private weak var back: UITapGestureRecognizer?
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
             guard let window, back == nil else { return }
             let back = UITapGestureRecognizer(target: self, action: #selector(pressed))
-            back.allowedPressTypes = [NSNumber(value: UIPress.PressType.menu.rawValue)]
+            // (The rest only so they're heard of.)
+            back.allowedPressTypes = [UIPress.PressType.menu, .upArrow, .downArrow, .leftArrow, .rightArrow, .select, .playPause].map { NSNumber(value: $0.rawValue) }
             back.delegate = self
             window.addGestureRecognizer(back)
             self.back = back
+            openOnThePage()
+            NotificationCenter.default.addObserver(self, selector: #selector(cameBack), name: UIApplication.willEnterForegroundNotification, object: nil)
+        }
+
+        /// KoTube opens on its page: the sidebar takes focus first, and is closed as soon as it has, behind
+        /// the launch screen's black. Not once a button is pressed: then it was asked for.
+        private func openOnThePage() {
+            guard let window, !Self.opened else { return }
+            Self.opened = true
+            let cover = UIView(frame: window.bounds)
+            cover.backgroundColor = .black
+            cover.isUserInteractionEnabled = false
+            window.addSubview(cover)
+            opening = Task { @MainActor [weak self] in
+                var tries = 0, clear = 0
+                for _ in 0..<60 {
+                    try? await Task.sleep(for: .milliseconds(40))
+                    guard !Task.isCancelled, let self else { break }
+                    window.bringSubviewToFront(cover)
+                    if self.sidebar != nil {
+                        clear = 0
+                        // (Asked again only after a while: each asking starts its closing over.)
+                        if tries % 10 == 0 { UIView.performWithoutAnimation { self.pressed() } }
+                        tries += 1
+                    } else if UIFocusSystem.focusSystem(for: window)?.focusedItem != nil {
+                        clear += 1
+                        if clear >= 3 { break }
+                    }
+                }
+                UIView.animate(withDuration: 0.25, animations: { cover.alpha = 0 }, completion: { _ in cover.removeFromSuperview() })
+            }
+        }
+        private static var opened = false
+
+        @objc private func cameBack() {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(150))
+                if self?.sidebar != nil { self?.pressed() }
+            }
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive press: UIPress) -> Bool {
+            guard gestureRecognizer === back else { return true }
+            opening?.cancel()
+            guard press.type == .menu else { return false }
+            if isHome, sidebar == nil, let window, window.rootViewController?.presentedViewController == nil { letThrough(from: window) }
+            return true
+        }
+
+        /// This press is for the system: what would open the sidebar with it doesn't hear it.
+        private func letThrough(from window: UIWindow) {
+            var held: [UIGestureRecognizer] = []
+            func look(in view: UIView) {
+                for recognizer in view.gestureRecognizers ?? [] where recognizer !== back && recognizer.isEnabled
+                    && recognizer.allowedPressTypes.contains(NSNumber(value: UIPress.PressType.menu.rawValue)) { held.append(recognizer) }
+                view.subviews.forEach(look)
+            }
+            look(in: window)
+            held.forEach { $0.isEnabled = false }
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1))
+                held.forEach { $0.isEnabled = true }
+            }
         }
 
         /// The press is ours only while the sidebar has focus; otherwise everything works as before.

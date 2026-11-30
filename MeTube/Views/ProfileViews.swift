@@ -151,6 +151,11 @@ struct ProfileMenu: View {
             ProfileAvatar(profile: current, size: size)
         }
         .menuIndicator(.hidden)
+        #if os(iOS)
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .contentShape(.circle)
+        #endif
         #if os(macOS)
         .menuStyle(.button)
         .buttonStyle(.plain)

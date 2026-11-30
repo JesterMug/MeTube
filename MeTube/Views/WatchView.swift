@@ -1404,15 +1404,15 @@ struct WatchView: View {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 14) {
                     channelLink(channelId)
-                    subscribe(channelId)
                     Spacer(minLength: 8)
                     macActions
+                    subscribe(channelId)
                 }
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 14) {
                         channelLink(channelId)
-                        subscribe(channelId)
                         Spacer(minLength: 0)
+                        subscribe(channelId)
                     }
                     macActions
                 }
@@ -1504,15 +1504,24 @@ struct WatchView: View {
     #else
     /// A quiet reminder of the main player keys (all of them: ? or Playback › Keyboard Shortcuts).
     private var shortcutHints: some View {
-        HStack(spacing: 8) {
-            Text("Shortcuts")
-            hint(["K"], "play")
-            hint(["J", "L"], "10s")
-            hint(["←", "→"], "5s")
-            hint(["F"], "full screen")
-            hint(["<", ">"], "speed")
-            hint(["?"], "all shortcuts")
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                Text("Shortcuts")
+                hint(["K"], "play")
+                hint(["J", "L"], "10s")
+                hint(["←", "→"], "5s")
+                hint(["F"], "full screen")
+                hint(["<", ">"], "speed")
+                hint(["?"], "all shortcuts")
+            }
+            HStack(spacing: 8) {
+                hint(["K"], "play")
+                hint(["J", "L"], "10s")
+                hint(["F"], "full screen")
+                hint(["?"], "all shortcuts")
+            }
         }
+        .lineLimit(1)
         .font(.system(size: 12.5))
         .foregroundStyle(.muted)
         .accessibilityElement(children: .combine)

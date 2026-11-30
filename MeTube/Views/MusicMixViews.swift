@@ -1,38 +1,54 @@
 import SwiftData
 import SwiftUI
 
-/// Covers standing one behind another, as in an open drawer: the first in front, the rest showing
-/// their edges behind it.
+/// Covers standing one behind another, as in an open drawer: the first in front, the rest rising
+/// behind it, their tops showing. Fills the space it's given.
 struct CoverDrawer: View {
     let tracks: [VideoSummary]
-    /// The front cover's side; the drawer is `depth` wider.
-    let side: CGFloat
-    let depth: CGFloat
-    var count = 5
+    var count = 4
+    /// What's behind shows this much of the height, in all.
+    private static let rise: CGFloat = 0.27
     @State private var opened = false
 
     var body: some View {
-        let covers = Array(tracks.prefix(count).enumerated())
-        ZStack(alignment: .leading) {
-            ForEach(covers.reversed(), id: \.element.id) { index, video in
-                let scale = 1 - 0.09 * CGFloat(index)
-                let reach = covers.count > 1 ? depth * CGFloat(index) / CGFloat(covers.count - 1) : 0
-                SquareCover(video: video, side: side * scale)
-                    .overlay { shape(side * scale).fill(.black.opacity(0.13 * Double(index))) }
-                    .overlay { shape(side * scale).strokeBorder(.white.opacity(0.12), lineWidth: 0.5) }
-                    .shadow(color: .black.opacity(0.35), radius: 6, x: 3, y: 2)
-                    // Its right edge, where it shows past the one in front.
-                    .offset(x: side + reach - side * scale + (opened ? CGFloat(index) * 2 : 0))
+        GeometryReader { geo in
+            let covers = Array(tracks.prefix(count).enumerated())
+            let height = geo.size.height * (1 - Self.rise)
+            let step = covers.count > 1 ? geo.size.height * Self.rise / CGFloat(covers.count - 1) : 0
+            let shape = RoundedRectangle(cornerRadius: height * 0.2, style: .continuous)
+            ZStack(alignment: .top) {
+                ForEach(covers.reversed(), id: \.element.id) { index, video in
+                    Color.clear
+                        .frame(width: geo.size.width * (1 - 0.09 * CGFloat(index)), height: height)
+                        .overlay { CoverPicture(video: video, pixels: Int(geo.size.width * 3)) }
+                        .overlay(Color.black.opacity(0.12 * Double(index)))
+                        .clipShape(shape)
+                        .overlay { shape.strokeBorder(.white.opacity(0.18), lineWidth: 0.5) }
+                        .shadow(color: .black.opacity(0.45), radius: height * 0.05)
+                        .offset(y: geo.size.height * Self.rise - step * CGFloat(index) - (opened ? step * 0.18 * CGFloat(index) : 0))
+                }
             }
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
         }
-        .frame(width: side + depth, height: side, alignment: .leading)
         #if os(macOS)
         .onHover { inside in withAnimation(.smooth(duration: 0.25)) { opened = inside } }
         #endif
         .accessibilityHidden(true)
     }
+}
 
-    private func shape(_ side: CGFloat) -> RoundedRectangle { SquareCover.shape(side) }
+private struct CoverPicture: View {
+    let video: VideoSummary
+    let pixels: Int
+
+    var body: some View {
+        RemoteImage(url: URL(string: "https://i.ytimg.com/vi/\(video.id)/hq720.jpg"), maxPixels: min(pixels, 1000),
+                    fallback: URL(string: "https://i.ytimg.com/vi/\(video.id)/hqdefault.jpg")) {
+            // (Opaque: another stands behind it.)
+            Rectangle().fill(.quaternary).background(.background)
+        }
+        .scaledToFill()
+    }
 }
 
 /// A song's picture as a cover: square, with continuous corners.
@@ -45,15 +61,8 @@ struct SquareCover: View {
     var body: some View {
         Color.clear
             .frame(width: side, height: side)
-            .overlay {
-                // (A song's picture has its cover in the middle.)
-                RemoteImage(url: URL(string: "https://i.ytimg.com/vi/\(video.id)/hq720.jpg"), maxPixels: Int(side * 5),
-                            fallback: URL(string: "https://i.ytimg.com/vi/\(video.id)/hqdefault.jpg")) {
-                    // (Opaque: another stands behind it.)
-                    Rectangle().fill(.quaternary).background(.background)
-                }
-                .scaledToFill()
-            }
+            // (A song's picture has its cover in the middle.)
+            .overlay { CoverPicture(video: video, pixels: Int(side * 5)) }
             .clipShape(Self.shape(side))
     }
 }
@@ -87,16 +96,11 @@ struct MusicMixCard: View {
         .accessibilityHint("\(mix.reason), \(counted(mix.tracks.count, "song"))")
     }
 
-    /// As tall as the other cards' pictures, and as wide.
     private var drawer: some View {
         Color.clear
             .aspectRatio(16 / 9, contentMode: .fit)
             .frame(maxWidth: .infinity)
-            .overlay {
-                GeometryReader { geo in
-                    CoverDrawer(tracks: mix.tracks, side: geo.size.height, depth: geo.size.width - geo.size.height)
-                }
-            }
+            .overlay { CoverDrawer(tracks: mix.tracks) }
     }
 
     private var captions: some View {
@@ -161,17 +165,17 @@ struct MusicMixPage: View {
 
     #if os(tvOS)
     private static let width: CGFloat = 1400
-    private static let side: CGFloat = 300
+    private static let side: CGFloat = 520
     private static let coverSide: CGFloat = 90
     #else
     private static let width: CGFloat = 900
-    private static let side: CGFloat = 150
+    private static let side: CGFloat = 260
     private static let coverSide: CGFloat = 52
     #endif
 
     private func header(_ mix: MusicMix) -> some View {
         VStack(alignment: .leading, spacing: 18) {
-            CoverDrawer(tracks: mix.tracks, side: Self.side, depth: Self.side)
+            CoverDrawer(tracks: mix.tracks).frame(width: Self.side, height: Self.side * 0.68)
             VStack(alignment: .leading, spacing: 4) {
                 Text(mix.title).font(.largeTitle.weight(.bold)).accessibilityAddTraits(.isHeader)
                 Text("\(mix.reason) · \(counted(mix.tracks.count, "song"))").foregroundStyle(.muted)

@@ -428,12 +428,16 @@ struct GlassPlayer: View {
                     // The volume's slider takes the time's place where there isn't room for both: the bar
                     // (and the page with it) never grows for it.
                     if !volumeOpen || barWidth > 820 {
-                        Group {
-                            if session.isLive { liveBadge } else { PlayerTimeLabel(session: session, short: narrowBar && !(isFullScreen && Self.isPhone), active: showControls) }
+                        // (Left out where there's no room at all: the bar never makes the player wider.)
+                        ViewThatFits(in: .horizontal) {
+                            Group {
+                                if session.isLive { liveBadge } else { PlayerTimeLabel(session: session, short: narrowBar && !(isFullScreen && Self.isPhone), active: showControls) }
+                            }
+                            .padding(.leading, 8)
+                            Color.clear.frame(width: 0, height: 1)
                         }
-                        .padding(.leading, 8)
                     }
-                    Spacer(minLength: 12)
+                    Spacer(minLength: 4)
                     if !session.captionTracks.isEmpty {
                         iconButton(session.selectedCaption == nil ? "captions.bubble" : "captions.bubble.fill",
                                    session.selectedCaption == nil ? "Captions On (C)" : "Captions Off (C)") {

@@ -574,7 +574,7 @@ struct RootView: View {
         }
         .tabViewStyle(.sidebarAdaptable)
         .tabViewSidebarHeader { TVSidebarProfile { askingWhoIsWatching = true } }
-        .background(TVSidebarBackHook(showing: sidebarPlace))
+        .background(TVSidebarBackHook(showing: sidebarPlace, isHome: selection == .feed && feedPath.isEmpty))
     }
 
     /// Where the section showing is in the sidebar, as `tvTabView` lists them.

@@ -145,8 +145,9 @@ struct FeedView: View {
             // capsule around it, a little wider than tall).
             ToolbarItem(placement: .topBarTrailing) {
                 ProfileMenu(size: 36)
-                    .padding(4)
-                    .glassEffect(.regular.interactive(), in: .circle)
+                    .frame(width: 44, height: 44)
+                    // Behind the menu, not part of it: the menu closing would stretch it on the way back.
+                    .background { Color.clear.glassEffect(.regular, in: .circle) }
             }
             .sharedBackgroundVisibility(.hidden)
         }
@@ -1050,7 +1051,8 @@ struct ChannelStrip: View {
 
 #if os(tvOS)
 /// The top of the Apple TV home, the whole screen: what you've started, one at a time, its artwork
-/// full bleed and the title over it, with Resume, Watch Later and the next one. It moves on by itself
+/// full bleed and the title over it, with Resume and Watch Later. Right past them goes on to the next,
+/// left to the one before (and, at the first, to the sidebar). It moves on by itself
 /// while you're elsewhere on the page, never while you're on its buttons. The first row of the page
 /// shows under it, so there's plainly more below.
 struct TVHomeHero: View {
@@ -1059,7 +1061,8 @@ struct TVHomeHero: View {
     @FocusState private var focus: Control?
     @Environment(\.channelAvatars) private var avatars
 
-    private enum Control: Hashable { case resume, watchLater, next }
+    /// `before` and `after`: past either end of the buttons, where focus only passes through.
+    private enum Control: Hashable { case before, resume, watchLater, after }
 
     /// The screen less the top of the first row.
     static let height: CGFloat = 860
@@ -1100,11 +1103,18 @@ struct TVHomeHero: View {
                     WatchLaterButton(video: record.summary)
                         .buttonStyle(TVActionButtonStyle(fill: nil, round: true))
                         .focused($focus, equals: .watchLater)
-                    if records.count > 1 {
-                        Button { step() } label: { Label("Next", systemImage: "chevron.right") }
-                            .buttonStyle(TVActionButtonStyle(fill: nil, round: true))
-                            .focused($focus, equals: .next)
-                    }
+                }
+                // Only for a move made from the buttons, so focus coming from elsewhere on the page never lands here.
+                .overlay(alignment: .leading) {
+                    Color.clear.frame(width: 20, height: 60).focusable(focus == .resume && index > 0).focused($focus, equals: .before).offset(x: -34)
+                }
+                .overlay(alignment: .trailing) {
+                    Color.clear.frame(width: 20, height: 60).focusable(focus == .watchLater && index < records.count - 1).focused($focus, equals: .after).offset(x: 34)
+                }
+                .onChange(of: focus) { _, place in
+                    guard place == .before || place == .after else { return }
+                    index = min(max(index + (place == .after ? 1 : -1), 0), records.count - 1)
+                    focus = .resume
                 }
                 .padding(.top, 6)
                 if records.count > 1 { dots }

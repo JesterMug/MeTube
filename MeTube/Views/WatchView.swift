@@ -835,13 +835,6 @@ struct WatchView: View {
         // The title is large right under the video; the toolbar keeps just its buttons.
         .toolbar(removing: .title)
         .toolbar(appState.playerFullScreen && isOnScreen ? .hidden : .automatic, for: .windowToolbar)
-        .onDisappear {
-            if appState.playerFullScreen {
-                setFullScreen(false)
-                // The exit notification is observed by this page, which is going away: reset here.
-                appState.playerFullScreen = false
-            }
-        }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { _ in
             // The green button or ⌃⌘F while a video is on screen also means "watch full screen".
             guard isOnScreen, model.playback != nil else { return }
@@ -982,6 +975,11 @@ struct WatchView: View {
         counted = false
         #if os(macOS)
         isOnScreen = false
+        if appState.playerFullScreen {
+            setFullScreen(false)
+            // The exit notification is heard by the page in front, which this no longer is: reset here.
+            appState.playerFullScreen = false
+        }
         // (A page in front by now has set its own.)
         if WindowHistory.current?.stepsFor == summary.id { WindowHistory.current?.clearSteps() }
         #endif

@@ -210,6 +210,8 @@ struct MeTubeApp: App {
 @MainActor @Observable
 final class AppState {
     var alert: AlertMessage?
+    /// Why a video was picked, being asked.
+    var whyThis: WhyThis?
     /// Mac: the Recap story playing over the whole window (elsewhere it's a full-screen cover).
     var presentedRecap: RecapPeriod?
     /// Something just finished ("Profile Reset"): said at the bottom of the window for a few seconds,

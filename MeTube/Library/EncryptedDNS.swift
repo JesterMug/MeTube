@@ -12,7 +12,9 @@ import Network
 /// "On" is only said once the provider is seen answering: each provider has an address that only it
 /// can look up, and KoTube asks for it. A network that won't let the provider through (some block it)
 /// mustn't leave KoTube unable to load anything, so then the requirement is lifted and Settings says
-/// so. It's checked again at launch, when the choice changes, and when the network changes.
+/// so. A device can have an encrypted DNS of its own (a profile, a VPN, iCloud Private Relay): the
+/// system puts that before an app's choice, lookups are encrypted all the same, and Settings says
+/// that. It's checked again at launch, when the choice changes, and when the network changes.
 @MainActor @Observable
 final class EncryptedDNS {
     static let shared = EncryptedDNS()
@@ -53,6 +55,8 @@ final class EncryptedDNS {
         case off
         case checking
         case on
+        /// The device has an encrypted DNS of its own, which comes first.
+        case byDevice
         /// Chosen, but the provider couldn't be seen answering (blocked on this network): normal lookups for now.
         case unavailable
     }
@@ -73,7 +77,7 @@ final class EncryptedDNS {
 
     /// At launch (before KoTube's first request), and when the choice changes: the requirement goes on
     /// at once, then a test checks it works on this network.
-    func start() {
+    func start(attempt: Int = 1) {
         #if !DEBUG
         // Nothing about KoTube's connections goes into the device's log.
         NWParameters.PrivacyContext.default.disableLogging()
@@ -88,16 +92,24 @@ final class EncryptedDNS {
         status = .checking
         watchNetwork()
         verifying = Task {
-            let works = await Self.confirms(provider)
-            guard !Task.isCancelled else { return }
-            if works {
-                status = .on
-            } else {
-                // This network won't let the lookups through: the network's own, so nothing stops working.
-                Self.require(nil)
-                status = .unavailable
-                Log.engine.notice("encrypted DNS through \(provider.rawValue, privacy: .public) unavailable on this network")
+            if await Self.confirms(provider) {
+                if !Task.isCancelled { status = .on }
+                return
             }
+            guard !Task.isCancelled else { return }
+            if await Self.deviceEncrypts() {
+                if !Task.isCancelled { status = .byDevice }
+                return
+            }
+            guard !Task.isCancelled else { return }
+            // This network won't let the lookups through: the network's own, so nothing stops working.
+            Self.require(nil)
+            status = .unavailable
+            Log.engine.notice("encrypted DNS through \(provider.rawValue, privacy: .public) unavailable on this network")
+            // One just joined, or a provider slow to answer once, isn't one that blocks it: again in a while.
+            guard attempt < 3 else { return }
+            try? await Task.sleep(for: .seconds(attempt == 1 ? 30 : 300))
+            if !Task.isCancelled { start(attempt: attempt + 1) }
         }
     }
 
@@ -127,6 +139,33 @@ final class EncryptedDNS {
         self.monitor = monitor
     }
 
+    /// Whether the device encrypts its lookups itself: asked over a connection that takes nothing else,
+    /// with no provider of ours to fall back on (so without one of its own the lookup fails).
+    nonisolated static func deviceEncrypts() async -> Bool {
+        let context = NWParameters.PrivacyContext(description: "device-dns")
+        context.requireEncryptedNameResolution(true, fallbackResolver: nil)
+        let parameters = NWParameters(tls: NWProtocolTLS.Options(), tcp: NWProtocolTCP.Options())
+        parameters.setPrivacyContext(context)
+        let connection = NWConnection(host: "www.youtube.com", port: 443, using: parameters)
+        defer { connection.cancel() }
+        let (states, told) = AsyncStream<Bool>.makeStream()
+        connection.stateUpdateHandler = { state in
+            switch state {
+            case .ready: told.yield(true)
+            case .failed, .waiting, .cancelled: told.yield(false)
+            default: break
+            }
+        }
+        connection.start(queue: DispatchQueue(label: "dev.metube.dns-device"))
+        let timeout = Task {
+            try? await Task.sleep(for: .seconds(6))
+            told.yield(false)
+        }
+        defer { timeout.cancel() }
+        for await answer in states { return answer }
+        return false
+    }
+
     /// Whether lookups are really being answered by `provider`: each has an address that only its own
     /// resolver can look up (Cloudflare's), or a page that says who answered (Quad9's).
     nonisolated static func confirms(_ provider: Provider) async -> Bool {
@@ -138,8 +177,9 @@ final class EncryptedDNS {
         case .off:
             return true
         case .cloudflare:
+            // (A name never asked for before: "not found" is remembered by the system for a while.)
             // Found at all (any answer, even an error from the server) means Cloudflare looked it up.
-            guard let url = URL(string: "https://is-cf.cloudflareresolve.com/") else { return false }
+            guard let url = URL(string: "https://\(UUID().uuidString.lowercased()).is-cf.cloudflareresolve.com/") else { return false }
             do {
                 _ = try await session.data(from: url)
                 return true

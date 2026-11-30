@@ -48,6 +48,7 @@ extension View {
                     #endif
                 }
             }
+            .returnsOnCollapse()
             #if os(macOS)
             // The window's own Back and Forward (in the toolbar) take its place.
             .navigationBarBackButtonHidden(true)

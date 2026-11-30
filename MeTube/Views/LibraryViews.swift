@@ -201,8 +201,7 @@ struct HistoryView: View {
             withAnimation(.smooth(duration: 0.3)) { NowPlaying.shared.isTuckedAway = selecting }
         }
         // Coming back to the page still selecting (a video was opened over it): tucked away again.
-        .onAppear { NowPlaying.shared.isTuckedAway = isSelecting }
-        .onDisappear { NowPlaying.shared.isTuckedAway = false }
+        .onPageShowing { NowPlaying.shared.isTuckedAway = $0 && isSelecting }
         .onChange(of: records.isEmpty) { _, empty in if empty { endSelecting() } }
         #if os(iOS)
         // While selecting, the tab bar steps aside so the selection bar takes its place (like Photos).

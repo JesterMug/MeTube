@@ -8,10 +8,10 @@ import SwiftData
 /// So is what each video was found to be: a video read on one device is read for them all, so what's
 /// left to read is the same everywhere, and what's behind the record can be seen on any of them.
 enum TasteSync {
-    static let recordPeriod = "taste", signalsPeriod = "taste.signals"
+    static let recordPeriod = "taste", signalsPeriod = "taste.signals", mixPeriod = "taste.mix"
     /// The videos' notes, spread over a few rows so that reading a few more sends little.
     static let notePeriods = (0..<shards).map { "taste.notes.\($0)" }
-    static let periods: Set<String> = Set([recordPeriod, signalsPeriod] + notePeriods)
+    static let periods: Set<String> = Set([recordPeriod, signalsPeriod, mixPeriod] + notePeriods)
 
     private static let shards = 12
     /// The same on every device (Swift's own hashes aren't).
@@ -117,6 +117,17 @@ extension LibraryMaintenance {
             guard all != theirs, let data = all.packed else { continue }
             put(data, period, profile)
         }
+    }
+
+    /// The mix made for now on whichever device made it first: the same one on them all.
+    func syncedMix(profile: String) -> MusicMix? {
+        guard let mix = tasteNote(TasteSync.mixPeriod, profile).flatMap({ try? JSONDecoder().decode(MusicMix.self, from: $0.payload) }) else { return nil }
+        if let erased = TasteSignals.load(profile).erased, mix.built < erased { return nil }
+        return mix
+    }
+
+    func publishMix(_ mix: MusicMix, profile: String) {
+        if let data = try? JSONEncoder().encode(mix) { put(data, TasteSync.mixPeriod, profile) }
     }
 
     /// Erased: from iCloud too, so no device puts it back.

@@ -567,10 +567,14 @@ private struct EngineSection: View {
             case .on:
                 Label("Lookups are going to \(dns.provider.label)", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.green)
+            case .byDevice:
+                Label("Encrypted by this device’s own DNS, which comes first", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
             case .unavailable:
-                Label("\(dns.provider.label) couldn't be confirmed here, so the network's own lookups are used for now.",
+                Label("\(dns.provider.label) isn't answering on this network. Its own lookups are used for now.",
                       systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
+                Button("Try Again") { dns.start() }
             }
         } footer: {
             Text("Looks up servers' addresses over an encrypted connection, so the network you're on can't see which ones KoTube contacts. Video streams are fetched by the system's player, which uses the network's own lookups.")

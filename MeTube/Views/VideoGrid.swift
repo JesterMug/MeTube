@@ -496,8 +496,7 @@ struct VideoContextMenu: View {
             // Only for what was picked: what's simply new, saved or searched for needs no reason.
             if let note {
                 Button("Why This?", systemImage: "questionmark.circle") {
-                    let reasons = TasteProfile.current().reasons(for: video).filter { $0 != note }
-                    appState.alert = AppState.AlertMessage(title: "Why This?", message: ([note] + reasons).joined(separator: "\n"))
+                    appState.whyThis = WhyThis(video: video, note: note, others: TasteProfile.current().reasons(for: video))
                 }
             }
         }

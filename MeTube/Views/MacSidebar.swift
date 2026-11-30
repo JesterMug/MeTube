@@ -226,7 +226,7 @@ struct MacSplitView: View {
     }
 
     @ViewBuilder private var rootPage: some View {
-        rootChoice.windowHistoryButtons()
+        rootChoice.returnsOnCollapse().windowHistoryButtons()
     }
 
     @ViewBuilder private var rootChoice: some View {

@@ -256,9 +256,17 @@ final class MusicMixModel {
         guard TasteProfile.isEnabled else { return show(nil) }
         // (Not changed while it's being played.)
         guard !working, !isOpen, PlayQueue.shared.list?.playlistId != MusicMix.id else { return }
-        if let mix, mix.part == TasteProfile.part(of: .now), Date.now.timeIntervalSince(mix.built) < Self.maxAge { return }
         working = true
         defer { working = false }
+        // Made already on another device: that one, and the first made where two were.
+        let theirs = await LibraryMaintenance.background().syncedMix(profile: current).flatMap { Self.isForNow($0) ? $0 : nil }
+        guard current == Profiles.currentId else { return }
+        let mine = mix.flatMap { Self.isForNow($0) ? $0 : nil }
+        if let theirs, mine.map({ theirs.built < $0.built || (theirs.built == $0.built && theirs.savedAs != $0.savedAs) }) ?? true {
+            show(theirs)
+            return keep(theirs)
+        }
+        if mine != nil { return }
         let choice = await LibraryMaintenance.background().musicChoice(profile: current, place: ListeningPlace.current)
         var fresh: [VideoSummary] = []
         if choice.songs.count >= 3, !Connection.shared.isLowData {
@@ -281,6 +289,11 @@ final class MusicMixModel {
         guard !isOpen, PlayQueue.shared.list?.playlistId != MusicMix.id else { return }
         show(made)
         keep(made)
+        await LibraryMaintenance.background().publishMix(made, profile: current)
+    }
+
+    private static func isForNow(_ mix: MusicMix) -> Bool {
+        mix.part == TasteProfile.part(of: .now) && (0..<maxAge).contains(Date.now.timeIntervalSince(mix.built))
     }
 
     func saved(as playlistId: String) {
@@ -288,6 +301,8 @@ final class MusicMixModel {
         mix.savedAs = playlistId
         self.mix = mix
         keep(mix)
+        let profile = profile
+        Task { await LibraryMaintenance.background().publishMix(mix, profile: profile) }
     }
 
     private func keep(_ mix: MusicMix) {

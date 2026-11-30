@@ -300,7 +300,7 @@ struct SearchView: View {
             VStack(alignment: .leading, spacing: 26) {
                 PickForMeCard()
                 if !recents.items.isEmpty { recentChips }
-                if !browse.tiles.isEmpty {
+                if !browse.tiles.isEmpty || browse.isFinding {
                     VStack(alignment: .leading, spacing: 14) {
                         Text("Browse").font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
                         BrowseGrid()
@@ -312,7 +312,7 @@ struct SearchView: View {
         }
         .scrollDismissesKeyboard(.immediately)
         #else
-        if browse.tiles.isEmpty {
+        if browse.tiles.isEmpty, !browse.isFinding {
             if browse.isLoaded {
                 ContentUnavailableView("Search YouTube", systemImage: "magnifyingglass")
             } else {

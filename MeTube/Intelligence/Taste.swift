@@ -138,6 +138,14 @@ enum Interests {
     /// One search per profile at a time (the Search page and a tile's page can ask together).
     private static var inFlight: [String: Task<[Interest], Never>] = [:]
 
+    /// Whether asking now has Apple Intelligence find them, which takes a while.
+    static func takesFinding(for taste: Taste, profile: String) -> Bool {
+        guard AppleIntelligence.isReady, taste.recentTitles.count >= 5 else { return false }
+        if let data = UserDefaults.standard.data(forKey: key(for: profile)), let saved = try? JSONDecoder().decode(Saved.self, from: data),
+           Date.now.timeIntervalSince(saved.foundAt) < refreshAfter, saved.triedWriting { return false }
+        return inFlight[key(for: profile)] != nil || AppleIntelligence.mayWorkNow
+    }
+
     /// Saved ones while fresh; otherwise found again (by Apple Intelligence when it's ready).
     /// `profile` is whose taste this is: what's found is kept under it, whoever is showing by then.
     static func current(for taste: Taste, profile: String) async -> [Interest] {

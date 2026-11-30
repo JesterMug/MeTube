@@ -25,6 +25,8 @@ final class BrowseModel {
 
     private(set) var tiles: [Tile] = []
     private(set) var isLoaded = false
+    /// Apple Intelligence is working out the topics.
+    private(set) var isFinding = false
     private var builtFor: (profile: String, feed: Int)?
     private var builtAt = Date.distantPast
     /// Interests are found again every few days; a few hours' old tiles are rebuilt so they follow.
@@ -39,6 +41,7 @@ final class BrowseModel {
         builtFor = nil
         tiles = []
         isLoaded = false
+        isFinding = false
     }
 
     /// Rebuilds when the profile or the feed has changed since the last time.
@@ -49,18 +52,22 @@ final class BrowseModel {
         if profileShown != key.0 {
             tiles = []
             isLoaded = false
+            isFinding = false
             profileShown = key.0
         }
         generation += 1
         let mine = generation
         let taste = await LibraryMaintenance.background().taste(profile: key.0)
-        // The topics last found show at once, if there are any; finding them afresh takes its time
+        // The topics last found show at once, or plain ones the first time; finding them afresh takes its time
         // (deliberately), and the tiles follow if they come out different.
         guard mine == generation, key.0 == Profiles.currentId else { return }
-        let last = Interests.saved(profile: key.0)
+        let last = Interests.quick(for: taste, profile: key.0)
         if !last.isEmpty { await build(with: last, taste: taste, feed: feed, progress: progress) }
+        let finding = Interests.takesFinding(for: taste, profile: key.0)
+        if finding != isFinding { withAnimation(.smooth(duration: 0.35)) { isFinding = finding } }
         let interests = await Interests.current(for: taste, profile: key.0)
         guard mine == generation, key.0 == Profiles.currentId else { return }
+        if isFinding { withAnimation(.smooth(duration: 0.35)) { isFinding = false } }
         builtFor = key
         builtAt = .now
         if interests != last || !isLoaded { await build(with: interests, taste: taste, feed: feed, progress: progress) }
@@ -118,6 +125,7 @@ struct BrowseGrid: View {
                     .hoverLift()
                     #endif
             }
+            if model.isFinding { FindingTopicsTile().transition(.opacity.combined(with: .scale(scale: 0.94))) }
         }
     }
 
@@ -178,6 +186,58 @@ struct BrowseTileView: View {
     private static let titleFont = Font.system(size: 20, weight: .bold)
     private static let padding: CGFloat = 14
     #endif
+}
+
+/// In a tile's place while Apple Intelligence works out the topics.
+private struct FindingTopicsTile: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private static let colors: [Color] = [
+        Color(red: 1, green: 0.55, blue: 0.25), Color(red: 0.98, green: 0.35, blue: 0.5), Color(red: 0.85, green: 0.4, blue: 0.85),
+        Color(red: 0.6, green: 0.4, blue: 0.95), Color(red: 0.35, green: 0.5, blue: 0.98), Color(red: 0.4, green: 0.75, blue: 0.98),
+    ]
+
+    var body: some View {
+        Color.clear
+            .aspectRatio(1.6, contentMode: .fit)
+            .overlay {
+                TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion)) { context in
+                    let time = context.date.timeIntervalSinceReferenceDate
+                    Self.gradient(at: reduceMotion ? 0 : time)
+                        // Slow breaths.
+                        .opacity(reduceMotion ? 0.85 : 0.78 + 0.18 * sin(time * 2.2))
+                }
+            }
+            .overlay {
+                Image(systemName: "apple.intelligence")
+                    .font(.system(size: 34, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .symbolEffect(.breathe, options: .repeat(.continuous), isActive: !reduceMotion)
+                    .shadow(color: .black.opacity(0.2), radius: 6)
+            }
+            .background(.quaternary)
+            .clipShape(.rect(cornerRadius: 18, style: .continuous))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Finding your topics")
+    }
+
+    /// The colours drifting through one another.
+    private static func gradient(at time: Double) -> MeshGradient {
+        func drift(_ x: Float, _ y: Float, _ phase: Double) -> SIMD2<Float> {
+            SIMD2(x + Float(sin(time * 0.9 + phase)) * 0.14, y + Float(cos(time * 0.7 + phase * 1.3)) * 0.16)
+        }
+        let points: [SIMD2<Float>] = [[0, 0], [0.5 + Float(sin(time * 0.8)) * 0.18, 0], [1, 0],
+                                      [0, 0.5 + Float(cos(time * 0.6)) * 0.18], drift(0.5, 0.5, 0.4), [1, 0.5 + Float(sin(time * 0.7)) * 0.18],
+                                      [0, 1], [0.5 + Float(cos(time * 0.75)) * 0.18, 1], [1, 1]]
+        // Each corner takes the next colour in turn, a little at a time.
+        let turn = time * 0.35
+        let shades = (0..<9).map { index -> Color in
+            let place = turn + Double([0, 1, 2, 5, 3, 3, 4, 5, 0][index])
+            let from = Int(place.rounded(.down)) % colors.count
+            return colors[from].mix(with: colors[(from + 1) % colors.count], by: place - place.rounded(.down))
+        }
+        return MeshGradient(width: 3, height: 3, points: points, colors: shades)
+    }
 }
 
 /// A browse tile's page.
@@ -288,7 +348,7 @@ struct BrowseHome: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                if model.tiles.isEmpty {
+                if model.tiles.isEmpty, !model.isFinding {
                     if model.isLoaded {
                         ContentUnavailableView("Nothing to Browse Yet", systemImage: "square.grid.2x2",
                                                description: Text("Tiles appear here as you watch: new uploads for you, and the topics you like."))

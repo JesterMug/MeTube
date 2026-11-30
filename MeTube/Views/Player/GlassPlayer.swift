@@ -82,8 +82,7 @@ struct GlassPlayer: View {
                 .onChange(of: ObjectIdentifier(session), initial: true) { if isFullScreen { session.isShownFullScreen = true } }
                 .onDisappear { if isFullScreen { session.isShownFullScreen = false } }
                 // Looks for AirPlay devices only while a player is up.
-                .onAppear { AirPlayRoutes.shared.playerAppeared() }
-                .onDisappear { AirPlayRoutes.shared.playerDisappeared() }
+                .onPageShowing { $0 ? AirPlayRoutes.shared.playerAppeared() : AirPlayRoutes.shared.playerDisappeared() }
             // Until the first frame, while audio only, and once the video has ended (with Replay over
             // it): the video's thumbnail (what a page zooms out of), not a black box.
             if !host.hasPicture || session.isAudioOnly || session.hasEnded {

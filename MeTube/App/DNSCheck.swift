@@ -18,6 +18,16 @@ extension EngineCheck {
             expect("off: Cloudflare doesn't answer", !(await EncryptedDNS.confirms(.cloudflare)))
             expect("off: Quad9 doesn't answer", !(await EncryptedDNS.confirms(.quad9)))
             expect("off: YouTube loads", await EncryptedDNS.reachesYouTube())
+            if await EncryptedDNS.deviceEncrypts() {
+                // Its own comes first, whatever is asked for: lookups are encrypted, by neither provider.
+                print("  (this device has an encrypted DNS of its own)")
+                EncryptedDNS.require(EncryptedDNS.Provider.cloudflare.resolver)
+                expect("device's own first: Cloudflare doesn't answer", !(await EncryptedDNS.confirms(.cloudflare)))
+                expect("device's own first: YouTube loads", await EncryptedDNS.reachesYouTube())
+                EncryptedDNS.require(nil)
+                print(failures == 0 ? "All DNS checks passed." : "\(failures) DNS check(s) failed.")
+                exit(failures == 0 ? 0 : 1)
+            }
             // Each provider required: its own check passes, the other's doesn't, and YouTube loads.
             EncryptedDNS.require(EncryptedDNS.Provider.cloudflare.resolver)
             expect("Cloudflare required: Cloudflare answers", await EncryptedDNS.confirms(.cloudflare))

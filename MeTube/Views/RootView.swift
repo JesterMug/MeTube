@@ -213,6 +213,17 @@ struct RootView: View {
         .alert(item: $appState.alert) { alert in
             Alert(title: Text(alert.title), message: Text(alert.message))
         }
+        .sheet(item: $appState.whyThis) { WhyThisSheet(why: $0) }
+        #if DEBUG
+        // `--demo-why`: the sheet, for the first of Top Picks.
+        .task {
+            guard CommandLine.arguments.contains("--demo-why") else { return }
+            try? await Task.sleep(for: .seconds(4))
+            if let pick = TopPicksModel.shared.picks.first {
+                appState.whyThis = WhyThis(video: pick.video, note: pick.reason, others: ["You watch \(pick.video.author ?? "")", "You've been watching more about chess", "You often watch this kind of video"])
+            }
+        }
+        #endif
         // Widgets, kotube:// links and YouTube links handed to the app; Siri and Shortcuts come through the router.
         .onOpenURL { url in
             if let link = DeepLink(url: url) { DeepLinkRouter.shared.open(link) }
@@ -884,6 +895,7 @@ struct RootView: View {
             #endif
         }
         if let id = DemoLaunch.value("--demo-channel") { show(.channel(id: id, name: nil)) }
+        if let id = DemoLaunch.value("--demo-playlist") { show(.playlist(id)) }
         if let id = DemoLaunch.value("--demo-video") {
             show(.video(VideoSummary(id: id, title: "", author: nil, channelId: nil, duration: nil,
                                      thumbnail: nil, views: nil, published: nil)))

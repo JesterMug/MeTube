@@ -599,6 +599,9 @@ extension EngineCheck {
                 VideoNotes.learn(TasteSync.Notes(notes: ["sync1": fuller, "other": fuller], tried: ["gone": 2]))
                 expect("notes: another device's reading counts as done here", [VideoNotes.isDone("other"), VideoNotes.isDone("gone"), VideoNotes.of("sync1")?.outline != nil], [true, true, true])
                 expect("notes: spread over every row", Set((0..<600).map { TasteSync.shard("video\($0)") }).count, 12)
+                let picked = VideoSummary(id: "why", title: "T", author: "PixelHarbor", channelId: nil, duration: nil, thumbnail: nil, views: nil, published: nil)
+                expect("why this: each thing said once", WhyThis(video: picked, note: "Because you watch PixelHarbor", others: ["You watch PixelHarbor", "You've been watching more about minecraft", "You watch videos about minecraft"]).reasons.map(\.text),
+                       ["Because you watch PixelHarbor", "You've been watching more about minecraft"])
                 expect("music: a song's name before its artist", AppleMusic.songName(inTitle: "AIYOU - Eve Music Video", artists: ["Eve"]), "AIYOU")
                 // The music mix: what's played at this time of day and how that feels, new ones among it.
                 let mixNow = Calendar.current.date(bySettingHour: 20, minute: 0, second: 0, of: .now)!

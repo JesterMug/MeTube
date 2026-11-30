@@ -112,11 +112,10 @@ struct RecapHubView: View {
         .onReceive(NotificationCenter.libraryChanged.debounce(for: .seconds(2), scheduler: RunLoop.main)) {
             if isShowing { Task { await load() } } else { isStale = true }
         }
-        .onAppear {
-            isShowing = true
-            if isStale { isStale = false; Task { await load() } }
+        .onPageShowing { showing in
+            isShowing = showing
+            if showing, isStale { isStale = false; Task { await load() } }
         }
-        .onDisappear { isShowing = false }
         #if !os(macOS)
         .fullScreenCover(item: $presented) { period in
             RecapStoryView(period: period, owner: RecapOwner(currentProfile))

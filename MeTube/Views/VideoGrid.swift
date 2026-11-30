@@ -254,8 +254,12 @@ struct VideoThumbnail: View {
                 }
                 if let stillAt {
                     let still = HeroPicture.still(video.id, progress: stillAt)
-                    RemoteImage(url: still.url, maxPixels: maxPixels, fallback: still.fallback, lastResort: still.lastResort) { original }
-                        .scaleEffect(HeroPicture.stillZoom)
+                    // Only the still is drawn larger (to lose its bars), not the thumbnail under it.
+                    original
+                        .overlay {
+                            RemoteImage(url: still.url, maxPixels: maxPixels, fallback: still.fallback, lastResort: still.lastResort) { Color.clear }
+                                .scaleEffect(HeroPicture.stillZoom)
+                        }
                         .clipped()
                 } else if let better = DeArrow.shared.thumbnail(id: video.id) {
                     // DeArrow's frame when there is one (YouTube's shows until it has loaded).

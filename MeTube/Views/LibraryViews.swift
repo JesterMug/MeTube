@@ -440,7 +440,10 @@ struct HistoryView: View {
         withAnimation(.smooth) {
             try? context.delete(model: WatchRecord.self, where: WatchRecord.inProfile)
             WatchLog.forget(videoIds: nil, in: context)
-            Task { await AppleMusic.shared.forgetAll() }
+            Task {
+                await AppleMusic.shared.forgetAll()
+                await HeroFraming.shared.forgetAll()
+            }
             try? context.save()
         }
         #if !os(tvOS)

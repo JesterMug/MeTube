@@ -32,3 +32,23 @@ extension EngineCheck {
     }
 }
 #endif
+
+#if DEBUG
+extension EngineCheck {
+    /// `--framing-check <id> …`: the picture and subject chosen for Continue Watching.
+    static func framingCheckAndExit() -> Never {
+        let ids = CommandLine.arguments.drop { $0 != "--framing-check" }.dropFirst().prefix { !$0.hasPrefix("-") }
+        Task {
+            await HeroFraming.shared.forgetAll()
+            for id in ids {
+                let start = Date.now
+                let thumbnail = await HeroFraming.shared.choice(for: id, preferred: nil)
+                let still = await HeroFraming.shared.choice(for: id, preferred: 2)
+                print("\(id): thumbnail \(thumbnail.map { "(\($0.x), \($0.y))" } ?? "-")  still \(still.map { "\($0.still) (\($0.x), \($0.y))" } ?? "-")  \(Int(Date.now.timeIntervalSince(start) * 1000)) ms")
+            }
+            exit(0)
+        }
+        dispatchMain()
+    }
+}
+#endif

@@ -613,10 +613,10 @@ private struct HeroPage: View {
         // The page's own size decides; the picture fills it, cropped (filling must not widen the page).
         Color.clear
             .overlay {
-                HeroArtwork(videoId: record.videoId, progress: record.progress, maxPixels: 1600) {
+                // Between the title at the top and the words at the foot.
+                HeroArtwork(videoId: record.videoId, progress: record.progress, maxPixels: 1600, target: UnitPoint(x: 0.5, y: 0.36)) {
                     Rectangle().fill(.quaternary)
                 }
-                .scaledToFill()
             }
             .clipped()
             // Dark at the top for the title and status bar, and at the foot for the words.
@@ -770,23 +770,37 @@ private struct HomeRefreshIndicator: View {
 #endif
 
 /// Continue Watching's big picture: the video's thumbnail at its sharpest, or a still from where it was
-/// left (Settings › Appearance and Content).
+/// left (Settings), placed so that its subject is clear of the words (see `HeroFraming`).
 struct HeroArtwork<Placeholder: View>: View {
     let videoId: String
     let progress: Double?
     let maxPixels: Int
+    /// The part of the frame that's clear of words.
+    var target: UnitPoint = .center
     @ViewBuilder var placeholder: () -> Placeholder
     @AppStorage(HeroPicture.stillKey) private var showsStill = false
+    @State private var worked: [String: HeroFraming.Choice] = [:]
 
     var body: some View {
-        let thumbnail = RemoteImage(url: URL(string: "https://i.ytimg.com/vi/\(videoId)/maxresdefault.jpg"), maxPixels: maxPixels,
-                                    fallback: URL(string: "https://i.ytimg.com/vi/\(videoId)/hqdefault.jpg"), placeholder: placeholder)
-        if showsStill {
-            let still = HeroPicture.still(videoId, progress: progress)
-            RemoteImage(url: still.url, maxPixels: maxPixels, fallback: still.fallback, lastResort: still.lastResort) { thumbnail }
-                .scaleEffect(HeroPicture.stillZoom)
-        } else {
-            thumbnail
+        let preferred = showsStill ? HeroPicture.number(progress: progress) : nil
+        let key = "\(videoId)|\(preferred ?? 0)"
+        let choice = worked[key] ?? HeroFraming.known(videoId, preferred: preferred)
+        let still = choice?.still ?? preferred ?? 0
+        FramedFill(focus: choice.map { UnitPoint(x: $0.x, y: $0.y) } ?? .center, target: target) {
+            ZStack {
+                RemoteImage(url: URL(string: "https://i.ytimg.com/vi/\(videoId)/maxresdefault.jpg"), maxPixels: maxPixels,
+                            fallback: URL(string: "https://i.ytimg.com/vi/\(videoId)/hqdefault.jpg"), placeholder: placeholder)
+                if showsStill, still > 0 {
+                    let urls = HeroPicture.still(videoId, number: still)
+                    RemoteImage(url: urls.url, maxPixels: maxPixels, fallback: urls.fallback, lastResort: urls.lastResort) { Color.clear }
+                        .scaleEffect(HeroPicture.stillZoom)
+                }
+            }
+        }
+        .task(id: key) {
+            let found = await HeroFraming.shared.choice(for: videoId, preferred: preferred)
+            guard !Task.isCancelled, let found, found != choice else { return }
+            withAnimation(.smooth(duration: 0.5)) { worked[key] = found }
         }
     }
 }
@@ -810,12 +824,26 @@ struct MacContinueHero: View {
     }
 
     @AppStorage(HeroPicture.stillKey) private var showsStill = false
+    /// The stills chosen for videos (0: none was good enough).
+    @State private var stills: [String: Int] = [:]
+
+    /// The still to show, as a fraction of the way through (a good frame near where it was left).
+    private func stillPlace(_ record: WatchRecord) -> Double? {
+        guard showsStill else { return nil }
+        let number = stills[record.videoId] ?? HeroFraming.known(record.videoId, preferred: HeroPicture.number(progress: record.progress))?.still
+        return number.map { [nil, 0.25, 0.5, 0.75][$0] } ?? record.progress ?? 0.5
+    }
 
     private func card(_ record: WatchRecord) -> some View {
         HStack(alignment: .center, spacing: 28) {
             NavigationLink(value: Route.video(record.summary)) {
                 VideoThumbnail(video: record.summary, progress: record.progress, cornerRadius: 16, maxPixels: 1200,
-                               stillAt: showsStill ? (record.progress ?? 0.5) : nil)
+                               stillAt: stillPlace(record))
+            }
+            .task(id: "\(record.videoId)|\(showsStill)") {
+                guard showsStill else { return }
+                let id = record.videoId
+                if let choice = await HeroFraming.shared.choice(for: id, preferred: HeroPicture.number(progress: record.progress)) { stills[id] = choice.still }
             }
             .buttonStyle(.plain)
             .hoverLift()
@@ -1083,7 +1111,8 @@ struct TVHomeHero: View {
     /// The video's own artwork, sharp and full bleed, darkened on the left and towards the foot of the
     /// screen so the title reads over it.
     private var artwork: some View {
-        HeroArtwork(videoId: record.videoId, progress: record.progress, maxPixels: 1920) {
+        // The words are on the left.
+        HeroArtwork(videoId: record.videoId, progress: record.progress, maxPixels: 1920, target: UnitPoint(x: 0.72, y: 0.32)) {
             Color.black
         }
         .frame(height: Self.height + 220)

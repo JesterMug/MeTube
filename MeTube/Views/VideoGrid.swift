@@ -422,6 +422,12 @@ struct VideoContextMenu: View {
             Divider()
             Button("More Like This", systemImage: "plus.circle") { TasteFeedback.say(more: true, video, appState: appState) }
             Button("Less Like This", systemImage: "minus.circle") { TasteFeedback.say(more: false, video, appState: appState) }
+            let reasons = TasteProfile.current().reasons(for: video)
+            if !reasons.isEmpty {
+                Button("Why This?", systemImage: "questionmark.circle") {
+                    appState.alert = AppState.AlertMessage(title: "Why This?", message: reasons.joined(separator: "\n"))
+                }
+            }
         }
         Divider()
         if let channelId = video.channelId {
@@ -501,6 +507,7 @@ struct SubscribeButton: View {
     }
 
     #if !os(tvOS)
+    @State private var urgent = false
     private var notifies: Bool { allChannels || settings.first?.notifies == true }
 
     private var subscribeButton: some View {
@@ -524,6 +531,13 @@ struct SubscribeButton: View {
                 Toggle("Notifications", systemImage: "bell",
                        isOn: Binding(get: { notifies }, set: { setNotifies($0) }))
             }
+            if notifies {
+                Toggle("Time Sensitive", systemImage: "clock.badge.exclamationmark",
+                       isOn: Binding(get: { urgent }, set: { on in
+                           UploadNotifier.setUrgent(on, channelId)
+                           urgent = on
+                       }))
+            }
             Divider()
             Button("Unsubscribe", systemImage: "person.badge.minus", role: .destructive, action: toggleSubscription)
         } label: {
@@ -543,6 +557,7 @@ struct SubscribeButton: View {
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .accessibilityLabel("Subscribed to \(name)")
+        .onAppear { urgent = UploadNotifier.isUrgent(channelId) }
         .accessibilityValue(notifies ? "Notifications on" : "Notifications off")
         .sensoryFeedback(.selection, trigger: notifies)
         .alert("Notifications Are Off", isPresented: $notificationsDenied) {

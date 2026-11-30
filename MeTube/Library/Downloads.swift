@@ -169,6 +169,7 @@ final class DownloadManager: NSObject {
         }
         items.insert(Item(summary: video, height: height, state: .preparing), at: 0)
         save()
+        TasteSignals.note(.downloaded, videoId: video.id, text: video.title)
         Task { await start(video, height: height) }
     }
 

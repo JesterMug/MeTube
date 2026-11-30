@@ -95,6 +95,7 @@ final class SharePlayModel {
 
     /// Start watching `video` together, or switch the running session to it.
     func start(_ video: VideoSummary) async {
+        TasteSignals.note(.watchedTogether, videoId: video.id, text: video.title)
         if let session {
             session.activity = WatchTogether(video)
             return

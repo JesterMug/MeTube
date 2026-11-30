@@ -7,7 +7,9 @@ struct PersonalisationSection: View {
     @AppStorage(TasteProfile.enabledKey) private var enabled = true
     @AppStorage(PrivateCloud.enabledKey) private var cloud = true
     @Environment(\.modelContext) private var context
+    @AppStorage(AppleMusicLibrary.enabledKey) private var appleMusic = false
     @State private var showing = false
+    @State private var refused = false
     private let know = GetToKnow.shared
 
     var body: some View {
@@ -41,6 +43,10 @@ struct PersonalisationSection: View {
                     Button("Get to Know Me Now") { know.start(in: context) }
                 }
             }
+            if enabled {
+                Toggle("Use Apple Music Library", isOn: Binding(get: { appleMusic }, set: setAppleMusic))
+                    .tint(.metubeRed)
+            }
             if PrivateCloud.isGranted {
                 Toggle("Private Cloud Compute", isOn: $cloud)
                     .tint(.metubeRed)
@@ -49,9 +55,30 @@ struct PersonalisationSection: View {
         } header: {
             Text("Personalisation")
         } footer: {
-            Text("Learned from what you watch. Kept on this device.")
+            Text("Learned on your devices from what you watch, and end-to-end encrypted in iCloud.")
         }
         .sheet(isPresented: $showing) { TasteProfilePage() }
+        .alert("Apple Music Access Is Off", isPresented: $refused) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Allow KoTube to use Media & Apple Music in the Settings app.")
+        }
+    }
+
+    private func setAppleMusic(_ on: Bool) {
+        let profile = Profiles.currentId
+        guard on else {
+            appleMusic = false
+            AppleMusicLibrary.forget(profile)
+            Task { await know.rebuild(profile) }
+            return
+        }
+        Task {
+            guard await AppleMusicLibrary.requestAccess() else { refused = true; return }
+            appleMusic = true
+            await AppleMusicLibrary.refresh(profile)
+            await know.rebuild(profile)
+        }
     }
 }
 
@@ -70,6 +97,13 @@ struct TasteProfilePage: View {
                                            description: Text("This fills in as you watch."))
                 } else {
                     Form {
+                        if !record.themes.isEmpty {
+                            Section("Interests") {
+                                ForEach(record.themes) { theme in
+                                    LabeledContent(theme.name, value: theme.topics.prefix(3).joined(separator: ", "))
+                                }
+                            }
+                        }
                         part("Lately", record.current)
                         part("Topics", record.topics)
                         part("Kinds of Video", record.formats, named: Self.kindName)
@@ -100,8 +134,8 @@ struct TasteProfilePage: View {
                             Button("Erase…", role: .destructive) { confirmErase = true }
                                 .confirmationDialog("Erase what KoTube knows?", isPresented: $confirmErase, titleVisibility: .visible) {
                                     Button("Erase", role: .destructive) {
-                                        TasteProfile.erase(Profiles.currentId)
                                         VideoNotes.forgetAll()
+                                        Task { await GetToKnow.shared.erase(Profiles.currentId) }
                                         TasteChanges.shared.changed()
                                         withAnimation(.smooth) { record = TasteProfile() }
                                     }

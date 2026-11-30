@@ -71,6 +71,12 @@ actor AppleMusic {
         return result
     }
 
+    /// Named another way (by its sound): kept as any other answer is.
+    func remember(_ song: AppleMusicSong, for videoId: String) {
+        known?[videoId] = Entry(song: song)
+        save()
+    }
+
     private func save() {
         guard var known else { return }
         if known.count > Self.limit {

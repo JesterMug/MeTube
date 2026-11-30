@@ -665,6 +665,7 @@ final class RecentSearches {
     func profileChanged() { items = UserDefaults.standard.stringArray(forKey: Self.key) ?? [] }
 
     func add(_ query: String) {
+        TasteSignals.note(.searched, text: query)
         save([query] + items.filter { $0.caseInsensitiveCompare(query) != .orderedSame })
     }
 

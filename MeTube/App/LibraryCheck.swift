@@ -380,6 +380,33 @@ extension EngineCheck {
                                                    now: tasteNow, note: { tasteNotes[$0] })
                 expect("taste: less like this is avoided", lessChess.fit(noteVideo("x", "Chess openings")) < 0, true)
 
+                let searched = TasteProfile.build(from: [viewing("whale", 1)], signs: [TasteSignals.Sign(act: .searched, videoId: "", text: "chess openings", at: tasteNow),
+                                                                                         TasteSignals.Sign(act: .downloaded, videoId: "chess", text: "", at: tasteNow)],
+                                                  artists: ["Queen": 1], now: tasteNow, note: { tasteNotes[$0] })
+                expect("taste: small signs and the Apple Music library count", [searched.topics.map(\.name), searched.music.artists.map(\.name)], [["chess"], ["Queen"]])
+                expect("taste: why a video was chosen", record.reasons(for: noteVideo("y", "Chess traps")), ["You've been watching more about chess"])
+                let coded = try? JSONDecoder().decode(TasteProfile.self, from: JSONEncoder().encode(record))
+                expect("taste: the record survives being saved", coded == record, true)
+                #if !os(tvOS)
+                expect("taste: themes hold only the record's own topics",
+                       TasteThemes.accepted([("chess", ["chess", "opening", "invented"]), ("One", ["whale"]), ("Chess", ["tactic", "endgame"])],
+                                            topics: ["chess", "opening", "whale", "tactic", "endgame"]).map { "\($0.name): \($0.topics.joined(separator: " "))" }, ["Chess: chess opening"])
+                #endif
+                // Two devices' words, merged: the newest on a video wins, removals add up, and erasing on one erases on both.
+                let checkProfile = "taste-check-\(UUID().uuidString)"
+                TasteSignals.say(more: true, noteVideo("a", "A"), profile: checkProfile)
+                TasteSignals.remove("golf", profile: checkProfile)
+                var other = TasteSignals.Store()
+                other.said = [TasteSignals.Said(videoId: "a", title: "A", author: nil, channelId: nil, more: false, at: .now.addingTimeInterval(60))]
+                other.removed = ["tennis"]
+                let mergedWords = TasteSignals.merge(other, profile: checkProfile)
+                expect("taste: two devices' words merge", [mergedWords.said.map(\.more).description, mergedWords.removed.sorted().description], ["[false]", "[\"golf\", \"tennis\"]"])
+                var wiped = TasteSignals.Store()
+                wiped.erased = .now.addingTimeInterval(120)
+                let afterErase = TasteSignals.merge(wiped, profile: checkProfile)
+                expect("taste: erased on one device is erased on both", [afterErase.said.count, afterErase.removed.count], [0, 0])
+                TasteProfile.erase(checkProfile)
+
                 // The same song in another script, or another store's name for it.
                 expect("music: a song's name from a title in Japanese quotation marks", AppleMusic.songName(inTitle: "YOASOBI「アイドル」 Official Music Video", artists: ["YOASOBI"]), "アイドル")
                 expect("music: a song's name beside its artist", AppleMusic.songName(inTitle: "怪獣の花唄 / Vaundy ： MUSIC VIDEO", artists: ["Vaundy"]), "怪獣の花唄")

@@ -81,7 +81,8 @@ final class GetToKnow {
             VideoNotes.save()
         }
         #endif
-        await rebuild(profile)
+        await AppleMusicLibrary.refresh(profile)
+        await rebuild(profile, themes: !Task.isCancelled)
     }
 
     /// A breath between videos, longer as the device warms; none go while it's hot.
@@ -115,12 +116,33 @@ final class GetToKnow {
         await rebuild(profile)
     }
 
-    func rebuild(_ profile: String) async {
+    /// `themes`: also gathered under a few names, by Apple Intelligence (a daily job, not after every word).
+    func rebuild(_ profile: String, themes: Bool = false) async {
         guard TasteProfile.isEnabled else { return }
-        _ = await LibraryMaintenance.background().buildTasteProfile(profile: profile)
+        var record = await LibraryMaintenance.background().buildTasteProfile(profile: profile)
+        #if !os(tvOS)
+        if themes, record.isWorthUsing, let named = await TasteThemes.named(for: record), profile == Profiles.currentId {
+            record.themes = named
+            record.save(profile)
+            await LibraryMaintenance.background().publishTaste(record, profile: profile)
+        }
+        #endif
         UserDefaults.standard.set(Date.now.timeIntervalSince1970, forKey: "\(Self.builtKey).\(profile)")
         rebuilt += 1
         TasteChanges.shared.changed()
+    }
+
+    /// Everything learned about a profile goes, here and on its other devices.
+    func erase(_ profile: String) async {
+        stop()
+        TasteProfile.erase(profile)
+        AppleMusicLibrary.forget(profile)
+        let library = await LibraryMaintenance.background()
+        await library.eraseTaste(profile: profile)
+        // Told to the other devices: what they hold from before is forgotten too.
+        await library.syncSignals(profile: profile)
+        UserDefaults.standard.removeObject(forKey: "\(Self.builtKey).\(profile)")
+        rebuilt += 1
     }
 
     /// Overnight, charging: reads for a while, rebuilds, then shrinks downloads.
@@ -137,7 +159,8 @@ final class GetToKnow {
             VideoNotes.save()
         }
         #endif
-        await rebuild(profile)
+        await AppleMusicLibrary.refresh(profile)
+        await rebuild(profile, themes: !Task.isCancelled)
         #if !os(tvOS)
         if !Task.isCancelled { await DownloadShrinker.shared.run() }
         #endif

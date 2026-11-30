@@ -377,7 +377,15 @@ final class PlaybackSession {
         player.seek(to: CMTime(seconds: clamped, preferredTimescale: 600), toleranceBefore: tolerance, toleranceAfter: tolerance)
     }
 
-    func skip(by delta: Double) { seek(to: currentPosition + delta) }
+    func skip(by delta: Double) {
+        if delta < 0 {
+            rewinds += 1
+            // Gone back over, again and again: something worth hearing twice.
+            if rewinds == 3 { TasteSignals.note(.rewound, videoId: videoId, text: details.title) }
+        }
+        seek(to: currentPosition + delta)
+    }
+    @ObservationIgnored private var rewinds = 0
 
     /// The watch page went away (or was covered by another): pause and remember the position. The
     /// player stays ready in case you come back. In SharePlay, detach instead so the group keeps going.

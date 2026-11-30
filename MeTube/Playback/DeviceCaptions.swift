@@ -226,6 +226,21 @@ enum DeviceCaptions {
         return trimmed
     }
 
+    /// A few seconds of a video's sound, for naming a song by it (`SongFinder`).
+    static func sample(manifest: URL, at position: Double, seconds: Double) async throws -> AVAudioPCMBuffer? {
+        let master = String(decoding: try await PrivateNetwork.session.data(from: manifest).0, as: UTF8.self)
+        guard let audio = HLSSource.speechAudio(in: master, relativeTo: manifest) else { return nil }
+        let segments = try await mediaSegments(audio.url)
+        guard let first = segments.lastIndex(where: { $0.start <= position }),
+              let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1) else { return nil }
+        var adts = Data(), length = 0.0
+        for segment in segments[first...] where length < seconds {
+            adts.append(TransportStream.adtsAudio(in: try await PrivateNetwork.session.data(from: segment.url).0))
+            length += segment.duration
+        }
+        return try decode(adts, to: format, lasting: min(length, seconds))
+    }
+
     private static func endsSentence(_ text: String) -> Bool {
         [".", "?", "!"].contains(text.trimmingCharacters(in: .whitespaces).last.map(String.init) ?? "")
     }

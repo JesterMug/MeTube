@@ -36,6 +36,17 @@ final class UploadNotifier: NSObject {
         set { UserDefaults.standard.set(newValue, forKey: seenKey) }
     }
 
+    /// Channels whose new videos break through a Focus (chosen in the channel's bell menu, on this device).
+    private static let urgentKey = "notify.urgent"
+    static func isUrgent(_ channelId: String) -> Bool {
+        (UserDefaults.standard.stringArray(forKey: urgentKey) ?? []).contains(channelId)
+    }
+    static func setUrgent(_ on: Bool, _ channelId: String) {
+        var urgent = Set(UserDefaults.standard.stringArray(forKey: urgentKey) ?? [])
+        if on { urgent.insert(channelId) } else { urgent.remove(channelId) }
+        UserDefaults.standard.set(urgent.sorted(), forKey: urgentKey)
+    }
+
     private var isChecking = false
 
     // MARK: Setup
@@ -145,7 +156,10 @@ final class UploadNotifier: NSObject {
                 .map(\.0)
             guard mayNotify, !fresh.isEmpty else { continue }
             // At most three per channel per check, oldest first, so a burst doesn't bury everything else.
-            for video in fresh.suffix(3) {
+            // (Of a burst, the ones that are most this person's.)
+            let mine = TasteProfile.current()
+            let chosen = fresh.count > 3 ? Set(fresh.enumerated().sorted { (mine.fit($0.element), $0.offset) > (mine.fit($1.element), $1.offset) }.prefix(3).map(\.element.id)) : nil
+            for video in fresh where chosen?.contains(video.id) ?? true {
                 await post(video, channelName: channel.name)
             }
         }
@@ -193,6 +207,9 @@ final class UploadNotifier: NSObject {
         content.title = channelName
         content.body = video.title
         content.sound = .default
+        // Which of several the system shows first, and whether this one may break through a Focus.
+        content.relevanceScore = max(0, min(1, 0.5 + TasteProfile.current().fit(video) * 0.5))
+        if let channel = video.channelId, Self.isUrgent(channel) { content.interruptionLevel = .timeSensitive }
         content.threadIdentifier = video.channelId ?? channelName
         content.userInfo = ["videoId": video.id, "title": video.title]
         if let attachment = await thumbnailAttachment(for: video.id) { content.attachments = [attachment] }

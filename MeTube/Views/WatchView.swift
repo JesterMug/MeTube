@@ -87,7 +87,16 @@ final class WatchModel {
         guard isMusic, let details else { return }
         let found = await AppleMusic.shared.song(videoId: details.id, title: details.title, channel: details.author, length: details.lengthSeconds,
                                                  credits: [extras?.song, radio?.song].compactMap { $0 })
-        withAnimation(.smooth) { appleMusicSong = found }
+        if found != nil { withAnimation(.smooth) { appleMusicSong = found } }
+        #if !os(tvOS)
+        // A song nothing names (an upload with no credits): named by its sound.
+        if found == nil, AppleMusic.isEnabled, extras?.song == nil, !isOffline, !DataSaver.isActive, let length = details.lengthSeconds, length < 12 * 60,
+           !Connection.shared.isMobile, let heard = await SongFinder.song(videoId: details.id, manifest: details.hlsManifestUrl.flatMap(URL.init(string:)), length: length),
+           self.details?.id == details.id {
+            await AppleMusic.shared.remember(heard, for: details.id)
+            withAnimation(.smooth) { appleMusicSong = heard }
+        }
+        #endif
     }
 
     /// A song: YouTube files it under Music, or (before it has said) its title and channel say so.

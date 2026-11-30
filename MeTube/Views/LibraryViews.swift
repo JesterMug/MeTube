@@ -445,7 +445,7 @@ struct HistoryView: View {
                 await HeroFraming.shared.forgetAll()
                 ChannelAvatars.shared.forgetAll()
                 VideoNotes.forgetAll()
-                TasteProfile.erase(Profiles.currentId)
+                await GetToKnow.shared.erase(Profiles.currentId)
                 TasteChanges.shared.changed()
             }
             try? context.save()

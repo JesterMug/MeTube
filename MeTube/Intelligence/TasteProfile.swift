@@ -36,6 +36,33 @@ struct TasteProfile: Codable, Sendable, Equatable {
         var kinds: [Entry]
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case version, built, viewings, understood, music, topics, formats, channels, channelIds, people, moods, lengths, rhythms, avoid, current, themes
+    }
+
+    init() {}
+
+    /// (An earlier version's record has no themes.)
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        version = try values.decode(Int.self, forKey: .version)
+        built = try values.decode(Date.self, forKey: .built)
+        viewings = try values.decode(Int.self, forKey: .viewings)
+        understood = try values.decode(Int.self, forKey: .understood)
+        music = try values.decode(Music.self, forKey: .music)
+        topics = try values.decode([Entry].self, forKey: .topics)
+        formats = try values.decode([Entry].self, forKey: .formats)
+        channels = try values.decode([Entry].self, forKey: .channels)
+        channelIds = try values.decode([String].self, forKey: .channelIds)
+        people = try values.decode([Entry].self, forKey: .people)
+        moods = try values.decode([Entry].self, forKey: .moods)
+        lengths = try values.decode([String: Double].self, forKey: .lengths)
+        rhythms = try values.decode([Rhythm].self, forKey: .rhythms)
+        avoid = try values.decode([Entry].self, forKey: .avoid)
+        current = try values.decode([Entry].self, forKey: .current)
+        themes = try values.decodeIfPresent([Theme].self, forKey: .themes) ?? []
+    }
+
     var version = TasteProfile.version
     var built = Date.now
     /// Viewings it was built from.
@@ -58,6 +85,14 @@ struct TasteProfile: Codable, Sendable, Equatable {
     var avoid: [Entry] = []
     /// What's rising just now.
     var current: [Entry] = []
+    /// The topics gathered under a few names (Apple Intelligence's wording; the topics are always this record's own).
+    var themes: [Theme] = []
+
+    struct Theme: Codable, Sendable, Equatable, Identifiable {
+        var name: String
+        var topics: [String]
+        var id: String { name }
+    }
 
     var isEmpty: Bool { viewings == 0 }
 
@@ -65,7 +100,7 @@ struct TasteProfile: Codable, Sendable, Equatable {
 
     /// How much a video is this person's, from -1 to 1: its channel, what it's about, its kind.
     /// 0 for a video nothing is known about.
-    func fit(_ video: VideoSummary) -> Double {
+    func fit(_ video: VideoSummary, now: Date = .now) -> Double {
         var score = 0.0
         if let id = video.channelId, let at = channelIds.firstIndex(of: id), channels.indices.contains(at) { score += channels[at].weight * 0.25 }
         let note = VideoNotes.of(video.id)
@@ -73,11 +108,36 @@ struct TasteProfile: Codable, Sendable, Equatable {
         score += min(0.45, topics.filter { words.contains($0.name) }.reduce(0) { $0 + $1.weight * 0.25 * (1 + max(0, $1.trend) * 0.4) })
         if let note {
             if let kind = formats.first(where: { $0.name == note.kind }) { score += kind.weight * 0.15 }
+            // What's usually watched at this time of day.
+            if let usual = rhythms.first(where: { $0.part == Self.part(of: now) })?.kinds.first(where: { $0.name == note.kind }) { score += usual.weight * 0.08 }
             score += min(0.15, moods.filter { note.moods.contains($0.name) }.reduce(0) { $0 + $1.weight * 0.08 })
         }
         let avoided = avoid.filter { words.contains($0.name) || $0.name == note?.kind || $0.name == video.author?.lowercased() }
         score -= min(1, avoided.reduce(0) { $0 + $1.weight * 0.6 })
         return max(-1, min(1, score))
+    }
+
+    static func part(of date: Date) -> String {
+        let hour = Calendar.current.component(.hour, from: date)
+        return hour < 5 ? "night" : hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening"
+    }
+
+    /// Why a video fits, the strongest first: "You watch a lot about chess". Empty when nothing says so.
+    func reasons(for video: VideoSummary) -> [String] {
+        var found: [(String, Double)] = []
+        if let id = video.channelId, let at = channelIds.firstIndex(of: id), channels.indices.contains(at), channels[at].weight > 0.15 {
+            found.append(("You watch \(channels[at].name)", channels[at].weight))
+        }
+        let note = VideoNotes.of(video.id)
+        let words = Set(TitleWords.of(video.title)).union(note?.topics ?? [])
+        let about = topics.filter { words.contains($0.name) && $0.weight > 0.15 }.prefix(2)
+        for topic in about { found.append((topic.trend > 0.3 ? "You've been watching more about \(topic.name)" : "You watch videos about \(topic.name)", topic.weight)) }
+        if let note, let kind = formats.first(where: { $0.name == note.kind }), kind.weight > 0.3 {
+            found.append(("You often watch this kind of video", kind.weight * 0.6))
+        }
+        let artist = artist(video.author.map(WatchKind.artistName(fromChannel:)))
+        if artist > 0.15, let author = video.author { found.append(("You listen to \(WatchKind.artistName(fromChannel: author))", artist)) }
+        return found.sorted { $0.1 > $1.1 }.prefix(3).map(\.0)
     }
 
     /// How much an artist is this person's, 0…1.
@@ -155,9 +215,10 @@ extension TasteProfile {
 
 // MARK: - What was said outright
 
-/// "More Like This", "Less Like This", and what was taken off the profile by hand.
+/// "More Like This", "Less Like This", what was taken off the profile by hand, and the small signs of
+/// interest that watching alone doesn't show (shared, downloaded, searched for, gone back over).
 enum TasteSignals {
-    struct Said: Codable, Sendable {
+    struct Said: Codable, Sendable, Equatable {
         var videoId: String
         var title: String
         var author: String?
@@ -166,40 +227,137 @@ enum TasteSignals {
         var at: Date
     }
 
-    private struct Store: Codable {
+    enum Act: String, Codable, Sendable {
+        case shared, downloaded, searched, rewound, watchedTogether
+
+        /// Towards liking it: far less than saying so.
+        var weight: Double {
+            switch self {
+            case .shared, .watchedTogether: 0.8
+            case .downloaded: 0.6
+            case .rewound: 0.35
+            case .searched: 0.3
+            }
+        }
+    }
+
+    struct Sign: Codable, Sendable, Equatable {
+        var act: Act
+        /// Empty for a search.
+        var videoId: String
+        /// The video's title, or what was searched for.
+        var text: String
+        var at: Date
+    }
+
+    struct Store: Codable, Sendable, Equatable {
         var said: [Said] = []
         /// Names removed in Settings: never put back.
         var removed: Set<String> = []
+        var signs: [Sign] = []
+        /// When it was all erased: anything older, from any device, stays gone.
+        var erased: Date?
+
+        init() {}
+
+        /// (Written by an earlier version: no signs.)
+        init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            said = try values.decodeIfPresent([Said].self, forKey: .said) ?? []
+            removed = try values.decodeIfPresent(Set<String>.self, forKey: .removed) ?? []
+            signs = try values.decodeIfPresent([Sign].self, forKey: .signs) ?? []
+            erased = try values.decodeIfPresent(Date.self, forKey: .erased)
+        }
+
+        private enum CodingKeys: String, CodingKey { case said, removed, signs, erased }
+
+        func encode(to encoder: Encoder) throws {
+            var values = encoder.container(keyedBy: CodingKeys.self)
+            try values.encode(said, forKey: .said)
+            // In order, so the same thing is always the same bytes.
+            try values.encode(removed.sorted(), forKey: .removed)
+            try values.encode(signs, forKey: .signs)
+            try values.encodeIfPresent(erased, forKey: .erased)
+        }
+
+        var isEmpty: Bool { said.isEmpty && removed.isEmpty && signs.isEmpty && erased == nil }
     }
+
+    private static let lock = OSAllocatedUnfairLock()
 
     private static func file(_ profile: String) -> URL { TasteProfile.folder.appending(path: "signals-\(profile.isEmpty ? "main" : profile).json") }
 
-    private static func load(_ profile: String) -> Store {
+    private static func read(_ profile: String) -> Store {
         (try? Data(contentsOf: file(profile))).flatMap { try? JSONDecoder().decode(Store.self, from: $0) } ?? Store()
     }
 
-    private static func save(_ store: Store, _ profile: String) {
-        if let data = try? JSONEncoder().encode(store) { TasteProfile.write(data, to: file(profile)) }
+    static func load(_ profile: String) -> Store { lock.withLock { read(profile) } }
+
+    /// One change at a time: these come from the main thread and the background worker.
+    private static func change(_ profile: String, _ body: @Sendable (inout Store) -> Void) {
+        lock.withLock {
+            var store = read(profile)
+            body(&store)
+            store.said = Array(store.said.sorted { $0.at < $1.at }.suffix(300))
+            store.signs = Array(store.signs.sorted { $0.at < $1.at }.suffix(400))
+            if let data = try? JSONEncoder().encode(store) { TasteProfile.write(data, to: file(profile)) }
+        }
     }
 
-    static func said(_ profile: String) -> [Said] { load(profile).said }
-    static func removed(_ profile: String) -> Set<String> { load(profile).removed }
-
     static func say(more: Bool, _ video: VideoSummary, profile: String = Profiles.currentId) {
-        var store = load(profile)
-        store.said.removeAll { $0.videoId == video.id }
-        store.said.append(Said(videoId: video.id, title: video.title, author: video.author, channelId: video.channelId, more: more, at: .now))
-        if store.said.count > 300 { store.said.removeFirst(store.said.count - 300) }
-        save(store, profile)
+        let said = Said(videoId: video.id, title: video.title, author: video.author, channelId: video.channelId, more: more, at: .now)
+        change(profile) { store in
+            store.said.removeAll { $0.videoId == said.videoId }
+            store.said.append(said)
+        }
+    }
+
+    /// A small sign, at most once a day for the same thing. Off the main thread: it's a file.
+    static func note(_ act: Act, videoId: String = "", text: String, profile: String = Profiles.currentId) {
+        guard TasteProfile.isEnabled, !text.isEmpty else { return }
+        let sign = Sign(act: act, videoId: videoId, text: String(text.prefix(120)), at: .now)
+        Task.detached(priority: .utility) {
+            change(profile) { store in
+                guard !store.signs.contains(where: { $0.act == sign.act && $0.videoId == sign.videoId && $0.text == sign.text
+                    && sign.at.timeIntervalSince($0.at) < 86_400 }) else { return }
+                store.signs.append(sign)
+            }
+        }
     }
 
     static func remove(_ name: String, profile: String = Profiles.currentId) {
-        var store = load(profile)
-        store.removed.insert(name)
-        save(store, profile)
+        change(profile) { $0.removed.insert(name) }
     }
 
-    static func erase(_ profile: String) { try? FileManager.default.removeItem(at: file(profile)) }
+    /// Everything both this device and another know; the newest word on a video wins.
+    static func merge(_ theirs: Store?, profile: String) -> Store {
+        change(profile) { store in
+            guard let theirs else { return }
+            let erased = [store.erased, theirs.erased].compactMap { $0 }.max()
+            // Erased on the other device: what was here before that goes too.
+            if let cut = theirs.erased, store.erased.map({ $0 < cut }) ?? true { store.removed = [] }
+            store.erased = erased
+            var words: [String: Said] = [:]
+            for said in (store.said + theirs.said).sorted(by: { $0.at < $1.at }) { words[said.videoId] = said }
+            store.said = Array(words.values)
+            store.removed.formUnion(theirs.removed)
+            for sign in theirs.signs where !store.signs.contains(sign) { store.signs.append(sign) }
+            if let erased {
+                store.said.removeAll { $0.at < erased }
+                store.signs.removeAll { $0.at < erased }
+            }
+        }
+        return load(profile)
+    }
+
+    /// Forgotten here, and (through the sync) everywhere.
+    static func erase(_ profile: String) {
+        lock.withLock {
+            var store = Store()
+            store.erased = .now
+            if let data = try? JSONEncoder().encode(store) { TasteProfile.write(data, to: file(profile)) }
+        }
+    }
 }
 
 // MARK: - Building it
@@ -222,7 +380,8 @@ extension TasteProfile {
     private static let halfLife: TimeInterval = 45 * 86_400
 
     /// Pure: the same viewings always make the same record.
-    static func build(from viewings: [Viewing], said: [TasteSignals.Said] = [], removed: Set<String> = [], now: Date = .now,
+    static func build(from viewings: [Viewing], said: [TasteSignals.Said] = [], signs: [TasteSignals.Sign] = [], artists library: [String: Double] = [:],
+                      removed: Set<String> = [], now: Date = .now,
                       note: (String) -> VideoNote? = VideoNotes.of) -> TasteProfile {
         struct Tally { var weight = 0.0, recent = 0.0, before = 0.0, count = 0, first = Date.distantFuture, last = Date.distantPast }
         var topics: [String: Tally] = [:], formats: [String: Tally] = [:], channels: [String: Tally] = [:], people: [String: Tally] = [:]
@@ -279,9 +438,7 @@ extension TasteProfile {
                 }
             }
             if let found {
-                let hour = Calendar.current.component(.hour, from: viewing.startedAt)
-                let part = hour < 5 ? "night" : hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening"
-                add(viewing.isMusic ? "music" : found.kind, weight, at: viewing.startedAt, to: &parts[part, default: [:]])
+                add(viewing.isMusic ? "music" : found.kind, weight, at: viewing.startedAt, to: &parts[part(of: viewing.startedAt), default: [:]])
             }
         }
         // What was said outright counts for far more than any one viewing.
@@ -294,6 +451,15 @@ extension TasteProfile {
             if !word.more, let author = word.author { add(author.lowercased(), 0.6, at: word.at, to: &avoid) }
             if word.more, let id = word.channelId, let author = word.author { names[id] = author; add(id, 1, at: word.at, to: &channels) }
         }
+
+        // Small signs: shared, downloaded, searched for, gone back over.
+        for sign in signs where sign.at <= now {
+            let fade = pow(0.5, now.timeIntervalSince(sign.at) / halfLife)
+            let subjects = note(sign.videoId)?.topics ?? TitleWords.of(sign.text).filter { $0.count >= 4 && !TitleWords.common.contains($0) }
+            for topic in subjects.prefix(6) { add(topic, sign.act.weight * fade, at: sign.at, to: &topics) }
+        }
+        // The Apple Music library, where it was allowed: artists someone chose to keep.
+        for (artist, weight) in library { add(artist, weight, at: now.addingTimeInterval(-15 * 86_400), to: &artists) }
 
         func entries(_ tallies: [String: Tally], limit: Int, least: Int = 1) -> [Entry] {
             let kept = tallies.filter { $0.value.count >= least }
@@ -367,7 +533,17 @@ extension LibraryMaintenance {
 
     /// Builds and saves the record. Plain arithmetic: well under a second, on this background worker.
     func buildTasteProfile(profile: String) -> TasteProfile {
-        let record = TasteProfile.build(from: tasteViewings(profile: profile), said: TasteSignals.said(profile), removed: TasteSignals.removed(profile))
+        syncSignals(profile: profile)
+        let signals = TasteSignals.load(profile)
+        var record = TasteProfile.build(from: tasteViewings(profile: profile), said: signals.said, signs: signals.signs,
+                                        artists: AppleMusicLibrary.artists(profile), removed: signals.removed)
+        record.themes = TasteProfile.saved(profile).themes.filter { theme in theme.topics.contains { name in record.topics.contains { $0.name == name } } }
+        if let theirs = syncedTaste(profile: profile, over: record) {
+            // Another device has read more of the videos: its record is used here, as it is.
+            record = theirs
+        } else if record.isWorthUsing {
+            publishTaste(record, profile: profile)
+        }
         record.save(profile)
         return record
     }

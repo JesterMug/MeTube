@@ -87,6 +87,7 @@ struct RootView: View {
         navigationRoot
         #if !os(tvOS)
         .overlay(alignment: .bottom) { LibraryWorkPill() }
+        .overlay(alignment: .bottom) { TVHandoverPill(clearance: pillClearance, onContinue: continueFromTV) }
         #else
         .overlay(alignment: .bottom) { DoneNotice() }
         #endif
@@ -121,6 +122,11 @@ struct RootView: View {
         .task { await WidgetShelfWriter.updateRecap() }
         #endif
         .onAppear {
+            #if os(tvOS)
+            TVHandover.shared.start()
+            #elseif DEBUG
+            if let id = DemoLaunch.value("--demo-tv-playing") { TVHandover.shared.pretend(id) }
+            #endif
             // The widgets' lists, and on Apple TV the Top Shelf's.
             Task { await WidgetShelfWriter.update() }
             NowPlaying.shared.context = context
@@ -225,9 +231,15 @@ struct RootView: View {
     /// A video handed over from another device: its moment is written into history (as if watched
     /// here, which in a sense it was), so the page resumes there; then it's opened.
     private func continueWatching(_ activity: NSUserActivity) {
-        guard let info = activity.userInfo, let id = info["videoId"] as? String, DeepLink.isVideoId(id) else { return }
-        let title = (info["title"] as? String).map { String($0.prefix(200)) }
+        guard let info = activity.userInfo, let id = info["videoId"] as? String else { return }
         let position = (info["position"] as? Double).map { $0.isFinite ? max(0, $0) : 0 } ?? 0
+        carryOn(id: id, title: info["title"] as? String, author: info["author"] as? String, channelId: info["channelId"] as? String,
+                length: info["length"] as? Int, position: position)
+    }
+
+    private func carryOn(id: String, title: String?, author: String?, channelId: String?, length: Int?, position: Double) {
+        guard DeepLink.isVideoId(id) else { return }
+        let title = title.map { String($0.prefix(200)) }
         #if os(iOS)
         // Already playing here: it just moves to that moment.
         if let playing = NowPlaying.shared.model, playing.summary.id == id, let session = playing.playback {
@@ -238,8 +250,7 @@ struct RootView: View {
         #endif
         if position >= 5 {
             let record = context.watchRecord(for: id) ?? {
-                let new = WatchRecord(videoId: id, title: title ?? "", author: info["author"] as? String,
-                                      channelId: info["channelId"] as? String, lengthSeconds: info["length"] as? Int)
+                let new = WatchRecord(videoId: id, title: title ?? "", author: author, channelId: channelId, lengthSeconds: length)
                 context.insert(new)
                 return new
             }()
@@ -248,6 +259,23 @@ struct RootView: View {
             try? context.save()
         }
         DeepLinkRouter.shared.open(.video(id: id, title: title))
+    }
+    #endif
+
+    #if !os(tvOS)
+    /// Clear of the tab bar on iPhone, and of the mini player when one is up.
+    private var pillClearance: CGFloat {
+        let playing: CGFloat = NowPlaying.shared.model == nil ? 0 : 64
+        #if os(iOS)
+        return (UIDevice.current.userInterfaceIdiom == .phone ? 62 : 14) + playing
+        #else
+        return 14 + playing
+        #endif
+    }
+
+    private func continueFromTV(_ playing: TVHandover.Playing) {
+        carryOn(id: playing.videoId, title: playing.title, author: playing.author, channelId: playing.channelId,
+                length: playing.length, position: playing.positionNow)
     }
     #endif
 

@@ -414,6 +414,9 @@ final class PlaybackSession {
         foregroundObserver = nil
         #endif
         rateObservation = nil
+        #if os(tvOS)
+        TVHandover.shared.stopped(self)
+        #endif
         StayAwake.shared.set(false, for: self)
         if PlaybackSession.current === self { PlaybackSession.current = nil }
     }
@@ -457,6 +460,7 @@ final class PlaybackSession {
             onStateChange?()
         }
         #if os(tvOS)
+        TVHandover.shared.tick(self)
         // Keep the checkmark in the Chapters menu on the chapter that's playing.
         if currentChapter?.start != shownChapterStart {
             shownChapterStart = currentChapter?.start
@@ -817,6 +821,9 @@ final class PlaybackSession {
     private func rateChanged(_ rate: Double) {
         isPlaying = rate != 0
         updateStayAwake()
+        #if os(tvOS)
+        if !isStopped { TVHandover.shared.changed(self) }
+        #endif
         onStateChange?()
         guard rate > 0, abs(rate - speed) > 0.01 else { return }
         speed = rate

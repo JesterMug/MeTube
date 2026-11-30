@@ -419,6 +419,10 @@ struct PlayerView: UIViewControllerRepresentable {
     #if os(tvOS)
     func makeCoordinator() -> Coordinator { Coordinator(onClose: onClose) }
 
+    static func dismantleUIViewController(_ controller: AVPlayerViewController, coordinator: Coordinator) {
+        coordinator.stopWatching()
+    }
+
     @MainActor final class Coordinator: NSObject, @preconcurrency AVPlayerViewControllerDelegate {
         var onClose: (() -> Void)?
         weak var session: PlaybackSession?
@@ -431,8 +435,16 @@ struct PlayerView: UIViewControllerRepresentable {
         var onFirstFrame: (() -> Void)?
         var readiness: NSKeyValueObservation?
 
+        /// The player isn't watched past its first frame, nor once it's gone: one let go while still
+        /// being observed brings the app down.
+        func stopWatching() {
+            readiness?.invalidate()
+            readiness = nil
+        }
+
         /// Once per player: the artwork behind it is no longer needed.
         func firstFrameShown() {
+            stopWatching()
             guard let onFirstFrame else { return }
             self.onFirstFrame = nil
             onFirstFrame()

@@ -254,6 +254,7 @@ final class PlaybackSession {
 
     /// Failure and end-of-video for the stream playing (again after switching to or from audio only).
     private func observe(_ item: AVPlayerItem) {
+        itemStatusObservation?.invalidate()
         itemStatusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
             #if os(tvOS)
             // Its length is known now: the next video can be offered near the end of it.
@@ -450,7 +451,10 @@ final class PlaybackSession {
         if let foregroundObserver { NotificationCenter.default.removeObserver(foregroundObserver) }
         foregroundObserver = nil
         #endif
+        rateObservation?.invalidate()
         rateObservation = nil
+        itemStatusObservation?.invalidate()
+        itemStatusObservation = nil
         #if os(tvOS)
         TVHandover.shared.stopped(self)
         #endif

@@ -201,13 +201,15 @@ struct WelcomeView: View {
                             detail: "Your library's titles, channels and names are end-to-end encrypted in iCloud. Encrypted DNS is in Settings too.",
                             since: "0.40.0"))
         var newest = [
+            Feature(symbol: "paintbrush.fill", color: Color(red: 0.6, green: 0.45, blue: 1), title: "A new icon",
+                    detail: "Lavender, and a deeper purple in dark mode.", since: "0.41.0"),
             Feature(symbol: "music.quarternote.3", color: Color(red: 0.98, green: 0.3, blue: 0.4), title: "Up Next knows music",
                     detail: "After a song, Up Next is that song's radio: no live takes, covers or repeats.", since: "0.41.0"),
         ]
         #if !os(tvOS)
         if AppleIntelligence.isReady {
             newest.append(Feature(symbol: "person.crop.circle.badge.checkmark", color: .purple, title: "Made for you",
-                                  detail: "KoTube learns what you like from what your videos are about. See it, change it or turn it off in Settings.", since: "0.41.0"))
+                                  detail: "KoTube learns what you like on all your devices. Ask for more or less like a video, or why it's there.", since: "0.41.0"))
             newest.append(Feature(symbol: "wand.and.stars", color: .indigo, title: "Pick for Me understands moods",
                                   detail: "Calm means calm: picks go by what a video is, not the words in its title.", since: "0.41.0"))
         }
@@ -216,6 +218,8 @@ struct WelcomeView: View {
                     detail: "Carry on with what's playing on your Apple TV, from the same moment.", since: "0.41.0"),
             Feature(symbol: "arrow.down.circle.fill", color: .green, title: "Smaller downloads, Data Saver",
                     detail: "Downloads take less space at the same quality, and Data Saver cuts data away from Wi-Fi.", since: "0.41.0"),
+            Feature(symbol: "clock.badge.exclamationmark.fill", color: .orange, title: "Time Sensitive alerts",
+                    detail: "Choose the channels whose new videos can break through a Focus.", since: "0.41.0"),
         ]
         #else
         newest.append(Feature(symbol: "iphone", color: .blue, title: "Continue on iPhone",

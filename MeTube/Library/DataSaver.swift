@@ -22,6 +22,7 @@ final class Connection {
             let mobile = path.isExpensive, low = path.isConstrained
             Task { @MainActor in
                 let connection = Connection.shared
+                if connection.isMobile != mobile { SpeedMeter.shared.forget() }
                 if connection.isMobile != mobile { connection.isMobile = mobile }
                 if connection.isLowData != low { connection.isLowData = low }
                 DataSaver.refresh()

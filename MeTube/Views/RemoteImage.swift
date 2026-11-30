@@ -40,7 +40,7 @@ final class ImageCache: @unchecked Sendable {
         config.requestCachePolicy = .returnCacheDataElseLoad
         config.httpMaximumConnectionsPerHost = 8
         config.timeoutIntervalForRequest = 20
-        session = URLSession(configuration: config)
+        session = URLSession(configuration: config, delegate: SpeedMeter.shared, delegateQueue: nil)
     }
 
     private static func key(_ url: URL, _ maxPixels: Int) -> String { "\(maxPixels)|\(url.absoluteString)" }

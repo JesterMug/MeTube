@@ -46,7 +46,7 @@ final class YouTubeEngine: @unchecked Sendable {
         // proof-of-origin tokens are bound to (a cookie could tie requests to a different visitor).
         let config = PrivateNetwork.configuration()
         config.timeoutIntervalForRequest = 30
-        return URLSession(configuration: config)
+        return URLSession(configuration: config, delegate: SpeedMeter.shared, delegateQueue: nil)
     }()
 
     /// - Parameter library: a specific youtubei.js to run (used to test a download before switching to it).

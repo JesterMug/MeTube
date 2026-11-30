@@ -336,6 +336,17 @@ extension EngineCheck {
                 expect("streams: H.264 alone where there is one, 4K kept",
                        HLSSource.hardwareFirst(ladder).split(separator: "\n").filter { $0.hasPrefix("https") }.map(String.init), ["https://a/1080h264", "https://a/2160vp9"])
                 #endif
+                let startLadder = ["#EXTM3U", "#EXT-X-STREAM-INF:BANDWIDTH=313238,CODECS=\"avc1.4D4015\",RESOLUTION=426x240", "https://a/240",
+                                   "#EXT-X-STREAM-INF:BANDWIDTH=172703,CODECS=\"avc1.4D400C\",RESOLUTION=256x144", "https://a/144",
+                                   "#EXT-X-STREAM-INF:BANDWIDTH=1990000,CODECS=\"vp09.00.31.08\",RESOLUTION=1280x720", "https://a/720vp9",
+                                   "#EXT-X-STREAM-INF:BANDWIDTH=2569938,CODECS=\"avc1.4D401F\",RESOLUTION=1280x720", "https://a/720",
+                                   "#EXT-X-STREAM-INF:BANDWIDTH=4688833,CODECS=\"avc1.640028\",RESOLUTION=1920x1080", "https://a/1080"].joined(separator: "\n")
+                func starts(_ limit: Double?) -> String {
+                    HLSSource.startWithVariant(nearest: 1080, within: limit, in: startLadder).split(separator: "\n").first { $0.hasPrefix("https") }.map(String.init) ?? ""
+                }
+                expect("streams: starts with what the connection carries, 240p at least",
+                       [starts(nil), starts(10_000_000), starts(3_000_000), starts(2_100_000), starts(100_000)],
+                       ["https://a/1080", "https://a/1080", "https://a/720", "https://a/240", "https://a/240"])
                 // Pick for Me by mood: only videos whose titles carry the mood's words, and none when none do.
                 let savedForLater = mixed.map { PickForMe.Candidate(video: $0, length: 600, addedAt: .now) }
                 expect("mood: the videos that say so, most words first",

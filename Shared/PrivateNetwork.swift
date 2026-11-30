@@ -6,7 +6,7 @@ import Foundation
 /// No cookies are kept or sent, so nothing ties one request to the next, and nothing is cached on disk,
 /// so no record of what was watched is left behind in a network cache.
 enum PrivateNetwork {
-    static let session = URLSession(configuration: configuration())
+    static let session = URLSession(configuration: configuration(), delegate: SpeedMeter.shared, delegateQueue: nil)
 
     /// A cookie-free configuration: `.ephemeral` (nothing on disk) unless a session keeps a cache of
     /// its own on purpose, as the picture cache does.
@@ -14,8 +14,22 @@ enum PrivateNetwork {
         base.httpCookieStorage = nil
         base.httpShouldSetCookies = false
         base.httpCookieAcceptPolicy = .never
+        #if DEBUG && os(macOS)
+        // `--slow-proxy <port>`: everything through a slowed-down proxy on this Mac (see `--slow-check`).
+        if let port = slowProxy {
+            base.connectionProxyDictionary = [kCFNetworkProxiesHTTPSEnable: 1, kCFNetworkProxiesHTTPSProxy: "127.0.0.1", kCFNetworkProxiesHTTPSPort: port]
+        }
+        #endif
         return base
     }
+
+    #if DEBUG && os(macOS)
+    static let slowProxy: Int? = {
+        let args = CommandLine.arguments
+        guard let at = args.firstIndex(of: "--slow-proxy"), at + 1 < args.count else { return nil }
+        return Int(args[at + 1])
+    }()
+    #endif
 
     /// The app's shared cookie store, which the video player's own requests use: it takes no cookies
     /// and keeps none from before.

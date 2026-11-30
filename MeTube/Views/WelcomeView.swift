@@ -201,8 +201,6 @@ struct WelcomeView: View {
                             detail: "Your library's titles, channels and names are end-to-end encrypted in iCloud. Encrypted DNS is in Settings too.",
                             since: "0.40.0"))
         var newest = [
-            Feature(symbol: "paintbrush.fill", color: Color(red: 0.6, green: 0.45, blue: 1), title: "A new icon",
-                    detail: "Lavender, and a deeper purple in dark mode.", since: "0.41.0"),
             Feature(symbol: "music.quarternote.3", color: Color(red: 0.98, green: 0.3, blue: 0.4), title: "Up Next knows music",
                     detail: "After a song, Up Next is that song's radio: no live takes, covers or repeats.", since: "0.41.0"),
         ]

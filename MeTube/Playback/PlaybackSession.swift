@@ -533,6 +533,7 @@ final class PlaybackSession {
         guard let item = player.currentItem else { return }
         item.fetchAccessLog { [weak self] log in
             let total = log?.events.reduce(Int64(0)) { $0 + max(0, $1.numberOfBytesTransferred) } ?? 0
+            if let observed = log?.events.last?.observedBitrate { SpeedMeter.shared.noteStream(bits: observed) }
             Task { @MainActor in
                 guard let self, self.player.currentItem === item else { return }
                 DataUsage.add(total - self.countedBytes)

@@ -193,7 +193,8 @@ final class WatchModel {
     /// KoTube's own player, on the streams the engine found.
     private func startSession(_ details: VideoDetails, context: ModelContext, autoplay: Bool, package: URL? = nil) throws {
         let quality = PlaybackPreferences.quality
-        let source = try HLSSource(details: details, startHeight: quality == .auto ? 1080 : quality.rawValue)
+        let source = try HLSSource(details: details, startHeight: quality == .auto ? (Connection.shared.isMobile && SpeedMeter.shared.estimate == nil ? 720 : 1080) : quality.rawValue,
+                                   adaptsStart: quality == .auto)
         #if !os(tvOS)
         source.localPackage = package
         #endif
@@ -205,6 +206,7 @@ final class WatchModel {
         playback?.onNearEnd = { [weak self] in if let next = self?.upNext { NextVideo.shared.want(next.id) } }
         #if DEBUG
         NSLog("[playback] %@ via route %@", summary.id, details.route ?? "?")
+        NSLog("[speed] %@", SpeedMeter.shared.estimate.map { "\(Int($0 / 1000)) kbps" } ?? "unknown")
         if DemoLaunch.value("--demo-route") != nil,
            let format = details.formats.first(where: { $0.hasVideo && !$0.hasAudio && $0.mimeType.contains("mp4") && $0.contentLength != nil }) {
             print("[route-url] \(format.contentLength ?? 0) \(format.url)")

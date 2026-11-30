@@ -33,6 +33,7 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
     /// YouTube's HLS master playlist, when the video has one.
     let manifestURL: URL?
     let startHeight: Int
+    private let adaptsStart: Bool
 
     /// Called on the main actor once the stream's qualities are known (from the master playlist).
     var onQualitiesLoaded: (@MainActor ([QualityOption]) -> Void)?
@@ -50,8 +51,10 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
     private var playlistCache: [Int: Data] = [:]  // itag → media playlist
 
     /// - Parameter startHeight: the variant AVPlayer should start with (it then adapts to the connection).
-    init(details: VideoDetails, maxHeight: Int = 2160, startHeight: Int = 1080) throws {
+    /// - Parameter adaptsStart: Auto: no more than the connection looks able to carry, so it starts promptly.
+    init(details: VideoDetails, maxHeight: Int = 2160, startHeight: Int = 1080, adaptsStart: Bool = false) throws {
         self.details = details
+        self.adaptsStart = adaptsStart
         self.startHeight = startHeight
         let mp4 = details.formats.filter { $0.isMP4 && $0.initRange != nil && $0.indexRange != nil }
 
@@ -102,6 +105,8 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
         asset.resourceLoader.setDelegate(self, queue: queue)
         let item = AVPlayerItem(asset: asset)
         item.preferredForwardBufferDuration = 30
+        // The speed is known: what was put first for it is what it starts with.
+        if adaptsStart, SpeedMeter.shared.estimate != nil { item.startsOnFirstEligibleVariant = true }
         return item
     }
 
@@ -121,15 +126,19 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
         #if os(iOS)
         master = Self.hardwareFirst(master)
         #endif
-        master = Self.startWithVariant(nearest: startHeight, in: master)
+        // (The streams say their busiest moment: most of one needs a good deal less.)
+        master = Self.startWithVariant(nearest: startHeight, within: adaptsStart ? SpeedMeter.shared.estimate.map { $0 * 0.9 } : nil, in: master)
         #if os(tvOS)
         // Apple TV uses the system player, which shows subtitle groups natively; Mac and iPhone draw captions themselves.
         master = Self.addSubtitles(details.captions, videoId: details.id, to: master)
         #endif
+        #if DEBUG && os(macOS)
+        if let port = PrivateNetwork.slowProxy { master = master.replacingOccurrences(of: "https://", with: "http://127.0.0.1:\(port)/") }
+        #endif
         // Every quality goes in the menu; a picked one is then all the player is given.
         let options = Self.qualityOptions(in: master)
         if let lockedHeight { master = Self.onlyVariants(nearest: lockedHeight, in: master) }
-        let firstVariant = master.split(separator: "\n").first { $0.hasPrefix("https://") }.flatMap { URL(string: String($0)) }
+        let firstVariant = master.split(separator: "\n").first { $0.hasPrefix("http") }.flatMap { URL(string: String($0)) }
         queue.sync { firstVariantURL = firstVariant }
         if let onQualitiesLoaded { await onQualitiesLoaded(options) }
         return Data(master.utf8)
@@ -456,7 +465,8 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
 
     /// AVPlayer starts with the first variant listed. Put the best one at or below `height` first,
     /// preferring H.264 at equal height since every device decodes it in hardware.
-    static func startWithVariant(nearest target: Int, in master: String) -> String {
+    /// `within`: the most bits a second it may need (the smallest of at least 240p, when none fits).
+    static func startWithVariant(nearest target: Int, within limit: Double? = nil, in master: String) -> String {
         var lines = master.components(separatedBy: "\n")
         let variants = lines.indices.filter { lines[$0].hasPrefix("#EXT-X-STREAM-INF:") && $0 + 1 < lines.count }
         func height(at index: Int) -> Int {
@@ -464,7 +474,16 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
             return Int(lines[index][r].split(separator: "x").last ?? "") ?? 0
         }
         func isH264(_ index: Int) -> Bool { lines[index].contains("avc1") }
-        let candidates = variants.filter { height(at: $0) <= target }
+        func bits(_ index: Int) -> Double { attribute("BANDWIDTH", in: Substring(lines[index])).flatMap(Double.init) ?? 0 }
+        var candidates = variants.filter { height(at: $0) <= target }
+        if let limit {
+            // H.264, as everywhere: a newer format would fit a size up, but not every player starts on one.
+            let plain = candidates.filter(isH264)
+            if !plain.isEmpty { candidates = plain }
+            let fitting = candidates.filter { bits($0) <= limit && height(at: $0) >= 240 }
+            let least = candidates.filter { height(at: $0) >= 240 }.min { bits($0) < bits($1) }
+            if !fitting.isEmpty { candidates = fitting } else if let least { candidates = [least] }
+        }
         guard let best = (candidates.isEmpty ? variants : candidates).max(by: { a, b in
             (height(at: a), isH264(a) ? 1 : 0) < (height(at: b), isH264(b) ? 1 : 0)
         }), let first = variants.first, best != first else { return master }

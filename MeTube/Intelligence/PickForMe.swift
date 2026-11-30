@@ -172,7 +172,7 @@ enum PickForMe {
     /// A video that hasn't been read is judged by its title alone, and never for a gentle mood.
     static func match(_ video: VideoSummary, _ ask: Ask, note: VideoNote?) -> (score: Double, reason: String)? {
         let titled = Set(TitleWords.of(video.title) + TitleWords.of(video.author ?? ""))
-        let about = Set(note?.topics ?? [])
+        let about = Set((note?.topics ?? []).flatMap { [Topic.key($0)] + Topic.words($0) })
         let hits = ask.words.filter { titled.contains($0) || about.contains($0) }
         // Close in meaning to what was asked: half a hit, and only for what it's about, never its title.
         let subjects: [String] = about.flatMap { $0.split(separator: " ").map(String.init) }
@@ -228,7 +228,7 @@ enum PickForMe {
     static func picks(from ranked: [Candidate], mood: String) async throws -> [Pick] {
         let ask = try await ask(for: mood)
         let words = Set(ask.words)
-        let unread = ranked.filter { VideoNotes.of($0.video.id) == nil }
+        let unread = ranked.filter { VideoNotes.of($0.video.id) == nil && !VideoNotes.isDone($0.video.id) }
         let likely = unread.filter { !words.isDisjoint(with: TitleWords.of($0.video.title)) } + unread
         var seen = Set<String>()
         for candidate in likely.filter({ seen.insert($0.video.id).inserted }).prefix(picks(from: ranked, for: ask).count >= 3 ? 1 : 4) {

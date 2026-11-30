@@ -27,58 +27,113 @@ final class GetToKnow {
     /// Bumped when a record has been rebuilt.
     private(set) var rebuilt = 0
 
+    struct Status: Equatable {
+        /// Of what was watched, liked and saved lately: how much has been read, and how much hasn't.
+        var read: Int
+        var waiting: Int
+    }
+
+    /// How far it has got; nil until looked up.
+    private(set) var status: Status?
+    /// The last run gave up before the end: Apple Intelligence or the connection was away.
+    private(set) var stoppedEarly = false
+
     @ObservationIgnored private var task: Task<Void, Never>?
-    private static let limit = 400
-    private static let builtKey = "taste.built"
+    private static let builtKey = "taste.built.v2"
+    /// The profile a run was started for and hasn't finished: carried on when KoTube is next open.
+    private static let unfinishedKey = "taste.unfinished"
 
     var isRunning: Bool { progress != nil }
 
+    func refreshStatus() async {
+        let found = await LibraryMaintenance.background().readingStatus(profile: Profiles.currentId)
+        if found != status { status = found }
+    }
+
     // MARK: Asked for
 
-    func start(in context: ModelContext) {
+    func start() {
+        UserDefaults.standard.set(Profiles.currentId, forKey: Self.unfinishedKey)
+        begin(asked: true)
+    }
+
+    /// A run that was cut off (the app closed, the system needed the time) goes on from where it was.
+    func resumeIfUnfinished() {
+        #if !os(tvOS)
+        guard UserDefaults.standard.string(forKey: Self.unfinishedKey) == Profiles.currentId, AppleIntelligence.isReady, AppleIntelligence.mayWorkNow,
+              !Connection.shared.isMobile, !Connection.shared.isLowData else { return }
+        begin(asked: false)
+        #endif
+    }
+
+    private func begin(asked: Bool) {
         guard task == nil, TasteProfile.isEnabled else { return }
         let profile = Profiles.currentId
+        stoppedEarly = false
         progress = Progress(done: 0, total: 0)
         #if os(iOS)
-        let continued = ContinuedWork()
-        continued.begin()
+        let continued = asked ? ContinuedWork() : nil
+        continued?.begin()
         #endif
         task = Task(priority: .utility) { [weak self] in
             await self?.run(profile: profile)
             #if os(iOS)
-            continued.end(success: !Task.isCancelled)
+            continued?.end(success: !Task.isCancelled)
             #endif
             self?.task = nil
             self?.progress = nil
             self?.isResting = false
+            await self?.refreshStatus()
         }
         #if os(iOS)
-        continued.onExpire = { [weak self] in self?.stop() }
+        continued?.onExpire = { [weak self] in self?.task?.cancel() }
         #endif
     }
 
-    func stop() { task?.cancel() }
+    /// Stopped by hand: it doesn't start again by itself.
+    func stop() {
+        UserDefaults.standard.removeObject(forKey: Self.unfinishedKey)
+        task?.cancel()
+    }
 
     private func run(profile: String) async {
         #if !os(tvOS)
         if AppleIntelligence.isReady {
-            let videos = await LibraryMaintenance.background().unread(profile: profile, limit: Self.limit)
+            let videos = await LibraryMaintenance.background().unread(profile: profile)
             progress = Progress(done: 0, total: videos.count)
-            var unsaved = 0
-            for (index, video) in videos.enumerated() {
-                guard !Task.isCancelled, profile == Profiles.currentId else { break }
+            var index = 0, unsaved = 0, away = 0
+            while index < videos.count, !Task.isCancelled, profile == Profiles.currentId {
                 await cool()
-                if let note = await VideoNotes.read(video.id, title: video.title) {
-                    VideoNotes.add(note, for: video.id)
-                    unsaved += 1
+                guard !Task.isCancelled else { break }
+                let video = videos[index]
+                switch await VideoNotes.attempt(video.id, title: video.title) {
+                case .note(let note): VideoNotes.add(note, for: video.id)
+                case .unreadable: VideoNotes.couldNotRead(video.id)
+                case .later:
+                    // Nothing wrong with the video: it's tried again, unless it goes on and on.
+                    away += 1
+                    if away >= 6 { stoppedEarly = true }
+                    guard !stoppedEarly, !Task.isCancelled else { break }
+                    // The same one again and again: the next is tried, and this one another time.
+                    if away.isMultiple(of: 3) { index += 1 }
+                    isResting = true
+                    try? await Task.sleep(for: .seconds(15))
+                    isResting = false
+                    continue
                 }
+                if stoppedEarly { break }
+                away = 0
+                index += 1
+                unsaved += 1
                 if unsaved >= 10 { VideoNotes.save(); unsaved = 0 }
-                progress = Progress(done: index + 1, total: videos.count)
+                progress = Progress(done: index, total: videos.count)
+                if index % 60 == 0 { await rebuild(profile) }
                 #if os(iOS)
-                ContinuedWork.report(index + 1, of: videos.count)
+                ContinuedWork.report(index, of: videos.count)
                 #endif
             }
             VideoNotes.save()
+            if index >= videos.count, !stoppedEarly { UserDefaults.standard.removeObject(forKey: Self.unfinishedKey) }
         }
         #endif
         await AppleMusicLibrary.refresh(profile)
@@ -150,10 +205,14 @@ final class GetToKnow {
         let profile = Profiles.currentId
         #if !os(tvOS)
         if TasteProfile.isEnabled, AppleIntelligence.isReady {
-            let videos = await LibraryMaintenance.background().unread(profile: profile, limit: 80)
-            for video in videos {
+            let videos = await LibraryMaintenance.background().unread(profile: profile).prefix(80)
+            reading: for video in videos {
                 guard !Task.isCancelled, AppleIntelligence.mayWorkNow else { break }
-                if let note = await VideoNotes.read(video.id, title: video.title) { VideoNotes.add(note, for: video.id) }
+                switch await VideoNotes.attempt(video.id, title: video.title) {
+                case .note(let note): VideoNotes.add(note, for: video.id)
+                case .unreadable: VideoNotes.couldNotRead(video.id)
+                case .later: break reading
+                }
                 try? await Task.sleep(for: .seconds(1))
             }
             VideoNotes.save()
@@ -176,8 +235,9 @@ final class TasteChanges {
 }
 
 extension LibraryMaintenance {
-    /// What hasn't been read yet, the most telling first: what was watched lately, then liked, then saved.
-    func unread(profile: String, limit: Int) -> [(id: String, title: String)] {
+    /// What's worth reading, the most telling first: a few of each in turn of what was watched lately,
+    /// liked and saved, so an interrupted run has still seen some of everything.
+    private func readable(profile: String) -> [(id: String, title: String)] {
         var watched = FetchDescriptor<WatchRecord>(predicate: #Predicate { $0.profileId == profile && $0.title != "" },
                                                    sortBy: [SortDescriptor(\.lastWatched, order: .reverse)])
         watched.fetchLimit = 400
@@ -189,14 +249,83 @@ extension LibraryMaintenance {
         let likes = items.filter { $0.playlistId == Playlist.likedId }.map { (id: $0.videoId, title: $0.title) }
         let rest = items.filter { $0.playlistId != Playlist.likedId }.map { (id: $0.videoId, title: $0.title) }
         var seen = Set<String>()
-        // A few of each in turn: an interrupted run has still seen some of everything.
         var mixed: [(id: String, title: String)] = []
         for index in 0..<max(history.count, likes.count, rest.count) {
-            for list in [history, likes, rest] where list.indices.contains(index) && seen.insert(list[index].id).inserted && VideoNotes.of(list[index].id) == nil {
-                mixed.append(list[index])
-            }
+            for list in [history, likes, rest] where list.indices.contains(index) && seen.insert(list[index].id).inserted { mixed.append(list[index]) }
         }
-        return Array(mixed.prefix(limit))
+        return mixed
+    }
+
+    /// What hasn't been read yet, then what an earlier version read.
+    func unread(profile: String) -> [(id: String, title: String)] {
+        let left = readable(profile: profile).filter { !VideoNotes.isDone($0.id) }
+        return left.filter { VideoNotes.of($0.id) == nil } + left.filter { VideoNotes.of($0.id) != nil }
+    }
+
+    func readingStatus(profile: String) -> GetToKnow.Status {
+        let all = readable(profile: profile)
+        let waiting = all.count { !VideoNotes.isDone($0.id) }
+        return GetToKnow.Status(read: all.count - waiting, waiting: waiting)
+    }
+
+    /// The videos behind something in the record, the latest first.
+    func tasteEvidence(for part: TasteProfile.Part, name: String, profile: String) -> [TasteProfile.Evidence] {
+        let key = Topic.key(name)
+        var found: [String: TasteProfile.Evidence] = [:]
+        func add(_ viewing: TasteProfile.Viewing) {
+            var evidence = found[viewing.videoId] ?? TasteProfile.Evidence(
+                video: VideoSummary(id: viewing.videoId, title: viewing.title, author: viewing.channelName, channelId: viewing.channelId,
+                                    duration: viewing.length.map(formatDuration), thumbnail: nil, views: nil, published: nil),
+                last: viewing.startedAt, times: 0, liked: false)
+            evidence.last = max(evidence.last, viewing.startedAt)
+            if viewing.liked { evidence.liked = true } else { evidence.times += 1 }
+            found[viewing.videoId] = evidence
+        }
+        let lessOf = Set(TasteSignals.load(profile).said.filter { !$0.more }.map(\.videoId))
+        for viewing in tasteViewings(profile: profile) where !viewing.title.isEmpty {
+            let note = VideoNotes.of(viewing.videoId)
+            let isBehind: Bool = switch part {
+            case .topics: !viewing.isMusic && (note?.topics.contains { Topic.key($0) == key } ?? false)
+            case .formats: !viewing.isMusic && note?.kind == name
+            case .moods: !viewing.isMusic && (note?.moods.contains(name) ?? false)
+            case .people: !viewing.isMusic && (note?.people.contains(name) ?? false)
+            case .genres: viewing.isMusic && note?.genre == name
+            case .eras: viewing.isMusic && note?.era.map { "\($0)s" } == name
+            case .languages: note?.language == name
+            case .artists: viewing.isMusic && AppleMusic.sameArtist(WatchKind.artistName(fromChannel: viewing.channelName ?? ""), name)
+            case .channels: viewing.channelName == name
+            case .avoid: (lessOf.contains(viewing.videoId) || (viewing.seconds > 0 && viewing.seconds < 45))
+                && ((note?.topics.contains { Topic.key($0) == key } ?? false) || viewing.channelName?.lowercased() == name)
+            }
+            if isBehind { add(viewing) }
+        }
+        return found.values.sorted { $0.last > $1.last }
+    }
+
+    /// What else is behind a subject: searches for it, and videos more or less was asked for.
+    func tasteWords(for part: TasteProfile.Part, name: String, profile: String) -> [String] {
+        guard part == .topics || part == .avoid else { return [] }
+        let key = Topic.key(name)
+        let signals = TasteSignals.load(profile)
+        func isAbout(_ videoId: String, _ text: String) -> Bool {
+            (VideoNotes.of(videoId)?.topics.contains { Topic.key($0) == key } ?? false) || Topic.words(name).allSatisfy(Set(TitleWords.of(text)).contains)
+        }
+        let said = signals.said.filter { $0.more == (part == .topics) && isAbout($0.videoId, $0.title) }.map { "You asked for \($0.more ? "more" : "less") like “\($0.title)”" }
+        let searched = signals.signs.filter { part == .topics && $0.act == .searched && isAbout("", $0.text) }.map { "You searched for “\($0.text)”" }
+        var seen = Set<String>()
+        return Array((said + searched).filter { seen.insert($0).inserted }.prefix(5))
+    }
+}
+
+extension TasteProfile {
+    enum Part: Hashable { case topics, formats, moods, people, artists, genres, eras, channels, languages, avoid }
+
+    struct Evidence: Identifiable, Sendable {
+        let video: VideoSummary
+        var last: Date
+        var times: Int
+        var liked: Bool
+        var id: String { video.id }
     }
 }
 

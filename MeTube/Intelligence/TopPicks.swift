@@ -208,7 +208,7 @@ final class TopPicksModel {
     /// The row as last shown, so the next launch draws it in the first frame instead of it arriving a
     /// moment later and pushing Home down.
     private static func shownFile(_ profile: String) -> URL {
-        URL.cachesDirectory.appending(path: profile.isEmpty ? "MeTube/top-picks-shown.json" : "MeTube/top-picks-shown-\(profile).json")
+        URL.cachesDirectory.appending(path: profile.isEmpty ? "MeTube/top-picks-shown-v2.json" : "MeTube/top-picks-shown-v2-\(profile).json")
     }
 
     init() {
@@ -221,7 +221,7 @@ final class TopPicksModel {
 
     private static func outsideFile(_ profile: String) -> URL {
         URL.cachesDirectory.appending(path: // (v2: chosen by topic and likes, bait left out; what the first way found isn't shown again.)
-        profile.isEmpty ? "MeTube/top-picks-v2.json" : "MeTube/top-picks-v2-\(profile).json")
+        profile.isEmpty ? "MeTube/top-picks-v3.json" : "MeTube/top-picks-v3-\(profile).json")
     }
 
     /// The profile showing was emptied: its picks go, here and in the widget.

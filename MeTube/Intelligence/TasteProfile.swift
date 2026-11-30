@@ -11,7 +11,8 @@ import SwiftData
 /// what was watched (the log), liked and saved, what those videos are (`VideoNotes`), and what was
 /// asked for more or less of. Newer counts for more: a thing not watched for a couple of months fades.
 struct TasteProfile: Codable, Sendable, Equatable {
-    static let version = 1
+    /// 2: from subjects as they're named, and different videos rather than viewings.
+    static let version = 2
 
     struct Entry: Codable, Sendable, Equatable, Identifiable {
         var name: String
@@ -126,8 +127,9 @@ struct TasteProfile: Codable, Sendable, Equatable {
         var score = 0.0
         if let id = video.channelId, let at = channelIds.firstIndex(of: id), channels.indices.contains(at) { score += channels[at].weight * 0.25 }
         let note = VideoNotes.of(video.id)
-        let words = Set(TitleWords.of(video.title)).union(note?.topics ?? [])
-        score += min(0.45, topics.filter { words.contains($0.name) }.reduce(0) { $0 + $1.weight * 0.25 * (1 + max(0, $1.trend) * 0.4) })
+        let title = Set(TitleWords.of(video.title)), subjects = Set((note?.topics ?? []).map(Topic.key))
+        func about(_ topic: String) -> Bool { Topic.fits(topic, title: title, subjects: subjects) }
+        score += min(0.45, topics.filter { about($0.name) }.reduce(0) { $0 + $1.weight * 0.25 * (1 + max(0, $1.trend) * 0.4) })
         if let note {
             if let kind = formats.first(where: { $0.name == note.kind }) { score += kind.weight * 0.15 }
             // What's usually watched at this time of day.
@@ -137,7 +139,7 @@ struct TasteProfile: Codable, Sendable, Equatable {
             if let language = note.language, languages.reduce(0, { $0 + $1.evidence }) >= 30, !languages.contains(where: { $0.name == language }) { score -= 0.08 }
             score += min(0.15, moods.filter { note.moods.contains($0.name) }.reduce(0) { $0 + $1.weight * 0.08 })
         }
-        let avoided = avoid.filter { words.contains($0.name) || $0.name == note?.kind || $0.name == video.author?.lowercased() }
+        let avoided = avoid.filter { about($0.name) || $0.name == note?.kind || $0.name == video.author?.lowercased() }
         score -= min(1, avoided.reduce(0) { $0 + $1.weight * 0.6 })
         return max(-1, min(1, score))
     }
@@ -154,9 +156,10 @@ struct TasteProfile: Codable, Sendable, Equatable {
             found.append(("You watch \(channels[at].name)", channels[at].weight))
         }
         let note = VideoNotes.of(video.id)
-        let words = Set(TitleWords.of(video.title)).union(note?.topics ?? [])
-        let about = topics.filter { words.contains($0.name) && $0.weight > 0.15 }.prefix(2)
-        for topic in about { found.append((topic.trend > 0.3 ? "You've been watching more about \(topic.name)" : "You watch videos about \(topic.name)", topic.weight)) }
+        let title = Set(TitleWords.of(video.title)), subjects = Set((note?.topics ?? []).map(Topic.key))
+        func about(_ topic: String) -> Bool { Topic.fits(topic, title: title, subjects: subjects) }
+        let shared = topics.filter { $0.weight > 0.15 && about($0.name) }.prefix(2)
+        for topic in shared { found.append((topic.trend > 0.3 ? "You've been watching more about \(topic.name)" : "You watch videos about \(topic.name)", topic.weight)) }
         if let note, let kind = formats.first(where: { $0.name == note.kind }), kind.weight > 0.3 {
             found.append(("You often watch this kind of video", kind.weight * 0.6))
         }
@@ -444,7 +447,7 @@ extension TasteProfile {
     static func build(from viewings: [Viewing], said: [TasteSignals.Said] = [], signs: [TasteSignals.Sign] = [], plays: [TasteSignals.Play] = [], artists library: [String: Double] = [:],
                       removed: Set<String> = [], now: Date = .now,
                       note: (String) -> VideoNote? = VideoNotes.of) -> TasteProfile {
-        struct Tally { var weight = 0.0, recent = 0.0, before = 0.0, count = 0, first = Date.distantFuture, last = Date.distantPast }
+        struct Tally { var weight = 0.0, recent = 0.0, before = 0.0, count = 0, first = Date.distantFuture, last = Date.distantPast, videos: [String: Int] = [:] }
         var topics: [String: Tally] = [:], formats: [String: Tally] = [:], channels: [String: Tally] = [:], people: [String: Tally] = [:]
         var moods: [String: Tally] = [:], artists: [String: Tally] = [:], genres: [String: Tally] = [:], avoid: [String: Tally] = [:]
         var parts: [String: [String: Tally]] = [:], places: [String: [String: Tally]] = [:]
@@ -456,16 +459,35 @@ extension TasteProfile {
         // With nothing older to compare with, nothing is rising.
         let hasPast = viewings.contains { $0.startedAt < fortnight }
 
-        func add(_ name: String, _ weight: Double, at date: Date, to tallies: inout [String: Tally]) {
+        // `video`: told apart by video. The same one again counts for less each time, and is no more evidence.
+        func add(_ name: String, _ weight: Double, at date: Date, to tallies: inout [String: Tally], video: String? = nil) {
             guard !name.isEmpty, !removed.contains(name) else { return }
             var tally = tallies[name] ?? Tally()
-            tally.weight += weight
-            if date >= fortnight { tally.recent += 1 } else if date >= now.addingTimeInterval(-70 * 86_400) { tally.before += 1 }
-            tally.count += 1
+            var again = 0
+            if let video {
+                again = tally.videos[video] ?? 0
+                tally.videos[video] = again + 1
+            }
+            tally.weight += weight / Double(again + 1)
+            if again == 0 {
+                if date >= fortnight { tally.recent += 1 } else if date >= now.addingTimeInterval(-70 * 86_400) { tally.before += 1 }
+                tally.count += 1
+            }
             tally.first = min(tally.first, date)
             tally.last = max(tally.last, date)
             tallies[name] = tally
         }
+
+        // A subject under whichever way of writing it is commonest.
+        var spellings: [String: [String: Int]] = [:]
+        let removedTopics = Set(removed.map(Topic.key))
+        func addTopic(_ topic: String, _ weight: Double, at date: Date, to tallies: inout [String: Tally], video: String? = nil) {
+            let key = Topic.key(topic)
+            guard !Topic.isGeneral(topic), !removedTopics.contains(key) else { return }
+            spellings[key, default: [:]][topic, default: 0] += 1
+            add(key, weight, at: date, to: &tallies, video: video)
+        }
+        func spelled(_ key: String) -> String { spellings[key]?.max { ($0.value, $1.key) < ($1.value, $0.key) }?.key ?? key }
 
         var record = TasteProfile()
         record.built = now
@@ -477,7 +499,7 @@ extension TasteProfile {
             let weight = fade * ((viewing.liked ? 1.2 : 0.25) + share)
             record.viewings += 1
             let found = note(viewing.videoId)
-            if found != nil { record.understood += 1 }
+            if let found, !found.topics.isEmpty || found.genre != nil { record.understood += 1 }
 
             if let id = viewing.channelId, !id.isEmpty, let name = viewing.channelName {
                 names[id] = name
@@ -490,18 +512,19 @@ extension TasteProfile {
                 if let era = found?.era { add("\(era)s", weight, at: viewing.startedAt, to: &eras) }
                 if viewing.seconds > 60 { musicSittings.append(viewing.seconds / 60) }
             } else {
-                for topic in found?.topics ?? [] { add(topic, weight, at: viewing.startedAt, to: &topics) }
-                if let found { add(found.kind, weight, at: viewing.startedAt, to: &formats) }
-                for mood in found?.moods ?? [] { add(mood, weight, at: viewing.startedAt, to: &moods) }
-                for person in found?.people ?? [] { add(person, weight, at: viewing.startedAt, to: &people) }
+                let id = viewing.videoId
+                for topic in found?.topics ?? [] { addTopic(topic, weight, at: viewing.startedAt, to: &topics, video: id) }
+                if let found, found.kind != "other" { add(found.kind, weight, at: viewing.startedAt, to: &formats, video: id) }
+                for mood in found?.moods ?? [] { add(mood, weight, at: viewing.startedAt, to: &moods, video: id) }
+                for person in found?.people ?? [] { add(person, weight, at: viewing.startedAt, to: &people, video: id) }
                 if let length = viewing.length, length > 0 { lengths[length < 480 ? "short" : length < 1800 ? "medium" : "long", default: 0] += weight }
                 // Opened and left almost at once: a little towards avoiding it, when it keeps happening.
                 if viewing.seconds > 0, viewing.seconds < 45, (viewing.length ?? 0) > 300 {
-                    for topic in found?.topics ?? [] { add(topic, 0.25 * fade, at: viewing.startedAt, to: &avoid) }
+                    for topic in found?.topics ?? [] { addTopic(topic, 0.25 * fade, at: viewing.startedAt, to: &avoid, video: id) }
                 }
             }
-            if let language = found?.language { add(language, weight, at: viewing.startedAt, to: &languages) }
-            if let found {
+            if let language = found?.language { add(language, weight, at: viewing.startedAt, to: &languages, video: viewing.videoId) }
+            if let found, viewing.isMusic || found.kind != "other" {
                 add(viewing.isMusic ? "music" : found.kind, weight, at: viewing.startedAt, to: &parts[part(of: viewing.startedAt), default: [:]])
             }
         }
@@ -511,7 +534,7 @@ extension TasteProfile {
             let subjects = found?.topics ?? TitleWords.of(word.title).filter { $0.count >= 4 && !TitleWords.common.contains($0) }
             for topic in subjects {
                 // (Twice: said outright, it stands on its own.)
-                if word.more { for _ in 0..<2 { add(topic, 1, at: word.at, to: &topics) } } else { add(topic, 1.5, at: word.at, to: &avoid) }
+                if word.more { for _ in 0..<2 { addTopic(topic, 1, at: word.at, to: &topics) } } else { addTopic(topic, 1.5, at: word.at, to: &avoid) }
             }
             if !word.more, let author = word.author { add(author.lowercased(), 0.6, at: word.at, to: &avoid) }
             if word.more, let id = word.channelId, let author = word.author { names[id] = author; add(id, 1, at: word.at, to: &channels) }
@@ -522,11 +545,11 @@ extension TasteProfile {
             let fade = pow(0.5, now.timeIntervalSince(sign.at) / halfLife)
             let subjects = note(sign.videoId)?.topics ?? TitleWords.of(sign.text).filter { $0.count >= 4 && !TitleWords.common.contains($0) }
             for topic in subjects.prefix(6) {
-                if sign.act.weight >= 0 { add(topic, sign.act.weight * fade, at: sign.at, to: &topics) } else { add(topic, -sign.act.weight * fade, at: sign.at, to: &avoid) }
+                if sign.act.weight >= 0 { addTopic(topic, sign.act.weight * fade, at: sign.at, to: &topics) } else { addTopic(topic, -sign.act.weight * fade, at: sign.at, to: &avoid) }
             }
         }
         for play in plays where play.at <= now {
-            guard let found = note(play.videoId) else { continue }
+            guard let found = note(play.videoId), found.kind != "other" else { continue }
             add(found.kind, pow(0.5, now.timeIntervalSince(play.at) / halfLife), at: play.at, to: &places[play.place, default: [:]])
         }
         // The Apple Music library, where it was allowed: artists someone chose to keep.
@@ -539,7 +562,7 @@ extension TasteProfile {
                 // The fortnight's rate against the eight weeks before it.
                 let rate = tally.recent / 14, earlier = tally.before / 56
                 let trend = hasPast && rate + earlier > 0 ? (rate - earlier) / (rate + earlier) : 0
-                return Entry(name: name, weight: most > 0 ? (tally.weight / most).squareRoot() : 0, evidence: tally.count, trend: trend, first: tally.first, last: tally.last)
+                return Entry(name: spelled(name), weight: most > 0 ? (tally.weight / most).squareRoot() : 0, evidence: tally.count, trend: trend, first: tally.first, last: tally.last)
             }
             .sorted { ($0.weight, $1.name) > ($1.weight, $0.name) }
             .prefix(limit).map { $0 }
@@ -570,7 +593,7 @@ extension TasteProfile {
         let wanted = Dictionary(record.topics.map { ($0.name, $0.weight) }, uniquingKeysWith: { first, _ in first })
         record.avoid = avoid.filter { $0.value.weight >= 1 && $0.value.weight > (topics[$0.key]?.weight ?? 0) }
             .map { name, tally in
-                Entry(name: name, weight: min(1, tally.weight / 2), evidence: tally.count, trend: 0, first: tally.first, last: tally.last)
+                Entry(name: spelled(name), weight: min(1, tally.weight / 2), evidence: tally.count, trend: 0, first: tally.first, last: tally.last)
             }
             .sorted { ($0.weight, $1.name) > ($1.weight, $0.name) }
         record.current = record.topics.filter { $0.trend > 0.25 && $0.last >= fortnight && (wanted[$0.name] ?? 0) > 0.15 }.prefix(10).map { $0 }

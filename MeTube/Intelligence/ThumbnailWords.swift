@@ -22,14 +22,14 @@ import os
 enum ThumbnailWords {
     /// The words for this video, or none (not read yet, or nothing to say).
     nonisolated static func of(_ videoId: String) -> [String] {
-        VideoNotes.of(videoId)?.topics ?? store.withLock { $0.words[videoId] ?? [] }
+        VideoNotes.of(videoId).map { $0.topics.flatMap(Topic.words) } ?? store.withLock { $0.words[videoId] ?? [] }
     }
 
     /// Read these videos when there's a moment (the most wanted first; ones already read are skipped).
     @MainActor static func want(_ videos: [VideoSummary]) {
         // (Each is a small request to YouTube: never over mobile data, or in Low Data Mode.)
         guard AppleIntelligence.isReady, canSee, !Connection.shared.isMobile, !Connection.shared.isLowData else { return }
-        let fresh = videos.filter { VideoNotes.of($0.id) == nil && !$0.title.isEmpty }
+        let fresh = videos.filter { VideoNotes.of($0.id) == nil && !VideoNotes.isDone($0.id) && !$0.title.isEmpty }
         let waiting = Set(queue.map(\.id))
         queue = (fresh.filter { !waiting.contains($0.id) }.map { (id: $0.id, title: $0.title) } + queue).prefix(queueLimit).map { $0 }
         guard reader == nil, !queue.isEmpty, readThisLaunch < launchLimit else { return }

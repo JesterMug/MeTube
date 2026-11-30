@@ -13,6 +13,10 @@ final class Connection {
     /// The system's Low Data Mode for this network.
     private(set) var isLowData = false
 
+    /// Whether there's a connection at all.
+    nonisolated static var isUp: Bool { up.withLock { $0 } }
+    private nonisolated static let up = OSAllocatedUnfairLock(initialState: true)
+
     @ObservationIgnored private let monitor = NWPathMonitor()
     @ObservationIgnored var interfaces: [String]?
 
@@ -20,6 +24,8 @@ final class Connection {
     func start() {
         guard monitor.pathUpdateHandler == nil else { return }
         monitor.pathUpdateHandler = { path in
+            let connected = path.status == .satisfied
+            Connection.up.withLock { $0 = connected }
             let mobile = path.isExpensive, low = path.isConstrained
             Task { @MainActor in
                 let connection = Connection.shared

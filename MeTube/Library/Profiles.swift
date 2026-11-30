@@ -247,7 +247,8 @@ extension ModelContext {
         UserDefaults.standard.removeObject(forKey: id.isEmpty ? "search.recent" : "search.recent.\(id)")
         UserDefaults.standard.removeObject(forKey: "watchLog.backfilled.\(name)")
         // Its saved feed and Top Picks: built from the library that's gone.
-        for file in id.isEmpty ? ["feed", "top-picks", "top-picks-v2"] : ["feed-\(id)", "top-picks-\(id)", "top-picks-v2-\(id)"] {
+        for file in id.isEmpty ? ["feed", "top-picks", "top-picks-v2", "top-picks-v3", "top-picks-shown", "top-picks-shown-v2"]
+            : ["feed-\(id)", "top-picks-\(id)", "top-picks-v2-\(id)", "top-picks-v3-\(id)", "top-picks-shown-\(id)", "top-picks-shown-v2-\(id)"] {
             try? FileManager.default.removeItem(at: URL.cachesDirectory.appending(path: "MeTube/\(file).json"))
         }
     }

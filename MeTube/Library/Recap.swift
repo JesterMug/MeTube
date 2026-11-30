@@ -955,11 +955,14 @@ extension LibraryMaintenance {
     static func interests(in videos: [String: VideoTally], removed: Set<String> = [], note: (String) -> VideoNote? = VideoNotes.of) -> [RecapInterest] {
         var read = 0
         var subjects: [String: [String]] = [:]
+        var spellings: [String: [String: Int]] = [:]
+        let removedKeys = Set(removed.map(Topic.key))
         for (id, _) in videos {
             guard let found = note(id) else { continue }
             read += 1
             guard !found.isDark else { continue }
-            for topic in Set(found.topics) where !removed.contains(topic) { subjects[topic, default: []].append(id) }
+            for topic in Set(found.topics.map(Topic.key)) where !removedKeys.contains(topic) && !Topic.isGeneral(topic) { subjects[topic, default: []].append(id) }
+            for topic in found.topics { spellings[Topic.key(topic), default: [:]][topic, default: 0] += 1 }
         }
         guard read >= 10, Double(read) >= Double(videos.count) * 0.3 else { return [] }
         let ranked = subjects.filter { $0.value.count >= 3 }
@@ -973,7 +976,8 @@ extension LibraryMaintenance {
         guard chosen.count >= 3, let most = chosen.first?.weight, most > 0 else { return [] }
         return chosen.map { subject in
             let best = subject.ids.max { (videos[$0]?.weight ?? 0, $1) < (videos[$1]?.weight ?? 0, $0) }
-            return RecapInterest(name: subject.name.prefix(1).uppercased() + subject.name.dropFirst(), weight: subject.weight / most,
+            let name = spellings[subject.name]?.max { ($0.value, $1.key) < ($1.value, $0.key) }?.key ?? subject.name
+            return RecapInterest(name: name.prefix(1).uppercased() + name.dropFirst(), weight: subject.weight / most,
                                  video: best.flatMap { videos[$0]?.title } ?? "")
         }
     }

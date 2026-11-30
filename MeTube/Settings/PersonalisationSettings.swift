@@ -6,7 +6,6 @@ import SwiftUI
 struct PersonalisationSection: View {
     @AppStorage(TasteProfile.enabledKey) private var enabled = true
     @AppStorage(PrivateCloud.enabledKey) private var cloud = true
-    @Environment(\.modelContext) private var context
     @AppStorage(AppleMusicLibrary.enabledKey) private var appleMusic = false
     #if os(macOS)
     @State private var showing = false
@@ -46,8 +45,33 @@ struct PersonalisationSection: View {
                         ProgressView(value: progress.fraction).tint(.metubeRed)
                     }
                     .animation(.smooth, value: progress)
-                } else if AppleIntelligence.isReady {
-                    Button("Get to Know Me Now") { know.start(in: context) }
+                } else if AppleIntelligence.isReady, let status = know.status {
+                    if status.waiting == 0 {
+                        LabeledContent("Up to Date") {
+                            HStack(spacing: 6) {
+                                Text(counted(status.read, "video"))
+                                Image(systemName: "checkmark").fontWeight(.semibold).accessibilityHidden(true)
+                            }
+                        }
+                    } else {
+                        #if os(macOS)
+                        LabeledContent {
+                            Button(status.read == 0 ? "Get to Know Me Now" : "Continue Getting to Know Me") { know.start() }
+                        } label: {
+                            Text("\(counted(status.waiting, "video")) to read")
+                            if know.stoppedEarly { Text("Apple Intelligence was busy. Try again later.") }
+                        }
+                        #else
+                        Button { know.start() } label: {
+                            LabeledContent {
+                                Text(counted(status.waiting, "video"))
+                            } label: {
+                                Text(status.read == 0 ? "Get to Know Me Now" : "Continue Getting to Know Me")
+                                if know.stoppedEarly { Text("Apple Intelligence was busy. Try again later.") }
+                            }
+                        }
+                        #endif
+                    }
                 }
             }
             if enabled {
@@ -66,6 +90,7 @@ struct PersonalisationSection: View {
             }
         } header: {
             Text("Personalisation")
+                .task(id: know.rebuilt) { await know.refreshStatus() }
         } footer: {
             Text("Learned on your devices from what you watch, and end-to-end encrypted in iCloud.")
         }
@@ -122,15 +147,15 @@ struct TasteProfilePage: View {
                             }
                         }
                     }
-                    part("Lately", record.current)
-                    part("Topics", record.topics)
-                    part("Kinds of Video", record.formats, named: Self.kindName)
-                    part("Moods", record.moods)
-                    part("Artists", record.music.artists, named: { $0 })
-                    part("Genres", record.music.genres)
-                    part("Decades", record.music.eras)
-                    part("Channels", record.channels, named: { $0 })
-                    part("People", record.people, named: { $0 })
+                    part("Lately", .topics, record.current)
+                    part("Topics", .topics, record.topics)
+                    part("Kinds of Video", .formats, record.formats)
+                    part("Moods", .moods, record.moods)
+                    part("Artists", .artists, record.music.artists)
+                    part("Genres", .genres, record.music.genres)
+                    part("Decades", .eras, record.music.eras)
+                    part("Channels", .channels, record.channels)
+                    part("People", .people, record.people)
                     if !record.lengths.isEmpty {
                         Section("Lengths") {
                             ForEach([("short", "Under 8 minutes"), ("medium", "8 to 30 minutes"), ("long", "Over 30 minutes")], id: \.0) { key, label in
@@ -153,7 +178,7 @@ struct TasteProfilePage: View {
                             }
                         }
                     }
-                    part("Languages", record.languages, named: Self.languageName)
+                    part("Languages", .languages, record.languages)
                     if !record.milestones.isEmpty {
                         Section("Milestones") {
                             ForEach(record.milestones) { milestone in
@@ -161,7 +186,7 @@ struct TasteProfilePage: View {
                             }
                         }
                     }
-                    part("Less Of", record.avoid)
+                    part("Less Of", .avoid, record.avoid)
                     Section {
                         LabeledContent("Built From", value: "\(record.viewings.formatted()) viewings")
                         LabeledContent("Updated", value: relativeDate(record.built))
@@ -185,20 +210,24 @@ struct TasteProfilePage: View {
         .task(id: know.rebuilt) { withAnimation(.smooth) { record = TasteProfile.saved() } }
     }
 
-    @ViewBuilder private func part(_ title: String, _ entries: [TasteProfile.Entry], named: @escaping (String) -> String = { $0.prefix(1).uppercased() + $0.dropFirst() }) -> some View {
+    @ViewBuilder private func part(_ title: String, _ part: TasteProfile.Part, _ entries: [TasteProfile.Entry]) -> some View {
         if !entries.isEmpty {
             Section(title) {
                 ForEach(entries.prefix(8)) { entry in
-                    HStack(spacing: 12) {
-                        Text(named(entry.name)).lineLimit(1)
-                        if entry.trend > 0.3 {
-                            Image(systemName: "arrow.up.right").font(.caption.weight(.bold)).foregroundStyle(Color.metubeRed).accessibilityLabel("Rising")
+                    NavigationLink {
+                        TasteEntryPage(part: part, entry: entry, name: Self.name(of: entry, in: part), onRemove: { remove(entry) })
+                    } label: {
+                        HStack(spacing: 12) {
+                            Text(Self.name(of: entry, in: part)).lineLimit(1)
+                            if entry.trend > 0.3 {
+                                Image(systemName: "arrow.up.right").font(.caption.weight(.bold)).foregroundStyle(Color.metubeRed).accessibilityLabel("Rising")
+                            }
+                            Spacer(minLength: 8)
+                            ProgressView(value: entry.weight)
+                                .tint(.metubeRed)
+                                .frame(width: 80)
+                                .accessibilityLabel("Strength")
                         }
-                        Spacer(minLength: 8)
-                        ProgressView(value: entry.weight)
-                            .tint(.metubeRed)
-                            .frame(width: 80)
-                            .accessibilityLabel("Strength")
                     }
                     .swipeActions { Button("Remove", role: .destructive) { remove(entry) } }
                     .contextMenu { Button("Remove", systemImage: "trash", role: .destructive) { remove(entry) } }
@@ -207,12 +236,19 @@ struct TasteProfilePage: View {
         }
     }
 
+    private static func name(of entry: TasteProfile.Entry, in part: TasteProfile.Part) -> String {
+        switch part {
+        case .artists, .channels, .people: entry.name
+        case .languages: Locale.current.localizedString(forIdentifier: entry.name) ?? entry.name
+        case .formats: kindName(entry.name)
+        default: entry.name.prefix(1).uppercased() + entry.name.dropFirst()
+        }
+    }
+
     private func remove(_ entry: TasteProfile.Entry) {
         TasteSignals.remove(entry.name)
         Task { await know.rebuild(Profiles.currentId) }
     }
-
-    private static func languageName(_ code: String) -> String { Locale.current.localizedString(forIdentifier: code) ?? code }
 
     /// "trueCrime" as "True Crime".
     private static func kindName(_ kind: String) -> String {
@@ -222,6 +258,80 @@ struct TasteProfilePage: View {
             name.append(letter)
         }
         return name.prefix(1).uppercased() + name.dropFirst()
+    }
+}
+
+/// Why something is in the record: the videos it comes from, and taking it out.
+private struct TasteEntryPage: View {
+    let part: TasteProfile.Part
+    let entry: TasteProfile.Entry
+    let name: String
+    let onRemove: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var evidence: [TasteProfile.Evidence]?
+    @State private var words: [String] = []
+
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent("First Seen", value: entry.first.formatted(.dateTime.day().month(.abbreviated).year()))
+                LabeledContent("Last Seen", value: relativeDate(entry.last))
+            }
+            if !words.isEmpty {
+                Section { ForEach(words, id: \.self) { Text($0) } }
+            }
+            if let evidence {
+                if evidence.isEmpty, words.isEmpty {
+                    Section { Text(part == .artists ? "From your Apple Music library, or another of your devices." : "From another of your devices.").foregroundStyle(.muted) }
+                } else if !evidence.isEmpty {
+                    Section("From \(counted(evidence.count, "Video"))") {
+                        ForEach(evidence.prefix(50)) { item in
+                            Button { DeepLinkRouter.shared.open(.video(id: item.id, title: item.video.title)) } label: { row(item) }
+                                .buttonStyle(.plain)
+                                .accessibilityHint("Plays the video")
+                        }
+                    }
+                }
+            }
+            Section {
+                Button("Remove", role: .destructive) {
+                    onRemove()
+                    dismiss()
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle(name)
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .task {
+            let library = await LibraryMaintenance.background()
+            let profile = Profiles.currentId
+            words = await library.tasteWords(for: part, name: entry.name, profile: profile)
+            let found = await library.tasteEvidence(for: part, name: entry.name, profile: profile)
+            withAnimation(.smooth) { evidence = found }
+        }
+    }
+
+    private func row(_ item: TasteProfile.Evidence) -> some View {
+        HStack(spacing: 12) {
+            VideoThumbnail(video: item.video, cornerRadius: 8).frame(width: 96)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.video.displayTitle).font(.subheadline.weight(.semibold)).lineLimit(2).multilineTextAlignment(.leading)
+                if let author = item.video.author { Text(author).font(.caption).foregroundStyle(.muted).lineLimit(1) }
+                Text(detail(item)).font(.caption).foregroundStyle(.muted).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .contentShape(.rect)
+    }
+
+    private func detail(_ item: TasteProfile.Evidence) -> String {
+        var parts: [String] = []
+        if item.times > 1 { parts.append("Watched \(item.times) times") }
+        parts.append(item.liked && item.times == 0 ? "Liked" : relativeDate(item.last))
+        return parts.joined(separator: " · ")
     }
 }
 #endif

@@ -185,8 +185,16 @@ final class PlaybackSession {
         record.author = details.author ?? record.author
         record.channelId = details.channelId ?? record.channelId
         self.record = record
+        // Saved under a name that isn't its channel's (read wrongly from a list): put right.
+        if let author = details.author {
+            let id = details.id
+            for item in (try? context.fetch(FetchDescriptor<PlaylistItem>(predicate: #Predicate { $0.videoId == id }))) ?? []
+            where item.author != author && item.playlistId != Playlist.musicLibraryId {
+                item.author = author
+                if item.channelId == nil { item.channelId = details.channelId }
+            }
+        }
         try? context.save()
-
 
         // Resume automatically, without asking (HIG: Playing video), unless it was nearly finished.
         if !followsGroup, let start = Self.start(for: details.id) {

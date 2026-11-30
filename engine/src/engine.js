@@ -141,15 +141,32 @@ function mapLockup(l) {
   if (short && !includeShorts) return null;
   const id = l.content_id;
   if (!id) return null;
-  const parts = (l.metadata?.metadata?.metadata_rows || []).flatMap((r) => (r.metadata_parts || []).map((p) => text(p.text)).filter(Boolean));
-  const channelId = l.metadata?.image?.renderer_context?.command_context?.on_tap?.payload?.browseId ?? null;
+  const rows = (l.metadata?.metadata?.metadata_rows || []).map((r) => (r.metadata_parts || []).map((p) => {
+    const said = text(p.text) || text(p.avatar_stack?.text);
+    const runs = [...(p.text?.runs || []), ...(p.avatar_stack?.text?.runs || [])];
+    const channel = [...runs.map((run) => run.endpoint), p.avatar_stack?.renderer_context?.command_context?.on_tap]
+      .map((e) => e?.payload?.browseId).find((id) => id?.startsWith('UC'));
+    return { said, channel, pictured: !!p.avatar_stack };
+  }).filter((p) => p.said));
+  const all = rows.flat();
+  const parts = all.map((p) => p.said);
   // The parts come in different shapes: [[author], [views, age]] on related cards, [[views, age]] or
-  // just [[age], []] on a channel's tab, and [[author, "and 2 more", views, age]] for a video made
-  // with other channels. So each part is known by what it says, not by where it is.
-  const isViews = (p) => /view|watching/i.test(p) || /^[\d.,]+\s*[KMB]?$/i.test(p);
+  // just [[age], []] on a channel's tab, [[author, "and 2 more", views, age]] for a video made with
+  // other channels, and [[views, age], [author beside its picture], [the description's first words]]
+  // in some search results. So each part is known by what it says, not by where it is.
+  const isViews = (p) => /^(no|[\d.,]+\s*[KMB]?)\s+(views?|watching|waiting)\b/i.test(p) || /^[\d.,]+\s*[KMB]?$/i.test(p);
   const isAge = (p) => /\bago$/i.test(p) || /^(streamed|premiered?|scheduled)\b/i.test(p);
   const isOthers = (p) => /^and\s/i.test(p);
-  const author = parts.find((p) => !isViews(p) && !isAge(p) && !isOthers(p)) ?? null;
+  const isName = (p) => !isViews(p) && !isAge(p) && !isOthers(p);
+  const picture = l.metadata?.image;
+  const pictured = /^Go to channel (.+)$/i.exec(picture?.a11y_label || '')?.[1];
+  // The one that links to its channel or sits beside its picture; plain text only where a name goes
+  // (the first row), never the description's words further down.
+  const named = all.find((p) => p.channel && isName(p.said)) ?? all.find((p) => p.pictured && isName(p.said));
+  const author = named?.said.trim()
+    ?? rows[0]?.map((p) => p.said).find((p) => isName(p) && p.length <= 100 && !(p.length > 40 && /(\.\.\.|…)$/.test(p)))
+    ?? pictured ?? null;
+  const channelId = picture?.renderer_context?.command_context?.on_tap?.payload?.browseId ?? named?.channel ?? null;
   const viewsText = parts.find(isViews) ?? null;
   let duration = null;
   for (const o of l.content_image?.overlays || []) {

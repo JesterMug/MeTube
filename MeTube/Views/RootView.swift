@@ -107,6 +107,7 @@ struct RootView: View {
         .task(id: ProfileState.shared.currentId) {
             try? await Task.sleep(for: .seconds(25))
             await GetToKnow.shared.refreshIfStale()
+            GetToKnow.shared.resumeIfUnfinished()
         }
         #if !os(tvOS)
         .task { await DeviceCaptions.findLanguages() }

@@ -304,7 +304,7 @@ extension LibraryMaintenance {
                 guard sameChannel else { continue }
             }
             // Its title and channel, and what it's about (a video about whales called "NO WAY").
-            let words = Set(TitleWords.of(candidate.summary.title + " " + author)).union(VideoNotes.of(candidate.summary.id)?.topics ?? [])
+            let words = Set(TitleWords.of(candidate.summary.title + " " + author)).union((VideoNotes.of(candidate.summary.id)?.topics ?? []).flatMap(Topic.words))
             let hits = filter.keywords.filter { keyword in words.contains(keyword) || words.contains { $0.hasPrefix(keyword) } }.count
             // Typed words must all be there, as in any search. Words Apple Intelligence picked out of a
             // request are looser guesses (synonyms, extra topic words), so most of them is enough.

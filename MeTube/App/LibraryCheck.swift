@@ -377,9 +377,13 @@ extension EngineCheck {
                     "chess": VideoNote(kind: "gameplay", topics: ["chess"], moods: ["exciting"], energy: 2, seriousness: 0, isDark: false),
                     "whale": VideoNote(kind: "documentary", topics: ["whale"], moods: ["thoughtful"], energy: 0, seriousness: 1, isDark: false),
                     "song": VideoNote(kind: "music", topics: ["love"], moods: ["romantic"], energy: 1, seriousness: 0, isDark: false, genre: "j-pop")]
-                let record = TasteProfile.build(from: [viewing("chess", 1), viewing("chess", 2), viewing("chess", 3), viewing("whale", 200), viewing("whale", 210),
+                let record = TasteProfile.build(from: [viewing("chess#1", 1), viewing("chess#2", 2), viewing("chess#3", 3), viewing("whale#1", 200), viewing("whale#2", 210),
                                                        viewing("song", 1, channel: "YOASOBI", music: true, seconds: 200)],
-                                                now: tasteNow, note: { tasteNotes[$0] })
+                                                now: tasteNow, note: { tasteNotes[$0.split(separator: "#").first.map(String.init) ?? ""] })
+                expect("taste: one video watched over and over isn't a topic",
+                       TasteProfile.build(from: (0..<6).map { viewing("chess", Double($0)) }, now: tasteNow, note: { tasteNotes[$0] }).topics.count, 0)
+                expect("taste: subjects as they're named, nothing general", Topic.tidy(["X-Men", "men", "Philadelphia Eagles", "people", "the world", "The Beatles"]), ["x-men", "philadelphia eagles", "beatles"])
+                expect("taste: either spelling is the same subject", [Topic.key("eagles") == Topic.key("eagle"), Topic.fits("x-men", title: ["men", "day"], subjects: [])], [true, false])
                 expect("taste: newer counts for more", record.topics.map(\.name), ["chess", "whale"])
                 expect("taste: an old interest has faded", (record.topics.last?.weight ?? 1) < 0.5, true)
                 expect("taste: what's rising now", record.current.map(\.name), ["chess"])
@@ -411,9 +415,10 @@ extension EngineCheck {
                 var eraNotes = tasteNotes
                 eraNotes["song"]?.era = 1980
                 eraNotes["song"]?.language = "ja"
-                let wider = TasteProfile.build(from: (0..<60).map { viewing("song", Double($0), channel: "YOASOBI", music: true, seconds: 200) },
+                let wider = TasteProfile.build(from: (0..<60).map { viewing("song#\($0)", Double($0), channel: "YOASOBI", music: true, seconds: 200) },
                                                signs: [TasteSignals.Sign(act: .skippedThrough, videoId: "whale", text: "", at: tasteNow), TasteSignals.Sign(act: .chapter, videoId: "chess", text: "", at: tasteNow)],
-                                               plays: [TasteSignals.Play(videoId: "song", place: "car", at: tasteNow)], now: tasteNow, note: { eraNotes[$0] })
+                                               plays: [TasteSignals.Play(videoId: "song", place: "car", at: tasteNow)], now: tasteNow,
+                                               note: { eraNotes[$0.split(separator: "#").first.map(String.init) ?? ""] })
                 expect("taste: decades, languages, places and milestones",
                        [wider.music.eras.map(\.name), wider.languages.map(\.name), wider.places.map { "\($0.part) \($0.kinds.map(\.name).joined())" }, wider.milestones.map(\.text)],
                        [["1980s"], ["ja"], ["car music"], ["50 plays of YOASOBI"]])

@@ -11,7 +11,8 @@ import ImageIO
 /// from the video's own content (its description, chapters, category, thumbnail and, where the
 /// description says little, the start of its captions), never from its title alone, and kept.
 struct VideoNote: Codable, Sendable, Hashable {
-    static let version = 1
+    /// 2: subjects kept as they're named ("x-men", not "men").
+    static let version = 2
 
     var version = VideoNote.version
     var kind: String
@@ -31,6 +32,58 @@ struct VideoNote: Codable, Sendable, Hashable {
     /// The language it's in ("ja"), where its title and description show one.
     var language: String?
     var read = Date.now
+
+    /// Nothing was made out: from before a busy or unavailable model was told apart from a video with nothing to say.
+    var isBlank: Bool { kind == "other" && topics.isEmpty && moods.isEmpty && version < 2 }
+}
+
+/// A subject, whichever way it's written: "Eagles" and "eagle" are one.
+enum Topic {
+    private static let known = OSAllocatedUnfairLock<[String: [String]]>(initialState: [:])
+
+    static func words(_ topic: String) -> [String] {
+        if let words = known.withLock({ $0[topic] }) { return words }
+        let words = TitleWords.of(topic)
+        known.withLock { if $0.count > 4_000 { $0 = [:] }; $0[topic] = words }
+        return words
+    }
+
+    static func key(_ topic: String) -> String { words(topic).joined(separator: " ") }
+
+    /// Whether a video with this title and these subjects is about it.
+    static func fits(_ topic: String, title: Set<String>, subjects: Set<String>) -> Bool {
+        let words = words(topic)
+        guard !words.isEmpty else { return false }
+        return subjects.contains(words.joined(separator: " ")) || words.allSatisfy(title.contains)
+    }
+
+    /// Says nothing about anyone's taste.
+    static func isGeneral(_ topic: String) -> Bool {
+        let words = words(topic)
+        return words.isEmpty || words.allSatisfy { general.contains($0) || TitleWords.common.contains($0) || (words.count == 1 && $0.count < 2) }
+    }
+
+    /// As it's kept: lowercase, three words at most, nothing general.
+    static func tidy(_ topics: [String]) -> [String] {
+        var seen = Set<String>()
+        return topics.compactMap { topic in
+            let lead: Set<String> = ["the", "a", "an", "of", "and"]
+            let words = topic.lowercased().split(whereSeparator: { $0.isWhitespace || ",;:/()\"“”".contains($0) }).map(String.init)
+            let kept = words.drop { lead.contains($0) }.prefix(3).reversed().drop { lead.contains($0) }.reversed().joined(separator: " ")
+            guard kept.count >= 2, kept.count <= 40, !isGeneral(kept), seen.insert(key(kept)).inserted else { return nil }
+            return kept
+        }
+    }
+
+    private static let general: Set<String> = [
+        "men", "man", "woman", "women", "person", "people", "human", "guy", "girl", "boy", "kid", "child", "children", "family", "friend",
+        "life", "lifestyle", "world", "story", "stories", "time", "moment", "experience", "thought", "idea", "opinion", "topic", "subject",
+        "channel", "content", "creator", "youtube", "youtuber", "viewer", "audience", "subscriber", "entertainment", "media", "internet", "online",
+        "information", "advice", "tip", "guide", "tutorial", "lesson", "review", "commentary", "discussion", "conversation", "interview", "podcast",
+        "compilation", "collection", "series", "clip", "footage", "film", "movie", "scene", "music", "song", "audio", "sound", "voice", "lyric",
+        "animal", "object", "item", "place", "event", "activity", "action", "challenge", "fun", "humor", "humour", "comedy", "emotion", "feeling",
+        "success", "problem", "solution", "question", "answer", "fact", "detail", "example", "process", "change", "power", "money", "job",
+        "company", "brand", "product", "technology", "design", "art", "gameplay", "gaming", "player", "character", "level", "other", "unknown", "general"]
 }
 
 /// What a note can say, the same words for a mood asked for (`PickForMe`).
@@ -57,9 +110,12 @@ enum VideoNotes {
         var notes: [String: VideoNote] = [:]
         /// Oldest first.
         var order: [String] = []
+        /// Videos that couldn't be read (gone, private, or the model made nothing of them), and how often that was tried.
+        var tried: [String: Int]?
 
         mutating func add(_ note: VideoNote, for id: String) {
             if notes.updateValue(note, forKey: id) == nil { order.append(id) }
+            tried?[id] = nil
             if order.count > 5_000 {
                 for old in order.prefix(order.count - 5_000) { notes[old] = nil }
                 order.removeFirst(order.count - 5_000)
@@ -70,7 +126,12 @@ enum VideoNotes {
     static var file: URL { TasteProfile.folder.appending(path: "video-notes.json") }
 
     fileprivate static let store = OSAllocatedUnfairLock<Known>(initialState: {
-        guard let data = try? Data(contentsOf: file), let known = try? JSONDecoder().decode(Known.self, from: data) else { return Known() }
+        guard let data = try? Data(contentsOf: file), var known = try? JSONDecoder().decode(Known.self, from: data) else { return Known() }
+        let blank = Set(known.notes.filter { $0.value.isBlank }.keys)
+        if !blank.isEmpty {
+            known.notes = known.notes.filter { !blank.contains($0.key) }
+            known.order.removeAll { blank.contains($0) }
+        }
         return known
     }())
 
@@ -79,6 +140,18 @@ enum VideoNotes {
         Task.detached(priority: .utility) {
             guard let data = try? JSONEncoder().encode(snapshot) else { return }
             TasteProfile.write(data, to: file)
+        }
+    }
+
+    /// Read, by this version, or given up on.
+    nonisolated static func isDone(_ id: String) -> Bool {
+        store.withLock { known in known.notes[id].map { $0.version >= VideoNote.version } ?? ((known.tried?[id] ?? 0) >= 2) }
+    }
+
+    static func couldNotRead(_ id: String) {
+        store.withLock { known in
+            if (known.tried?.count ?? 0) > 2_000 { known.tried = nil }
+            known.tried = (known.tried ?? [:]).merging([id: 1], uniquingKeysWith: +)
         }
     }
 
@@ -100,17 +173,23 @@ enum VideoNotes {
     }
 
     @Generable
+    enum Energy: Int, CaseIterable { case calm, steady, lively }
+
+    @Generable
+    enum Tone: Int, CaseIterable { case light, balanced, serious }
+
+    @Generable
     struct Reading {
         @Guide(description: "The kind of video.")
         var kind: Kind
-        @Guide(description: "What it is about: specific single lowercase subjects a viewer would name, from the description and chapters more than the title.", .count(3...6))
+        @Guide(description: "What it is about: the specific subjects a viewer would search for (chess, x-men, sourdough, formula 1, philadelphia eagles), lowercase, one to three words each, from the description and chapters more than the title. Never general words such as men, people, animal, life or video.", .count(4))
         var topics: [String]
-        @Guide(description: "How it feels to watch. Judge by its content, not single words: a video about murder that mentions nature is dark, not relaxing.", .count(1...3))
+        @Guide(description: "How it feels to watch: only what plainly applies. Judge by its content, not single words: a video about murder that mentions nature is dark, not relaxing; a recipe is not intense.", .count(1...2))
         var moods: [Mood]
-        @Guide(description: "0 calm, 1 steady, 2 lively.", .range(0...2))
-        var energy: Int
-        @Guide(description: "0 light-hearted, 1 in between, 2 serious.", .range(0...2))
-        var seriousness: Int
+        @Guide(description: "How lively it is to watch: a lecture or a walk is calm, most videos are steady, sport and action are lively.")
+        var energy: Energy
+        @Guide(description: "Its tone: comedy, hobbies, games and cooking are light; most explainers are balanced; war, crime, illness and politics are serious.")
+        var tone: Tone
         @Guide(description: "True when it is about violence, crime, psychopathy, abuse, death, disaster, war, horror or anything else disturbing.")
         var isDark: Bool
         @Guide(description: "People it is about or features by name, if any.", .maximumCount(3))
@@ -126,9 +205,29 @@ enum VideoNotes {
         """
     }
 
-    /// Reads a video; nil when it couldn't be fetched (tried again another time).
+    enum Outcome {
+        case note(VideoNote)
+        /// Gone, or nothing could be made of it: not worth many more tries.
+        case unreadable
+        /// The model is busy or away, or there's no connection: nothing to do with the video.
+        case later
+    }
+
+    /// Reads a video; nil when it couldn't be (tried again another time).
     static func read(_ id: String, title: String) async -> VideoNote? {
-        guard let kind = try? await YouTubeEngine.shared.videoKind(id) else { return nil }
+        switch await attempt(id, title: title) {
+        case .note(let note): return note
+        case .unreadable: couldNotRead(id); return nil
+        case .later: return nil
+        }
+    }
+
+    static func attempt(_ id: String, title: String) async -> Outcome {
+        guard !Task.isCancelled, AppleIntelligence.isReady else { return .later }
+        let kind: VideoKind
+        do { kind = try await YouTubeEngine.shared.videoKind(id) } catch {
+            return Task.isCancelled || !Connection.isUp || error is CancellationError || error is URLError ? .later : .unreadable
+        }
         var parts = ["Title: \((kind.title ?? title).prefix(140))"]
         if let author = kind.author { parts.append("Channel: \(author.prefix(60))") }
         if let category = kind.category { parts.append("Category: \(category)") }
@@ -146,20 +245,45 @@ enum VideoNotes {
         let music = kind.category == "Music"
         let era = music ? decade(in: kind.description ?? "") : nil
         let language = language(of: "\(kind.title ?? title)\n\(description.prefix(300))")
-        do {
-            let reading = try await respond(text, picture: picture)
-            return VideoNote(kind: reading.kind.rawValue, topics: tidy(reading.topics), moods: Array(Set(reading.moods.map(\.rawValue))).sorted(),
-                             energy: reading.energy, seriousness: reading.seriousness,
-                             isDark: reading.isDark || [.trueCrime, .horror].contains(reading.kind) || reading.moods.contains(.dark) || reading.moods.contains(.scary),
-                             people: reading.people.map { String($0.prefix(40)) }.filter { !$0.isEmpty },
-                             genre: music || [.music, .musicLive].contains(reading.kind) ? genre(reading.genre) : nil, era: era, language: language)
-        } catch {
-            Log.intelligence.info("video note \(id, privacy: .private): \(error.localizedDescription, privacy: .public)")
-            // The model's own caution is a word about the video: kept as dark and serious, with nothing else claimed.
-            if case LanguageModelError.guardrailViolation = error {
-                return VideoNote(kind: "other", topics: [], moods: [], energy: 1, seriousness: 2, isDark: true, era: era, language: language)
+        func note(_ reading: Reading) -> VideoNote {
+            VideoNote(kind: reading.kind.rawValue, topics: Topic.tidy(reading.topics), moods: Array(Set(reading.moods.map(\.rawValue))).sorted(),
+                      energy: reading.energy.rawValue, seriousness: reading.tone.rawValue,
+                      isDark: reading.isDark || [.trueCrime, .horror].contains(reading.kind) || reading.moods.contains(.dark) || reading.moods.contains(.scary),
+                      people: reading.people.map { String($0.prefix(40)) }.filter { !$0.isEmpty },
+                      genre: music || [.music, .musicLive].contains(reading.kind) ? genre(reading.genre) : nil, era: era, language: language)
+        }
+        // With its picture, then (the model's caution is as often about the picture) in words alone, then in few.
+        var last: Error?
+        var tries: [(String, CGImage?)] = [(text, nil), (String(text.prefix(400)), nil)]
+        if let picture { tries.insert((text, picture), at: 0) }
+        for (words, shown) in tries {
+            do { return .note(note(try await respond(words, picture: shown))) } catch {
+                Log.intelligence.info("video note \(id, privacy: .private): \(error.localizedDescription, privacy: .public)")
+                if isAway(error) { return .later }
+                last = error
             }
-            return VideoNote(kind: "other", topics: [], moods: [], energy: 1, seriousness: 1, isDark: false, era: era, language: language)
+        }
+        // The model's own caution is a word about the video: kept as dark and serious, with nothing else claimed.
+        if case LanguageModelError.guardrailViolation? = last {
+            return .note(VideoNote(kind: "other", topics: [], moods: [], energy: 1, seriousness: 2, isDark: true, era: era, language: language))
+        }
+        if case LanguageModelError.unsupportedLanguageOrLocale? = last {
+            return .note(VideoNote(kind: "other", topics: [], moods: [], energy: 1, seriousness: 1, isDark: false, era: era, language: language))
+        }
+        return .unreadable
+    }
+
+    /// Nothing to do with the video: the model is busy, held back in the background, still loading, or this was stopped.
+    private static func isAway(_ error: Error) -> Bool {
+        if Task.isCancelled || error is CancellationError { return true }
+        switch error {
+        case LanguageModelError.guardrailViolation, LanguageModelError.refusal, LanguageModelError.contextSizeExceeded,
+             LanguageModelError.unsupportedLanguageOrLocale, LanguageModelError.unsupportedCapability, LanguageModelError.unsupportedTranscriptContent,
+             LanguageModelError.unsupportedGenerationGuide:
+            return false
+        case LanguageModelError.rateLimited, LanguageModelError.timeout: return true
+        // (An answer that can't be made sense of is the video's doing; anything else, the model's.)
+        default: return !(error is DecodingError)
         }
     }
 
@@ -209,11 +333,6 @@ enum VideoNotes {
         recognizer.processString(text)
         guard let best = recognizer.languageHypotheses(withMaximum: 1).first, best.value >= 0.75, best.key != .undetermined else { return nil }
         return best.key.rawValue
-    }
-
-    private static func tidy(_ topics: [String]) -> [String] {
-        var seen = Set<String>()
-        return topics.flatMap(TitleWords.of).filter { $0.count >= 3 && !TitleWords.common.contains($0) && seen.insert($0).inserted }
     }
 
     private static func genre(_ text: String) -> String? {

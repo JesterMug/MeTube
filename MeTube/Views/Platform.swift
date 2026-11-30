@@ -793,7 +793,7 @@ struct TVSidebarBackHook: UIViewRepresentable {
 
         /// The press is ours only while the sidebar has focus; otherwise everything works as before.
         override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-            gestureRecognizer === back ? sidebar != nil : super.gestureRecognizerShouldBegin(gestureRecognizer)
+            gestureRecognizer === back ? (sidebar as? UICollectionView).flatMap(place) != nil : super.gestureRecognizerShouldBegin(gestureRecognizer)
         }
 
         private var sidebar: UIView? {

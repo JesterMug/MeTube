@@ -761,8 +761,11 @@ private struct RecapFloatingWindow: View {
     @Binding var customHeight: Double
     let namespace: Namespace.ID
     let onOpen: () -> Void
-    @State private var drag: CGSize = .zero
-    @State private var pinch: CGFloat = 1
+    /// Back to nothing by themselves when a gesture ends, or is cut off (a call, another finger).
+    @GestureState private var moving: CGSize?
+    @GestureState private var pinching: CGFloat?
+    private var drag: CGSize { moving ?? .zero }
+    private var pinch: CGFloat { pinching ?? 1 }
     #if os(macOS)
     @State private var hovering = false
     #endif
@@ -782,32 +785,18 @@ private struct RecapFloatingWindow: View {
                 .scaleEffect(held ? 1.03 : 1)
                 .position(x: home.x + drag.width, y: home.y + drag.height)
                 .gesture(DragGesture(minimumDistance: 4)
-                    .onChanged { value in
-                        held = true
-                        drag = value.translation
-                    }
+                    .updating($moving) { value, moving, _ in moving = value.translation }
                     .onEnded { value in
                         // Where it was going, as Picture in Picture lands: the nearest corner to that.
                         let end = CGPoint(x: home.x + value.predictedEndTranslation.width, y: home.y + value.predictedEndTranslation.height)
-                        let corner = (end.x < geometry.size.width / 2 ? 0 : 1) + (end.y < geometry.size.height / 2 ? 0 : 2)
-                        withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) {
-                            place = corner
-                            drag = .zero
-                            held = false
-                        }
+                        place = (end.x < geometry.size.width / 2 ? 0 : 1) + (end.y < geometry.size.height / 2 ? 0 : 2)
                     })
                 .simultaneousGesture(MagnifyGesture()
-                    .onChanged { value in
-                        held = true
-                        pinch = value.magnification
-                    }
-                    .onEnded { _ in
-                        withAnimation(.smooth(duration: 0.25)) {
-                            customHeight = shown
-                            pinch = 1
-                            held = false
-                        }
-                    })
+                    .updating($pinching) { value, pinching, _ in pinching = value.magnification }
+                    .onEnded { value in customHeight = min(max(height * value.magnification, Self.smallest), most) })
+                .animation(.spring(response: 0.38, dampingFraction: 0.82), value: place)
+                .animation(moving == nil ? .spring(response: 0.38, dampingFraction: 0.82) : nil, value: moving == nil)
+                .animation(.smooth(duration: 0.25), value: customHeight)
                 #if os(iOS)
                 .matchedTransitionSource(id: "recap.window", in: namespace) { $0.clipShape(.rect(cornerRadius: 14, style: .continuous)) }
                 #endif
@@ -829,6 +818,7 @@ private struct RecapFloatingWindow: View {
                 .accessibilityAction(named: "Move to Bottom Left") { place = 2 }
                 .accessibilityAction(named: "Move to Bottom Right") { place = 3 }
         }
+        .onChange(of: moving != nil || pinching != nil) { _, busy in held = busy }
         .onDisappear { held = false }
     }
 

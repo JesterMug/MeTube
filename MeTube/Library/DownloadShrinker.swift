@@ -78,6 +78,7 @@ final class DownloadShrinker {
                 // Opened to watch meanwhile: the file it's playing from is left alone this time.
                 guard PlaybackSession.current?.videoId != item.id, DownloadManager.shared.item(item.id) != nil else {
                     if let file { try? FileManager.default.removeItem(at: file) }
+                    if DownloadManager.shared.item(item.id) == nil { try? FileManager.default.removeItem(at: folder) }
                     continue
                 }
                 DownloadManager.shared.shrunk(item.id, to: file)

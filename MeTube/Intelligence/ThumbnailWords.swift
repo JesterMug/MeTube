@@ -27,7 +27,8 @@ enum ThumbnailWords {
 
     /// Read these videos when there's a moment (the most wanted first; ones already read are skipped).
     @MainActor static func want(_ videos: [VideoSummary]) {
-        guard AppleIntelligence.isReady, canSee else { return }
+        // (Each is a small request to YouTube: never over mobile data, or in Low Data Mode.)
+        guard AppleIntelligence.isReady, canSee, !Connection.shared.isMobile, !Connection.shared.isLowData else { return }
         let fresh = videos.filter { VideoNotes.of($0.id) == nil && !$0.title.isEmpty }
         let waiting = Set(queue.map(\.id))
         queue = (fresh.filter { !waiting.contains($0.id) }.map { (id: $0.id, title: $0.title) } + queue).prefix(queueLimit).map { $0 }
@@ -40,7 +41,7 @@ enum ThumbnailWords {
 
     // MARK: Reading
 
-    private static let launchLimit = 60
+    private static let launchLimit = 40
     private static let queueLimit = 120
     @MainActor private static var queue: [(id: String, title: String)] = []
     @MainActor private static var reader: Task<Void, Never>?
@@ -52,7 +53,8 @@ enum ThumbnailWords {
 
     @MainActor private static func readQueue() async {
         var unsaved = 0
-        while let video = queue.first, readThisLaunch < launchLimit, AppleIntelligence.isReady, await AppleIntelligence.rest() {
+        while let video = queue.first, readThisLaunch < launchLimit, AppleIntelligence.isReady, !Connection.shared.isMobile, !Connection.shared.isLowData,
+              await AppleIntelligence.rest() {
             queue.removeFirst()
             guard let note = await VideoNotes.read(video.id, title: video.title) else { continue }  // not fetched: tried another time
             VideoNotes.add(note, for: video.id)

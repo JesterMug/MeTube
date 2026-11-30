@@ -71,8 +71,15 @@ final class WatchModel {
     /// For a song (not an hour of music): its radio. One request; none offline, or while enough has
     /// come along from the song before.
     private func loadRadio() async {
+        defer { if radioPending { withAnimation(.smooth) { radioPending = false } } }
         guard wantsRadio else { return }
-        defer { withAnimation(.smooth) { radioPending = false } }
+        // Up Next waits for it, but never for long: then YouTube's own list stands in (and the radio
+        // still takes its place when it comes).
+        let patience = Task {
+            try? await Task.sleep(for: .seconds(4))
+            if !Task.isCancelled, radioPending { withAnimation(.smooth) { radioPending = false } }
+        }
+        defer { patience.cancel() }
         let found = try? await YouTubeEngine.shared.musicRadio(summary.id)
         guard let found, found.tracks.count >= 3 else { return }
         radio = found
@@ -741,6 +748,7 @@ struct WatchView: View {
                 DownloadButton(video: model.shareSummary, details: model.details)
                 SharePlayButton(video: model.shareSummary)
                 ShareLink(item: model.summary.watchURL) { Label("Share", systemImage: "square.and.arrow.up") }
+                    .simultaneousGesture(TapGesture().onEnded { TasteSignals.note(.shared, videoId: model.summary.id, text: model.title) })
             }
         }
         .labelStyle(.titleAndIcon)
@@ -1343,6 +1351,7 @@ struct WatchView: View {
                 LikeButton(video: model.shareSummary)
                 SavePill(video: model.shareSummary)
                 ShareLink(item: model.summary.watchURL) { Label("Share", systemImage: "square.and.arrow.up") }
+                    .simultaneousGesture(TapGesture().onEnded { TasteSignals.note(.shared, videoId: model.summary.id, text: model.title) })
                     .modifier(IconPill())
                 SharePlayButton(video: model.shareSummary).modifier(IconPill())
                 DownloadButton(video: model.shareSummary, details: model.details, pill: true)

@@ -446,7 +446,8 @@ extension TasteProfile {
             let found = note(word.videoId)
             let subjects = found?.topics ?? TitleWords.of(word.title).filter { $0.count >= 4 && !TitleWords.common.contains($0) }
             for topic in subjects {
-                if word.more { add(topic, 2, at: word.at, to: &topics) } else { add(topic, 1.5, at: word.at, to: &avoid) }
+                // (Twice: said outright, it stands on its own.)
+                if word.more { for _ in 0..<2 { add(topic, 1, at: word.at, to: &topics) } } else { add(topic, 1.5, at: word.at, to: &avoid) }
             }
             if !word.more, let author = word.author { add(author.lowercased(), 0.6, at: word.at, to: &avoid) }
             if word.more, let id = word.channelId, let author = word.author { names[id] = author; add(id, 1, at: word.at, to: &channels) }

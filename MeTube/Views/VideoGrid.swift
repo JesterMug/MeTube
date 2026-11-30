@@ -422,11 +422,10 @@ struct VideoContextMenu: View {
             Divider()
             Button("More Like This", systemImage: "plus.circle") { TasteFeedback.say(more: true, video, appState: appState) }
             Button("Less Like This", systemImage: "minus.circle") { TasteFeedback.say(more: false, video, appState: appState) }
-            let reasons = TasteProfile.current().reasons(for: video)
-            if !reasons.isEmpty {
-                Button("Why This?", systemImage: "questionmark.circle") {
-                    appState.alert = AppState.AlertMessage(title: "Why This?", message: reasons.joined(separator: "\n"))
-                }
+            Button("Why This?", systemImage: "questionmark.circle") {
+                let reasons = TasteProfile.current().reasons(for: video)
+                appState.alert = AppState.AlertMessage(title: "Why This?", message: reasons.isEmpty
+                    ? "It's from your channels, your library or YouTube's own suggestions." : reasons.joined(separator: "\n"))
             }
         }
         Divider()

@@ -482,7 +482,9 @@ struct PlayerView: UIViewControllerRepresentable {
         /// Near the end: the video shrinks into a corner beside what's next and a countdown.
         func playerViewController(_ playerViewController: AVPlayerViewController, shouldPresent proposal: AVContentProposal) -> Bool {
             guard let session, let upNext = session.upNext else { return false }
-            playerViewController.contentProposalViewController = TVUpNextProposal(upNext: upNext) { [weak session] in
+            playerViewController.contentProposalViewController = TVUpNextProposal(upNext: upNext, remaining: { [weak session] in
+                session.flatMap { session in session.duration.map { max(0, $0 - session.currentPosition) } }
+            }) { [weak session] in
                 session?.declineUpNext()
             }
             session.proposalShowing = true
@@ -510,9 +512,12 @@ struct PlayerView: UIViewControllerRepresentable {
 final class TVUpNextProposal: AVContentProposalViewController {
     private let upNext: PlaybackSession.UpNext
     private let onCancel: () -> Void
+    /// Seconds left of the video playing.
+    private let remaining: () -> Double?
 
-    init(upNext: PlaybackSession.UpNext, onCancel: @escaping () -> Void) {
+    init(upNext: PlaybackSession.UpNext, remaining: @escaping () -> Double?, onCancel: @escaping () -> Void) {
         self.upNext = upNext
+        self.remaining = remaining
         self.onCancel = onCancel
         super.init(nibName: nil, bundle: nil)
     }
@@ -532,7 +537,12 @@ final class TVUpNextProposal: AVContentProposalViewController {
         // Clear, so the video shows through in its corner.
         view.backgroundColor = .clear
         let content = TVUpNextScreen(upNext: upNext, playerFrame: preferredPlayerViewFrame,
-                                     acceptsAt: { [weak self] in self?.dateOfAutomaticAcceptance },
+                                     acceptsAt: { [weak self] in
+                                         // When it plays by itself, or when this video ends if that's sooner.
+                                         guard let self, let accepts = self.dateOfAutomaticAcceptance else { return nil }
+                                         guard let left = self.remaining() else { return accepts }
+                                         return min(accepts, Date.now.addingTimeInterval(left))
+                                     },
                                      playNow: { [weak self] in self?.dismissContentProposal(for: .accept, animated: true) },
                                      cancel: { [weak self] in
                                          self?.upNext.closed()
@@ -541,9 +551,16 @@ final class TVUpNextProposal: AVContentProposalViewController {
                                      },
                                      pick: { [weak self] video in
                                          guard let self else { return }
+                                         // This video's own end mustn't play the suggestion meanwhile; and
+                                         // the dismissal doesn't say when it's done, so it isn't waited for.
                                          let play = self.upNext.play
                                          self.upNext.closed()
-                                         self.dismissContentProposal(for: .defer, animated: true) { play(video) }
+                                         self.onCancel()
+                                         self.dismissContentProposal(for: .reject, animated: true)
+                                         Task { @MainActor in
+                                             try? await Task.sleep(for: .milliseconds(350))
+                                             play(video)
+                                         }
                                      })
         let host = UIHostingController(rootView: content)
         host.view.backgroundColor = .clear

@@ -103,6 +103,11 @@ struct RootView: View {
             }
         }
         .task { await refreshProgress() }
+        // What the profile likes, once a day, when the launch has settled.
+        .task(id: ProfileState.shared.currentId) {
+            try? await Task.sleep(for: .seconds(25))
+            await GetToKnow.shared.refreshIfStale()
+        }
         #if !os(tvOS)
         .task { await DeviceCaptions.findLanguages() }
         // Once the launch has settled: Watch Later's newest videos read for Pick for Me's moods.

@@ -6,7 +6,7 @@ import SwiftData
 /// HLS index, related, comments, channel) and exits. Used after engine updates and in CI-style runs.
 enum EngineCheck {
     static var isRequested: Bool {
-        ["--engine-check", "--feed-check", "--engine-update", "--takeout-check", "--library-check", "--hls-dump", "--download-test", "--find-in-info", "--license-check", "--recap-write-check", "--search-check", "--autoplay-check", "--widget-render", "--cloud-schema", "--shared-playlist-check", "--intelligence-bench", "--mood-bench", "--thumbnail-check", "--subtitle-check", "--dns-check", "--route-check", "--music-check", "--framing-check"].contains { CommandLine.arguments.contains($0) }
+        ["--engine-check", "--feed-check", "--engine-update", "--takeout-check", "--library-check", "--hls-dump", "--download-test", "--find-in-info", "--license-check", "--recap-write-check", "--search-check", "--autoplay-check", "--widget-render", "--cloud-schema", "--shared-playlist-check", "--intelligence-bench", "--mood-bench", "--thumbnail-check", "--subtitle-check", "--dns-check", "--route-check", "--music-check", "--framing-check", "--notes-check"].contains { CommandLine.arguments.contains($0) }
     }
 
     static func runAndExit() -> Never {
@@ -16,6 +16,9 @@ enum EngineCheck {
         if CommandLine.arguments.contains("--route-check") { routeCheckAndExit() }
         if CommandLine.arguments.contains("--music-check") { musicCheckAndExit() }
         if CommandLine.arguments.contains("--framing-check") { framingCheckAndExit() }
+        #if !os(tvOS)
+        if CommandLine.arguments.contains("--notes-check") { notesCheckAndExit() }
+        #endif
         #endif
         #if os(macOS)
         if CommandLine.arguments.contains("--cloud-schema") { cloudSchemaAndExit() }

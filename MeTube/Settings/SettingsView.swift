@@ -516,6 +516,7 @@ private struct AppleIntelligenceSection: View {
             // Only when there's something to say: why it can't be used here.
             if status != .ready { Text(AppleIntelligence.statusDescription) }
         }
+        PersonalisationSection()
     }
 }
 #endif

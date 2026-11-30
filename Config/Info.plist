@@ -11,6 +11,8 @@
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>dev.metube.app.uploads</string>
+		<string>dev.metube.app.learn</string>
+		<string>dev.metube.app.learn.now</string>
 	</array>
 	<key>CFBundleURLTypes</key>
 	<array>
@@ -38,6 +40,7 @@
 	<array>
 		<string>audio</string>
 		<string>fetch</string>
+		<string>processing</string>
 		<string>remote-notification</string>
 	</array>
 </dict>

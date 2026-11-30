@@ -580,7 +580,9 @@ async function videoKind({ id }) {
   const owner = info.secondary_info?.owner?.author;
   return { ...kindOf(info), lengthSeconds: info.basic_info?.duration ?? null, title: info.basic_info?.title ?? null,
            author: owner?.name ?? info.basic_info?.author ?? null, channelId: owner?.id ?? info.basic_info?.channel_id ?? null,
-           channelAvatar: thumb(owner?.thumbnails) };
+           channelAvatar: thumb(owner?.thumbnails),
+           description: (info.basic_info?.short_description || text(info.secondary_info?.description) || '').slice(0, 1200),
+           chapters: chapters(info).slice(0, 16).map((c) => c.title), song: songOf(info) };
 }
 
 // Chapters from the player bar (creator or auto-generated), else from "0:00 Intro" lines in the description.

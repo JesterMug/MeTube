@@ -52,3 +52,29 @@ extension EngineCheck {
     }
 }
 #endif
+
+#if DEBUG && !os(tvOS)
+extension EngineCheck {
+    /// `--notes-check <id or search:words> …`: what Apple Intelligence says each video is, and whether
+    /// it would be picked for a calm mood.
+    static func notesCheckAndExit() -> Never {
+        setvbuf(stdout, nil, _IONBF, 0)
+        let args = CommandLine.arguments.drop { $0 != "--notes-check" }.dropFirst().prefix { !$0.hasPrefix("-") }
+        Task { @MainActor in
+            guard AppleIntelligence.isReady else { print("Apple Intelligence isn't available here: \(AppleIntelligence.status)"); exit(0) }
+            let calm = try? await PickForMe.ask(for: "something calm and relaxing")
+            print("calm: moods \(calm?.moods ?? []) words \(calm?.words ?? [])")
+            for arg in args {
+                var video = VideoSummary(id: arg, title: "", author: nil, channelId: nil, duration: nil, thumbnail: nil, views: nil, published: nil)
+                if arg.hasPrefix("search:"), let found = try? await YouTubeEngine.shared.search(String(arg.dropFirst(7))).videos.first { video = found }
+                let start = Date.now
+                guard let note = await VideoNotes.read(video.id, title: video.title) else { print("\(arg): not read"); continue }
+                let fits = calm.map { PickForMe.match(video, $0, note: note) != nil } ?? false
+                print("\n\(video.title.isEmpty ? video.id : video.title)  [\(String(format: "%.1f", Date.now.timeIntervalSince(start))) s]\n   \(note.kind) · \(note.topics.joined(separator: " ")) · \(note.moods.joined(separator: " ")) · energy \(note.energy) serious \(note.seriousness) dark \(note.isDark) · \(note.people.joined(separator: ", ")) \(note.genre ?? "")\n   calm: \(fits)")
+            }
+            exit(0)
+        }
+        dispatchMain()
+    }
+}
+#endif

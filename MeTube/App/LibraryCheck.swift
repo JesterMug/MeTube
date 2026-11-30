@@ -339,7 +339,59 @@ extension EngineCheck {
                 // Pick for Me by mood: only videos whose titles carry the mood's words, and none when none do.
                 let savedForLater = mixed.map { PickForMe.Candidate(video: $0, length: 600, addedAt: .now) }
                 expect("mood: the videos that say so, most words first",
-                       PickForMe.picks(from: savedForLater, matching: ["gta", "bank", "heist"]).map(\.video.id), ["c", "b"])
+                       PickForMe.picks(from: savedForLater, for: PickForMe.Ask(words: ["gta", "bank", "heist"], moods: []), note: { _ in nil }).map(\.video.id), ["c", "b"])
+                // A mood is answered by what a video is, not by a word in its title.
+                let calmAsk = PickForMe.Ask(words: ["nature", "calm", "relaxing"], moods: ["relaxing"])
+                func noteVideo(_ id: String, _ title: String) -> VideoSummary {
+                    VideoSummary(id: id, title: title, author: id, channelId: nil, duration: nil, thumbnail: nil, views: nil, published: nil)
+                }
+                let notes: [String: VideoNote] = [
+                    "n1": VideoNote(kind: "trueCrime", topics: ["psychopath", "nature"], moods: ["dark", "intense"], energy: 1, seriousness: 2, isDark: true),
+                    "n2": VideoNote(kind: "nature", topics: ["forest", "rain"], moods: ["relaxing", "cosy"], energy: 0, seriousness: 0, isDark: false),
+                    "n3": VideoNote(kind: "documentary", topics: ["nature", "whale"], moods: ["thoughtful"], energy: 1, seriousness: 1, isDark: false)]
+                let moodVideos = [noteVideo("n1", "Analysing the Nature of Psychopaths"), noteVideo("n2", "A Walk in the Woods"), noteVideo("n3", "Nature's Giants"),
+                                  noteVideo("n4", "The Calm Nature of Evil")].map { PickForMe.Candidate(video: $0, length: 600, addedAt: .now) }
+                expect("mood: calm is never something dark, whatever its title says, nor anything unread",
+                       PickForMe.picks(from: moodVideos, for: calmAsk, note: { notes[$0] }).map(\.video.id), ["n2"])
+                expect("mood: a subject alone still finds what's about it",
+                       PickForMe.picks(from: moodVideos, for: PickForMe.Ask(words: ["psychopath"], moods: []), note: { notes[$0] }).map(\.video.id), ["n1"])
+
+                // The taste profile: newer counts for more, what's removed stays out, music is kept apart.
+                let tasteNow = Date(timeIntervalSince1970: 1_800_000_000)
+                func viewing(_ id: String, _ days: Double, channel: String = "Chan", music: Bool = false, seconds: Double = 600) -> TasteProfile.Viewing {
+                    TasteProfile.Viewing(videoId: id, title: id, channelId: "UC" + channel, channelName: channel, startedAt: tasteNow.addingTimeInterval(-days * 86_400),
+                                         seconds: seconds, length: 600, isMusic: music)
+                }
+                let tasteNotes: [String: VideoNote] = [
+                    "chess": VideoNote(kind: "gameplay", topics: ["chess"], moods: ["exciting"], energy: 2, seriousness: 0, isDark: false),
+                    "whale": VideoNote(kind: "documentary", topics: ["whale"], moods: ["thoughtful"], energy: 0, seriousness: 1, isDark: false),
+                    "song": VideoNote(kind: "music", topics: ["love"], moods: ["romantic"], energy: 1, seriousness: 0, isDark: false, genre: "j-pop")]
+                let record = TasteProfile.build(from: [viewing("chess", 1), viewing("chess", 2), viewing("chess", 3), viewing("whale", 200), viewing("whale", 210),
+                                                       viewing("song", 1, channel: "YOASOBI", music: true, seconds: 200)],
+                                                now: tasteNow, note: { tasteNotes[$0] })
+                expect("taste: newer counts for more", record.topics.map(\.name), ["chess", "whale"])
+                expect("taste: an old interest has faded", (record.topics.last?.weight ?? 1) < 0.5, true)
+                expect("taste: what's rising now", record.current.map(\.name), ["chess"])
+                expect("taste: music is kept apart", [record.music.artists.map(\.name), record.music.genres.map(\.name)], [["YOASOBI"], ["j-pop"]])
+                expect("taste: what was removed stays out",
+                       TasteProfile.build(from: [viewing("chess", 1), viewing("chess", 2)], removed: ["chess"], now: tasteNow, note: { tasteNotes[$0] }).topics.count, 0)
+                let lessChess = TasteProfile.build(from: [viewing("whale", 1), viewing("whale", 2)],
+                                                   said: [TasteSignals.Said(videoId: "chess", title: "", author: nil, channelId: nil, more: false, at: tasteNow)],
+                                                   now: tasteNow, note: { tasteNotes[$0] })
+                expect("taste: less like this is avoided", lessChess.fit(noteVideo("x", "Chess openings")) < 0, true)
+
+                // The same song in another script, or another store's name for it.
+                expect("music: a song's name from a title in Japanese quotation marks", AppleMusic.songName(inTitle: "YOASOBI「アイドル」 Official Music Video", artists: ["YOASOBI"]), "アイドル")
+                expect("music: a song's name beside its artist", AppleMusic.songName(inTitle: "怪獣の花唄 / Vaundy ： MUSIC VIDEO", artists: ["Vaundy"]), "怪獣の花唄")
+                expect("music: both scripts of an artist", AppleMusic.names(title: "米津玄師  Kenshi Yonezu  - Lemon", channel: "Kenshi Yonezu  米津玄師", credits: []).artists.contains("Kenshi Yonezu"), true)
+                expect("music: the song from both scripts", AppleMusic.names(title: "米津玄師  Kenshi Yonezu  - Lemon", channel: "Kenshi Yonezu  米津玄師", credits: []).songs, ["Lemon"])
+                func radioSong(_ id: String, _ title: String, _ author: String) -> VideoSummary {
+                    VideoSummary(id: id, title: title, author: author, channelId: nil, duration: "3:30", thumbnail: nil, views: nil, published: nil)
+                }
+                expect("music radio: no live takes, covers or the same song again",
+                       Autoplay.radioLineup(after: radioSong("s0", "Lemon", "Kenshi Yonezu"),
+                                            radio: [radioSong("s1", "Lemon (Live)", "Kenshi Yonezu"), radioSong("s2", "Idol", "YOASOBI"), radioSong("s3", "Idol (Cover)", "Someone"), radioSong("s4", "Lemon", "Kenshi Yonezu")],
+                                            played: [], library: Autoplay.Library()).map(\.id), ["s2"])
                 // Autoplay: never the same song again from another upload, and what's yours first.
                 func apVideo(_ id: String, _ title: String, _ channel: String, _ length: String = "3:45") -> VideoSummary {
                     VideoSummary(id: id, title: title, author: channel, channelId: "UC" + channel, duration: length, thumbnail: nil, views: nil, published: nil)
@@ -455,7 +507,7 @@ extension EngineCheck {
                 let outsideTaste = Taste(channels: ["UCknown": 0.6])
                 expect("outside picks: on topic or a known channel, no bait, no clips, nothing followed",
                        TopPicks.chosen(from: found, interests: [chessTopic], taste: outsideTaste, subscribed: ["UCfollowed"], limit: 5).map(\.id).sorted(), ["o2", "o5"])
-                expect("mood: nothing fits, nothing picked", PickForMe.picks(from: savedForLater, matching: ["comedy", "prank"]).count, 0)
+                expect("mood: nothing fits, nothing picked", PickForMe.picks(from: savedForLater, for: PickForMe.Ask(words: ["comedy", "prank"], moods: []), note: { _ in nil }).count, 0)
                 let asked = LibrarySearch.grounded(keywords: ["chess", "tournament", "long"], channel: "Magnus Carlsen", place: .liked, when: .thisWeek,
                                                    unfinished: true, length: .long, request: "the long chess video I didn't finish last week",
                                                    knownChannels: ["ChessCorner"])

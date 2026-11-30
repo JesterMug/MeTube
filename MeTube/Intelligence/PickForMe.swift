@@ -36,6 +36,7 @@ enum PickForMe {
         let budget = minutes.map { Double($0 * 60) }
         let oldest = candidates.map(\.addedAt).min() ?? now
         let span = max(now.timeIntervalSince(oldest), 1)
+        let mine = TasteProfile.current()
         return candidates.filter { candidate in
             guard !Watched.isFinished(progress: progress[candidate.video.id], length: nil) else { return false }
             guard let budget else { return true }
@@ -46,7 +47,7 @@ enum PickForMe {
             // Fills the time well, from a channel you like, waiting a while: in that order.
             let fit = budget.map { budget in Double(candidate.length ?? 0) / budget } ?? 0.5
             let waited = now.timeIntervalSince(candidate.addedAt) / span
-            return (candidate, fit * 0.4 + taste.affinity(candidate.video.channelId) * 0.4 + waited * 0.2)
+            return (candidate, fit * 0.4 + taste.affinity(candidate.video.channelId) * 0.3 + waited * 0.2 + mine.fit(candidate.video) * 0.3)
         }
         .sorted { $0.1 > $1.1 }
         .map(\.0)
@@ -76,6 +77,17 @@ enum PickForMe {
     struct MoodWords {
         @Guide(description: "Single lowercase words that would be in the title of a video fitting the mood: its subject, kinds of video, near synonyms. Specific words only, never general ones like video, how, learn, best, guide.", .count(8...14))
         var words: [String]
+        @Guide(description: "How the fitting videos feel to watch. Empty when the request is only about a subject.", .maximumCount(3))
+        var moods: [VideoNotes.Mood]
+    }
+
+    /// What a mood comes down to: words to look for, and how the videos should feel.
+    struct Ask: Sendable {
+        var words: [String]
+        var moods: Set<String>
+
+        /// Calm, cosy, funny: nothing dark fits, whatever its title says.
+        var isGentle: Bool { moods.contains { VideoMood(rawValue: $0)?.isGentle == true } }
     }
 
     /// Words that say nothing about a mood by themselves.
@@ -90,23 +102,27 @@ enum PickForMe {
     /// always chose three whatever the mood, missed the obvious ones, and made up why ("funny video
     /// about sound design"). Words it's good at, and matching them to titles is then exact, covers
     /// everything saved rather than a shortlist, and can honestly come up empty.
-    static func words(for mood: String) async throws -> [String] {
+    static func ask(for mood: String) async throws -> Ask {
         let own = TitleWords.of(mood).filter { $0.count >= 3 && !TitleWords.common.contains($0) && !filler.contains($0) }
         let key = "\(AppleIntelligence.outputLanguage)|\(mood.lowercased().trimmingCharacters(in: .whitespacesAndNewlines))"
-        // The same mood again (the quick choices are always the same words): the words it came to
-        // last time, at once. The model answers a mood the same way each time (temperature 0).
-        let written: [String]
+        // The same mood again (the quick choices are always the same words): what it came to last
+        // time, at once. The model answers a mood the same way each time (temperature 0).
+        let written: [String], moods: [String]
         if let known = MoodMemory.words(for: key) {
-            written = known
+            (written, moods) = (known.words, known.moods)
         } else {
-            written = try await WarmSessions.take(moodInstructions)
+            let answer = try await WarmSessions.take(moodInstructions)
                 .respond(to: "In the mood for: \(mood.prefix(120))", generating: MoodWords.self,
-                         options: GenerationOptions(temperature: 0)).content.words
-            MoodMemory.remember(written, for: key)
+                         options: GenerationOptions(temperature: 0)).content
+            (written, moods) = (answer.words, answer.moods.map(\.rawValue))
+            MoodMemory.remember(written, moods: moods, for: key)
         }
         var seen = Set<String>()
-        return (own + written.flatMap(TitleWords.of)).filter { $0.count >= 3 && !TitleWords.common.contains($0) && !filler.contains($0) && seen.insert($0).inserted }
+        let words = (own + written.flatMap(TitleWords.of)).filter { $0.count >= 3 && !TitleWords.common.contains($0) && !filler.contains($0) && seen.insert($0).inserted }
+        return Ask(words: words, moods: Set(moods))
     }
+
+    static func words(for mood: String) async throws -> [String] { try await ask(for: mood).words }
 
     private static var moodInstructions: String {
         """
@@ -119,19 +135,37 @@ enum PickForMe {
     /// Starts the model loading for a mood (the sheet is open with Apple Intelligence on).
     static func prepareForMood() { WarmSessions.prepare(moodInstructions) }
 
-    /// The best-ranked videos whose title (or channel), or what they're about (`ThumbnailWords`), has one of
-    /// the mood's words, those with more of them first; no two from a channel when it can be helped.
-    /// Empty when none do.
-    static func picks(from ranked: [Candidate], matching words: [String]) -> [Pick] {
-        let wanted = Set(words)
-        let matched = ranked.enumerated().compactMap { index, candidate -> (candidate: Candidate, hits: [String], pictured: Bool, index: Int)? in
-            let titled = Set(TitleWords.of(candidate.video.title) + TitleWords.of(candidate.video.author ?? ""))
-            let shown = Set(ThumbnailWords.of(candidate.video.id))
-            let hits = words.filter { titled.contains($0) || shown.contains($0) }
-            return hits.isEmpty || wanted.isEmpty ? nil : (candidate, hits, hits.allSatisfy { !titled.contains($0) }, index)
+    /// How well a video answers what was asked, from what it is (`VideoNotes`); nil when it doesn't.
+    /// A video that hasn't been read is judged by its title alone, and never for a gentle mood.
+    static func match(_ video: VideoSummary, _ ask: Ask, note: VideoNote?) -> (score: Double, reason: String)? {
+        let titled = Set(TitleWords.of(video.title) + TitleWords.of(video.author ?? ""))
+        let about = Set(note?.topics ?? [])
+        let hits = ask.words.filter { titled.contains($0) || about.contains($0) }
+        let aboutReason = hits.first.map { about.contains($0) ? "About “\($0)”" : "Mentions “\($0)”" }
+        guard let note else {
+            guard ask.moods.isEmpty || !ask.isGentle, let aboutReason else { return nil }
+            return (Double(hits.count) * 0.5, aboutReason)
         }
-        .sorted { ($0.hits.count, -$0.index) > ($1.hits.count, -$1.index) }
-        var chosen: [(candidate: Candidate, hits: [String], pictured: Bool, index: Int)] = []
+        if ask.isGentle, note.isDark { return nil }
+        let feels = ask.moods.intersection(note.moods).sorted()
+        // A feeling was asked for: the subject alone doesn't answer it.
+        guard !feels.isEmpty || (ask.moods.isEmpty && !hits.isEmpty) || (!hits.isEmpty && !ask.isGentle) else { return nil }
+        var score = Double(feels.count) * 2 + Double(min(hits.count, 3)) * 0.8
+        if ask.moods.contains("relaxing") || ask.moods.contains("cosy") { score -= Double(note.energy) * 0.8 + Double(note.seriousness) * 0.4 }
+        if ask.moods.contains("funny") { score -= Double(note.seriousness) * 0.6 }
+        if ask.moods.contains("energetic") || ask.moods.contains("exciting") { score += Double(note.energy) * 0.5 }
+        guard score > 0 else { return nil }
+        let feeling = feels.first.map { $0.prefix(1).uppercased() + $0.dropFirst() }
+        return (score, feeling ?? aboutReason ?? "")
+    }
+
+    /// The best three for what was asked, no two from a channel when it can be helped. Empty when none fit.
+    static func picks(from ranked: [Candidate], for ask: Ask, note: (String) -> VideoNote? = VideoNotes.of) -> [Pick] {
+        let matched = ranked.enumerated().compactMap { index, candidate -> (candidate: Candidate, score: Double, reason: String, index: Int)? in
+            match(candidate.video, ask, note: note(candidate.video.id)).map { (candidate, $0.score, $0.reason, index) }
+        }
+        .sorted { ($0.score, -$0.index) > ($1.score, -$1.index) }
+        var chosen: [(candidate: Candidate, score: Double, reason: String, index: Int)] = []
         var channels = Set<String>()
         for match in matched where chosen.count < 3 {
             if channels.insert(match.candidate.video.channelId ?? match.candidate.video.author ?? match.candidate.video.id).inserted { chosen.append(match) }
@@ -139,15 +173,22 @@ enum PickForMe {
         for match in matched where chosen.count < 3 && !chosen.contains(where: { $0.candidate.video.id == match.candidate.video.id }) {
             chosen.append(match)
         }
-        return chosen.map { match in
-            let words = "“\(match.hits.prefix(2).joined(separator: "” and “"))”"
-            return Pick(video: match.candidate.video, reason: match.pictured ? "About \(words)" : "Mentions \(words)", isWritten: true)
-        }
+        return chosen.map { Pick(video: $0.candidate.video, reason: $0.reason, isWritten: true) }
     }
 
-    /// Apple Intelligence turns the mood into words; the saved videos are searched for them.
+    /// Apple Intelligence turns the mood into what to look for; the saved videos are matched by what
+    /// they are. A few likely ones that haven't been read yet are read first, so they can be judged.
     static func picks(from ranked: [Candidate], mood: String) async throws -> [Pick] {
-        picks(from: ranked, matching: try await words(for: mood))
+        let ask = try await ask(for: mood)
+        let words = Set(ask.words)
+        let unread = ranked.filter { VideoNotes.of($0.video.id) == nil }
+        let likely = unread.filter { !words.isDisjoint(with: TitleWords.of($0.video.title)) } + unread
+        var seen = Set<String>()
+        for candidate in likely.filter({ seen.insert($0.video.id).inserted }).prefix(picks(from: ranked, for: ask).count >= 3 ? 1 : 4) {
+            if let note = await VideoNotes.read(candidate.video.id, title: candidate.video.title) { VideoNotes.add(note, for: candidate.video.id) }
+        }
+        VideoNotes.save()
+        return picks(from: ranked, for: ask)
     }
     #endif
 }
@@ -158,17 +199,26 @@ enum MoodMemory {
     private static let key = "pickForMe.moodWords"
     private static let limit = 40
 
-    static func words(for mood: String) -> [String]? {
-        (UserDefaults.standard.dictionary(forKey: key) as? [String: [String]])?[mood]
+    static func words(for mood: String) -> (words: [String], moods: [String])? {
+        guard let words = (UserDefaults.standard.dictionary(forKey: key) as? [String: [String]])?[mood],
+              let moods = (UserDefaults.standard.dictionary(forKey: key + ".moods") as? [String: [String]])?[mood] else { return nil }
+        return (words, moods)
     }
 
-    static func remember(_ words: [String], for mood: String) {
+    static func remember(_ words: [String], moods: [String], for mood: String) {
         guard !words.isEmpty else { return }
         var all = (UserDefaults.standard.dictionary(forKey: key) as? [String: [String]]) ?? [:]
+        var feelings = (UserDefaults.standard.dictionary(forKey: key + ".moods") as? [String: [String]]) ?? [:]
         all[mood] = words
+        feelings[mood] = moods
         var order = (UserDefaults.standard.stringArray(forKey: key + ".order") ?? []).filter { $0 != mood } + [mood]
-        while order.count > limit { all[order.removeFirst()] = nil }
+        while order.count > limit {
+            let old = order.removeFirst()
+            all[old] = nil
+            feelings[old] = nil
+        }
         UserDefaults.standard.set(all, forKey: key)
+        UserDefaults.standard.set(feelings, forKey: key + ".moods")
         UserDefaults.standard.set(order, forKey: key + ".order")
     }
 }

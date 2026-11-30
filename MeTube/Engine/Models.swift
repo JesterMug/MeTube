@@ -201,6 +201,9 @@ struct VideoKind: Codable, Sendable, Hashable {
     var author: String?
     var channelId: String?
     var channelAvatar: String?
+    var description: String?
+    var chapters: [String]?
+    var song: SongCredit?
 }
 
 /// YouTube's preview frames for scrubbing: sheets of small thumbnails, `columns` × `rows` per sheet,

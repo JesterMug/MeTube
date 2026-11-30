@@ -36,6 +36,10 @@ struct MeTubeApp: App {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         #endif
         YouTubeEngine.shared.start()
+        #if os(iOS)
+        OvernightWork.register()
+        ContinuedWork.register()
+        #endif
         #if !os(tvOS)
         UploadNotifier.shared.start()
         #if DEBUG
@@ -89,7 +93,10 @@ struct MeTubeApp: App {
             await UploadNotifier.shared.scheduleBackgroundCheck()
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { UploadNotifier.shared.scheduleBackgroundCheck() }
+            if phase == .background {
+                UploadNotifier.shared.scheduleBackgroundCheck()
+                OvernightWork.schedule()
+            }
         }
         #endif
         #if os(macOS)

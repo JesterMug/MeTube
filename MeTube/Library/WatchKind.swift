@@ -157,7 +157,7 @@ enum WatchKind {
     /// The artist a music channel belongs to: "Queen - Topic", "QueenVEVO" and "Queen Official" are Queen.
     static func artistName(fromChannel name: String) -> String {
         var artist = name.trimmingCharacters(in: .whitespaces)
-        for suffix in [" - Topic", "VEVO", "Vevo", " Official", " official", " Music", " TV"] where artist.hasSuffix(suffix) && artist.count > suffix.count {
+        for suffix in [" - Topic", "VEVO", "Vevo", " Official", " official", " OFFICIAL", " Music", " TV"] where artist.hasSuffix(suffix) && artist.count > suffix.count {
             artist = String(artist.dropLast(suffix.count)).trimmingCharacters(in: .whitespaces)
         }
         for prefix in ["official", "Official"] where artist.hasPrefix(prefix) && artist.count > prefix.count + 1 {

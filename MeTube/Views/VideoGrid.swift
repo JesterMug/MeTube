@@ -383,8 +383,28 @@ private struct VideoPreviewCard: View {
 }
 #endif
 
+/// "More Like This" and "Less Like This": said to have been heard, and the record rebuilt.
+@MainActor
+enum TasteFeedback {
+    static func say(more: Bool, _ video: VideoSummary, appState: AppState) {
+        TasteSignals.say(more: more, video)
+        appState.announce(more ? "You'll See More Like This" : "You'll See Less Like This")
+        let profile = Profiles.currentId
+        Task {
+            #if !os(tvOS)
+            if AppleIntelligence.isReady, VideoNotes.of(video.id) == nil, let note = await VideoNotes.read(video.id, title: video.title) {
+                VideoNotes.add(note, for: video.id)
+                VideoNotes.save()
+            }
+            #endif
+            await GetToKnow.shared.rebuild(profile)
+        }
+    }
+}
+
 struct VideoContextMenu: View {
     let video: VideoSummary
+    @Environment(AppState.self) private var appState
 
     var body: some View {
         Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { PlayQueue.shared.playNext(video) }
@@ -398,6 +418,11 @@ struct VideoContextMenu: View {
         #if !os(tvOS)
         DownloadMenuItems(video: video)
         #endif
+        if TasteProfile.isEnabled {
+            Divider()
+            Button("More Like This", systemImage: "plus.circle") { TasteFeedback.say(more: true, video, appState: appState) }
+            Button("Less Like This", systemImage: "minus.circle") { TasteFeedback.say(more: false, video, appState: appState) }
+        }
         Divider()
         if let channelId = video.channelId {
             NavigationLink(value: Route.channel(id: channelId, name: video.author)) {

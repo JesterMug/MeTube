@@ -9,11 +9,12 @@ enum ForYou {
     static func rank(_ videos: [VideoSummary], taste: Taste, interests: [Interest], now: Date = .now, limit: Int = 10) -> [VideoSummary] {
         let window: TimeInterval = 14 * 86_400
         var scored: [(video: VideoSummary, score: Double)] = []
+        let mine = TasteProfile.current()
         for video in videos where video.isShort != true && !taste.watched.contains(video.id) {
             guard let date = video.publishedDate, now.timeIntervalSince(date) < window else { continue }
             let fitsInterest = interests.contains { $0.fits(video) }
             let freshness = 1 - max(0, now.timeIntervalSince(date)) / window
-            let score = taste.affinity(video.channelId) * 0.6 + (fitsInterest ? 0.3 : 0) + freshness * 0.1
+            let score = taste.affinity(video.channelId) * 0.6 + (fitsInterest ? 0.3 : 0) + freshness * 0.1 + mine.fit(video) * 0.25
             if score >= 0.2 { scored.append((video, score)) }
         }
         var perChannel: [String: Int] = [:]

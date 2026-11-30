@@ -94,7 +94,7 @@ extension EngineCheck {
                 for candidate in pictured.prefix(3) {
                     print("  + \(candidate.video.title.prefix(55))  (about \(ThumbnailWords.of(candidate.video.id).filter(words.contains).joined(separator: ", ")))")
                 }
-                for pick in PickForMe.picks(from: ranked, matching: words) { print("  → \(pick.video.title.prefix(55))  —  \(pick.reason)") }
+                for pick in (try? await PickForMe.picks(from: ranked, mood: mood)) ?? [] { print("  → \(pick.video.title.prefix(55))  —  \(pick.reason)") }
             }
             exit(0)
         }

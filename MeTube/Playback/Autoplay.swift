@@ -34,6 +34,8 @@ enum Autoplay {
         var interests: [Interest] = []
         /// Recent uploads from the channels followed (Home's feed).
         var feed: [VideoSummary] = []
+        /// What the profile likes (empty with Personalisation off).
+        var mine = TasteProfile()
     }
 
     // MARK: What it's about
@@ -250,6 +252,8 @@ enum Autoplay {
                 } else if library.interests.contains(where: { isIn($0, video) }) {
                     score += 0.08
                 }
+                // What it is, against what you like.
+                score += library.mine.fit(video) * 0.35
                 // New from a channel you watch.
                 if let age = ageInDays(video), age <= 7, library.taste.affinity(video.channelId) >= 0.2 { score += 0.1 }
                 // A two-hour compilation after a ten-minute video is a different kind of evening.
@@ -328,7 +332,7 @@ extension Autoplay {
             guard !heard.contains(where: { isSame($0, mine, music: true) }) else { continue }
             heard.append(mine)
             var score = 1 - Double(index) * 0.03
-            score += library.taste.affinity(video.channelId) * 0.45
+            score += max(library.taste.affinity(video.channelId), library.mine.artist(video.author)) * 0.45
             if library.saved.contains(video.id) { score += 0.2 }
             left.append((video, score))
         }
@@ -391,6 +395,7 @@ final class AutoplayMemory {
             guard profile == Profiles.currentId else { return }
             library = found
             library.interests = Interests.saved(profile: profile)
+            library.mine = TasteProfile.current(profile)
             libraryFor = (profile, .now)
             stamp += 1
         }

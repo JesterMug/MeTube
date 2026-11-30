@@ -444,6 +444,9 @@ struct HistoryView: View {
                 await AppleMusic.shared.forgetAll()
                 await HeroFraming.shared.forgetAll()
                 ChannelAvatars.shared.forgetAll()
+                VideoNotes.forgetAll()
+                TasteProfile.erase(Profiles.currentId)
+                TasteChanges.shared.changed()
             }
             try? context.save()
         }

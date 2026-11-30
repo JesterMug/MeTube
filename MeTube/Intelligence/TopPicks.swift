@@ -68,12 +68,13 @@ enum TopPicks {
     static func inside(_ feed: [VideoSummary], taste: Taste, interests: [Interest], now: Date = .now, limit: Int = 7) -> [TopPick] {
         struct Scored { let video: VideoSummary; let score: Double; let reason: String; let isOlder: Bool }
         var scored: [Scored] = []
+        let mine = TasteProfile.current()
         for video in feed where video.isShort != true && !taste.watched.contains(video.id) {
             let affinity = taste.affinity(video.channelId)
             let topic = interests.first { $0.fits(video) }
             let age = video.publishedDate.map { max(0, now.timeIntervalSince($0)) / 86_400 } ?? 30
             // Your channels' own videos are yours to judge, so bait only nudges them down the row.
-            let score = affinity * 0.55 + (topic != nil ? 0.3 : 0) + max(0, 1 - age / 60) * 0.15 - Clickbait.score(video.title) * 0.15
+            let score = affinity * 0.55 + (topic != nil ? 0.3 : 0) + max(0, 1 - age / 60) * 0.15 - Clickbait.score(video.title) * 0.15 + mine.fit(video) * 0.3
             guard score >= 0.25 else { continue }
             let isOlder = age > 14
             let reason: String
@@ -133,6 +134,7 @@ enum TopPicks {
         struct Scored { let pick: TopPick; let score: Double; let channel: String }
         var scored: [Scored] = []
         var seen = Set<String>()
+        let mine = TasteProfile.current()
         for candidate in candidates {
             let video = candidate.video
             guard video.isShort != true, !taste.watched.contains(video.id), !(video.channelId.map(subscribed.contains) ?? false),
@@ -145,7 +147,7 @@ enum TopPicks {
             // About one of your topics by its own title or channel, not merely returned for the search.
             let topic = candidate.interest.flatMap { $0.fits(video) ? $0 : nil } ?? interests.first { $0.fits(video) }
             guard topic != nil || affinity >= 0.2 else { continue }
-            let score = (topic != nil ? 0.5 : 0) + affinity * 0.5 - bait * 0.4
+            let score = (topic != nil ? 0.5 : 0) + affinity * 0.5 - bait * 0.4 + mine.fit(video) * 0.3
             let reason: String
             if affinity >= 0.2, let author = video.author {
                 reason = "You watch \(author), but don't follow"

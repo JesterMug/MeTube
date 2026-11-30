@@ -1,4 +1,5 @@
 import Foundation
+import os
 import SwiftData
 #if os(macOS)
 import Security
@@ -218,7 +219,14 @@ enum LibraryStore {
         }
     }
 
-    private(set) static var openProblem: OpenProblem?
+    /// (The library opens on whichever thread asks first.)
+    private struct Opening { var problem: OpenProblem?; var isSyncing = false }
+    private static let opening = OSAllocatedUnfairLock(initialState: Opening())
+
+    private(set) static var openProblem: OpenProblem? {
+        get { opening.withLock { $0.problem } }
+        set { opening.withLock { $0.problem = newValue } }
+    }
 
     /// Moves the store and its companion files into a dated folder beside it; returns the folder.
     private static func setAside(_ store: URL, in directory: URL) -> URL? {
@@ -236,7 +244,10 @@ enum LibraryStore {
         return moved ? folder : nil
     }
 
-    private(set) static var isSyncing = false
+    private(set) static var isSyncing: Bool {
+        get { opening.withLock { $0.isSyncing } }
+        set { opening.withLock { $0.isSyncing = newValue } }
+    }
 
     /// True when the running binary was signed with our iCloud container.
     static var hasCloudEntitlement: Bool {
@@ -429,14 +440,44 @@ enum LibraryStore {
                 }
             }
         }
-        if changed { try? context.save() }
+        guard changed else { return }
+        do { try context.save() } catch {
+            Log.library.error("merge refused: \(error.localizedDescription, privacy: .public)")
+            context.rollback()
+        }
     }
 }
 
 /// Library housekeeping on its own background context (SwiftData merges the results into the
 /// main context, so views update as usual).
-@ModelActor
+///
+/// It has a queue of its own. (SwiftData's `@ModelActor` runs each job on whatever thread asks for it,
+/// which from the interface is the main one: every "background" read would stall scrolling.)
 actor LibraryMaintenance {
+    nonisolated let modelContainer: ModelContainer
+    private nonisolated let queue = DispatchSerialQueue(label: "dev.metube.library", qos: .userInitiated)
+    nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+
+    /// Made on the queue, at the first use.
+    private(set) lazy var modelContext: ModelContext = {
+        dispatchPrecondition(condition: .notOnQueue(.main))
+        return ModelContext(modelContainer)
+    }()
+
+    init(modelContainer: ModelContainer) { self.modelContainer = modelContainer }
+
+    var isOnMainThread: Bool { pthread_main_np() != 0 }
+
+    /// Saves what this worker has changed. Refused (the same thing was changed in the interface at that
+    /// moment): put back, so the next save isn't refused too; it's done again in its own time.
+    func keepChanges() {
+        guard modelContext.hasChanges else { return }
+        do { try modelContext.save() } catch {
+            Log.library.error("background save refused: \(error.localizedDescription, privacy: .public)")
+            modelContext.rollback()
+        }
+    }
+
     func mergeDuplicates() {
         // Records iCloud brought from a device that hasn't been updated yet are encrypted first.
         Legacy.seal(in: modelContext)
@@ -459,18 +500,13 @@ actor LibraryMaintenance {
 
 extension LibraryMaintenance {
     /// The app's one background library worker, for every read too big for the main thread (recaps,
-    /// taste, library search, merging iCloud copies). It must be created off the main thread: a model
-    /// actor made there runs all its work there, stalling scrolling and animations.
+    /// taste, library search, merging iCloud copies).
     @MainActor
     static func background() async -> LibraryMaintenance {
         if let made = BackgroundLibrary.instance { return made }
-        if let making = BackgroundLibrary.making { return await making.value }
         let container = LibraryStore.shared
-        let making = Task.detached(priority: .userInitiated) { LibraryMaintenance(modelContainer: container) }
-        BackgroundLibrary.making = making
-        let made = await making.value
+        let made = LibraryMaintenance(modelContainer: container)
         BackgroundLibrary.instance = made
-        BackgroundLibrary.making = nil
         return made
     }
 }
@@ -478,7 +514,6 @@ extension LibraryMaintenance {
 @MainActor
 private enum BackgroundLibrary {
     static var instance: LibraryMaintenance?
-    static var making: Task<LibraryMaintenance, Never>?
 }
 
 extension ModelContext {

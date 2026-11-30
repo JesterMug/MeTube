@@ -71,7 +71,7 @@ extension LibraryMaintenance {
         // One note per recap: the new one replaces any written for older figures.
         try? modelContext.delete(model: RecapNote.self, where: #Predicate { $0.noteId == id })
         modelContext.insert(RecapNote(profileId: profile, periodId: recap.period.id, fingerprint: recap.fingerprint, payload: payload))
-        try? modelContext.save()
+        keepChanges()
     }
 
     /// Reset Recap: everything Apple Intelligence wrote for the profile's recaps, on all devices.
@@ -79,7 +79,7 @@ extension LibraryMaintenance {
         // (The taste record shares these rows: it isn't a recap's.)
         let taste = TasteSync.recordPeriod, signals = TasteSync.signalsPeriod
         try? modelContext.delete(model: RecapNote.self, where: #Predicate { $0.profileId == profile && $0.periodId != taste && $0.periodId != signals })
-        try? modelContext.save()
+        keepChanges()
     }
 }
 

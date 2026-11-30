@@ -99,6 +99,8 @@ final class YouTubeEngine: @unchecked Sendable {
                     let id = self.nextCallId
                     self.nextCallId += 1
                     self.calls[id] = continuation
+                    // Never answered (the engine was replaced, an answer was lost): not waited for for ever.
+                    self.queue.asyncAfter(deadline: .now() + 75) { self.calls.removeValue(forKey: id)?.resume(throwing: URLError(.timedOut)) }
                     context.objectForKeyedSubscript("__engineCall").call(withArguments: [id, function, argsJSON])
                 } catch {
                     continuation.resume(throwing: error)

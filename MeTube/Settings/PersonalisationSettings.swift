@@ -75,7 +75,7 @@ struct PersonalisationSection: View {
                 }
             }
             if enabled {
-                Toggle("Use Apple Music Library", isOn: Binding(get: { appleMusic }, set: setAppleMusic))
+                Toggle("Use Apple Music Library", isOn: Binding(get: { appleMusic }, set: { setAppleMusic($0) }))
                     .tint(.metubeRed)
                     .alert("Apple Music Access Is Off", isPresented: $refused) {
                         Button("OK", role: .cancel) {}

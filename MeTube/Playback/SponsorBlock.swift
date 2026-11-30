@@ -26,11 +26,12 @@ enum SponsorBlock {
     static func segments(for videoId: String, categories: [SponsorCategory]) async -> [Segment] {
         guard !categories.isEmpty else { return [] }
         let prefix = SHA256.hash(data: Data(videoId.utf8)).map { String(format: "%02x", $0) }.joined().prefix(4)
-        var components = URLComponents(string: "https://sponsor.ajay.app/api/skipSegments/\(prefix)")!
+        guard var components = URLComponents(string: "https://sponsor.ajay.app/api/skipSegments/\(prefix)") else { return [] }
         let list = "[" + categories.map { "\"\($0.rawValue)\"" }.joined(separator: ",") + "]"
         components.queryItems = [URLQueryItem(name: "categories", value: list),
                                  URLQueryItem(name: "actionTypes", value: "[\"skip\"]")]
-        var request = URLRequest(url: components.url!)
+        guard let address = components.url else { return [] }
+        var request = URLRequest(url: address)
         request.timeoutInterval = 10
         do {
             let (data, response) = try await PrivateNetwork.session.data(for: request)

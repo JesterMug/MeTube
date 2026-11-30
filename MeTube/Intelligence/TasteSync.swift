@@ -26,7 +26,7 @@ extension LibraryMaintenance {
         } else {
             modelContext.insert(RecapNote(profileId: profile, periodId: period, fingerprint: "v\(TasteProfile.version)", payload: payload))
         }
-        try? modelContext.save()
+        keepChanges()
     }
 
     /// Another device's record, if it understands more than `mine` and isn't old.
@@ -58,6 +58,6 @@ extension LibraryMaintenance {
             let id = "\(profile)/\(period)"
             try? modelContext.delete(model: RecapNote.self, where: #Predicate { $0.noteId == id })
         }
-        try? modelContext.save()
+        keepChanges()
     }
 }

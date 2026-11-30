@@ -202,7 +202,8 @@ enum EngineSelfTest {
             guard !extras.related.isEmpty else { throw URLError(.cannotParseResponse) }
         }
         await check("channel") {
-            let page = try await engine.channel(video.channelId!)
+            guard let channel = video.channelId else { throw URLError(.cannotParseResponse) }
+            let page = try await engine.channel(channel)
             guard !page.videos.isEmpty else { throw URLError(.cannotParseResponse) }
         }
         return failures

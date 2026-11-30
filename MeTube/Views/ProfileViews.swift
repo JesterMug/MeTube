@@ -569,9 +569,7 @@ struct ProfileEditor: View {
                 .animation(.smooth, value: colorIndex)
             #if !os(tvOS)
             HStack(spacing: 16) {
-                PhotosPicker(selection: $photoItem, matching: .images) {
-                    Text(photo == nil ? "Add Photo" : "Change Photo")
-                }
+                PhotosPicker(photo == nil ? "Add Photo" : "Change Photo", selection: $photoItem, matching: .images)
                 if photo != nil {
                     Button("Remove", role: .destructive) { withAnimation(.smooth) { photo = nil } }
                 }

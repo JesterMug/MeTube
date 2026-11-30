@@ -237,7 +237,7 @@ enum DeepLink: Equatable, Sendable {
         case .downloads:
             components.host = "downloads"
         }
-        return components.url!
+        return components.url ?? URL(fileURLWithPath: "/")
     }
 
     /// The video in a YouTube link: youtube.com/watch?v=, youtu.be/, /shorts/, /live/, /embed/, or a bare ID.

@@ -24,9 +24,10 @@ enum VideoLicense: Equatable, Sendable {
     /// Reads the "License" row from the video's watch page (about 300 KB), once per video.
     @MainActor static func fetch(_ id: String) async -> VideoLicense {
         if let known = cache[id] { return known }
-        var components = URLComponents(string: "https://www.youtube.com/watch")!
+        guard var components = URLComponents(string: "https://www.youtube.com/watch") else { return .unknown }
         components.queryItems = [URLQueryItem(name: "v", value: id), URLQueryItem(name: "hl", value: "en")]
-        var request = URLRequest(url: components.url!)
+        guard let address = components.url else { return .unknown }
+        var request = URLRequest(url: address)
         request.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15",
                          forHTTPHeaderField: "User-Agent")
         request.setValue("CONSENT=YES+1; SOCS=CAI", forHTTPHeaderField: "Cookie")
@@ -121,10 +122,12 @@ final class DownloadManager: NSObject {
         config.sessionSendsLaunchEvents = true
         session = AVAssetDownloadURLSession(configuration: config, assetDownloadDelegate: self, delegateQueue: .main)
         // Pick up downloads still running from a previous launch.
-        session.getAllTasks { [weak self] tasks in
-            MainActor.assumeIsolated {
+        // (Called back on whatever thread it likes.)
+        session.getAllTasks { [weak self] found in
+            let tasks = UncheckedTasks(found)
+            Task { @MainActor in
                 guard let self else { return }
-                for case let task as AVAssetDownloadTask in tasks {
+                for case let task as AVAssetDownloadTask in tasks.all {
                     guard let id = task.taskDescription, self.index(id) != nil else { task.cancel(); continue }
                     self.tasks[id] = task
                     self.update(id) { $0.state = task.state == .suspended ? .paused : .downloading }
@@ -144,6 +147,11 @@ final class DownloadManager: NSObject {
                 #endif
             }
         }
+    }
+
+    private struct UncheckedTasks: @unchecked Sendable {
+        let all: [URLSessionTask]
+        init(_ all: [URLSessionTask]) { self.all = all }
     }
 
     // MARK: Lookups

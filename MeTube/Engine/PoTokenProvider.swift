@@ -98,7 +98,12 @@ final class PoTokenProvider: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
         return view
     }
 
-    nonisolated func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    nonisolated func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { loaded() }
+    nonisolated func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { loaded() }
+    nonisolated func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { loaded() }
+    nonisolated func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { loaded() }
+
+    private nonisolated func loaded() {
         MainActor.assumeIsolated {
             pageLoaded?.resume()
             pageLoaded = nil

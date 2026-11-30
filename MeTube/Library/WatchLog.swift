@@ -200,7 +200,7 @@ extension LibraryMaintenance {
             entry.profileId = profile
             modelContext.insert(entry)
         }
-        try? modelContext.save()
+        keepChanges()
         UserDefaults.standard.set(true, forKey: key)
     }
 }

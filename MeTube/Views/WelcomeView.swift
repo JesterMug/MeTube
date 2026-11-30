@@ -218,8 +218,6 @@ struct WelcomeView: View {
                                   detail: "Recap shows the subjects of your year.", since: "0.41.0"))
         }
         #endif
-        newest.append(Feature(symbol: "play.circle.fill", color: .teal, title: "Videos that keep playing",
-                              detail: "A video that stops part-way carries on, and starts sooner on a weak connection.", since: "0.41.0"))
         #if !os(tvOS)
         newest += [
             Feature(symbol: "appletv.fill", color: .blue, title: "Continue from Apple TV",

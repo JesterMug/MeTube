@@ -140,7 +140,7 @@ extension LibraryMaintenance {
         for session in sessions { session.lengthSeconds = lengths[session.videoId] }
         let records = (try? modelContext.fetch(FetchDescriptor<WatchRecord>(predicate: #Predicate { $0.lengthSeconds == nil && ids.contains($0.videoId) }))) ?? []
         for record in records { if let length = lengths[record.videoId], length > 0 { record.lengthSeconds = length } }
-        if modelContext.hasChanges { try? modelContext.save() }
+        keepChanges()
     }
 
     /// Records what was learned on every viewing of those videos that has no kind yet (in every
@@ -149,6 +149,6 @@ extension LibraryMaintenance {
         let ids = Array(tags.keys)
         let sessions = (try? modelContext.fetch(FetchDescriptor<WatchSession>(predicate: #Predicate { $0.kind == nil && ids.contains($0.videoId) }))) ?? []
         for session in sessions { session.kind = tags[session.videoId] }
-        if modelContext.hasChanges { try? modelContext.save() }
+        keepChanges()
     }
 }

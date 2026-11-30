@@ -268,7 +268,7 @@ final class NowPlaying {
             let platformImage = UIImage(cgImage: image)
             #endif
             let size = CGSize(width: image.width, height: image.height)
-            artwork = MPMediaItemArtwork(boundsSize: size) { _ in platformImage }
+            artwork = MPMediaItemArtwork(boundsSize: size) { @Sendable _ in platformImage }
             refreshInfo()
         }
     }
@@ -280,7 +280,12 @@ final class NowPlaying {
         func handle(_ command: MPRemoteCommand, _ action: @escaping @MainActor (NowPlaying) -> Bool) {
             command.isEnabled = true
             command.addTarget { [weak self] _ in
-                MainActor.assumeIsolated { guard let self else { return .commandFailed }; return action(self) ? .success : .noActionableNowPlayingItem }
+                // (The system calls on the main thread, but doesn't promise to.)
+                guard Thread.isMainThread else {
+                    Task { @MainActor in if let self { _ = action(self) } }
+                    return .success
+                }
+                return MainActor.assumeIsolated { guard let self else { return .commandFailed }; return action(self) ? .success : .noActionableNowPlayingItem }
             }
         }
         handle(center.playCommand) { $0.model?.playback.map { $0.resume(); return true } ?? false }
@@ -299,6 +304,10 @@ final class NowPlaying {
         center.changePlaybackPositionCommand.addTarget { [weak self] event in
             guard let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
             let position = event.positionTime
+            guard Thread.isMainThread else {
+                Task { @MainActor in self?.model?.playback?.seek(to: position) }
+                return .success
+            }
             return MainActor.assumeIsolated {
                 guard let session = self?.model?.playback else { return .noActionableNowPlayingItem }
                 session.seek(to: position)

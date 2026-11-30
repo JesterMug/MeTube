@@ -492,6 +492,30 @@ extension EngineCheck {
                 let fitVideos = ["Chess openings", "A whale of a time", "Nothing much"].map { noteVideo($0, $0) }
                 expect("taste: judged many at once as one by one", fitVideos.map { record.matcher(now: tasteNow).fit($0) }, fitVideos.map { record.fit($0, now: tasteNow) })
                 expect("taste: and what's avoided", fitVideos.map { lessChess.matcher(now: tasteNow).fit($0) }, fitVideos.map { lessChess.fit($0, now: tasteNow) })
+                // The interface and the background worker at the same time, on a real file: nothing lost, nothing on the main thread.
+                let pairURL = FileManager.default.temporaryDirectory.appending(path: "pair-\(UUID().uuidString).store")
+                let pairBox = try ModelContainer(for: LibraryStore.schema, configurations: ModelConfiguration(url: pairURL, cloudKitDatabase: .none))
+                let worker = LibraryMaintenance(modelContainer: pairBox)
+                expect("library: the worker is off the main thread", await worker.isOnMainThread, false)
+                let pairWork = Task.detached { for _ in 0..<40 { await worker.mergeDuplicates(); _ = await worker.progressByVideo(profile: profile) } }
+                var refused = 0
+                for index in 0..<300 {
+                    // Each twice, as iCloud can bring them: the worker folds the copies while more arrive.
+                    for copy in 0..<2 {
+                        let record = WatchRecord(videoId: "pair\(index)", title: "T", author: "A", channelId: nil, lengthSeconds: 100, lastWatched: .now.addingTimeInterval(Double(copy)))
+                        record.profileId = profile
+                        record.position = 50
+                        pairBox.mainContext.insert(record)
+                    }
+                    do { try pairBox.mainContext.save() } catch { refused += 1; pairBox.mainContext.rollback() }
+                    if index % 10 == 0 { await Task.yield() }
+                }
+                await pairWork.value
+                await worker.mergeDuplicates()
+                let seen = await worker.progressByVideo(profile: profile)
+                let left = (try? ModelContext(pairBox).fetchCount(FetchDescriptor<WatchRecord>())) ?? -1
+                expect("library: the two at once lose nothing", [refused, seen.count, left], [0, 300, 300])
+                for suffix in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(at: URL(fileURLWithPath: pairURL.path + suffix)) }
                 // Captions to learn from: few, well apart, and none for a day after being refused.
                 let refusedBefore = UserDefaults.standard.double(forKey: "captions.refusedUntil")
                 UserDefaults.standard.removeObject(forKey: "captions.refusedUntil")

@@ -135,6 +135,6 @@ extension LibraryMaintenance {
         let items = (try? modelContext.fetch(FetchDescriptor<PlaylistItem>(
             predicate: #Predicate { $0.profileId == profile && $0.lengthSeconds == nil && ids.contains($0.videoId) }))) ?? []
         for item in items { item.lengthSeconds = lengths[item.videoId] }
-        if modelContext.hasChanges { try? modelContext.save() }
+        keepChanges()
     }
 }

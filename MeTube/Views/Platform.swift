@@ -748,3 +748,65 @@ extension View {
         #endif
     }
 }
+
+#if os(tvOS)
+/// Back with the sidebar open closes it, instead of leaving KoTube for the Home Screen. Neither
+/// SwiftUI nor UIKit says on tvOS whether the sidebar is open, but focus does: the sidebar is a narrow
+/// list the height of the screen, and focus inside one is focus in the sidebar. Back is caught then.
+struct TVSidebarBackHook: UIViewRepresentable {
+    /// The section showing: its group in the sidebar, its row there, and how many rows the group has.
+    let showing: (group: Int, row: Int, count: Int)
+
+    func makeUIView(context: Context) -> Hook { Hook() }
+    func updateUIView(_ view: Hook, context: Context) { view.showing = showing }
+
+    final class Hook: UIView, UIGestureRecognizerDelegate {
+        var showing: (group: Int, row: Int, count: Int)?
+        private weak var back: UITapGestureRecognizer?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard let window, back == nil else { return }
+            let back = UITapGestureRecognizer(target: self, action: #selector(pressed))
+            back.allowedPressTypes = [NSNumber(value: UIPress.PressType.menu.rawValue)]
+            back.delegate = self
+            window.addGestureRecognizer(back)
+            self.back = back
+        }
+
+        /// The press is ours only while the sidebar has focus; otherwise everything works as before.
+        override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            gestureRecognizer === back ? sidebar != nil : super.gestureRecognizerShouldBegin(gestureRecognizer)
+        }
+
+        private var sidebar: UIView? {
+            guard let window, window.rootViewController?.presentedViewController == nil,
+                  let focused = UIFocusSystem.focusSystem(for: window)?.focusedItem as? UIView else { return nil }
+            var view: UIView? = focused
+            while let current = view {
+                let frame = current.convert(current.bounds, to: window)
+                if current is UIScrollView, frame.minX < window.bounds.width * 0.05, frame.width < window.bounds.width * 0.25,
+                   frame.height > window.bounds.height * 0.5 { return current }
+                view = current.superview
+            }
+            return nil
+        }
+
+        /// Choosing the section that's showing folds the sidebar and gives focus back to its page.
+        /// (Focus itself can't be asked to leave the sidebar: every request is refused.)
+        @objc private func pressed() {
+            guard let list = sidebar as? UICollectionView, let path = place(in: list) else { return }
+            list.delegate?.collectionView?(list, didSelectItemAt: path)
+            list.delegate?.collectionView?(list, performPrimaryActionForItemAt: path)
+        }
+
+        /// Where the section showing is in the list (a group's title may be its first row).
+        private func place(in list: UICollectionView) -> IndexPath? {
+            guard let showing, showing.group < list.numberOfSections else { return nil }
+            let titles = list.numberOfItems(inSection: showing.group) - showing.count
+            guard titles == 0 || titles == 1 else { return nil }
+            return IndexPath(item: showing.row + titles, section: showing.group)
+        }
+    }
+}
+#endif

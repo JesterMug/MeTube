@@ -530,6 +530,16 @@ struct RootView: View {
         }
         .tabViewStyle(.sidebarAdaptable)
         .tabViewSidebarHeader { TVSidebarProfile { askingWhoIsWatching = true } }
+        .background(TVSidebarBackHook(showing: sidebarPlace))
+    }
+
+    /// Where the section showing is in the sidebar, as `tvTabView` lists them.
+    private var sidebarPlace: (group: Int, row: Int, count: Int) {
+        let groups: [[AppTab]] = [[.search, .feed, .channels], [.watchLater, .liked, .history, .recap, .library], [.settings]]
+        for (group, tabs) in groups.enumerated() {
+            if let row = tabs.firstIndex(of: selection) { return (group, row, tabs.count) }
+        }
+        return (0, 1, 3)
     }
 
     /// The stacks of the sidebar's library pages and Settings.

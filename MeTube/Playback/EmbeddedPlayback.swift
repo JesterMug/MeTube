@@ -77,10 +77,12 @@ final class EmbeddedPlayback {
             let playing = message["playing"] as? Bool ?? false
             if let time = message["time"] as? Double, time.isFinite, time > 0 { position = time }
             if playing != isPlaying { isPlaying = playing }
+            StayAwake.shared.set(playing, for: self)
             watchTime.tick(playing: playing)
             save(force: !playing)
         case "ended":
             isPlaying = false
+            StayAwake.shared.set(false, for: self)
             save(force: true)
             endedCount += 1
         case "error":
@@ -95,6 +97,7 @@ final class EmbeddedPlayback {
     func pause() {
         webView?.evaluateJavaScript("window.player && window.player.pauseVideo && window.player.pauseVideo()")
         isPlaying = false
+        StayAwake.shared.set(false, for: self)
         save(force: true)
     }
 

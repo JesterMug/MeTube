@@ -52,6 +52,30 @@ final class NowPlaying {
     /// Picture in Picture ended: brought back to full screen (its page has the model again), or closed.
     func pictureInPictureEnded(restored: Bool) { pictureInPictureModel = nil }
 
+    /// When `model`'s video ends in Picture in Picture, what's next follows it.
+    func follow(_ model: WatchModel, context: ModelContext) {
+        model.playback?.onFinished = { [weak model] in
+            if let model { NowPlaying.shared.playNextInPictureInPicture(after: model, context: context) }
+        }
+    }
+
+    /// A video ended in Picture in Picture (its page has gone): the next one plays in the same window.
+    func playNextInPictureInPicture(after old: WatchModel, context: ModelContext) {
+        guard pictureInPictureModel === old, let window = PlaybackSession.pictureInPicture, old.playback?.declinedUpNext != true,
+              let next = old.upNext else { return }
+        played(from: old.shareSummary, to: next)
+        old.carryUpNext(to: next)
+        old.playback?.stop()
+        let new = WatchModel(summary: next)
+        Task {
+            await new.load(context: context, autoplay: true)
+            guard pictureInPictureModel === old, let session = new.playback else { return }
+            session.takeOverPictureInPicture(from: window)
+            pictureInPictureModel = new
+            follow(new, context: context)
+        }
+    }
+
     /// The page for a video takes over the one playing in Picture in Picture, if it's that video.
     func tvModel(for summary: VideoSummary) -> WatchModel {
         if let kept = pictureInPictureModel, kept.summary.id == summary.id { return kept }
@@ -135,9 +159,23 @@ final class NowPlaying {
         if let current = model?.shareSummary { played(from: current, to: video) }
         let new = WatchModel(summary: video)
         new.isVisible = true  // it should start playing even with no page on screen
+        // Playing in Picture in Picture: the next video takes over its window.
+        let window = PlaybackSession.pictureInPicture
         adopt(new)
         guard let context else { return }
-        Task { await new.load(context: context, autoplay: true); attachCallbacks(); refreshInfo() }
+        #if os(iOS)
+        // In the background, finding the next video needs a little time of its own: nothing is playing meanwhile.
+        let time = BackgroundTime("Next video")
+        #endif
+        Task {
+            await new.load(context: context, autoplay: true)
+            if let window, let session = new.playback { session.takeOverPictureInPicture(from: window) }
+            attachCallbacks()
+            refreshInfo()
+            #if os(iOS)
+            time.end()
+            #endif
+        }
     }
 
     /// The next video: the queue, then (with Autoplay) Up Next.
@@ -159,9 +197,20 @@ final class NowPlaying {
         #endif
     }
 
-    /// Called when a video ends. On a watch page the Up Next card handles it; minimised, go straight on.
+    /// Nobody is looking at the page: the video is in Picture in Picture, or the app is in the
+    /// background or hidden. What's next then starts at once, with no card to wait through.
+    var goesStraightOn: Bool {
+        if model?.playback?.isInPictureInPicture == true { return true }
+        #if os(macOS)
+        return NSApp.isHidden || !NSApp.windows.contains { $0.isVisible && $0.canBecomeMain && $0.occlusionState.contains(.visible) }
+        #else
+        return UIApplication.shared.applicationState == .background
+        #endif
+    }
+
+    /// Called when a video ends. On a watch page the Up Next card handles it; otherwise go straight on.
     private func finished() {
-        guard visiblePages == 0, model?.upNext != nil else { return }
+        guard visiblePages == 0 || goesStraightOn, model?.upNext != nil else { return }
         playNext()
     }
 

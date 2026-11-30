@@ -404,7 +404,7 @@ extension EngineCheck {
                                    apVideo("c3", "Why Stockfish beats humans", "Beta", "18:00"), apVideo("c4", "Engine openings explained", "Alpha", "19:00"),
                                    apVideo("c5", "A history of computer chess", "Gamma", "25:00")]
                 expect("autoplay: Up Next is spread across creators, not one from top to bottom",
-                       Autoplay.lineup(after: apTalk, isMusic: false, length: 1450, related: sameCreator, played: [], library: Autoplay.Library()).prefix(3).map(\.id), ["c3", "c5", "c1"])
+                       Autoplay.lineup(after: apTalk, isMusic: false, length: 1450, related: sameCreator, played: [], library: Autoplay.Library()).prefix(3).map(\.id), ["c5", "c3", "c1"])
                 expect("autoplay: a creator you watch (not the one playing) is chosen over a stranger",
                        Autoplay.pick(after: apTalk, isMusic: false, length: 1450, related: sameCreator, played: [],
                                      library: Autoplay.Library(taste: Taste(channels: ["UCGamma": 0.9]), saved: []))?.id ?? "-", "c5")

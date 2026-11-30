@@ -42,7 +42,7 @@ actor AppleMusic {
     private var looking: [String: Task<AppleMusicSong??, Never>] = [:]
     private static let limit = 600
 
-    private static var file: URL { URL.cachesDirectory.appending(path: "MeTube/apple-music.json") }
+    private static var file: URL { URL.cachesDirectory.appending(path: "MeTube/apple-music-2.json") }
 
     /// The song for a video, or nil. `title` and `channel` are the video's; `length` its seconds.
     /// Forgets every lookup (with Clear History: the file is, in effect, a list of songs watched).
@@ -51,12 +51,16 @@ actor AppleMusic {
         try? FileManager.default.removeItem(at: Self.file)
     }
 
-    func song(videoId: String, title: String, channel: String?, length: Int?) async -> AppleMusicSong? {
+    func song(videoId: String, title: String, channel: String?, length: Int?, credits: [SongCredit] = []) async -> AppleMusicSong? {
         guard Self.isEnabled, !videoId.isEmpty else { return nil }
+        if known == nil {
+            // The file the earlier matching kept: its "not there" answers no longer hold.
+            try? FileManager.default.removeItem(at: URL.cachesDirectory.appending(path: "MeTube/apple-music.json"))
+        }
         if known == nil { known = (try? JSONDecoder().decode([String: Entry].self, from: Data(contentsOf: Self.file))) ?? [:] }
         if let entry = known?[videoId], entry.song != nil || Date.now.timeIntervalSince(entry.date) < Self.notFoundLasts { return entry.song }
         if let task = looking[videoId] { return await task.value ?? nil }
-        let task = Task { await Self.find(title: title, channel: channel, length: length) }
+        let task = Task { await Self.find(title: title, channel: channel, length: length, credits: credits) }
         looking[videoId] = task
         let answer = await task.value
         looking[videoId] = nil
@@ -81,6 +85,8 @@ actor AppleMusic {
 
     private struct Response: Decodable {
         struct Track: Decodable {
+            let trackId: Int?
+            let artistId: Int?
             let trackName: String?
             let artistName: String?
             let trackTimeMillis: Int?
@@ -98,29 +104,169 @@ actor AppleMusic {
         return region.count == 2 && region.allSatisfy { $0.isASCII && $0.isLetter } ? region.uppercased() : "US"
     }
 
-    /// nil: the request failed. `.some(nil)`: it answered and nothing matched.
-    private static func find(title: String, channel: String?, length: Int?) async -> AppleMusicSong?? {
+    /// What a video's song may be called: YouTube's own names for it (its description's song, and
+    /// YouTube Music's, in one script or both) and the one in the video's title.
+    struct Names: Sendable {
+        var songs: [String] = []
+        var artists: [String] = []
+        /// YouTube named the song itself.
+        var named = false
+    }
+
+    nonisolated static func names(title: String, channel: String?, credits: [SongCredit]) -> Names {
         let artist = WatchKind.artistName(fromChannel: channel ?? "")
-        let song = WatchKind.songTitle(title, artist: artist)
+        var songs: [String] = [], artists: [String] = []
+        func add(_ value: String?, to list: inout [String]) {
+            guard let value = value?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty,
+                  !list.contains(where: { plain($0) == plain(value) }) else { return }
+            list.append(value)
+        }
+        for credit in credits {
+            // Both scripts at once ("うっせぇわ - Usseewa"): either may be how the store has it.
+            if let name = credit.title {
+                let parts = name.components(separatedBy: " - ")
+                if parts.count == 2, script(of: parts[0]) != script(of: parts[1]) { parts.forEach { add($0, to: &songs) } }
+                // YouTube sometimes gives the video's whole title as the song's: cleaned as one.
+                add(songName(inTitle: name, artists: [credit.artist ?? artist, artist]), to: &songs)
+            }
+            add(credit.artist, to: &artists)
+            (credit.artists ?? []).forEach { add($0, to: &artists) }
+        }
+        add(artist, to: &artists)
+        // "米津玄師  Kenshi Yonezu": each script on its own as well.
+        for name in artists {
+            let words = name.components(separatedBy: CharacterSet(charactersIn: " 　()（）/")).filter { !$0.isEmpty }
+            let latin = words.filter { script(of: $0) == nil }.joined(separator: " ")
+            let native = words.filter { script(of: $0) != nil }.joined(separator: " ")
+            if !latin.isEmpty, !native.isEmpty { add(latin, to: &artists); add(native, to: &artists) }
+        }
+        add(songName(inTitle: title, artists: artists), to: &songs)
+        return Names(songs: songs, artists: artists, named: credits.contains { $0.title != nil && $0.artist != nil })
+    }
+
+    /// The song in a video's title: what Japanese quotation marks hold (YOASOBI「アイドル」), the side
+    /// of a "/" or dash that isn't the artist ("怪獣の花唄 / Vaundy ： MUSIC VIDEO"), or what's left
+    /// without the artist's name and the labels.
+    nonisolated static func songName(inTitle title: String, artists: [String]) -> String {
+        for (open, close) in [("「", "」"), ("『", "』")] {
+            if let start = title.range(of: open), let end = title.range(of: close, range: start.upperBound..<title.endIndex) {
+                let inside = String(title[start.upperBound..<end.lowerBound]).trimmingCharacters(in: .whitespaces)
+                if !inside.isEmpty { return inside }
+            }
+        }
+        var bare = title.replacingOccurrences(of: #"【[^】]*】"#, with: " ", options: .regularExpression)
+        bare = bare.replacingOccurrences(of: #"\s*[：:|｜]?\s*(official\s+)?(music\s+video|lyric(s)?\s+video|official\s+(video|audio|mv)|m/v|mv)\s*$"#,
+                                         with: "", options: [.regularExpression, .caseInsensitive]).trimmingCharacters(in: .whitespaces)
+        let parts = bare.components(separatedBy: CharacterSet(charactersIn: "/／")).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        if parts.count == 2, let song = parts.first(where: { part in !artists.contains { sameArtist($0, part) } }),
+           parts.contains(where: { part in artists.contains { sameArtist($0, part) } }) { return song }
+        // "米津玄師  Kenshi Yonezu  - Lemon": what stands before the dash is the artist, however it's written.
+        for separator in [" - ", " – ", " — "] {
+            guard let range = bare.range(of: separator) else { continue }
+            let before = String(bare[..<range.lowerBound]), after = String(bare[range.upperBound...])
+            if artists.contains(where: { sameArtist($0, before) }) { return WatchKind.songTitle(after.trimmingCharacters(in: .whitespaces), artist: "") }
+        }
+        let artist = artists.first { name in bare.lowercased().hasPrefix(name.lowercased()) } ?? artists.first ?? ""
+        return WatchKind.songTitle(bare.isEmpty ? title : bare, artist: artist)
+    }
+
+    /// The store country a piece of text is written for, by its script: nil for Latin.
+    nonisolated static func script(of text: String) -> String? {
+        var han = false
+        for scalar in text.unicodeScalars {
+            switch scalar.value {
+            case 0x3040...0x30FF, 0xFF66...0xFF9F: return "JP"
+            case 0xAC00...0xD7AF, 0x1100...0x11FF, 0x3130...0x318F: return "KR"
+            case 0x0400...0x04FF: return "RU"
+            case 0x0E00...0x0E7F: return "TH"
+            case 0x0600...0x06FF: return "SA"
+            case 0x0590...0x05FF: return "IL"
+            case 0x0900...0x0DFF: return "IN"
+            case 0x4E00...0x9FFF: han = true
+            default: break
+            }
+        }
+        return han ? "JP" : nil
+    }
+
+    /// The stores to ask, in order: the device's, then the ones the song and artist are written for
+    /// (Han characters alone may be Japanese or Chinese).
+    private static func stores(for names: Names) -> [String] {
+        var stores = [storefront]
+        for text in names.songs + names.artists {
+            guard let home = script(of: text) else { continue }
+            stores.append(home)
+            let hanOnly = text.unicodeScalars.allSatisfy { !(0x3040...0x30FF).contains($0.value) }
+            if home == "JP", hanOnly { stores.append("TW") }
+        }
+        var seen = Set<String>()
+        return Array(stores.filter { seen.insert($0).inserted }.prefix(3))
+    }
+
+    /// nil: a request failed. `.some(nil)`: they answered and nothing matched.
+    private static func find(title: String, channel: String?, length: Int?, credits: [SongCredit]) async -> AppleMusicSong?? {
+        let names = names(title: title, channel: channel, credits: credits)
         // Without an artist to check a result against, or a length to compare, no result could be
         // trusted: nothing is asked.
-        guard !song.isEmpty, !artist.isEmpty, length != nil else { return .some(nil) }
-        var components = URLComponents(string: "https://itunes.apple.com/search")!
-        components.queryItems = [
-            URLQueryItem(name: "term", value: artist.isEmpty ? song : "\(song) \(artist)"),
-            URLQueryItem(name: "entity", value: "song"),
-            URLQueryItem(name: "limit", value: "8"),
-            URLQueryItem(name: "country", value: storefront),
-        ]
-        guard let url = components.url else { return .some(nil) }
+        guard !names.songs.isEmpty, let artist = names.artists.first, length != nil else { return .some(nil) }
+        var failed = false
+        var sameArtists: [Int: Bool] = [:]
+        for store in stores(for: names) {
+            // In its own store a name is written its own way: the songs and artists in that script first.
+            let home = store != storefront
+            let songs = home ? names.songs.filter { script(of: $0) != nil } + names.songs.filter { script(of: $0) == nil } : names.songs
+            let by = (home ? names.artists.first { script(of: $0) != nil } : nil) ?? artist
+            for song in songs.prefix(home ? 1 : 2) {
+                guard let tracks = await search(["term": "\(song) \(by)", "entity": "song", "limit": "12"], store: store) else { failed = true; continue }
+                var found = best(among: tracks, names: names, length: length)
+                if found == nil {
+                    // Right song, right length, and an artist written another way (米津玄師, Kenshi
+                    // Yonezu): the same one if Apple's own entry for them, elsewhere, has the name.
+                    let near = tracks.filter { fits($0, names: names, length: length, anyArtist: true) }
+                    for id in Set(near.compactMap(\.artistId)).prefix(2) {
+                        if sameArtists[id] == nil { sameArtists[id] = await isArtist(id, among: names.artists, stores: stores(for: names) + ["JP"]) }
+                        if sameArtists[id] == true { found = best(among: near.filter { $0.artistId == id }, names: names, length: length, anyArtist: true) }
+                    }
+                }
+                guard let found else { continue }
+                // Found in another country's store: the same track, where it's sold here.
+                if home {
+                    guard let id = found.trackId else { continue }
+                    guard let here = await lookup(["id": "\(id)"], store: storefront) else { failed = true; continue }
+                    guard let track = here.first(where: { $0.trackId == id }) else { continue }
+                    return .some(Self.song(track))
+                }
+                return .some(Self.song(found))
+            }
+        }
+        return failed ? nil : .some(nil)
+    }
+
+    private static func isArtist(_ id: Int, among names: [String], stores: [String]) async -> Bool {
+        var asked = Set<String>()
+        for store in stores where asked.insert(store).inserted {
+            guard let found = await lookup(["id": "\(id)"], store: store) else { continue }
+            if found.contains(where: { entry in names.contains { sameArtist($0, entry.artistName ?? "") } }) { return true }
+        }
+        return false
+    }
+
+    private static func search(_ items: [String: String], store: String) async -> [Response.Track]? { await ask("search", items, store: store) }
+    private static func lookup(_ items: [String: String], store: String) async -> [Response.Track]? { await ask("lookup", items, store: store) }
+
+    /// nil when the request failed; an empty list when it was refused as asked (a country without a store).
+    private static func ask(_ path: String, _ items: [String: String], store: String) async -> [Response.Track]? {
+        var components = URLComponents(string: "https://itunes.apple.com/\(path)")!
+        components.queryItems = items.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) } + [URLQueryItem(name: "country", value: store)]
+        guard let url = components.url else { return [] }
         var request = URLRequest(url: url)
         request.timeoutInterval = 8
         // A session of its own that keeps nothing: no cookies sent or stored.
         guard let (data, response) = try? await session.data(for: request), let status = (response as? HTTPURLResponse)?.statusCode else { return nil }
-        // Refused as asked (a country without a store): an answer, not a failure to try again.
-        if (400..<500).contains(status) { return .some(nil) }
+        // Too many requests (403, 429) is a failure to try again; any other refusal is an answer.
+        if (400..<500).contains(status), status != 403, status != 429 { return [] }
         guard status == 200, let decoded = try? JSONDecoder().decode(Response.self, from: data) else { return nil }
-        return .some(best(among: decoded.results, song: song, artist: artist, length: length))
+        return decoded.results
     }
 
     /// Letters and digits only, lower case, without accents: "Beyoncé" and "beyonce" agree.
@@ -141,7 +287,7 @@ actor AppleMusic {
     /// Words that make a recording a different one: a title carrying one of these that the other
     /// doesn't is a remix, a live take, a karaoke backing, not the same song.
     private static let versionWords = ["instrumental", "karaoke", "acapella", "a cappella", "sped up", "slowed", "remix", "live", "cover",
-                                       "acoustic", "demo", "8d", "nightcore", "tribute"]
+                                       "acoustic", "demo", "8d", "nightcore", "tribute", "tour", "concert", "inst", "replica"]
 
     private static func versions(in title: String) -> Set<String> {
         let lowered = title.lowercased()
@@ -166,26 +312,43 @@ actor AppleMusic {
 
     /// Whether a catalogue track is the video's song: the same artist, the same title (one may carry
     /// more, such as "ft. Daddy Yankee" or "- Remastered"), and about the same length.
-    nonisolated static func agrees(track: String, by trackArtist: String, seconds: Int?, song: String, artist: String, length: Int?) -> Bool {
+    nonisolated static func agrees(track: String, by trackArtist: String, seconds: Int?, song: String, artist: String, length: Int?, named: Bool = false) -> Bool {
         let (t, s) = (core(track), core(song))
         guard sameArtist(trackArtist, artist) else { return false }
         guard !t.isEmpty, t == s, versions(in: track) == versions(in: song) else { return false }
         // A music video runs a little longer or shorter than the record (an intro, an outro).
-        if let seconds, let length, abs(seconds - length) > 25 { return false }
+        // Where YouTube itself names the song, its video can have a story around it ("Despacito").
+        if let seconds, let length, length - seconds > (named ? 90 : 25) || seconds - length > 25 { return false }
         return true
     }
 
-    private static func best(among tracks: [Response.Track], song: String, artist: String, length: Int?) -> AppleMusicSong? {
-        let matches = tracks.compactMap { track -> (AppleMusicSong, Int)? in
-            guard let name = track.trackName, let by = track.artistName, let link = track.trackViewUrl.flatMap(URL.init(string:)),
-                  agrees(track: name, by: by, seconds: track.trackTimeMillis.map { $0 / 1000 }, song: song, artist: artist, length: length)
-            else { return nil }
-            let gap = track.trackTimeMillis.flatMap { millis in length.map { abs(millis / 1000 - $0) } } ?? 0
-            // Sharper artwork than the 100 px the search returns.
-            let artwork = track.artworkUrl100.flatMap { URL(string: $0.replacingOccurrences(of: "100x100", with: "300x300")) }
-            return (AppleMusicSong(title: name, artist: by, url: link, artwork: artwork), gap)
+    private static func fits(_ track: Response.Track, names: Names, length: Int?, anyArtist: Bool = false) -> Bool {
+        guard let name = track.trackName, let by = track.artistName, track.trackViewUrl != nil else { return false }
+        let seconds = track.trackTimeMillis.map { $0 / 1000 }
+        return names.songs.contains { song in
+            (anyArtist ? [by] : names.artists).contains {
+                agrees(track: name, by: by, seconds: seconds, song: song, artist: $0, length: length, named: names.named)
+            }
         }
-        return matches.min { $0.1 < $1.1 }?.0
+    }
+
+    private static func best(among tracks: [Response.Track], names: Names, length: Int?, anyArtist: Bool = false) -> Response.Track? {
+        // The plainest title first (not "(… Dome Tour)" of it), then the closest length.
+        func extra(_ track: Response.Track) -> Int {
+            names.songs.contains { plain($0) == plain(track.trackName ?? "") } ? 0 : 1
+        }
+        func gap(_ track: Response.Track) -> Int {
+            track.trackTimeMillis.flatMap { millis in length.map { abs(millis / 1000 - $0) } } ?? 0
+        }
+        return tracks.filter { fits($0, names: names, length: length, anyArtist: anyArtist) }
+            .min { (extra($0), gap($0)) < (extra($1), gap($1)) }
+    }
+
+    private static func song(_ track: Response.Track) -> AppleMusicSong? {
+        guard let name = track.trackName, let by = track.artistName, let link = track.trackViewUrl.flatMap(URL.init(string:)) else { return nil }
+        // Sharper artwork than the 100 px the search returns.
+        let artwork = track.artworkUrl100.flatMap { URL(string: $0.replacingOccurrences(of: "100x100", with: "300x300")) }
+        return AppleMusicSong(title: name, artist: by, url: link, artwork: artwork)
     }
 }
 

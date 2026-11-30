@@ -438,6 +438,14 @@ struct PlayerView: UIViewControllerRepresentable {
             onFirstFrame()
         }
 
+        /// The next video, in the Picture in Picture window already open.
+        func carryOn(with next: PlaybackSession) {
+            guard let kept else { return }
+            kept.player = next.player
+            session = next
+            next.attach(kept)
+        }
+
         func playerViewControllerShouldDismiss(_ playerViewController: AVPlayerViewController) -> Bool {
             guard let onClose else { return true }
             onClose()

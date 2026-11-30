@@ -155,10 +155,12 @@ struct WatchExtras: Codable {
     var category: String?
     /// YouTube lists it as an episode of a podcast.
     var isPodcast = false
+    /// The song YouTube names in the description of a music video.
+    var song: SongCredit?
 
     var kind: VideoKind { VideoKind(category: category, isPodcast: isPodcast) }
 
-    private enum CodingKeys: String, CodingKey { case description, published, relativeDate, channelAvatar, subscriberCount, related, chapters, category, isPodcast }
+    private enum CodingKeys: String, CodingKey { case description, published, relativeDate, channelAvatar, subscriberCount, related, chapters, category, isPodcast, song }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         description = try c.decodeIfPresent(String.self, forKey: .description)
@@ -170,7 +172,22 @@ struct WatchExtras: Codable {
         chapters = try c.decodeIfPresent([Chapter].self, forKey: .chapters) ?? []
         category = try c.decodeIfPresent(String.self, forKey: .category)
         isPodcast = try c.decodeIfPresent(Bool.self, forKey: .isPodcast) ?? false
+        song = try? c.decodeIfPresent(SongCredit.self, forKey: .song)
     }
+}
+
+/// A song as YouTube names it.
+struct SongCredit: Codable, Hashable, Sendable {
+    var title: String?
+    var artist: String?
+    var artists: [String]?
+    var album: String?
+}
+
+/// What YouTube Music plays after a song, and how it names the song itself.
+struct MusicRadio: Codable, Sendable {
+    var song: SongCredit?
+    var tracks: [VideoSummary]
 }
 
 /// What YouTube itself says a video is (see `WatchKind`, which turns it into what the log records).
@@ -423,6 +440,10 @@ extension YouTubeEngine {
 
     func watchExtras(_ id: String) async throws -> WatchExtras {
         try await call("watchExtras", ["id": id])
+    }
+
+    func musicRadio(_ id: String) async throws -> MusicRadio {
+        try await call("musicRadio", ["id": id])
     }
 
     func videoKind(_ id: String) async throws -> VideoKind {

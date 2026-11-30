@@ -63,9 +63,30 @@ final class WatchModel {
     /// The same song in Apple Music's catalogue, when this is a song and it's surely there.
     private(set) var appleMusicSong: AppleMusicSong?
 
+    /// The radio YouTube Music plays after this song, when it's one: what Up Next is made of.
+    private(set) var radio: MusicRadio?
+    /// Being asked for: Up Next waits that moment, rather than changing under your finger.
+    private var radioPending = false
+
+    /// For a song (not an hour of music): its radio. One request; none offline, or while enough has
+    /// come along from the song before.
+    private func loadRadio() async {
+        guard wantsRadio else { return }
+        defer { withAnimation(.smooth) { radioPending = false } }
+        let found = try? await YouTubeEngine.shared.musicRadio(summary.id)
+        guard let found, found.tracks.count >= 3 else { return }
+        radio = found
+    }
+
+    private var wantsRadio: Bool {
+        guard isMusic, !isOffline, radio == nil, let length = details?.lengthSeconds else { return false }
+        return length < 12 * 60 && PlayQueue.shared.carried(for: summary.id) < 10
+    }
+
     private func findOnAppleMusic() async {
         guard isMusic, let details else { return }
-        let found = await AppleMusic.shared.song(videoId: details.id, title: details.title, channel: details.author, length: details.lengthSeconds)
+        let found = await AppleMusic.shared.song(videoId: details.id, title: details.title, channel: details.author, length: details.lengthSeconds,
+                                                 credits: [extras?.song, radio?.song].compactMap { $0 })
         withAnimation(.smooth) { appleMusicSong = found }
     }
 
@@ -84,8 +105,13 @@ final class WatchModel {
         let related = extras?.related ?? []
         let playing = VideoSummary(id: summary.id, title: details?.title ?? summary.title, author: details?.author ?? summary.author,
                                    channelId: details?.channelId ?? summary.channelId, duration: nil, thumbnail: nil, views: nil, published: nil)
-        let lineup = related.isEmpty ? [] : AutoplayMemory.shared.lineup(after: playing, isMusic: isMusic, length: details?.lengthSeconds, related: related)
         guard extras != nil else { return [] }
+        if radioPending { return PlayQueue.shared.upNext(for: summary.id, lineup: []) }
+        if let radio {
+            let songs = AutoplayMemory.shared.radioLineup(after: playing, radio: radio.tracks)
+            if !songs.isEmpty { return PlayQueue.shared.upNext(for: summary.id, lineup: songs) }
+        }
+        let lineup = related.isEmpty ? [] : AutoplayMemory.shared.lineup(after: playing, isMusic: isMusic, length: details?.lengthSeconds, related: related)
         return PlayQueue.shared.upNext(for: summary.id, lineup: lineup)
     }
 
@@ -221,7 +247,19 @@ final class WatchModel {
         Task { await load(context: context, autoplay: wasPlaying) }
     }
 
+    /// Loads it, once: the page showing a video and whatever started it (the next one, from the lock
+    /// screen or in the background) may both ask, and then wait for the same load.
     func load(context: ModelContext, autoplay: Bool) async {
+        if let loading { return await loading.value }
+        let task = Task { await loadNow(context: context, autoplay: autoplay) }
+        loading = task
+        // A page that's left stops waiting, and its load with it, as before.
+        await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+        loading = nil
+    }
+    @ObservationIgnored private var loading: Task<Void, Never>?
+
+    private func loadNow(context: ModelContext, autoplay: Bool) async {
         guard details == nil else { return }
         #if !os(tvOS)
         guard embedded == nil else { return }  // already playing in YouTube's player
@@ -290,7 +328,10 @@ final class WatchModel {
             fail(PlaybackProblem(error, afterStreamFailure: !failedRoutes.isEmpty))
             #endif
         }
-        extras = await extrasTask
+        let loaded = await extrasTask
+        radioPending = loaded?.category == "Music" && !isOffline
+        extras = loaded
+        if radioPending { radioPending = wantsRadio }
         // What YouTube says this is (a song, a podcast episode, its category), for the watch log.
         if let extras { VideoKinds.remember(extras.kind, for: summary.id) }
         #if !os(tvOS)
@@ -305,7 +346,10 @@ final class WatchModel {
         // Collaboration videos come without an owner avatar; use the saved one for followed channels.
         if let channelId, let saved = context.subscription(for: channelId) { fallbackAvatar = saved.avatarURL }
         // Last, and on its own: nothing on the page waits for it.
-        Task { await findOnAppleMusic() }
+        Task {
+            await loadRadio()
+            await findOnAppleMusic()
+        }
     }
 
     /// The summary with the loaded title filled in (deep links and SharePlay joins start without one).
@@ -442,6 +486,7 @@ struct WatchView: View {
             if model.playback?.isInPictureInPicture == true {
                 // Shrunk into the corner: it keeps playing there while you browse.
                 NowPlaying.shared.keepForPictureInPicture(model)
+                NowPlaying.shared.follow(model, context: context)
             } else {
                 model.playback?.pause()
             }
@@ -698,7 +743,7 @@ struct WatchView: View {
         .background(alignment: .top) { ambientGlow }
         .task(id: "\(model.summary.id)#\(reloads)") { await model.load(context: context, autoplay: true) }
         .onChange(of: model.playback?.finishedCount) { _, count in
-            guard (count ?? 0) > 0, model.upNext != nil else { return }
+            guard (count ?? 0) > 0, model.upNext != nil, NowPlaying.shared.model === model, !NowPlaying.shared.goesStraightOn else { return }
             withAnimation(.smooth) { showUpNext = true }
         }
         .onChange(of: model.embedded?.endedCount) { _, count in

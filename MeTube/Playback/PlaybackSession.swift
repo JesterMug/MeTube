@@ -324,6 +324,7 @@ final class PlaybackSession {
     func pause() {
         savePosition(currentPosition, force: true)
         player.pause()
+        updateStayAwake()
     }
 
     /// Watching together: the group's position, play state and speed come from SharePlay.
@@ -371,6 +372,25 @@ final class PlaybackSession {
         }
     }
 
+    /// The video playing in a Picture in Picture window has been followed by this one, which carries
+    /// on in the same window. Nothing if that window has been closed since.
+    func takeOverPictureInPicture(from window: (PlaybackSession, AnyObject)) {
+        let (old, host) = window
+        guard old !== self, old.isInPictureInPicture else { return }
+        #if os(tvOS)
+        guard let controller = host as? PlayerView.Coordinator else { return }
+        controller.carryOn(with: self)
+        #else
+        guard let layerHost = host as? PlayerLayerHost else { return }
+        layerHost.attach(player)
+        layerHost.onPictureInPictureChange = { [weak self, weak layerHost] active in
+            if let self, let layerHost { self.setPictureInPicture(active, keeping: layerHost) }
+        }
+        #endif
+        old.setPictureInPicture(false, keeping: host)
+        setPictureInPicture(true, keeping: host)
+    }
+
     func stop() {
         isStopped = true
         savePosition(currentPosition, force: true)
@@ -394,6 +414,7 @@ final class PlaybackSession {
         foregroundObserver = nil
         #endif
         rateObservation = nil
+        StayAwake.shared.set(false, for: self)
         if PlaybackSession.current === self { PlaybackSession.current = nil }
     }
 
@@ -406,7 +427,7 @@ final class PlaybackSession {
         let playing = player.rate != 0
         // Playing again by some other route (SharePlay, the system's own controls): no longer at its end.
         if hasEnded, playing, seconds < (duration ?? .infinity) - 1 { hasEnded = false }
-        if isPlaying != playing { isPlaying = playing }
+        if isPlaying != playing { isPlaying = playing; updateStayAwake() }
         let buffering = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
         if isBuffering != buffering { isBuffering = buffering }
         watchTime.tick(playing: playing && !buffering)
@@ -581,6 +602,7 @@ final class PlaybackSession {
     func setAudioOnly(_ on: Bool) {
         guard on != isAudioOnly, source.localPackage == nil, !followsGroup else { return }
         withAnimation(.smooth(duration: 0.3)) { isAudioOnly = on }
+        updateStayAwake()
         reloadItem()
         if on { playingHeight = 0 }
         refreshTVControls()
@@ -787,8 +809,14 @@ final class PlaybackSession {
         setSpeed(list[max(0, min(list.count - 1, index + steps))])
     }
 
+    /// A moving picture keeps the device awake; sound alone, or anything paused, doesn't.
+    private func updateStayAwake() {
+        StayAwake.shared.set(player.rate != 0 && !isAudioOnly && !isStopped, for: self)
+    }
+
     private func rateChanged(_ rate: Double) {
         isPlaying = rate != 0
+        updateStayAwake()
         onStateChange?()
         guard rate > 0, abs(rate - speed) > 0.01 else { return }
         speed = rate

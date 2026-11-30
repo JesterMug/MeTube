@@ -19,6 +19,8 @@ enum Autoplay {
         let channel: String?
         /// It was a song.
         var music = false
+        /// Who it was by (its channel's name), for music.
+        var artist: String?
     }
 
     /// What the library says about a candidate, read once and kept a while (`AutoplayMemory`).
@@ -291,6 +293,64 @@ enum Autoplay {
     }
 }
 
+// MARK: - After a song, its radio
+
+extension Autoplay {
+    /// Another recording of a song rather than the song: live, a cover, a remix, sped up.
+    private static let versions = ["live", "cover", "covered", "karaoke", "instrumental", "remix", "sped up", "slowed", "reverb", "nightcore",
+                                   "8d", "acapella", "a cappella", "tribute", "reaction", "concert", "tour", "session", "rehearsal",
+                                   "dance practice", "choreography", "short ver", "ライブ", "歌ってみた", "歌いました", "弾いてみた", "叩いてみた", "カラオケ", "커버", "翻唱"]
+
+    private static func versions(in title: String) -> Set<String> {
+        let title = title.lowercased()
+        return Set(versions.filter { word in
+            guard word.unicodeScalars.allSatisfy(\.isASCII) else { return title.contains(word) }
+            return title.range(of: "\\b\(NSRegularExpression.escapedPattern(for: word))\\b", options: .regularExpression) != nil
+        })
+    }
+
+    /// Up Next after a song: the radio YouTube Music plays after it, in its order, leaving out what
+    /// has been heard, other uploads of it, and live takes, covers and remixes (unless the song
+    /// playing is one). Your own artists come a little sooner, and nobody plays three times running.
+    static func radioLineup(after current: VideoSummary, radio: [VideoSummary], played: [Played], library: Library) -> [VideoSummary] {
+        let playedIds = Set(played.map(\.id)).union([current.id])
+        var heard = played.filter(\.music).map(\.words) + [words(of: current.title, channel: current.author)]
+        let allowed = versions(in: current.title)
+        func identity(_ video: VideoSummary) -> Set<String> {
+            // A radio's titles are the songs' own names: the artist is part of which song it is.
+            words(of: video.title, channel: nil).union(tokens(video.author ?? "").filter { !noise.contains($0) })
+        }
+        var left: [(video: VideoSummary, score: Double)] = []
+        for (index, video) in radio.enumerated() {
+            guard !playedIds.contains(video.id), versions(in: video.title).subtracting(allowed).isEmpty else { continue }
+            if let seconds = video.duration.flatMap(parseDuration), seconds < 60 || seconds > 12 * 60 { continue }
+            let mine = identity(video)
+            guard !heard.contains(where: { isSame($0, mine, music: true) }) else { continue }
+            heard.append(mine)
+            var score = 1 - Double(index) * 0.03
+            score += library.taste.affinity(video.channelId) * 0.45
+            if library.saved.contains(video.id) { score += 0.2 }
+            left.append((video, score))
+        }
+        func by(_ a: String?, _ b: String?) -> Bool {
+            guard let a, let b else { return false }
+            return AppleMusic.sameArtist(WatchKind.artistName(fromChannel: a), WatchKind.artistName(fromChannel: b))
+        }
+        var recent = played.suffix(2).compactMap(\.artist) + [current.author].compactMap { $0 }
+        var lineup: [VideoSummary] = []
+        while !left.isEmpty {
+            func worth(_ entry: (video: VideoSummary, score: Double)) -> Double {
+                entry.score - 0.3 * Double(recent.suffix(3).filter { by($0, entry.video.author) }.count)
+            }
+            let best = left.indices.max { worth(left[$0]) < worth(left[$1]) } ?? 0
+            let entry = left.remove(at: best)
+            if let author = entry.video.author { recent.append(author) }
+            lineup.append(entry.video)
+        }
+        return lineup
+    }
+}
+
 /// What has played in this run of the app, and what the library says, for `Autoplay` to choose by.
 @MainActor
 final class AutoplayMemory {
@@ -312,7 +372,7 @@ final class AutoplayMemory {
     /// A video has opened: it won't be chosen again, nor will another upload of it.
     func note(_ video: VideoSummary, music: Bool = false) {
         guard !video.title.isEmpty else { return }
-        let entry = Autoplay.Played(id: video.id, words: Autoplay.words(of: video.title, channel: video.author), channel: video.channelId, music: music)
+        let entry = Autoplay.Played(id: video.id, words: Autoplay.words(of: video.title, channel: video.author), channel: video.channelId, music: music, artist: video.author)
         played.removeAll { $0.id == video.id }
         played.append(entry)
         // An evening's worth: older than that may come round again.
@@ -361,6 +421,16 @@ final class AutoplayMemory {
         if isMusic, lineup.count >= 3, lineup.allSatisfy(Autoplay.isSong) { reserve = lineup }
         last = (key, lineup, video)
         return (lineup, video)
+    }
+
+    /// Up Next after a song, from its radio (see `Autoplay.radioLineup`).
+    func radioLineup(after current: VideoSummary, radio: [VideoSummary]) -> [VideoSummary] {
+        let key = "radio|\(current.id)|\(radio.count)|\(stamp)"
+        if let last, last.key == key { return last.lineup }
+        let known = libraryFor?.profile == Profiles.currentId ? library : Autoplay.Library()
+        let lineup = Autoplay.radioLineup(after: current, radio: radio, played: played.filter { $0.id != current.id }, library: known)
+        last = (key, lineup, lineup.first)
+        return lineup
     }
 
     /// Another profile is watching now: what played before isn't theirs.

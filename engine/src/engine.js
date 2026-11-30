@@ -511,7 +511,47 @@ async function watchExtras({ id }) {
     subscriberCount: text(owner?.subscriber_count),
     related: videos(info.watch_next_feed),
     chapters: chapters(info),
+    song: songOf(info),
     ...kindOf(info),
+  };
+}
+
+// The song YouTube names in a music video's description ("Song · Artist · Album"). Only when it
+// names exactly one: a mix or a compilation lists many.
+function songOf(info) {
+  const found = [];
+  const walk = (node, depth) => {
+    if (depth > 14 || node == null || typeof node !== 'object') return;
+    if (node.type === 'VideoAttributeView') {
+      found.push({ title: text(node.title) ?? null, artist: text(node.subtitle) ?? null,
+                   album: text(node.secondary_subtitle?.content ?? node.secondary_subtitle) ?? null });
+      return;
+    }
+    for (const key of Object.keys(node)) walk(node[key], depth + 1);
+  };
+  try { walk(info.page?.[1]?.engagement_panels, 0); } catch { /* a bonus */ }
+  return found.length === 1 && found[0].title ? found[0] : null;
+}
+
+// The radio YouTube Music plays after a song (about fifty songs), and the song itself as YouTube
+// Music names it: often in both scripts ("うっせぇわ - Usseewa").
+async function musicRadio({ id }) {
+  const panel = await (await yt()).music.getUpNext(id, true);
+  const tracks = (panel?.contents ?? []).map((c) => c?.primary ?? c).filter((t) => t?.video_id);
+  const artists = (t) => (t.artists ?? []).map((a) => a.name).filter(Boolean);
+  const own = tracks.find((t) => t.video_id === id);
+  return {
+    song: own ? { title: text(own.title) ?? null, artist: artists(own)[0] ?? own.author ?? null, artists: artists(own), album: own.album?.name ?? null } : null,
+    tracks: tracks.filter((t) => t.video_id !== id).map((t) => ({
+      id: t.video_id,
+      title: text(t.title) || '',
+      author: artists(t).join(', ') || t.author || null,
+      channelId: (t.artists ?? [])[0]?.channel_id ?? null,
+      duration: text(t.duration?.text) ?? null,
+      thumbnail: `https://i.ytimg.com/vi/${t.video_id}/hqdefault.jpg`,
+      views: null,
+      published: null,
+    })),
   };
 }
 
@@ -708,7 +748,7 @@ async function findInInfo({ id, phrase, client }) {
   return { hits };
 }
 
-const engine = { configure, channelForHandle, channelTab, playlist, findInInfo, info, search, suggestions, video, duration, watchExtras, videoKind, comments, replies, channel, channelVideos };
+const engine = { configure, channelForHandle, channelTab, playlist, findInInfo, info, search, suggestions, video, duration, musicRadio, watchExtras, videoKind, comments, replies, channel, channelVideos };
 globalThis.engine = engine;
 
 globalThis.__engineCall = (callId, fn, jsonArgs) => {

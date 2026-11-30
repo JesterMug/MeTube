@@ -283,6 +283,9 @@ final class PlayQueue {
         return ((mine ? upNextHead : []) + lineup).filter { !removed.contains($0.id) && seen.insert($0.id).inserted }
     }
 
+    /// How many videos came along to `playing` from the one before it.
+    func carried(for playing: String) -> Int { upNextOwner == playing ? upNextHead.count : 0 }
+
     private func arranging(_ playing: String) {
         guard upNextOwner != playing else { return }
         upNextOwner = playing

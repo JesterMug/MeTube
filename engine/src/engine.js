@@ -599,7 +599,27 @@ async function videoKind({ id }) {
            author: owner?.name ?? info.basic_info?.author ?? null, channelId: owner?.id ?? info.basic_info?.channel_id ?? null,
            channelAvatar: thumb(owner?.thumbnails),
            description: (info.basic_info?.short_description || text(info.secondary_info?.description) || '').slice(0, 1200),
-           chapters: chapters(info).slice(0, 16).map((c) => c.title), song: songOf(info) };
+           chapters: chapters(info).slice(0, 16).map((c) => c.title), song: songOf(info), replayed: mostReplayed(info) };
+}
+
+// Where a video is played back most, as a share of its length (its busy opening aside); null when YouTube doesn't say.
+function mostReplayed(info) {
+  const heat = info.heat_map?.heat_markers ?? [];
+  if (heat.length < 20) return null;
+  let best = null;
+  heat.forEach((m, i) => {
+    const at = i / heat.length, score = m.heat_marker_intensity_score_normalized ?? 0;
+    if (at >= 0.08 && (!best || score > best.score)) best = { at, score };
+  });
+  return best && best.score > 0.2 ? best.at : null;
+}
+
+// A video's caption tracks alone: one lightweight request (the website's own caption links come back empty).
+async function captionTracks({ id }) {
+  const info = await (await yt()).getBasicInfo(id, { client: 'IOS' });
+  return { tracks: (info.captions?.caption_tracks ?? []).filter((t) => t.base_url).map((t) => ({
+    url: t.base_url, language: t.language_code ?? 'und', name: text(t.name) ?? t.language_code ?? 'Captions', isAuto: t.kind === 'asr',
+  })) };
 }
 
 // Chapters from the player bar (creator or auto-generated), else from "0:00 Intro" lines in the description.
@@ -770,7 +790,7 @@ async function findInInfo({ id, phrase, client }) {
   return { hits };
 }
 
-const engine = { configure, channelForHandle, channelTab, playlist, findInInfo, info, search, suggestions, video, duration, musicRadio, watchExtras, videoKind, comments, replies, channel, channelVideos };
+const engine = { configure, channelForHandle, channelTab, playlist, findInInfo, info, search, suggestions, video, duration, musicRadio, watchExtras, videoKind, captionTracks, comments, replies, channel, channelVideos };
 globalThis.engine = engine;
 
 globalThis.__engineCall = (callId, fn, jsonArgs) => {

@@ -201,9 +201,7 @@ final class WatchModel {
 
     /// KoTube's own player, on the streams the engine found.
     private func startSession(_ details: VideoDetails, context: ModelContext, autoplay: Bool, package: URL? = nil) throws {
-        let quality = PlaybackPreferences.quality
-        let source = try HLSSource(details: details, startHeight: quality == .auto ? (Connection.shared.isMobile && SpeedMeter.shared.estimate == nil ? 720 : 1080) : quality.rawValue,
-                                   adaptsStart: quality == .auto)
+        let source = try source(for: details)
         #if !os(tvOS)
         source.localPackage = package
         #endif
@@ -212,7 +210,7 @@ final class WatchModel {
         if let views = details.viewCount { ViewCountStore.shared.learned(details.id, views: views) }
         playback = PlaybackSession(source: source, details: details, context: context, autoplay: autoplay && isVisible,
                                    audioOnly: carriesAudioOnly && failedRoutes.isEmpty && !details.isLive && isForListening)
-        playback?.onStreamFailed = { [weak self] in self?.streamFailed() }
+        playback?.onStreamFailed = { [weak self] trouble in self?.streamFailed(trouble) }
         playback?.onNearEnd = { [weak self] in if let next = self?.upNext {
             NextVideo.shared.want(next.id)
             // What it is decides whether it's sound alone too.
@@ -271,13 +269,57 @@ final class WatchModel {
         UnavailableVideos.shared.note(problem, for: summary.id)
     }
 
-    /// The stream failed while playing: reload on the next route, carrying on from the same point.
-    private func streamFailed() {
+    /// When the stream was last fetched again, and where it had got to.
+    @ObservationIgnored private var refreshes: [(at: Date, time: Double)] = []
+    @ObservationIgnored private var refreshing = false
+
+    /// The stream went wrong while playing. Its links are fetched again first, and it carries on from
+    /// the same moment; only if that doesn't help is another way of getting it tried.
+    private func streamFailed(_ trouble: StreamWatch.Trouble) {
+        guard !isOffline, !refreshing, let playback, let route = details?.route else { return }
+        let time = playback.time
+        Log.playback.notice("stream \(trouble.rawValue, privacy: .public) at \(Int(time)) on \(route, privacy: .public)")
+        refreshes.removeAll { Date.now.timeIntervalSince($0.at) > 600 }
+        // Fetched again and no further: it's the route.
+        let helped = trouble == .busy || refreshes.last.map { abs(time - $0.time) > 8 } ?? true
+        // Fetched again and over at the same place, near its end: it's simply that long.
+        if trouble == .cutOff, !helped, let length = details?.lengthSeconds, time > Double(length) * 0.9 { return playback.finishHere() }
+        guard refreshes.count < 4, helped, failedRoutes.isEmpty || !failedRoutes.contains(route) else { return tryNextRoute() }
+        refreshing = true
+        refreshes.append((.now, time))
+        let tries = refreshes.count
+        Task { [weak self] in
+            defer { self?.refreshing = false }
+            // Waits for a connection, if that's what went.
+            for _ in 0..<60 where !Connection.isUp { try? await Task.sleep(for: .seconds(1)) }
+            // Asked too much from here: a moment first, longer each time.
+            if trouble == .busy { try? await Task.sleep(for: .seconds([8, 20, 45, 90][min(3, max(0, tries - 1))])) }
+            guard let self, self.playback === playback else { return }
+            do {
+                NextVideo.shared.forget()
+                let fresh = try await YouTubeEngine.shared.video(self.summary.id, avoid: self.failedRoutes, route: route, fresh: true)
+                guard self.playback === playback else { return }
+                playback.refresh(with: try self.source(for: fresh))
+            } catch {
+                guard self.playback === playback else { return }
+                self.tryNextRoute()
+            }
+        }
+    }
+
+    private func source(for details: VideoDetails) throws -> HLSSource {
+        let quality = PlaybackPreferences.quality
+        return try HLSSource(details: details, startHeight: quality == .auto ? (Connection.shared.isMobile && SpeedMeter.shared.estimate == nil ? 720 : 1080) : quality.rawValue,
+                             adaptsStart: quality == .auto)
+    }
+
+    /// Reload on the next route, carrying on from the same point.
+    private func tryNextRoute() {
         guard !isOffline, let route = details?.route, !failedRoutes.contains(route), let context = loadContext else { return }
         Log.playback.notice("route \(route, privacy: .public) failed for \(self.summary.id); trying the next one")
         failedRoutes.append(route)
         let wasPlaying = playback?.isPlaying ?? true
-        playback?.stop()  // saves the position, which the new session resumes from
+        playback?.stop(leaving: false)  // saves the position, which the new session resumes from
         playback = nil
         lastDetails = details
         details = nil

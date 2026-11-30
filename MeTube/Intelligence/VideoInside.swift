@@ -1,0 +1,127 @@
+#if !os(tvOS)
+import CoreGraphics
+import Foundation
+import NaturalLanguage
+
+/// What happens inside a video: what's said across the whole of it, from its captions, and a few
+/// stills from along it. Read with the rest of it (`VideoNotes`), and not kept beyond a few words.
+enum VideoInside {
+    static let sections = 6
+
+    struct Said: Codable, Sendable {
+        /// A line from each part of the video, as it's said.
+        var lines: [String]
+        /// Each part's own words: what's named there more than elsewhere.
+        var outline: [[String]]
+    }
+
+    /// What's said: the most telling moments of each sixth, and of where it's replayed most.
+    ///
+    /// YouTube soon refuses anyone asking for captions by the dozen, so few are asked for (`CaptionReading`),
+    /// and those of what's being watched first.
+    static func said(_ id: String, title: String, length: Int?, replayed: Double?) async -> Said? {
+        if let heard = VideoNotes.heard(id) { return heard }
+        guard CaptionReading.mayRead(.catchingUp) else { return nil }
+        guard let tracks = try? await YouTubeEngine.shared.captionTracks(id), let track = track(among: tracks, title: title),
+              let data = try? await HLSSource.captionData(for: track), !Task.isCancelled else { return nil }
+        let cues = HLSSource.cues(fromJSON3: data).map { (at: Double($0.start) / 1000, text: $0.text) }
+        return Self.said(cues, length: Double(length ?? 0), replayed: replayed)
+    }
+
+    /// The video being watched: what's said in it is kept for when it's read.
+    @MainActor static func hear(_ details: VideoDetails) {
+        guard TasteProfile.isEnabled, AppleIntelligence.isReady, !details.isLive, !Connection.shared.isMobile, !Connection.shared.isLowData,
+              let length = details.lengthSeconds, length > 120, VideoNotes.heard(details.id) == nil, VideoNotes.of(details.id)?.outline == nil,
+              let track = track(among: details.captions, title: details.title), CaptionReading.mayRead(.watching) else { return }
+        Task.detached(priority: .utility) {
+            guard let data = try? await HLSSource.captionData(for: track),
+                  let said = said(HLSSource.cues(fromJSON3: data).map { (at: Double($0.start) / 1000, text: $0.text) }, length: Double(length), replayed: nil) else { return }
+            VideoNotes.hear(said, for: details.id)
+            VideoNotes.save()
+        }
+    }
+
+    /// The language it's spoken in, as near as can be told: the title's, then the device's, then English.
+    static func track(among tracks: [CaptionTrack], title: String) -> CaptionTrack? {
+        let wanted = [VideoNotes.language(of: title), Locale.current.language.languageCode?.identifier, "en"].compactMap { $0 }
+        for language in wanted {
+            let matching = tracks.filter { $0.language.hasPrefix(language) }
+            if let track = matching.first(where: { !$0.isAuto }) ?? matching.first { return track }
+        }
+        return tracks.count == 1 ? tracks[0] : tracks.first { $0.isAuto && !$0.name.contains("(") } ?? tracks.first
+    }
+
+    static func said(_ cues: [(at: Double, text: String)], length: Double, replayed: Double?) -> Said? {
+        let end = max(length, cues.last?.at ?? 0)
+        guard end >= 20, !cues.isEmpty else { return nil }
+        // In stretches of a dozen seconds or so: long enough to say something, short enough to choose between.
+        var stretches: [(at: Double, text: String)] = []
+        for cue in cues {
+            let text = cue.text.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
+            guard !text.isEmpty, !text.hasPrefix("["), !text.hasPrefix("♪") else { continue }
+            if let last = stretches.last, cue.at - last.at < 14, last.text.count + text.count < 200 { stretches[stretches.count - 1].text += " " + text } else { stretches.append((cue.at, text)) }
+        }
+        guard stretches.count >= 2 else { return nil }
+        let names = stretches.map { nouns(in: $0.text) }
+        var spread: [String: Int] = [:]
+        for words in names { for word in Set(words) { spread[word, default: 0] += 1 } }
+        func part(_ at: Double) -> Int { min(sections - 1, max(0, Int(at / end * Double(sections)))) }
+        // Telling: names things that come up again, without being all it ever says.
+        func worth(_ index: Int) -> Double {
+            Set(names[index]).reduce(0) { sum, word in
+                let share = Double(spread[word] ?? 1) / Double(stretches.count)
+                return sum + ((spread[word] ?? 0) >= 2 && share < 0.5 ? 1.5 : 0.6)
+            }
+        }
+        var lines: [String] = [], outline = [[String]](repeating: [], count: sections)
+        for section in 0..<sections {
+            let here = stretches.indices.filter { part(stretches[$0].at) == section }
+            if let best = here.max(by: { worth($0) < worth($1) }) { lines.append(String(stretches[best].text.prefix(180))) }
+            var counts: [String: Int] = [:]
+            for index in here { for word in names[index] { counts[word, default: 0] += 1 } }
+            outline[section] = counts.filter { $0.value >= 2 && !Topic.isGeneral($0.key) }
+                .sorted { (Double($0.value) / Double(max(1, spread[$0.key] ?? 1)) * Double($0.value), $1.key) > (Double($1.value) / Double(max(1, spread[$1.key] ?? 1)) * Double($1.value), $0.key) }
+                .prefix(4).map(\.key)
+        }
+        if let replayed, let best = stretches.indices.filter({ abs(stretches[$0].at / end - replayed) < 0.03 }).max(by: { worth($0) < worth($1) }) {
+            let line = String(stretches[best].text.prefix(180))
+            if !lines.contains(line) { lines.append(line) }
+        }
+        return Said(lines: lines, outline: outline)
+    }
+
+    private static func nouns(in text: String) -> [String] {
+        let tagger = NLTagger(tagSchemes: [.lexicalClass])
+        tagger.string = text
+        var found: [String] = []
+        tagger.enumerateTags(in: text.startIndex..<text.endIndex, unit: .word, scheme: .lexicalClass, options: [.omitPunctuation, .omitWhitespace]) { tag, range in
+            if tag == .noun || tag == .otherWord {
+                let word = text[range].lowercased()
+                if word.count >= 4, !TitleWords.common.contains(word) { found.append(word) }
+            }
+            return true
+        }
+        return found
+    }
+
+    /// Its thumbnail and stills from a quarter, half and three quarters of the way, on one sheet.
+    static func sheet(_ id: String) async -> CGImage? {
+        async let first = picture(id, "mqdefault"), one = picture(id, "mq1"), two = picture(id, "mq2"), three = picture(id, "mq3")
+        let pictures = await [first, one, two, three]
+        guard let cover = pictures[0] else { return nil }
+        guard pictures.compactMap({ $0 }).count == 4,
+              let context = CGContext(data: nil, width: 640, height: 360, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return cover }
+        for (index, picture) in pictures.enumerated() {
+            guard let picture else { continue }
+            context.draw(picture, in: CGRect(x: index % 2 * 320, y: index < 2 ? 180 : 0, width: 320, height: 180))
+        }
+        return context.makeImage() ?? cover
+    }
+
+    private static func picture(_ id: String, _ name: String) async -> CGImage? {
+        guard let url = URL(string: "https://i.ytimg.com/vi/\(id)/\(name).jpg") else { return nil }
+        return await ImageCache.shared.image(for: url, maxPixels: 320)
+    }
+}
+#endif

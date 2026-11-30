@@ -76,7 +76,7 @@ final class PlaybackSession {
     /// The segment just skipped; shown as "Skipped Sponsor · Undo" for a few seconds.
     private(set) var lastSkip: SponsorBlock.Segment?
 
-    @ObservationIgnored private let source: HLSSource  // keeps the resource-loader delegate alive
+    @ObservationIgnored private var source: HLSSource  // keeps the resource-loader delegate alive
     @ObservationIgnored private var record: WatchRecord
     /// Real viewing time for the watch log (the yearly recap).
     @ObservationIgnored private let watchTime: WatchTimeTracker
@@ -88,7 +88,8 @@ final class PlaybackSession {
     /// Told when the video ends (not when looping), and when play state, rate or position jump changes.
     @ObservationIgnored var onFinished: (() -> Void)?
     /// The stream itself failed (YouTube refused it): the page reloads the video on another route.
-    @ObservationIgnored var onStreamFailed: (() -> Void)?
+    @ObservationIgnored var onStreamFailed: ((StreamWatch.Trouble) -> Void)?
+    @ObservationIgnored private var streamWatch: StreamWatch?
     @ObservationIgnored private var itemStatusObservation: NSKeyValueObservation?
     @ObservationIgnored var onStateChange: (() -> Void)?
     /// Told once, half a minute before the end.
@@ -96,7 +97,6 @@ final class PlaybackSession {
     @ObservationIgnored private var nearEndTold = false
     /// It has been waiting for data for a few seconds: said over the picture.
     private(set) var isConnectionWeak = false
-    @ObservationIgnored private var bufferingSince: Date?
     /// Bytes of this item's traffic already counted (see `DataUsage`).
     @ObservationIgnored private var countedBytes: Int64 = 0
     @ObservationIgnored private var lastCounted = Date.distantPast
@@ -265,6 +265,21 @@ final class PlaybackSession {
 
     /// Failure and end-of-video for the stream playing (again after switching to or from audio only).
     private func observe(_ item: AVPlayerItem) {
+        if streamWatch == nil {
+            let watch = StreamWatch(player: player)
+            watch.onTrouble = { [weak self] trouble in
+                guard let self, !self.isStopped, !self.hasEnded else { return }
+                self.onStreamFailed?(trouble)
+            }
+            watch.onWaiting = { [weak self] waiting in
+                guard let self, self.isConnectionWeak != waiting else { return }
+                withAnimation(.smooth(duration: 0.25)) { self.isConnectionWeak = waiting }
+            }
+            watch.length = details.isLive ? nil : details.lengthSeconds.map(Double.init)
+            streamWatch = watch
+        }
+        // (A download plays from its file: nothing to fetch again.)
+        if source.localPackage == nil { streamWatch?.follow(item) }
         itemStatusObservation?.invalidate()
         itemStatusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
             #if os(tvOS)
@@ -273,12 +288,17 @@ final class PlaybackSession {
             #endif
             guard item.status == .failed else { return }
             Log.playback.error("stream failed: \(item.error?.localizedDescription ?? "?", privacy: .public) \((item.error as NSError?)?.userInfo.description ?? "")")
-            Task { @MainActor in self?.onStreamFailed?() }
+            Task { @MainActor in self?.streamWatch?.report(.of(item.error)) }
         }
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         endObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: item,
                                                              queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.reachedEnd() }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                // (Cut off part-way isn't its end: see `StreamWatch`.)
+                if self.source.localPackage == nil, let item = self.player.currentItem, self.streamWatch?.endedEarly(item) == true { return }
+                self.reachedEnd()
+            }
         }
     }
 
@@ -400,6 +420,9 @@ final class PlaybackSession {
             rewinds += 1
             // Gone back over, again and again: something worth hearing twice.
             if rewinds == 3 { TasteSignals.note(.rewound, videoId: videoId, text: details.title) }
+            // Twice over the same half minute: that part.
+            if let last = lastRewind, abs(last - currentPosition) < 30 { TasteSignals.note(.replayedPart, videoId: videoId, text: details.title, seconds: currentPosition, length: duration) }
+            lastRewind = currentPosition
         } else {
             skipsForward += 1
             // Hurried through: not so interesting after all (a long one, a lot of it).
@@ -408,6 +431,7 @@ final class PlaybackSession {
         seek(to: currentPosition + delta)
     }
     @ObservationIgnored private var rewinds = 0
+    @ObservationIgnored private var lastRewind: Double?
     @ObservationIgnored private var skipsForward = 0
     @ObservationIgnored private var placeNoted = false
 
@@ -452,7 +476,11 @@ final class PlaybackSession {
         setPictureInPicture(true, keeping: host)
     }
 
-    func stop() {
+    /// `leaving`: rather than about to start again from the same moment.
+    func stop(leaving: Bool = true) {
+        if leaving, !isStopped, !hasEnded, placeNoted, let length = duration, length > 180, (0.1...0.75).contains(currentPosition / length) {
+            TasteSignals.note(.leftAt, videoId: videoId, text: details.title, seconds: currentPosition, length: length)
+        }
         isStopped = true
         savePosition(currentPosition, force: true)
         SharePlayModel.shared.unregister(player: player)
@@ -478,6 +506,8 @@ final class PlaybackSession {
         rateObservation = nil
         itemStatusObservation?.invalidate()
         itemStatusObservation = nil
+        streamWatch?.stop()
+        streamWatch = nil
         #if os(tvOS)
         TVHandover.shared.stopped(self)
         #endif
@@ -497,9 +527,11 @@ final class PlaybackSession {
         if isPlaying != playing { isPlaying = playing; updateStayAwake() }
         let buffering = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
         if isBuffering != buffering { isBuffering = buffering }
-        noteConnection(buffering: buffering && playing)
         if !placeNoted, playing, seconds > 45 {
             placeNoted = true
+            #if !os(tvOS)
+            VideoInside.hear(details)
+            #endif
             if let place = ListeningPlace.current { TasteSignals.played(videoId, at: place) }
         }
         countData()
@@ -541,16 +573,6 @@ final class PlaybackSession {
             refreshTVControls()
         }
         #endif
-    }
-
-    private func noteConnection(buffering: Bool) {
-        if buffering {
-            if bufferingSince == nil { bufferingSince = .now }
-        } else {
-            bufferingSince = nil
-        }
-        let weak = bufferingSince.map { Date.now.timeIntervalSince($0) > 4 } ?? false
-        if weak != isConnectionWeak { withAnimation(.smooth(duration: 0.25)) { isConnectionWeak = weak } }
     }
 
     /// Every half minute, what's been fetched since (from the player's own log) joins the month's total.
@@ -778,9 +800,21 @@ final class PlaybackSession {
 
     /// A fresh player item from the source (audio only, or a picked quality, changed), picking up at
     /// the same moment and playing on if it was.
-    private func reloadItem() {
+    /// The same video's stream, fetched again: it carries on from the same moment, in the same player
+    /// (full screen, Picture in Picture and the lock screen never notice).
+    func refresh(with fresh: HLSSource) {
+        guard !isStopped else { return }
+        fresh.lockedHeight = source.lockedHeight
+        fresh.onQualitiesLoaded = source.onQualitiesLoaded
+        source = fresh
+        // (A stream that has failed leaves the player not playing: it was.)
+        reloadItem(playing: true)
+        updateAutoLimit()
+    }
+
+    private func reloadItem(playing: Bool? = nil) {
         let position = currentPosition
-        let wasPlaying = player.rate != 0
+        let wasPlaying = playing ?? (player.rate != 0)
         let item = source.makePlayerItem(audioOnly: isAudioOnly)
         item.preferredMaximumResolution = resolution(forCap: qualityCap)
         observe(item)
@@ -936,6 +970,9 @@ final class PlaybackSession {
     }
 
     func changeVolume(by delta: Float) { setVolume((isMuted ? 0 : volume) + delta) }
+
+    /// Over, though it said it would be longer.
+    func finishHere() { reachedEnd() }
 
     private func reachedEnd() {
         // The end, by whichever measure is longest: the stream can be a second or two shorter than

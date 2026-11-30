@@ -320,7 +320,11 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
         guard var components = URLComponents(string: track.url) else { throw URLError(.badURL) }
         components.queryItems = (components.queryItems ?? []).filter { $0.name != "fmt" } + [URLQueryItem(name: "fmt", value: "json3")]
         guard let url = components.url else { throw URLError(.badURL) }
-        let (data, _) = try await PrivateNetwork.session.data(from: url)
+        let (data, response) = try await PrivateNetwork.session.data(from: url)
+        if let http = response as? HTTPURLResponse, http.statusCode != 200 {
+            if http.statusCode == 429 { CaptionReading.refused() }
+            throw URLError(.badServerResponse)
+        }
         return data
     }
 

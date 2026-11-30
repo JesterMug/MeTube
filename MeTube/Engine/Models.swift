@@ -204,6 +204,8 @@ struct VideoKind: Codable, Sendable, Hashable {
     var description: String?
     var chapters: [String]?
     var song: SongCredit?
+    /// Where it's played back most, as a share of its length.
+    var replayed: Double?
 }
 
 /// YouTube's preview frames for scrubbing: sheets of small thumbnails, `columns` × `rows` per sheet,
@@ -462,6 +464,12 @@ extension YouTubeEngine {
 
     func musicRadio(_ id: String) async throws -> MusicRadio {
         try await cached("radio|\(id)", lasting: 900) { try await self.call("musicRadio", ["id": id]) }
+    }
+
+    func captionTracks(_ id: String) async throws -> [CaptionTrack] {
+        struct Answer: Decodable { let tracks: [CaptionTrack] }
+        let answer: Answer = try await call("captionTracks", ["id": id])
+        return answer.tracks
     }
 
     func videoKind(_ id: String) async throws -> VideoKind {

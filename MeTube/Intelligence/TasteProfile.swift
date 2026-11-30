@@ -259,6 +259,8 @@ enum TasteSignals {
         case shared, downloaded, searched, rewound, watchedTogether
         /// Jumped to a chapter or turned captions on by hand; skipped forward through most of it.
         case chapter, captioned, skippedThrough
+        /// Went back over a part; left for good part-way.
+        case replayedPart, leftAt
 
         /// Towards liking it: far less than saying so.
         var weight: Double {
@@ -270,6 +272,8 @@ enum TasteSignals {
             case .chapter: 0.25
             case .captioned: 0.2
             case .skippedThrough: -0.4
+            case .replayedPart: 0.5
+            case .leftAt: -0.25
             }
         }
     }
@@ -281,6 +285,9 @@ enum TasteSignals {
         /// The video's title, or what was searched for.
         var text: String
         var at: Date
+        /// Where in it, and how long it is.
+        var seconds: Double?
+        var length: Double?
     }
 
     struct Play: Codable, Sendable, Equatable {
@@ -363,13 +370,13 @@ enum TasteSignals {
     }
 
     /// A small sign, at most once a day for the same thing. Off the main thread: it's a file.
-    static func note(_ act: Act, videoId: String = "", text: String, profile: String = Profiles.currentId) {
+    static func note(_ act: Act, videoId: String = "", text: String, seconds: Double? = nil, length: Double? = nil, profile: String = Profiles.currentId) {
         guard TasteProfile.isEnabled, !text.isEmpty else { return }
-        let sign = Sign(act: act, videoId: videoId, text: String(text.prefix(120)), at: .now)
+        let sign = Sign(act: act, videoId: videoId, text: String(text.prefix(120)), at: .now, seconds: seconds?.rounded(), length: length?.rounded())
         Task.detached(priority: .utility) {
             change(profile) { store in
                 guard !store.signs.contains(where: { $0.act == sign.act && $0.videoId == sign.videoId && $0.text == sign.text
-                    && sign.at.timeIntervalSince($0.at) < 86_400 }) else { return }
+                    && abs(($0.seconds ?? 0) - (sign.seconds ?? 0)) < 60 && sign.at.timeIntervalSince($0.at) < 86_400 }) else { return }
                 store.signs.append(sign)
             }
         }
@@ -541,8 +548,22 @@ extension TasteProfile {
         }
 
         // Small signs: shared, downloaded, searched for, gone back over.
+        let returned = Dictionary(viewings.filter { !$0.liked }.map { ($0.videoId, $0.startedAt) }, uniquingKeysWith: max)
         for sign in signs where sign.at <= now {
             let fade = pow(0.5, now.timeIntervalSince(sign.at) / halfLife)
+            if let seconds = sign.seconds, let length = sign.length {
+                // Come back to since: it wasn't left for good.
+                if sign.act == .leftAt, returned[sign.videoId].map({ $0 > sign.at.addingTimeInterval(600) }) ?? false { continue }
+                // That part of it: what's named there.
+                for subject in note(sign.videoId)?.subjects(at: seconds, of: length) ?? [] {
+                    if sign.act.weight >= 0 {
+                        addTopic(subject, sign.act.weight * fade, at: sign.at, to: &topics, video: sign.videoId)
+                    } else {
+                        addTopic(subject, -sign.act.weight * fade, at: sign.at, to: &avoid, video: sign.videoId)
+                    }
+                }
+                if sign.act == .leftAt { continue }
+            }
             let subjects = note(sign.videoId)?.topics ?? TitleWords.of(sign.text).filter { $0.count >= 4 && !TitleWords.common.contains($0) }
             for topic in subjects.prefix(6) {
                 if sign.act.weight >= 0 { addTopic(topic, sign.act.weight * fade, at: sign.at, to: &topics) } else { addTopic(topic, -sign.act.weight * fade, at: sign.at, to: &avoid) }

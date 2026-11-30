@@ -436,6 +436,36 @@ extension EngineCheck {
                 expect("mood: close in meaning counts, one near word alone doesn't",
                        PickForMe.picks(from: [noteVideo("s1", "Beyond"), noteVideo("s2", "Hands On")].map { PickForMe.Candidate(video: $0, length: 600, addedAt: .now) }, for: meant, note: { spaceNotes[$0] }).map(\.video.id), ["s1"])
                 #endif
+                #if !os(tvOS)
+                // Inside a video: a line and the words of each part; what was replayed counts, what was left counts against.
+                let talk = (0..<60).map { index -> (at: Double, text: String) in
+                    (Double(index) * 10, index < 30 ? "the castle walls were built by the mason and the castle tower" : "then a volcano threw lava and the volcano glowed")
+                }
+                let inside = VideoInside.said(talk, length: 600, replayed: 0.9)
+                expect("inside: each part's own words", [inside?.outline.first?.contains("castle") ?? false, inside?.outline.last?.contains("volcano") ?? false,
+                                                         inside?.outline.first?.contains("volcano") ?? true, (inside?.lines.count ?? 0) >= 6], [true, true, false, true])
+                expect("inside: the track it's spoken in, not a dub", VideoInside.track(among: ["ar", "en", "es"].map { CaptionTrack(url: $0, language: $0, name: $0, isAuto: true) },
+                                                                                       title: "How the castles of England were built")?.language ?? "", "en")
+                var partNotes = tasteNotes
+                for id in ["p1", "p2"] { partNotes[id] = VideoNote(kind: "history", topics: [], moods: [], energy: 1, seriousness: 1, isDark: false, outline: [["castle"], ["volcano"]]) }
+                let parts = TasteProfile.build(from: [viewing("p1", 3), viewing("p2", 2)], signs: ["p1", "p2"].flatMap { id in
+                    [TasteSignals.Sign(act: .replayedPart, videoId: id, text: "t", at: tasteNow, seconds: 60, length: 600),
+                     TasteSignals.Sign(act: .leftAt, videoId: id, text: "t", at: tasteNow, seconds: 500, length: 600)]
+                }, now: tasteNow, note: { partNotes[$0] })
+                expect("inside: the parts replayed", parts.topics.map(\.name), ["castle"])
+                #endif
+                // Captions to learn from: few, well apart, and none for a day after being refused.
+                let refusedBefore = UserDefaults.standard.double(forKey: "captions.refusedUntil")
+                UserDefaults.standard.removeObject(forKey: "captions.refusedUntil")
+                UserDefaults.standard.removeObject(forKey: "captions.caughtUp")
+                let reads = [0, 60, 130, 260].map { CaptionReading.mayRead(.catchingUp, now: tasteNow.addingTimeInterval(Double($0))) }
+                CaptionReading.refused()
+                expect("captions: well apart, and none after being refused", reads + [CaptionReading.mayRead(.watching)], [true, false, true, true, false])
+                UserDefaults.standard.set(refusedBefore, forKey: "captions.refusedUntil")
+                UserDefaults.standard.removeObject(forKey: "captions.caughtUp")
+                let deep = NSError(domain: "a", code: 1, userInfo: [NSUnderlyingErrorKey: NSError(domain: "CoreMediaErrorDomain", code: -16845)])
+                expect("streams: busy, refused and failed are told apart", [StreamWatch.Trouble.of(deep), .of(NSError(domain: "b", code: -12660)), .of(NSError(domain: "c", code: 5))].map(\.rawValue),
+                       ["busy", "refused", "failed"])
                 // Audio only carries on along what's offered, past a video that isn't music, and ends anywhere else.
                 let carry = AudioOnlyCarry()
                 carry.began("song1")

@@ -462,15 +462,26 @@ struct WelcomeView: View {
     #endif
 }
 
-/// The app icon drawn in SwiftUI (two glass screens and a red play on indigo), for in-app use.
+/// The app icon drawn in SwiftUI (two glass screens and a red play on lavender, deeper in dark
+/// appearance as the icon is), for in-app use.
 struct AppMark: View {
+    #if !os(tvOS)
+    @Environment(\.colorScheme) private var scheme
+    #endif
+
+    private var colors: [Color] {
+        #if !os(tvOS)
+        if scheme == .dark { return [Color(red: 0.294, green: 0.208, blue: 0.561), Color(red: 0.122, green: 0.082, blue: 0.271)] }
+        #endif
+        return [Color(red: 0.765, green: 0.651, blue: 1), Color(red: 0.494, green: 0.341, blue: 0.949)]
+    }
+
     var body: some View {
         GeometryReader { geo in
             let s = geo.size.width / 1024
             ZStack {
                 RoundedRectangle(cornerRadius: 230 * s, style: .continuous)
-                    .fill(LinearGradient(colors: [Color(red: 0.17, green: 0.18, blue: 0.43), Color(red: 0.08, green: 0.086, blue: 0.2)],
-                                         startPoint: .top, endPoint: .bottom))
+                    .fill(LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom))
                 RoundedRectangle(cornerRadius: 96 * s, style: .continuous)
                     .fill(.white.opacity(0.4))
                     .frame(width: 500 * s, height: 360 * s)

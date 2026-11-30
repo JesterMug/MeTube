@@ -90,13 +90,39 @@
   "fill-specializations": [
     {
       "value": {
-        "automatic-gradient": "extended-srgb:0.16863,0.17647,0.43137,1.00000"
+        "linear-gradient": [
+          "extended-srgb:0.76471,0.65098,1.00000,1.00000",
+          "extended-srgb:0.49412,0.34118,0.94902,1.00000"
+        ],
+        "orientation": {
+          "start": {
+            "x": 0.5,
+            "y": 0
+          },
+          "stop": {
+            "x": 0.5,
+            "y": 1
+          }
+        }
       }
     },
     {
       "appearance": "dark",
       "value": {
-        "automatic-gradient": "extended-srgb:0.16863,0.17647,0.43137,1.00000"
+        "linear-gradient": [
+          "extended-srgb:0.29412,0.20392,0.56078,1.00000",
+          "extended-srgb:0.12157,0.08235,0.27059,1.00000"
+        ],
+        "orientation": {
+          "start": {
+            "x": 0.5,
+            "y": 0
+          },
+          "stop": {
+            "x": 0.5,
+            "y": 1
+          }
+        }
       }
     }
   ]

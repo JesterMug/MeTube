@@ -78,3 +78,36 @@ extension EngineCheck {
     }
 }
 #endif
+
+#if DEBUG && !os(tvOS)
+extension EngineCheck {
+    /// `--shazam-check <id> …`: names each video's song by its sound. `--themes-check`: the themes for
+    /// the record of a made-up viewer.
+    static func shazamCheckAndExit() -> Never {
+        let ids = CommandLine.arguments.drop { $0 != "--shazam-check" }.dropFirst().prefix { !$0.hasPrefix("-") }
+        Task { @MainActor in
+            for id in ids {
+                guard let details = try? await YouTubeEngine.shared.video(id) else { print("\(id): no details"); continue }
+                let start = Date.now
+                let song = await SongFinder.song(videoId: id, manifest: details.hlsManifestUrl.flatMap(URL.init(string:)), length: details.lengthSeconds ?? 200)
+                print("\(details.title): \(song.map { "\($0.title) — \($0.artist) \($0.url)" } ?? "not named") (\(Int(Date.now.timeIntervalSince(start) * 1000)) ms)")
+            }
+            exit(0)
+        }
+        dispatchMain()
+    }
+
+    static func themesCheckAndExit() -> Never {
+        Task { @MainActor in
+            var record = TasteProfile()
+            record.topics = ["chess", "endgame", "opening", "whale", "ocean", "dolphin", "iphone", "laptop", "keyboard", "guitar", "piano", "sourdough", "ramen", "grandmaster"]
+                .map { TasteProfile.Entry(name: $0, weight: 0.5, evidence: 3, trend: 0, first: .now, last: .now) }
+            let start = Date.now
+            let themes = await TasteThemes.named(for: record)
+            print(themes?.map { "\($0.name): \($0.topics.joined(separator: ", "))" }.joined(separator: "\n") ?? "none", "(\(Int(Date.now.timeIntervalSince(start) * 1000)) ms)")
+            exit(0)
+        }
+        dispatchMain()
+    }
+}
+#endif

@@ -18,7 +18,12 @@ enum SongFinder {
         guard let sound = try await DeviceCaptions.sample(manifest: manifest, at: position, seconds: 12) else { return nil }
         let generator = SHSignatureGenerator()
         try generator.append(sound, at: nil)
-        guard case .match(let match) = await SHSession().result(from: generator.signature()), let item = match.mediaItems.first,
+        let result = await SHSession().result(from: generator.signature())
+        if case .error(let error, _) = result { Log.playback.notice("shazam: \(String(describing: error), privacy: .public)") }
+        #if DEBUG
+        print("[shazam] \(sound.frameLength) frames at \(sound.format.sampleRate): \(result)")
+        #endif
+        guard case .match(let match) = result, let item = match.mediaItems.first,
               let title = item.title, let artist = item.artist, let url = item.appleMusicURL else { return nil }
         return AppleMusicSong(title: title, artist: artist, url: url, artwork: item.artworkURL)
     }

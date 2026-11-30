@@ -59,6 +59,14 @@ final class WatchModel {
 
     /// The video to follow this one: the queue, then (with Autoplay) the first of Up Next.
     @ObservationIgnored private var announcedOpening = false
+    /// Opened after a song playing as sound alone (see `AudioOnlyCarry`).
+    @ObservationIgnored private var carriesAudioOnly = false
+
+    /// Music, and not talk about it.
+    private var isForListening: Bool {
+        if let kind = extras?.kind, WatchKind.tag(for: kind) == WatchKind.podcast { return false }
+        return isMusic || (extras?.category == nil && AudioOnlyCarry.shared.isFromRadio(summary.id))
+    }
 
     /// The same song in Apple Music's catalogue, when this is a song and it's surely there.
     private(set) var appleMusicSong: AppleMusicSong?
@@ -83,6 +91,7 @@ final class WatchModel {
         let found = try? await YouTubeEngine.shared.musicRadio(summary.id)
         guard let found, found.tracks.count >= 3 else { return }
         radio = found
+        AudioOnlyCarry.shared.offers(found.tracks, after: summary.id, songs: true)
     }
 
     private var wantsRadio: Bool {
@@ -201,10 +210,17 @@ final class WatchModel {
         self.details = details
         // History shows the count too (it keeps none of its own).
         if let views = details.viewCount { ViewCountStore.shared.learned(details.id, views: views) }
-        playback = PlaybackSession(source: source, details: details, context: context, autoplay: autoplay && isVisible)
+        playback = PlaybackSession(source: source, details: details, context: context, autoplay: autoplay && isVisible,
+                                   audioOnly: carriesAudioOnly && failedRoutes.isEmpty && !details.isLive && isForListening)
         playback?.onStreamFailed = { [weak self] in self?.streamFailed() }
-        playback?.onNearEnd = { [weak self] in if let next = self?.upNext { NextVideo.shared.want(next.id) } }
+        playback?.onNearEnd = { [weak self] in if let next = self?.upNext {
+            NextVideo.shared.want(next.id)
+            // What it is decides whether it's sound alone too.
+            if AudioOnlyCarry.shared.current != nil { Task { _ = try? await YouTubeEngine.shared.watchExtras(next.id) } }
+        } }
         #if DEBUG
+        if CommandLine.arguments.contains("--demo-audio-only"), DemoLaunch.value("--demo-video") == summary.id { playback?.setAudioOnly(true) }
+        NSLog("[audio] %@ %@", summary.id, playback?.isAudioOnly == true ? "sound alone" : "picture")
         NSLog("[playback] %@ via route %@", summary.id, details.route ?? "?")
         NSLog("[speed] %@", SpeedMeter.shared.estimate.map { "\(Int($0 / 1000)) kbps" } ?? "unknown")
         if DemoLaunch.value("--demo-route") != nil,
@@ -302,6 +318,7 @@ final class WatchModel {
         // Once per video: a reload (another stream route, a SharePlay hand-off) isn't the video being opened again.
         if !announcedOpening {
             announcedOpening = true
+            carriesAudioOnly = AudioOnlyCarry.shared.opening(summary.id)
             PlayQueue.shared.opening(summary.id)
             // Autoplay chooses by what has played and what the library says (read now, off the main thread).
             AutoplayMemory.shared.note(summary)
@@ -374,6 +391,10 @@ final class WatchModel {
         if extras == nil { extras = download?.extras }
         #endif
         if let extras {
+            AudioOnlyCarry.shared.offers(extras.related, after: summary.id, songs: false)
+            if carriesAudioOnly, failedRoutes.isEmpty, details?.isLive == false, extras.category != nil, AudioOnlyCarry.shared.current == summary.id {
+                playback?.carryAudioOnly(isMusic: isForListening)
+            }
             playback?.setInfo(description: extras.description)
             playback?.setChapters(extras.chapters)
 

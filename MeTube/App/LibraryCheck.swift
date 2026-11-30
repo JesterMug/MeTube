@@ -436,6 +436,17 @@ extension EngineCheck {
                 expect("mood: close in meaning counts, one near word alone doesn't",
                        PickForMe.picks(from: [noteVideo("s1", "Beyond"), noteVideo("s2", "Hands On")].map { PickForMe.Candidate(video: $0, length: 600, addedAt: .now) }, for: meant, note: { spaceNotes[$0] }).map(\.video.id), ["s1"])
                 #endif
+                // Audio only carries on along what's offered, past a video that isn't music, and ends anywhere else.
+                let carry = AudioOnlyCarry()
+                carry.began("song1")
+                carry.offers([noteVideo("song2", ""), noteVideo("talk", "")], after: "song1", songs: false)
+                let toTalk = carry.opening("talk")
+                carry.offers([noteVideo("song3", "")], after: "talk", songs: false)
+                expect("audio only: carries on along what's offered, and ends elsewhere",
+                       [toTalk, carry.opening("song2"), carry.opening("song3"), carry.opening("elsewhere"), carry.opening("song2")], [true, true, true, false, false])
+                carry.began("song1")
+                carry.ended("song1")
+                expect("audio only: a quality picked ends it", carry.opening("song2"), false)
                 // Recap's subjects: several videos each, not the same videos twice, nothing dark.
                 var subjectVideos: [String: LibraryMaintenance.VideoTally] = [:]
                 for number in 0..<18 { subjectVideos["v\(number)"] = LibraryMaintenance.VideoTally(title: "Video \(number)", channel: nil, length: 600, weight: Double(600 - number)) }

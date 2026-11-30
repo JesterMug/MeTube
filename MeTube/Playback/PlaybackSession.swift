@@ -126,7 +126,7 @@ final class PlaybackSession {
 
     static let speeds = PlaybackPreferences.speeds.map { AVPlaybackSpeed(rate: Float($0), localizedName: formatSpeed($0)) }
 
-    init(source: HLSSource, details: VideoDetails, context: ModelContext, autoplay: Bool) {
+    init(source: HLSSource, details: VideoDetails, context: ModelContext, autoplay: Bool, audioOnly: Bool = false) {
         self.source = source
         self.context = context
         self.details = details
@@ -156,7 +156,10 @@ final class PlaybackSession {
         qualityCap = cap
         self.speed = speed
 
-        let item = source.makePlayerItem()
+        let startsAsSound = audioOnly && source.localPackage == nil && !followsGroup
+        isAudioOnly = startsAsSound
+        isCarriedSound = startsAsSound
+        let item = source.makePlayerItem(audioOnly: startsAsSound)
         // A quality chosen by hand applies from the first segment (Auto's is set below, once the
         // session exists to ask).
         if cap != 0 { item.preferredMaximumResolution = Self.size(height: cap, portrait: false) }
@@ -594,6 +597,8 @@ final class PlaybackSession {
     /// for a download, it's a ceiling instead (reloading would pull this device out of step).
     func setQualityCap(_ height: Int) {
         let lock = height == 0 ? nil : height
+        AudioOnlyCarry.shared.ended(videoId)
+        isCarriedSound = false
         let canLock = source.localPackage == nil && !followsGroup
         let reload = isAudioOnly || (canLock && source.lockedHeight != lock)
         qualityCap = height
@@ -740,7 +745,29 @@ final class PlaybackSession {
     /// Switches between the video and its sound alone, at the same moment, playing or paused as it was.
     /// (Not for downloads, which play from the file, or in SharePlay, where everyone shares one stream.)
     func setAudioOnly(_ on: Bool) {
-        guard on != isAudioOnly, source.localPackage == nil, !followsGroup else { return }
+        guard source.localPackage == nil, !followsGroup else { return }
+        isCarriedSound = false
+        if on { AudioOnlyCarry.shared.began(videoId) } else { AudioOnlyCarry.shared.ended(videoId) }
+        switchAudioOnly(on)
+    }
+
+    /// Sound alone because the song before was, not chosen here.
+    @ObservationIgnored private var isCarriedSound = false
+
+    /// What the video is has been learned: music carries on as sound alone, anything else has its picture.
+    func carryAudioOnly(isMusic: Bool) {
+        guard source.localPackage == nil, !followsGroup else { return }
+        if isMusic, !isAudioOnly {
+            isCarriedSound = true
+            switchAudioOnly(true)
+        } else if !isMusic, isAudioOnly, isCarriedSound {
+            isCarriedSound = false
+            switchAudioOnly(false)
+        }
+    }
+
+    private func switchAudioOnly(_ on: Bool) {
+        guard on != isAudioOnly else { return }
         withAnimation(.smooth(duration: 0.3)) { isAudioOnly = on }
         updateStayAwake()
         reloadItem()

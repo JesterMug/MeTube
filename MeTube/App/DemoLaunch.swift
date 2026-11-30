@@ -11,6 +11,7 @@ import SwiftData
 ///   --demo-tab <name>      feed | history | channels | search
 ///   --demo-search <query>  open Search and run the query
 ///   --demo-video <id>      open the watch page for a video
+///   --demo-audio-only      that video as sound alone
 ///   --demo-channel <id>    open a channel's page
 ///   --demo-palette <query> open the ⌘K palette with a query typed in
 ///   --demo-seek <fraction> after a few seconds, seek to that fraction of the video and log progress

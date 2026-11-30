@@ -42,7 +42,7 @@ actor AppleMusic {
     private var looking: [String: Task<AppleMusicSong??, Never>] = [:]
     private static let limit = 600
 
-    private static var file: URL { URL.cachesDirectory.appending(path: "MeTube/apple-music-4.json") }
+    private static var file: URL { URL.cachesDirectory.appending(path: "MeTube/apple-music-5.json") }
 
     /// The song for a video, or nil. `title` and `channel` are the video's; `length` its seconds.
     /// Forgets every lookup (with Clear History: the file is, in effect, a list of songs watched).
@@ -61,7 +61,7 @@ actor AppleMusic {
             known = (try? JSONDecoder().decode([String: Entry].self, from: Data(contentsOf: Self.file)))
             if known == nil {
                 // The last matching's answers: what it found stands, what it didn't is looked for again.
-                let last = URL.cachesDirectory.appending(path: "MeTube/apple-music-3.json")
+                let last = URL.cachesDirectory.appending(path: "MeTube/apple-music-4.json")
                 known = ((try? JSONDecoder().decode([String: Entry].self, from: Data(contentsOf: last))) ?? [:]).filter { $0.value.song != nil }
                 try? FileManager.default.removeItem(at: last)
                 save()
@@ -136,18 +136,29 @@ actor AppleMusic {
                   !list.contains(where: { plain($0) == plain(value) }) else { return }
             list.append(value)
         }
+        // Several artists in the song's place ("缶缶 × yowanecity × さくしゃ2"): who, not what.
+        func artistList(_ name: String, among artists: [String?]) -> [String]? {
+            let parts = name.components(separatedBy: CharacterSet(charactersIn: "×✕✖&＆")).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            return parts.count >= 2 && parts.contains { part in artists.contains { plain($0 ?? "") == plain(part) } } ? parts : nil
+        }
         for credit in credits {
+            add(credit.artist, to: &artists)
+            (credit.artists ?? []).forEach { add($0, to: &artists) }
+        }
+        add(artist, to: &artists)
+        for credit in credits {
+            if let name = credit.title, let list = artistList(name, among: artists) {
+                list.forEach { add($0, to: &artists) }
+                continue
+            }
             // Both scripts at once ("うっせぇわ - Usseewa"): either may be how the store has it.
             if let name = credit.title {
                 let parts = name.components(separatedBy: " - ")
                 if parts.count == 2, script(of: parts[0]) != script(of: parts[1]) { parts.forEach { add($0, to: &songs) } }
                 // YouTube sometimes gives the video's whole title as the song's: cleaned as one.
-                add(songName(inTitle: name, artists: [credit.artist ?? artist, artist]), to: &songs)
+                add(songName(inTitle: name, artists: [credit.artist ?? artist] + artists), to: &songs)
             }
-            add(credit.artist, to: &artists)
-            (credit.artists ?? []).forEach { add($0, to: &artists) }
         }
-        add(artist, to: &artists)
         // "米津玄師  Kenshi Yonezu": each script on its own as well.
         for name in artists {
             let words = name.components(separatedBy: CharacterSet(charactersIn: " 　()（）/")).filter { !$0.isEmpty }
@@ -156,7 +167,7 @@ actor AppleMusic {
             if !latin.isEmpty, !native.isEmpty { add(latin, to: &artists); add(native, to: &artists) }
         }
         add(songName(inTitle: title, artists: artists), to: &songs)
-        return Names(songs: songs, artists: artists, named: credits.contains { $0.title != nil && $0.artist != nil })
+        return Names(songs: songs, artists: artists, named: credits.contains { $0.title.map { artistList($0, among: artists) == nil } ?? false && $0.artist != nil })
     }
 
     /// The song in a video's title: what Japanese quotation marks hold (YOASOBI「アイドル」), the side
@@ -233,7 +244,7 @@ actor AppleMusic {
             let home = store != storefront
             let songs = home ? names.songs.filter { script(of: $0) != nil } + names.songs.filter { script(of: $0) == nil } : names.songs
             let by = (home ? names.artists.first { script(of: $0) != nil } : nil) ?? artist
-            for song in songs.prefix(home ? 1 : 2) {
+            for song in songs.prefix(2) {
                 guard let tracks = await search(["term": "\(song) \(by)", "entity": "song", "limit": "12"], store: store) else { failed = true; continue }
                 var found = best(among: tracks, names: names, length: length)
                 if found == nil {
@@ -365,7 +376,8 @@ actor AppleMusic {
         }
         let (wa, wb) = (words(a), words(b))
         let (short, long) = wa.count <= wb.count ? (wa, wb) : (wb, wa)
-        guard !short.isEmpty, short.joined().count >= 4, long.count >= short.count else { return false }
+        // (A name in Japanese, Chinese or Korean says as much in two characters.)
+        guard !short.isEmpty, short.joined().count >= (script(of: short.joined()) == nil ? 4 : 2), long.count >= short.count else { return false }
         return (0...(long.count - short.count)).contains { Array(long[$0..<($0 + short.count)]) == short }
     }
 

@@ -647,6 +647,11 @@ extension EngineCheck {
                        [Dictionary(grouping: blended, by: { $0.author ?? "" }).values.map(\.count).max() ?? 0, zip(blended, blended.dropFirst()).prefix(7).filter { $0.author == $1.author }.count], [3, 0])
                 expect("music: a song's name beside its artist", AppleMusic.songName(inTitle: "怪獣の花唄 / Vaundy ： MUSIC VIDEO", artists: ["Vaundy"]), "怪獣の花唄")
                 expect("music: both scripts of an artist", AppleMusic.names(title: "米津玄師  Kenshi Yonezu  - Lemon", channel: "Kenshi Yonezu  米津玄師", credits: []).artists.contains("Kenshi Yonezu"), true)
+                let kankan = AppleMusic.names(title: "カーテンコール / 缶缶", channel: "缶缶 - KANKAN", credits: [
+                    SongCredit(title: "缶缶 × yowanecity × さくしゃ2", artist: "缶缶"), SongCredit(title: "カーテンコール / 缶缶", artist: "KANKAN", artists: ["KANKAN"])])
+                expect("music: several artists aren't the song", kankan.songs, ["カーテンコール"])
+                expect("music: a short name among others", AppleMusic.sameArtist("缶缶", "缶缶 & yowanecity"), true)
+                expect("music: never inside a longer one", AppleMusic.sameArtist("缶缶", "缶缶堂 & yowanecity"), false)
                 expect("music: the song from both scripts", AppleMusic.names(title: "米津玄師  Kenshi Yonezu  - Lemon", channel: "Kenshi Yonezu  米津玄師", credits: []).songs, ["Lemon"])
                 func radioSong(_ id: String, _ title: String, _ author: String) -> VideoSummary {
                     VideoSummary(id: id, title: title, author: author, channelId: nil, duration: "3:30", thumbnail: nil, views: nil, published: nil)

@@ -43,6 +43,7 @@ struct PersonalisationSection: View {
                                 .monospacedDigit()
                                 .contentTransition(.numericText())
                         }
+                        .modifier(CopiesReadingDetails())
                         ProgressView(value: progress.fraction).tint(.metubeRed).accessibilityHidden(true)
                     }
                     .animation(.smooth, value: progress)
@@ -64,6 +65,7 @@ struct PersonalisationSection: View {
                             Text("\(counted(status.waiting, "video")) to read")
                             if let why = know.stoppedEarly ? .busy : know.paused { Text(why.text) }
                         }
+                        .modifier(CopiesReadingDetails())
                     }
                 }
             }
@@ -397,6 +399,19 @@ extension View {
         if prominent { buttonStyle(.borderedProminent).tint(.metubeRed) } else { self }
         #else
         self
+        #endif
+    }
+}
+
+/// Press and hold: what happened to the run, to send on when it keeps stopping.
+private struct CopiesReadingDetails: ViewModifier {
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content.contextMenu {
+            Button("Copy Details", systemImage: "doc.on.doc") { UIPasteboard.general.string = ReadingTrail.text }
+        }
+        #else
+        content
         #endif
     }
 }

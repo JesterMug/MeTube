@@ -1232,11 +1232,7 @@ struct ChannelView: View {
             .disabled(isRefreshing)
             #endif
             Menu {
-                Picker("Sort By", selection: $sort) {
-                    ForEach(ChannelSort.allCases) { option in
-                        Label(option.label, systemImage: option.symbol).tag(option)
-                    }
-                }
+                MenuChoices("Sort By", ChannelSort.allCases, selection: $sort) { Label($0.label, systemImage: $0.symbol) }
             } label: {
                 ChipLabel(title: sort.label, symbol: "arrow.up.arrow.down", selected: sort != .latest, chevron: true)
             }
@@ -1309,5 +1305,34 @@ enum ChannelCache {
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             try? data.write(to: folder.appending(path: "\(trimmed.id).json"), options: .atomic)
         }
+    }
+}
+
+/// A choice of one among a few, straight in a menu: the chosen one ticked. (On the Mac a Picker in a menu
+/// is a menu of its own, or has lines around it.)
+struct MenuChoices<Value: Hashable, Row: View>: View {
+    private let title: String
+    private let values: [Value]
+    @Binding private var selection: Value
+    private let row: (Value) -> Row
+
+    init(_ title: String, _ values: [Value], selection: Binding<Value>, @ViewBuilder row: @escaping (Value) -> Row) {
+        self.title = title
+        self.values = values
+        _selection = selection
+        self.row = row
+    }
+
+    var body: some View {
+        #if os(macOS)
+        ForEach(values, id: \.self) { value in
+            Toggle(isOn: Binding(get: { selection == value }, set: { if $0 { selection = value } })) { row(value) }
+                .toggleStyle(.automatic)
+        }
+        #else
+        Picker(title, selection: $selection) {
+            ForEach(values, id: \.self) { value in row(value).tag(value) }
+        }
+        #endif
     }
 }

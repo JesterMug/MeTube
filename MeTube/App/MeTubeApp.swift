@@ -39,6 +39,7 @@ struct MeTubeApp: App {
         #if os(iOS)
         OvernightWork.register()
         ContinuedWork.register()
+        GetToKnow.shared.noteClosed()
         #endif
         #if !os(tvOS)
         UploadNotifier.shared.start()

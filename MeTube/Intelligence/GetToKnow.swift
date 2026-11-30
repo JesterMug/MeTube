@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import os
 import SwiftData
 #if os(iOS)
 import BackgroundTasks
@@ -31,10 +32,12 @@ final class GetToKnow {
     @ObservationIgnored private var continued: ContinuedWork?
     /// Started by hand, so it may go on in the background.
     @ObservationIgnored private var wasAsked = false
+    /// The system has given time to read while it charges (`overnight`).
+    @ObservationIgnored private var isGranted = false
     #endif
 
     enum Pause: String {
-        case locked, warm, busy, ended
+        case locked, warm, busy, ended, closed
 
         var text: String {
             switch self {
@@ -42,6 +45,7 @@ final class GetToKnow {
             case .warm: "Paused to cool down"
             case .busy: "Apple Intelligence was busy"
             case .ended: "Paused in the background"
+            case .closed: "Stopped when KoTube closed"
             }
         }
     }
@@ -52,7 +56,14 @@ final class GetToKnow {
     private func notePause(_ why: Pause?) {
         paused = why
         UserDefaults.standard.set(why?.rawValue, forKey: "taste.paused")
-        if let why { Log.intelligence.notice("getting to know: \(why.rawValue, privacy: .public)") }
+        if let why { ReadingTrail.add("paused: \(why.rawValue)") }
+    }
+
+    /// Called as KoTube opens: the last run had time in the background, and KoTube was closed in it.
+    func noteClosed() {
+        guard UserDefaults.standard.bool(forKey: ReadingTrail.underWayKey) else { return }
+        UserDefaults.standard.set(false, forKey: ReadingTrail.underWayKey)
+        notePause(.closed)
     }
 
     /// A run is waiting to be finished.
@@ -101,6 +112,7 @@ final class GetToKnow {
 
     private func begin(asked: Bool) {
         guard task == nil, TasteProfile.isEnabled else { return }
+        ReadingTrail.add(asked ? "started" : "carried on")
         let profile = Profiles.currentId
         stoppedEarly = false
         notePause(nil)
@@ -112,7 +124,8 @@ final class GetToKnow {
         task = Task(priority: .utility) { [weak self] in
             await self?.run(profile: profile)
             #if os(iOS)
-            self?.continued?.end(success: !Task.isCancelled)
+            // (Stopped by hand is an end like any other, not a failure.)
+            self?.continued?.end()
             self?.continued = nil
             #endif
             self?.task = nil
@@ -130,8 +143,11 @@ final class GetToKnow {
         // The system took the time back (or Stop was pressed on its display, which looks the same here).
         // Either way it isn't taken up again unasked: it goes on with KoTube open, where there's a Stop.
         work.onExpire = { [weak self] in
-            self?.wasAsked = false
-            self?.pauseInBackground(.ended)
+            guard let self else { return }
+            wasAsked = false
+            notePause(.ended)
+            VideoNotes.save()
+            OvernightWork.schedule()
         }
         // About to be: it's given back first, so it's never shown as failed.
         work.onStalling = { [weak self] why in self?.pauseInBackground(why) }
@@ -148,9 +164,9 @@ final class GetToKnow {
 
     /// Nothing runs in the background without the system's leave: goes on when KoTube is open.
     private func waitForForeground() async {
-        guard UIApplication.shared.applicationState == .background, continued?.isOver ?? true else { return }
+        guard UIApplication.shared.applicationState == .background, continued?.isOver ?? true, !isGranted else { return }
         isResting = true
-        while !Task.isCancelled, UIApplication.shared.applicationState == .background { try? await Task.sleep(for: .seconds(2)) }
+        while !Task.isCancelled, UIApplication.shared.applicationState == .background, !isGranted { try? await Task.sleep(for: .seconds(2)) }
         isResting = false
     }
 
@@ -212,12 +228,21 @@ final class GetToKnow {
                 case .later:
                     #if os(iOS)
                     if UIApplication.shared.applicationState == .background {
-                        // Refused in the background, again and again: it goes on when KoTube is open,
-                        // rather than being ended for getting nowhere.
+                        // The model has only so much time for what's in the background: it says when there's more.
                         away += 1
-                        if away >= 3 { pauseInBackground(.busy) }
+                        let wait = max(6, min(VideoNotes.heldUntil?.timeIntervalSinceNow ?? Double(away) * 8, 120))
+                        ReadingTrail.add("refused (\(away)), waiting \(Int(wait)) s")
+                        // Charging, it can wait; otherwise it goes on when KoTube is open, rather than being ended for getting nowhere.
+                        if isGranted {
+                            if away >= 20 { isGranted = false }
+                        } else if wait >= (continued?.patience ?? 0) {
+                            pauseInBackground(.busy)
+                        }
                         isResting = true
-                        try? await Task.sleep(for: .seconds(8))
+                        let until = Date.now.addingTimeInterval(wait)
+                        while !Task.isCancelled, Date.now < until, UIApplication.shared.applicationState == .background, isGranted || continued?.isOver == false {
+                            try? await Task.sleep(for: .seconds(1))
+                        }
                         isResting = false
                         continue
                     }
@@ -237,6 +262,9 @@ final class GetToKnow {
                 away = 0
                 index += 1
                 unsaved += 1
+                #if os(iOS)
+                if UIApplication.shared.applicationState == .background, index.isMultiple(of: 5) { ReadingTrail.add("\(index) of \(videos.count) in the background") }
+                #endif
                 if unsaved >= 20 { VideoNotes.save(); unsaved = 0 }
                 // Told to the other devices, and theirs heard of, every few minutes.
                 if index % 60 == 30 { await library.syncNotes(profile: profile, ids: library.readableIds(profile: profile)) }
@@ -342,6 +370,18 @@ final class GetToKnow {
     /// Overnight, charging: reads for a while, rebuilds, then shrinks downloads.
     func overnight() async {
         let profile = Profiles.currentId
+        #if os(iOS)
+        // A run left unfinished goes on, for as long as there's time.
+        if TasteProfile.isEnabled, AppleIntelligence.isReady, UserDefaults.standard.string(forKey: Self.unfinishedKey) == profile {
+            ReadingTrail.add("reading while charging")
+            isGranted = true
+            begin(asked: false)
+            while task != nil, isGranted, !Task.isCancelled { try? await Task.sleep(for: .seconds(1)) }
+            isGranted = false
+            ReadingTrail.add("read while charging, \(task == nil ? "finished" : "not finished")")
+            guard task == nil, !Task.isCancelled else { VideoNotes.save(); return }
+        }
+        #endif
         #if !os(tvOS)
         if TasteProfile.isEnabled, AppleIntelligence.isReady {
             // All of it, where a run was left unfinished; a little otherwise.
@@ -506,81 +546,136 @@ extension TasteProfile {
 /// The run carries on with KoTube in the background, its progress shown by the system, which also
 /// offers to stop it.
 ///
-/// The system ends one that shows no progress for about half a minute, and shows it as failed; a locked
-/// iPhone sleeps, so none can be made. Once ended it can't be put right: so it's given back first, as
-/// the iPhone locks, or when nothing has been read for a while (`onStalling`).
+/// The system ends one that shows no progress for about half a minute, and shows it as failed. Once ended
+/// it can't be put right: so it's given back first (`onStalling`) as an iPhone on its battery locks, or when
+/// nothing has been read for a while.
 @MainActor
 final class ContinuedWork {
     static let taskId = "dev.metube.app.learn.now"
     private static weak var current: ContinuedWork?
-    private var task: BGContinuedProcessingTask?
+    private var given: Given?
+    private var task: BGContinuedProcessingTask? { given?.task }
     private var ended = false
     var onExpire: (() -> Void)?
     var onStalling: ((GetToKnow.Pause) -> Void)?
     /// Finished, refused or given back: nothing keeps it going in the background.
-    var isOver: Bool { ended || (task == nil && Date.now.timeIntervalSince(asked) > 5) }
-    private var asked = Date.now
+    var isOver: Bool { ended || refused || (task == nil && Date.now.timeIntervalSince(asked) > 5) }
+    private var refused = false
+    private let asked = Date.now
     private var watch: Task<Void, Never>?
-    private var lock: NSObjectProtocol?
-    private var unlock: NSObjectProtocol?
+    private var observers: [NSObjectProtocol] = []
     private var isLocked = false
+    private var unpluggedSince: Date?
 
     /// Each video is this many parts: some are counted as it's being read, the rest once it has been.
-    private static let parts: Int64 = 100
+    private static let parts: Int64 = 10_000
     private var done = 0, total = 0
     private var lastRead = Date.now
+
+    private static let impatientKey = "taste.waitsEnded"
+    /// How long it may wait for Apple Intelligence. Charging, there's time, unless the system has ended such a wait before.
+    var patience: TimeInterval {
+        UIDevice.current.batteryState != .unplugged && !UserDefaults.standard.bool(forKey: Self.impatientKey) ? 90 : 24
+    }
+
+    /// The time given. Answered once, from whichever thread is first. (@unchecked: the task is only
+    /// touched on the main actor, or here, once.)
+    private final class Given: @unchecked Sendable {
+        let task: BGContinuedProcessingTask
+        private let answered = OSAllocatedUnfairLock(initialState: false)
+
+        init(_ task: BGContinuedProcessingTask) { self.task = task }
+
+        /// Whole, then done: the system shows anything less as failed.
+        func complete() {
+            guard answered.withLock({ was in defer { was = true }; return !was }) else { return }
+            if task.progress.totalUnitCount <= 0 { task.progress.totalUnitCount = 1 }
+            task.progress.completedUnitCount = task.progress.totalUnitCount
+            task.setTaskCompleted(success: true)
+        }
+    }
 
     static func register() {
         BGTaskScheduler.shared.register(forTaskWithIdentifier: taskId, using: .main) { task in
             MainActor.assumeIsolated {
                 guard let task = task as? BGContinuedProcessingTask else { return }
-                guard let work = current, !work.ended else { task.setTaskCompleted(success: true); return }
-                work.task = task
+                let given = Given(task)
+                guard let work = current, !work.ended else { given.complete(); return }
+                work.given = given
+                ReadingTrail.add("background time given")
+                UserDefaults.standard.set(true, forKey: ReadingTrail.underWayKey)
                 work.show()
-                task.expirationHandler = { Task { @MainActor in
-                    work.onExpire?()
-                    // (Answered at once, whatever else: an unanswered one is ended as a failure.)
-                    work.end(success: true)
-                } }
+                task.expirationHandler = {
+                    // Answered at once, on whatever thread it's asked: an unanswered one is ended as a failure.
+                    given.complete()
+                    Task { @MainActor in work.expired() }
+                }
             }
         }
     }
 
+    private func expired() {
+        guard !ended else { return }
+        let idle = Date.now.timeIntervalSince(lastRead)
+        ReadingTrail.add("ended by the system: \(Int(idle)) s since a video, \(done) of \(total), \(conditions)")
+        if idle > 24 { UserDefaults.standard.set(true, forKey: Self.impatientKey) }
+        given = nil
+        onExpire?()
+        close()
+    }
+
+    private var conditions: String {
+        "\(isLocked ? "locked" : "unlocked"), \(UIDevice.current.batteryState == .unplugged ? "battery" : "charging"), heat \(ProcessInfo.processInfo.thermalState.rawValue), low power \(ProcessInfo.processInfo.isLowPowerModeEnabled)"
+    }
+
     func begin() {
         Self.current = self
+        UIDevice.current.isBatteryMonitoringEnabled = true
         let request = BGContinuedProcessingTaskRequest(identifier: Self.taskId, title: "Getting to Know You", subtitle: "Reading what you've watched")
         request.strategy = .fail
-        // Apple Intelligence keeps its speed with KoTube in the background, where the device allows it.
-        if BGTaskScheduler.supportedResources.contains(.gpu) { request.requiredResources = .gpu }
         // Refused (the system is busy): it simply runs while KoTube is open.
-        BGTaskScheduler.shared.submitTaskRequest(request) { error in
-            if let error { Log.intelligence.notice("getting to know: no background time, \(String(describing: error), privacy: .public)") }
-        }
-        lock = NotificationCenter.default.addObserver(forName: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.isLocked = true
-                // Charging, it doesn't sleep: it goes on for as long as it's getting somewhere.
-                if UIDevice.current.batteryState == .unplugged { self.onStalling?(.locked) }
+        BGTaskScheduler.shared.submitTaskRequest(request) { [weak self] error in
+            guard let error else { return }
+            let why = String(describing: error)
+            Task { @MainActor in
+                self?.refused = true
+                ReadingTrail.add("no background time: \(why.prefix(120))")
             }
         }
-        unlock = NotificationCenter.default.addObserver(forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.isLocked = false }
-        }
-        UIDevice.current.isBatteryMonitoringEnabled = true
+        let center = NotificationCenter.default
+        observers = [
+            center.addObserver(forName: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, !self.ended else { return }
+                    self.isLocked = true
+                    ReadingTrail.add(self.conditions)
+                }
+            },
+            center.addObserver(forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.isLocked = false }
+            },
+        ]
         watch = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(2))
+                try? await Task.sleep(for: .seconds(1))
                 guard let self, !self.ended else { return }
-                self.show()
-                let idle = Date.now.timeIntervalSince(self.lastRead)
-                let warm = [.serious, .critical].contains(ProcessInfo.processInfo.thermalState)
-                // Well before the system would: a video takes a few seconds.
-                let unplugged = self.isLocked && UIDevice.current.batteryState == .unplugged
-                if self.task != nil, unplugged || idle > (warm || self.isLocked ? 12 : 22) {
-                    self.onStalling?(warm ? .warm : self.isLocked ? .locked : .busy)
-                }
+                self.check()
             }
+        }
+    }
+
+    private func check() {
+        show()
+        guard task != nil else { return }
+        // (A charger can come and go for a moment as it locks.)
+        let unplugged = isLocked && UIDevice.current.batteryState == .unplugged
+        unpluggedSince = unplugged ? unpluggedSince ?? .now : nil
+        if let since = unpluggedSince, Date.now.timeIntervalSince(since) > 4 { onStalling?(.locked); return }
+        let warm = [.serious, .critical].contains(ProcessInfo.processInfo.thermalState)
+        let idle = Date.now.timeIntervalSince(lastRead)
+        if idle > (warm ? 14 : patience) {
+            ReadingTrail.add("\(Int(idle)) s since a video, \(conditions)")
+            onStalling?(warm ? .warm : .busy)
         }
     }
 
@@ -594,27 +689,31 @@ final class ContinuedWork {
     /// The one being read counts for more the longer it's taken, never for all of it.
     private func show() {
         guard let task, total > 0 else { return }
-        let reading = 1 - exp(-Date.now.timeIntervalSince(lastRead) / 8)
+        let waited = Date.now.timeIntervalSince(lastRead)
         // (The last part is for putting it all together at the end.)
         task.progress.totalUnitCount = Int64(total + 1) * Self.parts
-        task.progress.completedUnitCount = Int64(done) * Self.parts + Int64(reading * 0.9 * Double(Self.parts))
+        task.progress.completedUnitCount = Int64(done) * Self.parts + Int64(waited / (waited + 6) * 0.95 * Double(Self.parts))
     }
 
     /// Gives the time back, saying it isn't finished.
     func pause() {
         task?.updateTitle("Getting to Know You", subtitle: "Continues when KoTube is open")
-        end(success: true)
+        end()
     }
 
-    func end(success: Bool) {
+    func end() {
         guard !ended else { return }
+        given?.complete()
+        given = nil
+        close()
+    }
+
+    private func close() {
         ended = true
         watch?.cancel()
-        for observer in [lock, unlock].compactMap(\.self) { NotificationCenter.default.removeObserver(observer) }
-        // Only whole work is shown as done, not failed.
-        if success, let progress = task?.progress, progress.totalUnitCount > 0 { progress.completedUnitCount = progress.totalUnitCount }
-        task?.setTaskCompleted(success: success)
-        task = nil
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
+        UserDefaults.standard.set(false, forKey: ReadingTrail.underWayKey)
     }
 }
 
@@ -651,3 +750,20 @@ enum OvernightWork {
     }
 }
 #endif
+
+/// What happened to the run, moment by moment, without a word of what was read: for telling why it stopped.
+enum ReadingTrail {
+    static let underWayKey = "taste.underWay"
+    private static let key = "taste.trail"
+    private static let lock = OSAllocatedUnfairLock()
+
+    static func add(_ event: String) {
+        Log.intelligence.notice("getting to know: \(event, privacy: .public)")
+        lock.withLock {
+            let lines = UserDefaults.standard.stringArray(forKey: key) ?? []
+            UserDefaults.standard.set(Array((lines + ["\(Date.now.formatted(.iso8601)) \(event)"]).suffix(80)), forKey: key)
+        }
+    }
+
+    static var text: String { (UserDefaults.standard.stringArray(forKey: key) ?? []).joined(separator: "\n") }
+}

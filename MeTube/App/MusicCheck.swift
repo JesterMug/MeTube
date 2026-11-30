@@ -15,6 +15,7 @@ extension EngineCheck {
                 let credits = [extras?.song, radio?.song].compactMap { $0 }
                 let names = AppleMusic.names(title: details.title, channel: details.author, credits: credits)
                 print("## \(details.title) | \(details.author ?? "?") | \(details.lengthSeconds ?? 0)s | \(extras?.category ?? "?")")
+                for credit in credits { print("   credit: \(credit.title ?? "-") by \(credit.artist ?? "-") \(credit.artists ?? [])") }
                 print("   names: \(names.songs) by \(names.artists)")
                 if extras?.category == "Music" {
                     let found = await AppleMusic.shared.song(videoId: id + UUID().uuidString, title: details.title, channel: details.author, length: details.lengthSeconds, credits: credits)

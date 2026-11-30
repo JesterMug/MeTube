@@ -391,6 +391,7 @@ enum VideoNotes {
         for (words, shown) in tries {
             do { return .note(note(try await respond(words, picture: shown))) } catch {
                 Log.intelligence.notice("video note \(id, privacy: .private): \(String(describing: error).prefix(200), privacy: .public)")
+                if case LanguageModelError.rateLimited(let limit) = error { held.withLock { $0 = limit.resetDate } }
                 if isAway(error) {
                     // In the background the picture can be what isn't allowed: words alone, then.
                     guard shown != nil, !Task.isCancelled, !isHeldBack(error), await isInBackground else { return .later }
@@ -421,6 +422,10 @@ enum VideoNotes {
         default: return !(error is DecodingError)
         }
     }
+
+    private static let held = OSAllocatedUnfairLock<Date?>(initialState: nil)
+    /// When the model says it can be asked again, after refusing.
+    static var heldUntil: Date? { held.withLock { $0.flatMap { $0 > .now ? $0 : nil } } }
 
     private static func isHeldBack(_ error: Error) -> Bool {
         if case LanguageModelError.rateLimited = error { return true }

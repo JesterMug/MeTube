@@ -430,13 +430,10 @@ struct FeedView: View {
         }
         ToolbarItemGroup(placement: .primaryAction) {
             Menu {
-                Picker("Group", selection: $filters.groupId.animation(.smooth)) {
-                    Text("All Channels").tag("")
-                    ForEach(groupList.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) { group in
-                        Text(group.name).tag(group.groupId)
-                    }
+                MenuChoices("Group", [""] + groupList.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }.map(\.groupId),
+                            selection: $filters.groupId.animation(.smooth)) { id in
+                    Text(id.isEmpty ? "All Channels" : groupList.first { $0.groupId == id }?.name ?? "")
                 }
-                .pickerStyle(.inline)
                 Divider()
                 Button(groupList.isEmpty ? "New Group…" : "Edit Groups…", systemImage: "folder.badge.plus") { editingGroups = true }
             } label: {

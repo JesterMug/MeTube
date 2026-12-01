@@ -127,6 +127,10 @@ struct TasteProfilePage: View {
     #endif
     @State private var record = TasteProfile()
     @State private var confirmErase = false
+    @State private var isBuilding = false
+    /// Names taken out of the record, and how many videos were told not to count.
+    @State private var takenOut: [String] = []
+    @State private var notCounted: [String] = []
     private let know = GetToKnow.shared
 
     var body: some View {
@@ -142,7 +146,9 @@ struct TasteProfilePage: View {
 
     private var page: some View {
         Group {
-            if record.isEmpty {
+            if record.isEmpty, isBuilding {
+                ProgressView("Working Out What You Watch…")
+            } else if record.isEmpty {
                 ContentUnavailableView("Nothing Yet", systemImage: "person.crop.circle.badge.questionmark",
                                        description: Text("This fills in as you watch."))
             } else {
@@ -222,6 +228,20 @@ struct TasteProfilePage: View {
                         }
                     }
                     part("Less Of", .avoid, record.avoid)
+                    if !takenOut.isEmpty || !notCounted.isEmpty {
+                        Section("Taken Out") {
+                            ForEach(takenOut, id: \.self) { name in
+                                LabeledContent(Topic.display(name)) {
+                                    Button("Put Back") { putBack([name]) }.settingsButton()
+                                }
+                            }
+                            if !notCounted.isEmpty {
+                                LabeledContent(counted(notCounted.count, "Video") + " Not Counted") {
+                                    Button("Count Again") { putBack(notCounted) }.settingsButton()
+                                }
+                            }
+                        }
+                    }
                     Section {
                         LabeledContent("Built From", value: "\(record.viewings.formatted()) viewings")
                         LabeledContent("Updated", value: relativeDate(record.built))
@@ -244,9 +264,25 @@ struct TasteProfilePage: View {
         .navigationTitle("What KoTube Knows")
         .task(id: know.rebuilt) {
             withAnimation(.smooth) { record = TasteProfile.saved() }
+            let signals = TasteSignals.load(Profiles.currentId)
+            takenOut = signals.removed.sorted()
+            notCounted = signals.ignored.sorted()
             // None yet, or one an earlier version made: made now (counting only, a moment).
-            if record.isEmpty, know.rebuilt == 0 { await know.rebuild(Profiles.currentId) }
+            if record.isEmpty, know.rebuilt == 0 {
+                isBuilding = true
+                await know.rebuild(Profiles.currentId)
+                isBuilding = false
+            }
         }
+    }
+
+    private func putBack(_ keys: [String]) {
+        keys.forEach { TasteSignals.restore($0) }
+        withAnimation(.smooth) {
+            takenOut.removeAll(where: keys.contains)
+            notCounted.removeAll(where: keys.contains)
+        }
+        Task { await know.rebuild(Profiles.currentId) }
     }
 
     @ViewBuilder private func part(_ title: String, _ part: TasteProfile.Part, _ entries: [TasteProfile.Entry], limit: Int = 8) -> some View {
@@ -281,24 +317,43 @@ private struct TasteEntryRow: View {
         NavigationLink {
             TasteEntryPage(part: part, entry: entry, name: Self.name(of: entry, in: part), record: record)
         } label: {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(Self.name(of: entry, in: part)).lineLimit(1)
-                    if let under = detail { Text(under).font(.footnote).foregroundStyle(.secondary).lineLimit(1) }
+            Group {
+                if typeSize.isAccessibilitySize {
+                    // Large text: one under another, the name in full.
+                    VStack(alignment: .leading, spacing: 6) {
+                        names(lines: nil)
+                        ProgressView(value: entry.weight).tint(.metubeRed)
+                    }
+                } else {
+                    HStack(spacing: 12) {
+                        names(lines: 2)
+                        Spacer(minLength: 8)
+                        ProgressView(value: entry.weight).tint(.metubeRed).frame(width: 80)
+                    }
                 }
-                if entry.trend > 0.3 {
-                    Image(systemName: "arrow.up.right").font(.caption.weight(.bold)).foregroundStyle(Color.metubeRed).accessibilityLabel("Rising")
-                }
-                Spacer(minLength: 8)
-                ProgressView(value: entry.weight)
-                    .tint(.metubeRed)
-                    .frame(width: 80)
-                    .accessibilityLabel("Strength")
             }
             .padding(.leading, isNested ? 16 : 0)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel([Self.name(of: entry, in: part), detail, entry.trend > 0.3 ? "rising" : nil].compactMap { $0 }.joined(separator: ", "))
+            .accessibilityValue("Strength \(entry.weight.formatted(.percent.precision(.fractionLength(0))))")
         }
-        .swipeActions { Button("Remove", role: .destructive) { Self.remove(entry) } }
+        // (Not by a full swipe: it's gone from the record at once.)
+        .swipeActions(allowsFullSwipe: false) { Button("Remove", role: .destructive) { Self.remove(entry) } }
         .contextMenu { Button("Remove", systemImage: "trash", role: .destructive) { Self.remove(entry) } }
+    }
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private func names(lines: Int?) -> some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(Self.name(of: entry, in: part)).lineLimit(lines)
+                if let under = detail { Text(under).font(.footnote).foregroundStyle(.secondary).lineLimit(lines.map { _ in 1 }) }
+            }
+            if entry.trend > 0.3 {
+                Image(systemName: "arrow.up.right").font(.caption.weight(.bold)).foregroundStyle(Color.metubeRed)
+            }
+        }
     }
 
     /// Under a field, what it mostly is; under a subject, what's narrower.
@@ -418,6 +473,9 @@ private struct TasteEntryPage: View {
             if !words.isEmpty {
                 Section { ForEach(words, id: \.self) { Text($0) } }
             }
+            if evidence == nil {
+                Section { ProgressView().frame(maxWidth: .infinity) }
+            }
             if let evidence {
                 if evidence.isEmpty, words.isEmpty {
                     Section { Text(part == .artists ? "From your Apple Music library." : "From another of your devices, whose history hasn't reached this one yet.").foregroundStyle(.muted) }
@@ -463,7 +521,7 @@ private struct TasteEvidenceSection: View {
                 Button { DeepLinkRouter.shared.open(.video(id: item.id, title: item.video.title)) } label: { row(item) }
                     .buttonStyle(.plain)
                     .accessibilityHint("Plays the video")
-                    .swipeActions { Button("Don't Count", systemImage: "minus.circle", role: .destructive) { ignore(item) } }
+                    .swipeActions(allowsFullSwipe: false) { Button("Don't Count", systemImage: "minus.circle", role: .destructive) { ignore(item) } }
                     .contextMenu { Button("Don't Count This Video", systemImage: "minus.circle", role: .destructive) { ignore(item) } }
             }
         } header: {
@@ -472,9 +530,12 @@ private struct TasteEvidenceSection: View {
     }
 
     private func ignore(_ item: TasteProfile.Evidence) {
-        TasteSignals.ignore(item.id)
         onIgnore(item.id)
-        Task { await GetToKnow.shared.rebuild(Profiles.currentId) }
+        let profile = Profiles.currentId
+        Task {
+            await TasteSignals.ignore(item.id, profile: profile)
+            await GetToKnow.shared.rebuild(profile)
+        }
     }
 
     private func row(_ item: TasteProfile.Evidence) -> some View {
@@ -524,7 +585,9 @@ private struct TasteSkillPage: View {
                     .accessibilityHidden(true)
                 }
                 .padding(.vertical, 4)
-                .accessibilityElement(children: .combine)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Level")
+                .accessibilityValue("\(TasteHabits.Level.name(level)), between Beginner and Advanced")
                 if let recent = skill.recent, abs(recent - skill.level) >= 0.3 {
                     LabeledContent("Lately", value: recent > skill.level ? "More Advanced" : "More Basic")
                 }
@@ -545,6 +608,9 @@ private struct TasteSkillPage: View {
                         }
                     }
                 }
+            }
+            if evidence == nil {
+                Section { ProgressView().frame(maxWidth: .infinity) }
             }
             if let evidence, !evidence.isEmpty {
                 TasteEvidenceSection(title: "Lessons", evidence: evidence, showsLevel: true) { video in

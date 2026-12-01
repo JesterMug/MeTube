@@ -472,6 +472,18 @@ extension EngineCheck {
                 expect("signs: the speed a kind is played at stands out, and isn't taken for liking it",
                        [withSigns.insights.contains { $0.title == "Tutorial at 1.5×" }, withSigns.topics.first { $0.name == "chess" }?.evidence == fielded.topics.first { $0.name == "chess" }?.evidence], [true, true])
                 expect("signs: one from a newer version, with its speed and channel, is read", (try? JSONDecoder().decode(TasteSignals.Sign.self, from: JSONEncoder().encode(spedSigns[3])))?.channelId ?? "-", "UCHarbor")
+                // Taken out, put back, taken out again: the latest word holds, whichever device said it.
+                let outEarly = tasteNow.addingTimeInterval(-300), backLate = tasteNow.addingTimeInterval(-100)
+                var outHere = TasteSignals.Store(), backThere = TasteSignals.Store()
+                outHere.removed = ["chess"]; outHere.ignored = ["vid1"]; outHere.removedAt = ["chess": outEarly, "vid1": outEarly]
+                backThere.restoredAt = ["chess": backLate]
+                outHere.restoredAt.merge(backThere.restoredAt) { max($0, $1) }
+                outHere.settle()
+                var outAgain = outHere
+                outAgain.removed.insert("chess"); outAgain.removedAt["chess"] = tasteNow
+                outAgain.settle()
+                expect("taste: put back on one device is back on the other, until it's taken out again",
+                       [outHere.removed.sorted(), outHere.ignored.sorted(), outAgain.removed.sorted()], [[], ["vid1"], ["chess"]])
                 expect("taste: shown as it's named", [Topic.display("garry's mod"), Topic.display("gaming pc"), Topic.display("formula 1"), Topic.display("lord of the rings")], ["Garry's Mod", "Gaming PC", "Formula 1", "Lord of the Rings"])
                 expect("taste: fields the model blurs are settled by what the video names",
                        [VideoNotes.settled(.gameplay, .gaming, subject: "chess", in: "Title: World Chess Championship recap").1.rawValue,
@@ -671,7 +683,7 @@ extension EngineCheck {
                 expect("music: a song's name from a title in Japanese quotation marks", AppleMusic.songName(inTitle: "YOASOBI「アイドル」 Official Music Video", artists: ["YOASOBI"]), "アイドル")
                 // What one device read is known on the others.
                 let synced = (0..<40).map { "sync\($0)" }
-                for id in synced { VideoNotes.add(VideoNote(kind: "music", topics: [], moods: ["relaxing"], energy: 0, seriousness: 0, isDark: false, read: Date(timeIntervalSince1970: 1_700_000_000)), for: id) }
+                for id in synced { VideoNotes.add(VideoNote(kind: "music", topics: [], area: "music", moods: ["relaxing"], energy: 0, seriousness: 0, isDark: false, read: Date(timeIntervalSince1970: 1_700_000_000)), for: id) }
                 let device = TasteSync.Notes(notes: VideoNotes.known(Set(synced)).notes, tried: ["gone": 2])
                 expect("notes: packed and unpacked the same", device.packed.flatMap(TasteSync.Notes.unpacked) == device, true)
                 var fuller = device.notes["sync1"]!

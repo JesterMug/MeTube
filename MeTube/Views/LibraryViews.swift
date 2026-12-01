@@ -159,7 +159,13 @@ struct HistoryEntry: Identifiable {
     var spentText: String? {
         guard seconds >= 60 else { return nil }
         let minutes = Int(seconds / 60)
-        return minutes >= 60 ? "\(minutes / 60) hr \(minutes % 60) min" : "\(minutes) min"
+        return minutes < 60 ? "\(minutes) min" : minutes % 60 == 0 ? "\(minutes / 60) hr" : "\(minutes / 60) hr \(minutes % 60) min"
+    }
+
+    /// The same, said in full: "1 hour, 5 minutes".
+    var spentSpoken: String? {
+        guard seconds >= 60 else { return nil }
+        return Duration.seconds(Int(seconds / 60) * 60).formatted(.units(allowed: [.hours, .minutes], width: .wide))
     }
 
     /// "Watched 12 min"; nil under a minute or unmeasured.
@@ -211,8 +217,13 @@ struct HistoryView: View {
         .navigationTitle("History")
         // The log is read off the main thread, when a video joins or leaves History.
         .task(id: "\(records.count)|\(records.first?.videoId ?? "")|\(removals)") {
+            // (An import changes the count again and again: read once it's settled.)
+            if !days.isEmpty { try? await Task.sleep(for: .milliseconds(400)) }
+            guard !Task.isCancelled else { return }
             let found = await LibraryMaintenance.background().historyDays(profile: Profiles.currentId)
-            if found != days { days = found }
+            guard !Task.isCancelled, found != days else { return }
+            days = found
+            daysStamp += 1
         }
         #if os(macOS)
         .navigationSubtitle(videoCount(records.count))
@@ -418,12 +429,17 @@ struct HistoryView: View {
     // MARK: Filtering and grouping
 
     /// Each day a video was watched, newest first: the days in the log, and the day History has for it.
+    /// Worked out once for each state of the list, however often it's asked for in a pass.
     private var entries: [HistoryEntry] {
+        let stamp = "\(records.count)|\(records.first?.videoId ?? "")|\(records.first?.lastWatched.timeIntervalSince1970 ?? 0)|\(daysStamp)"
+        if cache.stamp == stamp { return cache.entries }
         let calendar = Calendar.current
         var all: [HistoryEntry] = []
         all.reserveCapacity(records.count)
         var sorted = true
-        for record in records {
+        // (One row a video and day, even while two devices' copies of it haven't been made one.)
+        var seen = Set<String>()
+        for record in records where seen.insert(record.videoId).inserted {
             let latest = calendar.startOfDay(for: record.lastWatched)
             let logged = days[record.videoId] ?? []
             let today = logged.first { $0.day == latest }
@@ -435,8 +451,19 @@ struct HistoryView: View {
                 sorted = false
             }
         }
-        return sorted ? all : all.sorted { $0.at > $1.at }
+        cache.stamp = stamp
+        cache.entries = sorted ? all : all.sorted { $0.at > $1.at }
+        return cache.entries
     }
+
+    /// (Not observed: filling it doesn't redraw anything.)
+    private final class EntryCache {
+        var stamp = ""
+        var entries: [HistoryEntry] = []
+    }
+    @State private var cache = EntryCache()
+    /// Bumped whenever `days` changes.
+    @State private var daysStamp = 0
 
     private var visibleRecords: [HistoryEntry] {
         #if os(tvOS)
@@ -483,23 +510,37 @@ struct HistoryView: View {
     private func remove(_ items: [HistoryEntry]) {
         guard !items.isEmpty else { return }
         let all = Dictionary(grouping: entries, by: \.videoId)
+        var forgotten: [(id: String, days: Set<Date>?)] = []
         withAnimation(.smooth) {
             for gone in Dictionary(grouping: items, by: \.videoId).values {
-                let record = gone[0].record, goneDays = Set(gone.map(\.day))
-                let left = (all[record.videoId] ?? []).filter { !goneDays.contains($0.day) }
-                WatchLog.forget(videoId: record.videoId, days: goneDays, in: context)
-                TasteSignals.forget(record.videoId, days: left.isEmpty ? nil : goneDays)
-                days[record.videoId]?.removeAll { goneDays.contains($0.day) }
-                if let latest = left.map(\.at).max() {
-                    if gone.contains(where: \.isLatest) { record.lastWatched = latest }
+                let id = gone[0].videoId, goneDays = Set(gone.map(\.day))
+                let left = (all[id] ?? []).filter { !goneDays.contains($0.day) }
+                // (Every copy of it: another device's may not have been made one with this yet.)
+                let copies = records.filter { $0.videoId == id }
+                if let latest = left.max(by: { $0.at < $1.at }) {
+                    WatchLog.forget(videoId: id, days: goneDays, in: context)
+                    days[id]?.removeAll { goneDays.contains($0.day) }
+                    if gone.contains(where: \.isLatest) {
+                        // Where it was left belonged to the day that's gone.
+                        for record in copies { record.lastWatched = latest.at; record.position = 0 }
+                    }
                 } else {
-                    context.delete(record)
+                    // The last of it: everything in the log goes, seen here yet or not.
+                    WatchLog.forget(videoIds: [id], in: context)
+                    days[id] = nil
+                    copies.forEach(context.delete)
                 }
+                forgotten.append((id, left.isEmpty ? nil : goneDays))
             }
+            daysStamp += 1
             try? context.save()
         }
         let profile = Profiles.currentId
-        Task { await GetToKnow.shared.rebuild(profile) }
+        Task {
+            // Its signs first, then the record made again without them.
+            for item in forgotten { await TasteSignals.forget(item.id, days: item.days, profile: profile) }
+            await GetToKnow.shared.rebuild(profile)
+        }
         #if !os(tvOS)
         LibraryIndex.rebuild()
         #endif
@@ -615,6 +656,7 @@ private struct HistoryRow: View {
     let remove: () -> Void
     @Environment(\.videoTransition) private var transition
     @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .caption) private var timeColumn: CGFloat = 62
 
     private var video: VideoSummary { record.summary }
 
@@ -647,17 +689,18 @@ private struct HistoryRow: View {
                             Text(spent)
                                 .font(.caption2.weight(.semibold).monospacedDigit())
                                 .foregroundStyle(.secondary)
-                                .accessibilityLabel("Watched for \(spent)")
+                                .accessibilityLabel("Watched for \(entry.spentSpoken ?? spent)")
                         }
                     }
                     .lineLimit(1)
-                    .fixedSize()  // never broken mid-time at large text sizes
-                    .frame(minWidth: 44, alignment: .leading)
+                    .minimumScaleFactor(0.8)
+                    // One width for every row, so the pictures line up whatever's under the time.
+                    .frame(width: timeColumn, alignment: .leading)
                 }
                 VideoThumbnail(video: video, progress: entry.isLatest ? record.progress : nil, cornerRadius: 10, maxPixels: 400)
                     .frame(width: typeSize.isAccessibilitySize ? 110 : 124)
                     #if os(iOS)
-                    .zoomSource(id: video.id, in: NowPlaying.shared.model?.summary.id == video.id ? nil : transition)
+                    .zoomSource(id: video.id, in: NowPlaying.shared.model?.summary.id == video.id || !entry.isLatest ? nil : transition)  // (one place to open from: its latest day)
                     #endif
                 VStack(alignment: .leading, spacing: 3) {
                     Text(video.displayTitle).font(.subheadline.weight(.semibold)).lineLimit(2)
@@ -934,7 +977,7 @@ private struct HistoryCard: View {
     private var thumbnail: some View {
         VideoThumbnail(video: video, progress: entry.isLatest ? record.progress : nil)
             #if os(iOS)
-            .zoomSource(id: video.id, in: NowPlaying.shared.model?.summary.id == video.id ? nil : transition)
+            .zoomSource(id: video.id, in: NowPlaying.shared.model?.summary.id == video.id || !entry.isLatest ? nil : transition)  // (one place to open from: its latest day)
             #endif
             .overlay {
                 // Dim what's picked, so the checkmarks read at a glance.

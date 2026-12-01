@@ -128,7 +128,8 @@ enum TopPicks {
         // And one from next to what's watched: a subject near a favourite, not yet in the record.
         var nearby: [(video: VideoSummary, subject: TasteNearby.Subject)] = []
         #if !os(tvOS)
-        for subject in await TasteNearby.subjects(for: TasteProfile.current(), profile: Profiles.currentId).prefix(2) {
+        // (Named ahead of time, with the day's record: nothing here waits for the model.)
+        for subject in (TasteNearby.known(Profiles.currentId) ?? []).prefix(2) {
             guard let results = try? await YouTubeEngine.shared.search(subject.name).videos else { continue }
             nearby += results.prefix(12).map { ($0, subject) }
         }

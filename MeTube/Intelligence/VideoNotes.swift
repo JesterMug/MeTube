@@ -267,7 +267,8 @@ enum VideoNotes {
             // What's said in it has been heard since: read again, with that.
             if note.outline == nil, known.heard?[id] != nil { return false }
             #endif
-            return note.version >= VideoNote.version
+            // (Its field gone: passed on by a device with an earlier version, which can't keep one.)
+            return note.version >= VideoNote.version && note.area != nil
         }
     }
 
@@ -506,7 +507,7 @@ enum VideoNotes {
             let specific = Topic.tidy([what.specific]).first.flatMap { $0 == subject || subject == nil ? nil : $0 }
             let topics = Topic.tidy([what.subject, what.specific] + what.others)
             let channel = material.channel
-            return VideoNote(kind: kind.rawValue, topics: topics, area: isSong ? Area.music.rawValue : (field == .other ? nil : field.rawValue), specific: specific,
+            return VideoNote(kind: kind.rawValue, topics: topics, area: isSong ? Area.music.rawValue : field.rawValue, specific: specific,
                       moods: Array(Set(feel.moods.map(\.rawValue))).sorted(),
                       energy: feel.energy.rawValue, seriousness: feel.tone.rawValue,
                       isDark: feel.isDark || [.trueCrime, .horror].contains(field) || feel.moods.contains(.dark) || feel.moods.contains(.scary),
@@ -532,10 +533,10 @@ enum VideoNotes {
         }
         // The model's own caution is a word about the video: kept as dark and serious, with nothing else claimed.
         if case LanguageModelError.guardrailViolation? = last {
-            return .note(VideoNote(kind: "other", topics: [], moods: [], energy: 1, seriousness: 2, isDark: true, era: era, language: language, outline: outline))
+            return .note(VideoNote(kind: "other", topics: [], area: "other", moods: [], energy: 1, seriousness: 2, isDark: true, era: era, language: language, outline: outline))
         }
         if case LanguageModelError.unsupportedLanguageOrLocale? = last {
-            return .note(VideoNote(kind: "other", topics: [], moods: [], energy: 1, seriousness: 1, isDark: false, era: era, language: language, outline: outline))
+            return .note(VideoNote(kind: "other", topics: [], area: "other", moods: [], energy: 1, seriousness: 1, isDark: false, era: era, language: language, outline: outline))
         }
         return .unreadable
     }

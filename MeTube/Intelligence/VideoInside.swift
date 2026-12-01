@@ -2,6 +2,7 @@
 import CoreGraphics
 import Foundation
 import NaturalLanguage
+import os
 
 /// What happens inside a video: what's said across the whole of it, from its captions, and a few
 /// stills from along it. Read with the rest of it (`VideoNotes`), and not kept beyond a few words.
@@ -45,7 +46,8 @@ enum VideoInside {
             }
             // (A little while in, so nothing's spent on a video that's left at once.)
             try? await Task.sleep(for: .seconds(30))
-            guard mayListen, let manifest, VideoNotes.heard(details.id) == nil, Listening.take() else { return }
+            guard mayListen, let manifest, VideoNotes.heard(details.id) == nil, await MainActor.run(body: { PlaybackSession.current?.videoId == details.id }),
+                  Listening.take() else { return }
             guard let heard = try? await DeviceCaptions.samples(manifest: manifest, count: sections, seconds: 20),
                   let said = said(heard, length: Double(length), replayed: nil) else { return }
             Log.intelligence.notice("heard \(heard.count, privacy: .public) lines of a video by ear")
@@ -80,12 +82,16 @@ enum VideoInside {
         /// One of today's, if any are left.
         static func take(now: Date = .now) -> Bool {
             let today = Int(now.timeIntervalSince1970 / 86_400)
-            let kept = UserDefaults.standard.array(forKey: key) as? [Int] ?? []
-            let used = kept.first == today ? kept.last ?? 0 : 0
-            guard used < most else { return false }
-            UserDefaults.standard.set([today, used + 1], forKey: key)
-            return true
+            return lock.withLock {
+                let kept = UserDefaults.standard.array(forKey: key) as? [Int] ?? []
+                let used = kept.first == today ? kept.last ?? 0 : 0
+                guard used < most else { return false }
+                UserDefaults.standard.set([today, used + 1], forKey: key)
+                return true
+            }
         }
+
+        private static let lock = OSAllocatedUnfairLock()
     }
 
     /// The language it's spoken in, as near as can be told: the title's, then the device's, then English.

@@ -184,7 +184,7 @@ struct TasteHabits: Codable, Sendable, Equatable {
                 if now.timeIntervalSince(at) < 60 * 86_400 { skill.recentSum += Double(level); skill.recentCount += 1 }
                 skill.first = min(skill.first, at)
                 skill.last = max(skill.last, at)
-                if let area = found.area { skill.areas[area, default: 0] += 1 }
+                if let area = found.area, area != "other" { skill.areas[area, default: 0] += 1 }
                 // What's narrower: said to be, or the next thing it's about.
                 for part in ([found.specific].compactMap { $0 } + found.topics.dropFirst()).prefix(2) where Topic.key(part) != key && !Topic.isGeneral(part) {
                     let partKey = Topic.key(part), old = skill.parts[partKey] ?? (part, 0, 0)

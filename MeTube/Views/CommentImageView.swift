@@ -13,6 +13,8 @@ struct CommentImageView: View {
     var plays = true
     @State private var player = AnimatedImagePlayer()
     @State private var asked = false
+    /// Stopped by hand: it stays stopped when it comes back on screen.
+    @State private var paused = false
     @State private var visible = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
@@ -24,25 +26,56 @@ struct CommentImageView: View {
 
     /// Loaded without being asked, except while saving data.
     private var loadsItself: Bool { !DataSaver.isActive }
-    private var mayMove: Bool { plays && image.animated && (asked || !reduceMotion) }
+    private var waitsToLoad: Bool { !loadsItself && !asked }
+    private var mayMove: Bool { plays && image.animated && !paused && (asked || !reduceMotion) }
     private var kind: String { image.animated ? "GIF" : "Picture" }
+    /// Pressing it does something: loads it, tries again, or plays and pauses it.
+    private var isControl: Bool { plays && (player.failed || waitsToLoad || image.animated) }
 
     var body: some View {
+        Group {
+            if isControl {
+                Button(action: toggle) { picture }
+                    #if os(tvOS)
+                    .buttonStyle(.card)
+                    #else
+                    .buttonStyle(.plain)
+                    #endif
+                    .accessibilityLabel(label)
+                    .accessibilityValue(image.animated && player.frame != nil ? (player.isPlaying ? "Playing" : "Paused") : "")
+                    .accessibilityHint(player.failed ? "Tries again" : waitsToLoad ? "Loads it" : player.isPlaying ? "Pauses it" : "Plays it")
+            } else {
+                picture
+                    .accessibilityElement()
+                    .accessibilityLabel(label)
+                    .accessibilityAddTraits(.isImage)
+            }
+        }
+        .onAppear { visible = true; update() }
+        .onDisappear { visible = false; player.pause() }
+        .onChange(of: scenePhase) { update() }
+        .onChange(of: reduceMotion) { update() }
+    }
+
+    private var label: String { player.failed ? "\(kind) unavailable" : waitsToLoad ? "Show \(kind)" : kind }
+
+    private var picture: some View {
         let size = fitted
-        ZStack {
+        return ZStack {
             RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.quaternary)
             if let frame = player.frame {
                 Image(decorative: frame, scale: 1).resizable().aspectRatio(contentMode: .fill)
                     .transition(.opacity)
             } else if player.failed {
-                Label("\(kind) unavailable", systemImage: "photo").font(.caption).foregroundStyle(.muted)
-            } else if !loadsItself && !asked {
-                Label("Show \(kind)", systemImage: "arrow.down.circle").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                note("\(kind) unavailable", "arrow.clockwise")
+            } else if waitsToLoad {
+                note("Show \(kind)", "arrow.down.circle")
             } else {
                 ProgressView().controlSize(.small)
             }
         }
-        .frame(width: size.width, height: size.height)
+        // (Before there's a picture, wide enough for its words.)
+        .frame(width: player.frame == nil ? max(size.width, min(maxWidth, 120)) : size.width, height: size.height)
         .clipShape(.rect(cornerRadius: 14, style: .continuous))
         .overlay(alignment: .bottomLeading) {
             // Still: it says what it is, and that it can move.
@@ -53,29 +86,36 @@ struct CommentImageView: View {
                     .background(.black.opacity(0.55), in: .capsule)
                     .foregroundStyle(.white)
                     .padding(8)
+                    .accessibilityHidden(true)
             }
         }
         .contentShape(.rect(cornerRadius: 14, style: .continuous))
-        #if !os(tvOS)
-        .onTapGesture {
-            asked = true
-            if player.isPlaying { player.pause() } else { update() }
-        }
-        #endif
-        .onAppear { visible = true; update() }
-        .onDisappear { visible = false; player.pause() }
-        .onChange(of: scenePhase) { update() }
-        .onChange(of: reduceMotion) { update() }
         .animation(.smooth(duration: 0.2), value: player.frame == nil)
-        .accessibilityElement()
-        .accessibilityLabel(kind)
-        .accessibilityAddTraits(image.animated && plays ? .isButton : .isImage)
-        .accessibilityHint(image.animated && plays ? (player.isPlaying ? "Pauses it" : "Plays it") : "")
+    }
+
+    private func note(_ text: String, _ symbol: String) -> some View {
+        ViewThatFits {
+            Label(text, systemImage: symbol)
+            Image(systemName: symbol)
+        }
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 6)
     }
 
     private var fitted: CGSize {
         let width = min(maxWidth, maxHeight * aspect)
         return CGSize(width: width, height: width / aspect)
+    }
+
+    private func toggle() {
+        if player.failed {
+            player.retry()
+        } else if !waitsToLoad, image.animated {
+            paused = player.isPlaying
+        }
+        asked = true
+        update()
     }
 
     private func update() {
@@ -110,6 +150,8 @@ final class AnimatedImagePlayer {
 
     func show(_ address: String, moving: Bool) {
         if let data { return moving ? play(data) : pause() }
+        // (Asked for again while it's still coming: the latest word on whether it's to move is the one kept.)
+        wanted = moving
         guard loading == nil, !failed, let url = URL(string: address) else { return }
         loading = Task {
             let found = await Self.fetch(url)
@@ -118,12 +160,17 @@ final class AnimatedImagePlayer {
             data = found.data
             if frame == nil { frame = found.first }
             // (Gone from the screen meanwhile: `pause` has been called, and nothing starts.)
-            if moving, wanted { play(found.data) }
+            if wanted { play(found.data) }
         }
-        wanted = true
     }
 
+    /// On screen and meant to move, as last said.
     @ObservationIgnored private var wanted = false
+
+    isolated deinit { running?.stop() }
+
+    /// After it couldn't be fetched: asked for again.
+    func retry() { failed = false }
 
     func pause() {
         wanted = false
@@ -139,7 +186,8 @@ final class AnimatedImagePlayer {
         running = token
         isPlaying = true
         let status = CGAnimateImageDataWithBlock(data as CFData, nil) { [weak self] _, image, stop in
-            if token.isStopped { stop.pointee = true; return }
+            // (Stopped, or nobody left to show it to.)
+            if token.isStopped || self == nil { stop.pointee = true; return }
             // (The system calls back on the main thread; were it ever not to, the frame still arrives there.)
             if Thread.isMainThread {
                 MainActor.assumeIsolated { if let self, self.running === token { self.frame = image } }

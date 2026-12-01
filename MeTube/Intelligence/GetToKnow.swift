@@ -350,6 +350,10 @@ final class GetToKnow {
             await LibraryMaintenance.background().publishTaste(record, profile: profile)
         }
         #endif
+        #if !os(tvOS)
+        // With the day's themes: what's next to the most watched, for Top Picks to look beyond with.
+        if themes, profile == Profiles.currentId { _ = await TasteNearby.subjects(for: record, profile: profile) }
+        #endif
         UserDefaults.standard.set(Date.now.timeIntervalSince1970, forKey: "\(Self.builtKey).\(profile)")
         rebuilt += 1
         TasteChanges.shared.changed()
@@ -515,7 +519,7 @@ extension LibraryMaintenance {
             let isBehind: Bool = switch part {
             case .topics: !viewing.isMusic && (note?.topics.contains { Topic.key($0) == key } ?? false)
             case .formats: !viewing.isMusic && (usual[viewing.videoId] ?? note?.kind) == name
-            case .areas: !viewing.isMusic && note?.area == name
+            case .areas: !viewing.isMusic && note?.area == name && name != "other"
             case .skills: !viewing.isMusic && note?.level != nil && ["tutorial", "lecture", "explainer"].contains(note?.kind ?? "") && note?.topics.first.map(Topic.key) == key
             case .moods: !viewing.isMusic && (note?.moods.contains(name) ?? false)
             case .people: !viewing.isMusic && (note?.people.contains { TasteProfile.personKey($0) == person } ?? false)

@@ -53,6 +53,8 @@ extension VideoNote {
     /// Read by a later version, or with what's said in it, or later.
     func isFuller(than other: VideoNote) -> Bool {
         if version != other.version { return version > other.version }
+        // (One that's been through a device that couldn't keep its field is the lesser.)
+        if (area != nil) != (other.area != nil) { return area != nil }
         if (outline != nil) != (other.outline != nil) { return outline != nil }
         if (style != nil) != (other.style != nil) { return style != nil }
         return read > other.read

@@ -361,6 +361,17 @@ enum TasteSignals {
         var erased: Date?
         /// Videos not to be counted ("Don't Count This Video").
         var ignored: Set<String> = []
+        /// When each name or video was taken out, and when it was put back: the later word holds, on every device.
+        var removedAt: [String: Date] = [:]
+        var restoredAt: [String: Date] = [:]
+
+        /// What's been put back since it was taken out is in again.
+        mutating func settle() {
+            for (key, back) in restoredAt where back >= (removedAt[key] ?? .distantPast) {
+                removed.remove(key)
+                ignored.remove(key)
+            }
+        }
         /// Videos taken out of History: their signs from then (all of them up to `to`, or one day's) stay gone on every device.
         var forgotten: [Forgotten] = []
 
@@ -378,9 +389,11 @@ enum TasteSignals {
             erased = try values.decodeIfPresent(Date.self, forKey: .erased)
             forgotten = try values.decodeIfPresent([Forgotten].self, forKey: .forgotten) ?? []
             ignored = try values.decodeIfPresent(Set<String>.self, forKey: .ignored) ?? []
+            removedAt = try values.decodeIfPresent([String: Date].self, forKey: .removedAt) ?? [:]
+            restoredAt = try values.decodeIfPresent([String: Date].self, forKey: .restoredAt) ?? [:]
         }
 
-        private enum CodingKeys: String, CodingKey { case said, removed, signs, plays, found, erased, forgotten, ignored }
+        private enum CodingKeys: String, CodingKey { case said, removed, signs, plays, found, erased, forgotten, ignored, removedAt, restoredAt }
 
         /// Without what was taken out of History.
         mutating func dropForgotten() {
@@ -403,6 +416,8 @@ enum TasteSignals {
             try values.encodeIfPresent(erased, forKey: .erased)
             if !forgotten.isEmpty { try values.encode(forgotten, forKey: .forgotten) }
             if !ignored.isEmpty { try values.encode(ignored.sorted(), forKey: .ignored) }
+            if !removedAt.isEmpty { try values.encode(removedAt, forKey: .removedAt) }
+            if !restoredAt.isEmpty { try values.encode(restoredAt, forKey: .restoredAt) }
         }
 
         var isEmpty: Bool { said.isEmpty && removed.isEmpty && signs.isEmpty && plays.isEmpty && found.isEmpty && erased == nil && forgotten.isEmpty && ignored.isEmpty }
@@ -433,6 +448,10 @@ enum TasteSignals {
             store.plays = Array(store.plays.sorted { $0.at < $1.at }.suffix(300))
             store.found = Array(store.found.sorted { $0.at < $1.at }.suffix(300))
             store.forgotten = Array(store.forgotten.sorted { $0.to < $1.to }.suffix(400))
+            for keep in [\Store.removedAt, \Store.restoredAt] where store[keyPath: keep].count > 800 {
+                store[keyPath: keep] = Dictionary(uniqueKeysWithValues: store[keyPath: keep].sorted { $0.value > $1.value }.prefix(600).map { ($0.key, $0.value) })
+            }
+            store.settle()
             store.dropForgotten()
             if let data = try? JSONEncoder().encode(store) { TasteProfile.write(data, to: file(profile)) }
         }
@@ -480,29 +499,41 @@ enum TasteSignals {
 
     /// Taken out of History: the small signs from its watching go too (what was said outright stays, until
     /// it's taken back). `days` nil: all of it, up to now.
-    static func forget(_ videoId: String, days: Set<Date>?, profile: String = Profiles.currentId) {
+    static func forget(_ videoId: String, days: Set<Date>?, profile: String = Profiles.currentId) async {
         let spans: [Forgotten] = days.map { days in
             days.map { Forgotten(videoId: videoId, from: $0, to: Calendar.current.date(byAdding: .day, value: 1, to: $0) ?? $0.addingTimeInterval(86_400)) }
         } ?? [Forgotten(videoId: videoId, from: .distantPast, to: .now)]
-        Task.detached(priority: .utility) {
+        // (A file: off the main thread, and done before the record is made again.)
+        await Task.detached(priority: .userInitiated) {
             change(profile) { store in
                 if days == nil { store.forgotten.removeAll { $0.videoId == videoId } }
                 store.forgotten += spans
             }
-        }
+        }.value
     }
 
     /// "Don't Count This Video": out of the record, and what was said of it with it.
-    static func ignore(_ videoId: String, profile: String = Profiles.currentId) {
-        change(profile) { store in
-            store.ignored.insert(videoId)
-            store.said.removeAll { $0.videoId == videoId }
-            store.signs.removeAll { $0.videoId == videoId }
-        }
+    static func ignore(_ videoId: String, profile: String = Profiles.currentId) async {
+        await Task.detached(priority: .userInitiated) {
+            change(profile) { store in
+                store.ignored.insert(videoId)
+                store.removedAt[videoId] = .now
+                store.said.removeAll { $0.videoId == videoId }
+                store.signs.removeAll { $0.videoId == videoId }
+            }
+        }.value
     }
 
     static func remove(_ name: String, profile: String = Profiles.currentId) {
-        change(profile) { $0.removed.insert(name) }
+        change(profile) { store in
+            store.removed.insert(name)
+            store.removedAt[name] = .now
+        }
+    }
+
+    /// Put back: a name taken out of the record, or a video told not to count.
+    static func restore(_ key: String, profile: String = Profiles.currentId) {
+        change(profile) { $0.restoredAt[key] = .now }
     }
 
     /// Everything both this device and another know; the newest word on a video wins.
@@ -511,7 +542,8 @@ enum TasteSignals {
             guard let theirs else { return }
             let erased = [store.erased, theirs.erased].compactMap { $0 }.max()
             // Erased on the other device: what was here before that goes too.
-            if let cut = theirs.erased, store.erased.map({ $0 < cut }) ?? true { store.removed = [] }
+            let erasedThere = theirs.erased.map { cut in store.erased.map { $0 < cut } ?? true } ?? false
+            if erasedThere { store.removed = []; store.ignored = [] }
             store.erased = erased
             var words: [String: Said] = [:]
             for said in (store.said + theirs.said).sorted(by: { $0.at < $1.at }) { words[said.videoId] = said }
@@ -521,8 +553,11 @@ enum TasteSignals {
             for play in theirs.plays where !store.plays.contains(play) { store.plays.append(play) }
             for way in theirs.found where !store.found.contains(way) { store.found.append(way) }
             for span in theirs.forgotten where !store.forgotten.contains(span) { store.forgotten.append(span) }
-            if theirs.erased.map({ cut in store.erased.map { $0 < cut } ?? true }) ?? false { store.ignored = [] }
             store.ignored.formUnion(theirs.ignored)
+            store.removedAt.merge(theirs.removedAt) { max($0, $1) }
+            store.restoredAt.merge(theirs.restoredAt) { max($0, $1) }
+            if let erased { store.removedAt = store.removedAt.filter { $0.value > erased }; store.restoredAt = store.restoredAt.filter { $0.value > erased } }
+            store.settle()
             store.said.removeAll { store.ignored.contains($0.videoId) }
             store.signs.removeAll { store.ignored.contains($0.videoId) }
             // (Forgotten before everything was erased: nothing left for it to cover.)
@@ -673,7 +708,7 @@ extension TasteProfile {
             } else {
                 let id = viewing.videoId
                 for topic in found?.topics ?? [] { addTopic(topic, weight, at: viewing.startedAt, to: &topics, video: id) }
-                if let area = found?.area {
+                if let area = found?.area, area != "other" {
                     add(area, weight, at: viewing.startedAt, to: &areas, video: id)
                     for topic in found?.topics ?? [] { filed[Topic.key(topic), default: [:]][area, default: 0] += 1 }
                 }

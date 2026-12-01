@@ -204,7 +204,7 @@ extension LibraryMaintenance {
     /// For History: the days each video was watched on, newest first.
     func historyDays(profile: String) -> [String: [HistoryDay]] {
         var descriptor = FetchDescriptor<WatchSession>(predicate: #Predicate { $0.profileId == profile }, sortBy: [SortDescriptor(\.startedAt, order: .reverse)])
-        descriptor.propertiesToFetch = [\.videoId, \.startedAt, \.seconds, \.source]
+        descriptor.propertiesToFetch = [\.sessionId, \.copyId, \.videoId, \.startedAt, \.seconds, \.source]
         let calendar = Calendar.current
         var found: [String: [HistoryDay]] = [:]
         var dayStart = Date.distantFuture, dayEnd = Date.distantFuture

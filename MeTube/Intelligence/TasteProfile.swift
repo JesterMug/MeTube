@@ -186,6 +186,9 @@ struct TasteProfile: Codable, Sendable, Equatable {
         if let note, let kind = formats.first(where: { $0.name == note.kind }), kind.weight > 0.3 {
             found.append(("You often watch this kind of video", kind.weight * 0.6))
         }
+        if shared.isEmpty, let area = note?.area, let field = areas.first(where: { $0.name == area }), field.weight > 0.4 {
+            found.append(("You watch a lot of \(Self.areaName(area).lowercased())", field.weight * 0.5))
+        }
         let artist = artist(video.author.map(WatchKind.artistName(fromChannel:)))
         if artist > 0.15, let author = video.author { found.append(("You listen to \(WatchKind.artistName(fromChannel: author))", artist)) }
         return found.sorted { $0.1 > $1.1 }.prefix(3).map(\.0)
@@ -550,19 +553,30 @@ extension TasteProfile {
         var liked = false
         /// Its time was measured, not guessed at.
         var isMeasured = true
+        /// How much it says: 1 for a like; less for a video kept in a playlist, less again for one put by for later.
+        var worth = 1.0
+    }
+
+    /// A channel subscribed to: chosen, whatever's been watched of it.
+    struct Followed: Sendable {
+        var channelId: String
+        var name: String
+        var at: Date
     }
 
     private static let halfLife: TimeInterval = 45 * 86_400
 
     /// Pure: the same viewings always make the same record.
     static func build(from viewings: [Viewing], said: [TasteSignals.Said] = [], signs: [TasteSignals.Sign] = [], plays: [TasteSignals.Play] = [], found ways: [TasteSignals.Found] = [], passedOver: [String: Date] = [:], artists library: [String: Double] = [:],
-                      removed: Set<String> = [], now: Date = .now,
+                      following: [Followed] = [], removed: Set<String> = [], now: Date = .now,
                       note read: (String) -> VideoNote? = VideoNotes.of) -> TasteProfile {
         // Each video as it was read, but for the kind of an odd one out (see `kinds`).
         let usual = kinds(of: viewings, note: read)
         func note(_ id: String) -> VideoNote? {
             guard var found = read(id) else { return nil }
             if let kind = usual[id] { found.kind = kind }
+            // Read before kinds and fields were told apart, and not yet read again: its "kind" may be a field.
+            if found.version < 3, Self.onceKinds.contains(found.kind) { found.kind = "other" }
             return found
         }
         struct Tally { var weight = 0.0, recent = 0.0, before = 0.0, count = 0, first = Date.distantFuture, last = Date.distantPast, videos: [String: Int] = [:] }
@@ -630,7 +644,7 @@ extension TasteProfile {
             let share = viewing.seconds <= 0 ? 0.5 : min(1, viewing.seconds / max(60, Double(viewing.length ?? 600)))
             // Looked for, or only what came next.
             let how = viewing.liked ? 1 : cameBy[viewing.videoId].flatMap(FoundWay.worth) ?? 1
-            let weight = fade * ((viewing.liked ? 1.2 : 0.25) + share) * how
+            let weight = fade * ((viewing.liked ? 1.2 : 0.25) + share) * how * viewing.worth
             record.viewings += 1
             let found = note(viewing.videoId)
             if let found, !found.topics.isEmpty || found.genre != nil { record.understood += 1 }
@@ -726,6 +740,11 @@ extension TasteProfile {
         for (id, since) in passedOver where !opened.contains(id) {
             for topic in note(id)?.topics ?? [] { addTopic(topic, 0.2, at: since, to: &avoid, video: id) }
         }
+        // Subscribed to: a steady word for the channel, however lately it was watched.
+        for channel in following where !channel.channelId.isEmpty && !removed.contains(channel.name) {
+            names[channel.channelId] = names[channel.channelId] ?? channel.name
+            add(channel.channelId, 0.5, at: min(channel.at, now), to: &channels)
+        }
         // The Apple Music library, where it was allowed: artists someone chose to keep.
         for (artist, weight) in library { add(artist, weight, at: now.addingTimeInterval(-15 * 86_400), to: &artists) }
 
@@ -787,6 +806,14 @@ extension TasteProfile {
             .sorted { ($0.weight, $1.name) > ($1.weight, $0.name) }
         record.current = record.topics.filter { $0.trend > 0.25 && $0.last >= fortnight && (wanted[$0.name] ?? 0) > 0.15 }.prefix(10).map { $0 }
         record.insights = insights(in: record, now: now)
+        // Gone back to again and again: on days of their own, so a video left and picked up isn't one.
+        var days: [String: (title: String, days: Set<Int>)] = [:]
+        for viewing in viewings where !viewing.liked && !viewing.isMusic && viewing.seconds >= 60 && !viewing.title.isEmpty {
+            days[viewing.videoId, default: (viewing.title, [])].days.insert(Int(viewing.startedAt.timeIntervalSince1970 / 86_400))
+        }
+        if let again = days.values.filter({ $0.days.count >= 3 }).max(by: { ($0.days.count, $1.title) < ($1.days.count, $0.title) }), record.insights.count < 8 {
+            record.insights.append(Insight(title: "Watched on \(again.days.count) Days", detail: again.title, symbol: "arrow.counterclockwise"))
+        }
         return record
     }
 }
@@ -882,6 +909,10 @@ extension TasteProfile {
         let key = personKey(person)
         return key == personKey(channel) || key == personKey(WatchKind.artistName(fromChannel: channel))
     }
+
+    /// What an earlier version called kinds, and are fields now.
+    private static let onceKinds: Set<String> = ["sport", "fitness", "cooking", "travel", "nature", "science", "technology", "history", "art", "craft", "trueCrime",
+                                                 "horror", "motivation", "business", "spirituality", "kids", "gamingTalk"]
 
     /// The kind of a video that's unlike the rest of its channel's. A channel that's nearly all one kind
     /// (commentary, say) is taken to be that for the odd video read as nothing in particular, or as a kind
@@ -990,17 +1021,25 @@ extension LibraryMaintenance {
                                  startedAt: session.startedAt, seconds: session.countedSeconds, length: session.knownLength,
                                  isMusic: classifier.kind(of: session.viewing) == WatchKind.music, isMeasured: !session.isEstimated && session.seconds > 0)
         }
-        let liked = Playlist.likedId
-        var likes = FetchDescriptor<PlaylistItem>(predicate: #Predicate { $0.profileId == profile && $0.playlistId == liked },
-                                                  sortBy: [SortDescriptor(\.addedAt, order: .reverse)])
-        likes.fetchLimit = 500
-        for item in (try? modelContext.fetch(likes)) ?? [] {
+        // Liked, kept in a playlist, or put by for later: each chosen, in its measure.
+        let liked = Playlist.likedId, later = Playlist.watchLaterId
+        var kept = FetchDescriptor<PlaylistItem>(predicate: #Predicate { $0.profileId == profile }, sortBy: [SortDescriptor(\.addedAt, order: .reverse)])
+        kept.fetchLimit = 1_500
+        var counted = Set<String>()
+        for item in ((try? modelContext.fetch(kept)) ?? []).sorted(by: { ($0.playlistId == liked ? 0 : 1, $1.addedAt) < ($1.playlistId == liked ? 0 : 1, $0.addedAt) })
+        where counted.insert(item.videoId).inserted {
             let music = classifier.kind(of: WatchKind.Viewing(videoId: item.videoId, title: item.title, channelId: item.channelId,
                                                               channelName: item.author, length: item.lengthSeconds, tagged: nil)) == WatchKind.music
             viewings.append(TasteProfile.Viewing(videoId: item.videoId, title: item.title, channelId: item.channelId, channelName: item.author,
-                                                 startedAt: item.addedAt, seconds: 0, length: item.lengthSeconds, isMusic: music, liked: true))
+                                                 startedAt: item.addedAt, seconds: 0, length: item.lengthSeconds, isMusic: music, liked: true,
+                                                 worth: item.playlistId == liked ? 1 : item.playlistId == later ? 0.3 : 0.6))
         }
         return viewings
+    }
+
+    private func following(profile: String) -> [TasteProfile.Followed] {
+        ((try? modelContext.fetch(FetchDescriptor<Subscription>(predicate: #Predicate { $0.profileId == profile }))) ?? [])
+            .map { TasteProfile.Followed(channelId: $0.channelId, name: $0.name, at: $0.subscribedAt) }
     }
 
     /// Over all the years there are.
@@ -1020,7 +1059,7 @@ extension LibraryMaintenance {
         let signals = TasteSignals.load(profile)
         var record = TasteProfile.build(from: tasteViewings(profile: profile).filter { !signals.ignored.contains($0.videoId) }, said: signals.said, signs: signals.signs, plays: signals.plays, found: signals.found,
                                         passedOver: TastePassedOver.left(profile),
-                                        artists: AppleMusicLibrary.artists(profile), removed: signals.removed)
+                                        artists: AppleMusicLibrary.artists(profile), following: following(profile: profile), removed: signals.removed)
         record.habits.seasons = seasons(profile: profile)
         record.themes = TasteProfile.saved(profile).themes.filter { theme in theme.topics.contains { name in record.topics.contains { $0.name == name } } }
         if let theirs = syncedTaste(profile: profile, over: record) {

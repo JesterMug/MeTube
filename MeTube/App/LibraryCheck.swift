@@ -452,6 +452,13 @@ extension EngineCheck {
                            VideoNotes.add(inField, for: "fitcheck-in"); VideoNotes.add(elsewhere, for: "fitcheck-out")
                            return fielded.fit(noteVideo("fitcheck-in", "A")) > fielded.fit(noteVideo("fitcheck-out", "B")) && fielded.matcher().fit(noteVideo("fitcheck-in", "A")) == fielded.fit(noteVideo("fitcheck-in", "A"))
                        }(), true)
+                var inPlaylist = viewing("whale#9", 3)
+                inPlaylist.liked = true; inPlaylist.seconds = 0; inPlaylist.worth = 0.6
+                var forLater = inPlaylist
+                forLater.videoId = "chess#9"; forLater.worth = 0.3
+                let byChoice = TasteProfile.build(from: [inPlaylist, forLater, viewing("whale#1", 5), viewing("chess#1", 5)], following: [TasteProfile.Followed(channelId: "UCsub", name: "Subscribed", at: tasteNow)],
+                                                now: tasteNow, note: { tasteNotes[$0.split(separator: "#").first.map(String.init) ?? ""] })
+                expect("taste: kept in a playlist says more than put by for later; a subscription counts", [byChoice.topics.map(\.name), byChoice.channels.map(\.name).filter { $0 == "Subscribed" }], [["whale", "chess"], ["Subscribed"]])
                 expect("taste: shown as it's named", [Topic.display("garry's mod"), Topic.display("gaming pc"), Topic.display("formula 1"), Topic.display("lord of the rings")], ["Garry's Mod", "Gaming PC", "Formula 1", "Lord of the Rings"])
                 expect("taste: fields the model blurs are settled by what the video names",
                        [VideoNotes.settled(.gameplay, .gaming, subject: "chess", in: "Title: World Chess Championship recap").1.rawValue,

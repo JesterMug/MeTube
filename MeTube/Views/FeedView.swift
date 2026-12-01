@@ -666,6 +666,7 @@ private struct HeroPage: View {
             // Back to the start: it stays in History, and no longer counts as started.
             Button("Remove from Continue Watching", systemImage: "minus.circle") {
                 withAnimation(.smooth(duration: 0.3)) {
+                    WatchLog.leave([record.videoId])
                     record.position = 0
                     try? context.save()
                 }
@@ -916,6 +917,7 @@ struct MacContinueHero: View {
             // Back to the start: it stays in History, and no longer counts as started.
             Button("Remove from Continue Watching", systemImage: "minus.circle") {
                 withAnimation(.smooth(duration: 0.3)) {
+                    WatchLog.leave([record.videoId])
                     record.position = 0
                     try? context.save()
                     index = 0

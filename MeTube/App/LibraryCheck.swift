@@ -1160,6 +1160,10 @@ extension EngineCheck {
                 let kept = try JSONDecoder().decode(TasteSignals.Store.self, from: JSONEncoder().encode(signals))
                 expect("history: what was forgotten is kept, for the other devices", kept.forgotten.count, 1)
 
+                WatchLog.leave(["leftopen01"])
+                expect("history: a video taken out while still open isn't put back until more of it is watched",
+                       [WatchLog.maySave("leftopen01", at: 300), WatchLog.maySave("leftopen01", at: 305), WatchLog.maySave("leftopen01", at: 330), WatchLog.maySave("leftopen01", at: 331), WatchLog.maySave("other000001", at: 5)],
+                       [false, false, true, true, true])
                 // Backup and restore into an empty library, twice.
                 expect("backup covers every model", LibraryBackup.coverageProblems(), [String]())
                 let data = try await library.makeBackup()

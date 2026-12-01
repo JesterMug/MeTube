@@ -110,8 +110,15 @@ final class EmbeddedPlayback {
     }
 
     /// Every 30 s while playing, and on pause, the end, or leaving (as KoTube's player saves).
+    private var heldBack = false
+
     private func save(force: Bool) {
         guard position > 0, force || abs(position - lastSaved) >= 30, position != lastSaved else { return }
+        guard WatchLog.maySave(videoId, at: position) else { heldBack = true; return }
+        if heldBack {
+            heldBack = false
+            watchTime.startNewSitting()
+        }
         lastSaved = position
         // History can be cleared (or iCloud can merge this record away) while it plays.
         if record.isDeleted || record.modelContext == nil {

@@ -140,6 +140,7 @@ final class PlaybackSession {
            let width = format.width, let height = format.height {
             aspectRatio = Double(width) / Double(height)
         }
+        WatchLog.opened(details.id)
         #if os(tvOS)
         captionTracks = details.captions
         #else
@@ -619,11 +620,21 @@ final class PlaybackSession {
         }
     }
 
+    /// Its place wasn't saved: the video had been taken out of History.
+    @ObservationIgnored private var heldBack = false
+
     private func savePosition(_ seconds: Double, force: Bool) {
         // Every 30 s while playing, and always on pause, leaving, or the app going to the background.
         // Each save is a write to disk, an upload to iCloud and a refresh of every view showing history;
         // every 15 s, as it was, kept the phone busy the whole time a video played.
         guard seconds.isFinite, seconds > 0, force || abs(seconds - lastSaved) >= 30 else { return }
+        // Taken out of History with this still open: nothing is saved until more of it is watched,
+        // and that's a viewing of its own.
+        guard WatchLog.maySave(videoId, at: seconds) else { heldBack = true; return }
+        if heldBack {
+            heldBack = false
+            watchTime.startNewSitting()
+        }
         lastSaved = seconds
         // History can be cleared (or CloudKit can merge this record away) while the video plays.
         if record.isDeleted || record.modelContext == nil {

@@ -517,6 +517,8 @@ struct HistoryView: View {
                 let left = (all[id] ?? []).filter { !goneDays.contains($0.day) }
                 // (Every copy of it: another device's may not have been made one with this yet.)
                 let copies = records.filter { $0.videoId == id }
+                // (Its latest day gone, or all of it: a player still holding it doesn't put it back.)
+                if left.isEmpty || gone.contains(where: \.isLatest) { WatchLog.leave([id]) }
                 if let latest = left.max(by: { $0.at < $1.at }) {
                     WatchLog.forget(videoId: id, days: goneDays, in: context)
                     days[id]?.removeAll { goneDays.contains($0.day) }
@@ -549,6 +551,7 @@ struct HistoryView: View {
 
     private func clearAll() {
         withAnimation(.smooth) {
+            WatchLog.leave(records.prefix(200).map(\.videoId))
             try? context.delete(model: WatchRecord.self, where: WatchRecord.inProfile)
             WatchLog.forget(videoIds: nil, in: context)
             Task {

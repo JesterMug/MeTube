@@ -94,6 +94,29 @@ enum WatchLog {
         "\(source):\(profile)/\(videoId)/\(Int(date.timeIntervalSince1970))"
     }
 
+    /// Videos taken out of History or Continue Watching while they may still be open in a player. A player
+    /// saves its place as it goes and as it closes, which would put the video straight back: it holds off
+    /// until more of it has really been watched.
+    @MainActor private static var leftAt: [String: Double] = [:]
+    private static let unsetPlace = -1.0
+
+    @MainActor static func leave(_ videoIds: [String]) {
+        for id in videoIds { leftAt[id] = unsetPlace }
+    }
+
+    /// Opened afresh: whatever was held back belongs to a player that's gone.
+    @MainActor static func opened(_ videoId: String) { leftAt[videoId] = nil }
+
+    /// Whether a player at `seconds` may save its place for this video. False while it's where it was when
+    /// the video was taken out; true (and from then on) once it has moved on by a little.
+    @MainActor static func maySave(_ videoId: String, at seconds: Double) -> Bool {
+        guard let place = leftAt[videoId] else { return true }
+        if place == unsetPlace { leftAt[videoId] = seconds; return false }
+        guard abs(seconds - place) >= 20 else { return false }
+        leftAt[videoId] = nil
+        return true
+    }
+
     /// One video's watching on the days given.
     @MainActor
     static func forget(videoId: String, days: Set<Date>, in context: ModelContext) {

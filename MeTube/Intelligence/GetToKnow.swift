@@ -333,7 +333,9 @@ final class GetToKnow {
         guard TasteProfile.isEnabled else { return }
         let profile = Profiles.currentId
         let key = "\(Self.builtKey).\(profile)"
-        guard Date.now.timeIntervalSince1970 - UserDefaults.standard.double(forKey: key) > 20 * 3600, !PlaybackSession.anythingPlaying else { return }
+        // A day old, or made by an earlier version (which reads as none).
+        let isOld = Date.now.timeIntervalSince1970 - UserDefaults.standard.double(forKey: key) > 20 * 3600
+        guard isOld || TasteProfile.saved(profile).isEmpty, !PlaybackSession.anythingPlaying else { return }
         await rebuild(profile)
     }
 
@@ -502,14 +504,18 @@ extension LibraryMaintenance {
             found[viewing.videoId] = evidence
         }
         let lessOf = Set(TasteSignals.load(profile).said.filter { !$0.more }.map(\.videoId))
-        let viewings = tasteViewings(profile: profile)
+        let ignored = TasteSignals.load(profile).ignored
+        let viewings = tasteViewings(profile: profile).filter { !ignored.contains($0.videoId) }
         let spoken = part == .languages ? TasteProfile.languages(of: viewings, note: VideoNotes.of) : [:]
         let person = TasteProfile.personKey(name)
+        let usual = part == .formats ? TasteProfile.kinds(of: viewings, note: VideoNotes.of) : [:]
         for viewing in viewings where !viewing.title.isEmpty {
             let note = VideoNotes.of(viewing.videoId)
             let isBehind: Bool = switch part {
             case .topics: !viewing.isMusic && (note?.topics.contains { Topic.key($0) == key } ?? false)
-            case .formats: !viewing.isMusic && note?.kind == name
+            case .formats: !viewing.isMusic && (usual[viewing.videoId] ?? note?.kind) == name
+            case .areas: !viewing.isMusic && note?.area == name
+            case .skills: !viewing.isMusic && note?.level != nil && ["tutorial", "lecture", "explainer"].contains(note?.kind ?? "") && note?.topics.first.map(Topic.key) == key
             case .moods: !viewing.isMusic && (note?.moods.contains(name) ?? false)
             case .people: !viewing.isMusic && (note?.people.contains { TasteProfile.personKey($0) == person } ?? false)
             case .genres: viewing.isMusic && note?.genre == name
@@ -541,7 +547,7 @@ extension LibraryMaintenance {
 }
 
 extension TasteProfile {
-    enum Part: Hashable { case topics, formats, moods, people, artists, genres, eras, channels, languages, avoid }
+    enum Part: Hashable { case topics, formats, moods, people, artists, genres, eras, channels, languages, avoid, areas, skills }
 
     struct Evidence: Identifiable, Sendable {
         let video: VideoSummary

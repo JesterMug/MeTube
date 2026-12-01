@@ -119,7 +119,8 @@ struct PersonalisationSection: View {
     }
 }
 
-/// Everything the record holds, in its own parts, each thing removable.
+/// Everything the record holds: what stands out, the fields and what's under each, what's being learned,
+/// then the rest in its own parts. Each thing opens to what it rests on, and can be taken out.
 struct TasteProfilePage: View {
     #if os(macOS)
     @Environment(\.dismiss) private var dismiss
@@ -135,7 +136,7 @@ struct TasteProfilePage: View {
         NavigationStack {
             page.toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
-        .frame(minWidth: 480, minHeight: 560)
+        .frame(minWidth: 520, minHeight: 600)
         #endif
     }
 
@@ -146,6 +147,35 @@ struct TasteProfilePage: View {
                                        description: Text("This fills in as you watch."))
             } else {
                 Form {
+                    if !record.insights.isEmpty {
+                        Section("What Stands Out") {
+                            ForEach(record.insights) { insight in
+                                Label {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(insight.title)
+                                        Text(insight.detail).font(.footnote).foregroundStyle(.secondary)
+                                    }
+                                } icon: {
+                                    Image(systemName: insight.symbol).foregroundStyle(Color.metubeRed)
+                                }
+                                .accessibilityElement(children: .combine)
+                            }
+                        }
+                    }
+                    part("Lately", .topics, record.current.filter { $0.parent == nil })
+                    part("What You Watch", .areas, record.areas, limit: 10)
+                    if !record.habits.levels.isEmpty {
+                        Section("Learning") {
+                            ForEach(record.habits.levels.prefix(8)) { skill in
+                                NavigationLink {
+                                    TasteSkillPage(skill: skill)
+                                } label: {
+                                    LabeledContent(Topic.display(skill.topic), value: TasteHabits.Level.name(skill.recent ?? skill.level))
+                                }
+                            }
+                        }
+                    }
+                    part("Topics", .topics, record.topics.filter { $0.parent == nil })
                     if !record.themes.isEmpty {
                         Section("Interests") {
                             ForEach(record.themes) { theme in
@@ -153,15 +183,13 @@ struct TasteProfilePage: View {
                             }
                         }
                     }
-                    part("Lately", .topics, record.current)
-                    part("Topics", .topics, record.topics)
                     part("Kinds of Video", .formats, record.formats)
                     part("Moods", .moods, record.moods)
+                    part("Channels", .channels, record.channels)
+                    part("People", .people, record.people)
                     part("Artists", .artists, record.music.artists)
                     part("Genres", .genres, record.music.genres)
                     part("Decades", .eras, record.music.eras)
-                    part("Channels", .channels, record.channels)
-                    part("People", .people, record.people)
                     if !record.lengths.isEmpty {
                         Section("Lengths") {
                             ForEach([("short", "Under 8 minutes"), ("medium", "8 to 30 minutes"), ("long", "Over 30 minutes")], id: \.0) { key, label in
@@ -173,19 +201,19 @@ struct TasteProfilePage: View {
                         Section("Time of Day") {
                             ForEach(record.rhythms, id: \.part) { rhythm in
                                 LabeledContent(rhythm.part.prefix(1).uppercased() + rhythm.part.dropFirst(),
-                                               value: rhythm.kinds.prefix(2).map { Self.kindName($0.name) }.joined(separator: ", "))
+                                               value: rhythm.kinds.prefix(2).map { TasteProfile.kindName($0.name) }.joined(separator: ", "))
                             }
                         }
                     }
                     if !record.places.isEmpty {
                         Section("Where") {
                             ForEach(record.places, id: \.part) { place in
-                                LabeledContent(ListeningPlace.name(place.part), value: place.kinds.prefix(2).map { Self.kindName($0.name) }.joined(separator: ", "))
+                                LabeledContent(ListeningPlace.name(place.part), value: place.kinds.prefix(2).map { TasteProfile.kindName($0.name) }.joined(separator: ", "))
                             }
                         }
                     }
                     part("Languages", .languages, record.languages)
-                    TasteHabitsSections(habits: record.habits, kindName: Self.kindName)
+                    TasteHabitsSections(habits: record.habits, kindName: TasteProfile.kindName)
                     if !record.milestones.isEmpty {
                         Section("Milestones") {
                             ForEach(record.milestones) { milestone in
@@ -214,57 +242,88 @@ struct TasteProfilePage: View {
             }
         }
         .navigationTitle("What KoTube Knows")
-        .task(id: know.rebuilt) { withAnimation(.smooth) { record = TasteProfile.saved() } }
+        .task(id: know.rebuilt) {
+            withAnimation(.smooth) { record = TasteProfile.saved() }
+            // None yet, or one an earlier version made: made now (counting only, a moment).
+            if record.isEmpty, know.rebuilt == 0 { await know.rebuild(Profiles.currentId) }
+        }
     }
 
-    @ViewBuilder private func part(_ title: String, _ part: TasteProfile.Part, _ entries: [TasteProfile.Entry]) -> some View {
+    @ViewBuilder private func part(_ title: String, _ part: TasteProfile.Part, _ entries: [TasteProfile.Entry], limit: Int = 8) -> some View {
         if !entries.isEmpty {
             Section(title) {
-                ForEach(entries.prefix(8)) { entry in
-                    NavigationLink {
-                        TasteEntryPage(part: part, entry: entry, name: Self.name(of: entry, in: part), onRemove: { remove(entry) })
-                    } label: {
-                        HStack(spacing: 12) {
-                            Text(Self.name(of: entry, in: part)).lineLimit(1)
-                            if entry.trend > 0.3 {
-                                Image(systemName: "arrow.up.right").font(.caption.weight(.bold)).foregroundStyle(Color.metubeRed).accessibilityLabel("Rising")
-                            }
-                            Spacer(minLength: 8)
-                            ProgressView(value: entry.weight)
-                                .tint(.metubeRed)
-                                .frame(width: 80)
-                                .accessibilityLabel("Strength")
-                        }
+                ForEach(entries.prefix(limit)) { entry in TasteEntryRow(part: part, entry: entry, record: record) }
+                if entries.count > limit {
+                    NavigationLink("All \(entries.count)") {
+                        Form { ForEach(entries) { entry in TasteEntryRow(part: part, entry: entry, record: record) } }
+                            .formStyle(.grouped)
+                            .navigationTitle(title)
+                            #if os(iOS)
+                            .navigationBarTitleDisplayMode(.inline)
+                            #endif
                     }
-                    .swipeActions { Button("Remove", role: .destructive) { remove(entry) } }
-                    .contextMenu { Button("Remove", systemImage: "trash", role: .destructive) { remove(entry) } }
+                    .foregroundStyle(.secondary)
                 }
             }
         }
     }
+}
 
-    private static func name(of entry: TasteProfile.Entry, in part: TasteProfile.Part) -> String {
+/// One thing in the record: its name, whether it's rising, how strong it is. Opens to what it rests on.
+private struct TasteEntryRow: View {
+    let part: TasteProfile.Part
+    let entry: TasteProfile.Entry
+    let record: TasteProfile
+    /// Narrower than the row above it.
+    var isNested = false
+
+    var body: some View {
+        NavigationLink {
+            TasteEntryPage(part: part, entry: entry, name: Self.name(of: entry, in: part), record: record)
+        } label: {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(Self.name(of: entry, in: part)).lineLimit(1)
+                    if let under = detail { Text(under).font(.footnote).foregroundStyle(.secondary).lineLimit(1) }
+                }
+                if entry.trend > 0.3 {
+                    Image(systemName: "arrow.up.right").font(.caption.weight(.bold)).foregroundStyle(Color.metubeRed).accessibilityLabel("Rising")
+                }
+                Spacer(minLength: 8)
+                ProgressView(value: entry.weight)
+                    .tint(.metubeRed)
+                    .frame(width: 80)
+                    .accessibilityLabel("Strength")
+            }
+            .padding(.leading, isNested ? 16 : 0)
+        }
+        .swipeActions { Button("Remove", role: .destructive) { Self.remove(entry) } }
+        .contextMenu { Button("Remove", systemImage: "trash", role: .destructive) { Self.remove(entry) } }
+    }
+
+    /// Under a field, what it mostly is; under a subject, what's narrower.
+    private var detail: String? {
+        let within: [TasteProfile.Entry] = switch part {
+        case .areas: record.topics(in: entry.name)
+        case .topics: record.topics(under: entry.name)
+        default: []
+        }
+        return within.isEmpty ? nil : within.prefix(3).map { Topic.display($0.name) }.joined(separator: ", ")
+    }
+
+    static func name(of entry: TasteProfile.Entry, in part: TasteProfile.Part) -> String {
         switch part {
         case .artists, .channels, .people: entry.name
         case .languages: Locale.current.localizedString(forIdentifier: entry.name) ?? entry.name
-        case .formats: kindName(entry.name)
-        default: entry.name.prefix(1).uppercased() + entry.name.dropFirst()
+        case .formats: TasteProfile.kindName(entry.name)
+        case .areas: TasteProfile.areaName(entry.name)
+        default: Topic.display(entry.name)
         }
     }
 
-    private func remove(_ entry: TasteProfile.Entry) {
+    static func remove(_ entry: TasteProfile.Entry) {
         TasteSignals.remove(entry.name)
-        Task { await know.rebuild(Profiles.currentId) }
-    }
-
-    /// "trueCrime" as "True Crime".
-    private static func kindName(_ kind: String) -> String {
-        var name = ""
-        for letter in kind {
-            if letter.isUppercase { name.append(" ") }
-            name.append(letter)
-        }
-        return name.prefix(1).uppercased() + name.dropFirst()
+        Task { await GetToKnow.shared.rebuild(Profiles.currentId) }
     }
 }
 
@@ -281,7 +340,6 @@ private struct TasteHabitsSections: View {
         rows("After Watching", habits.follows.prefix(5).map { (kindName($0.first), $0.then.map { kindName($0.name) }.joined(separator: ", ")) })
         rows("How You Find Videos", habits.found.compactMap { entry in FoundWay(rawValue: entry.name).map { ($0.name, percent(entry.weight)) } })
         rows("Presented As", habits.styles.prefix(4).map { (kindName($0.name), counted($0.evidence, "video")) })
-        rows("Level", habits.levels.prefix(6).map { ($0.topic.prefix(1).uppercased() + $0.topic.dropFirst(), $0.level < 0.6 ? "Beginner" : $0.level < 1.5 ? "Intermediate" : "Advanced") })
         rows("Every Year", habits.seasons.prefix(6).map { ($0.name, months($0.months)) })
     }
 
@@ -302,21 +360,60 @@ private struct TasteHabitsSections: View {
     }
 }
 
-/// Why something is in the record: the videos it comes from, and taking it out.
+/// Why something is in the record: how it stands, what's under it, the videos it comes from, and taking it out.
 private struct TasteEntryPage: View {
     let part: TasteProfile.Part
     let entry: TasteProfile.Entry
     let name: String
-    let onRemove: () -> Void
+    let record: TasteProfile
     @Environment(\.dismiss) private var dismiss
     @State private var evidence: [TasteProfile.Evidence]?
     @State private var words: [String] = []
 
+    private var within: [TasteProfile.Entry] {
+        switch part {
+        case .areas: record.topics(in: entry.name)
+        case .topics: record.topics(under: entry.name)
+        default: []
+        }
+    }
+
+    private var skill: TasteHabits.Level? {
+        part == .topics ? record.habits.levels.first { Topic.key($0.topic) == Topic.key(entry.name) } : nil
+    }
+
+    /// Of those begun, how many are seen through.
+    private var finished: Double? {
+        let key: (TasteHabits.Finish.Part, String)? = switch part {
+        case .topics: (.topic, Topic.key(entry.name))
+        case .formats: (.kind, entry.name)
+        default: nil
+        }
+        return key.flatMap { key in record.habits.finishes.first { $0.part == key.0 && $0.key == key.1 }?.share }
+    }
+
     var body: some View {
         Form {
             Section {
+                if part == .topics, let area = entry.area { LabeledContent("Field", value: TasteProfile.areaName(area)) }
+                if let parent = entry.parent { LabeledContent("Part Of", value: Topic.display(parent)) }
+                if entry.evidence > 0 { LabeledContent("Videos", value: entry.evidence.formatted()) }
+                LabeledContent("Lately", value: entry.trend > 0.3 ? "More" : entry.trend < -0.3 ? "Less" : "About the Same")
+                if let finished { LabeledContent("Seen Through", value: finished.formatted(.percent.precision(.fractionLength(0)))) }
                 LabeledContent("First Seen", value: entry.first.formatted(.dateTime.day().month(.abbreviated).year()))
                 LabeledContent("Last Seen", value: relativeDate(entry.last))
+            }
+            if let skill {
+                Section("Learning") {
+                    NavigationLink { TasteSkillPage(skill: skill) } label: {
+                        LabeledContent("Level", value: TasteHabits.Level.name(skill.recent ?? skill.level))
+                    }
+                }
+            }
+            if !within.isEmpty {
+                Section(part == .areas ? "Subjects" : "Within \(name)") {
+                    ForEach(within.prefix(30)) { child in TasteEntryRow(part: .topics, entry: child, record: record) }
+                }
             }
             if !words.isEmpty {
                 Section { ForEach(words, id: \.self) { Text($0) } }
@@ -325,18 +422,14 @@ private struct TasteEntryPage: View {
                 if evidence.isEmpty, words.isEmpty {
                     Section { Text(part == .artists ? "From your Apple Music library." : "From another of your devices, whose history hasn't reached this one yet.").foregroundStyle(.muted) }
                 } else if !evidence.isEmpty {
-                    Section("From \(counted(evidence.count, "Video"))") {
-                        ForEach(evidence.prefix(50)) { item in
-                            Button { DeepLinkRouter.shared.open(.video(id: item.id, title: item.video.title)) } label: { row(item) }
-                                .buttonStyle(.plain)
-                                .accessibilityHint("Plays the video")
-                        }
+                    TasteEvidenceSection(title: "From \(counted(evidence.count, "Video"))", evidence: evidence) { video in
+                        withAnimation(.smooth) { self.evidence?.removeAll { $0.id == video } }
                     }
                 }
             }
             Section {
                 Button("Remove", role: .destructive) {
-                    onRemove()
+                    TasteEntryRow.remove(entry)
                     dismiss()
                 }
             }
@@ -354,6 +447,35 @@ private struct TasteEntryPage: View {
             withAnimation(.smooth) { evidence = found }
         }
     }
+}
+
+/// The videos something rests on. Each plays, and can be told not to count.
+private struct TasteEvidenceSection: View {
+    let title: String
+    let evidence: [TasteProfile.Evidence]
+    /// The level of each, for what's being learned.
+    var showsLevel = false
+    let onIgnore: (String) -> Void
+
+    var body: some View {
+        Section {
+            ForEach(evidence.prefix(50)) { item in
+                Button { DeepLinkRouter.shared.open(.video(id: item.id, title: item.video.title)) } label: { row(item) }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Plays the video")
+                    .swipeActions { Button("Don't Count", systemImage: "minus.circle", role: .destructive) { ignore(item) } }
+                    .contextMenu { Button("Don't Count This Video", systemImage: "minus.circle", role: .destructive) { ignore(item) } }
+            }
+        } header: {
+            Text(title)
+        }
+    }
+
+    private func ignore(_ item: TasteProfile.Evidence) {
+        TasteSignals.ignore(item.id)
+        onIgnore(item.id)
+        Task { await GetToKnow.shared.rebuild(Profiles.currentId) }
+    }
 
     private func row(_ item: TasteProfile.Evidence) -> some View {
         HStack(spacing: 12) {
@@ -370,9 +492,75 @@ private struct TasteEntryPage: View {
 
     private func detail(_ item: TasteProfile.Evidence) -> String {
         var parts: [String] = []
+        if showsLevel, let level = VideoNotes.of(item.id)?.level { parts.append(TasteHabits.Level.name(Double(level))) }
         if item.times > 1 { parts.append("Watched \(item.times) times") }
         parts.append(item.liked && item.times == 0 ? "Liked" : relativeDate(item.last))
         return parts.joined(separator: " · ")
+    }
+}
+
+/// Something being learned: how advanced its lessons are, the parts of it they cover, and the lessons.
+private struct TasteSkillPage: View {
+    let skill: TasteHabits.Level
+    @State private var evidence: [TasteProfile.Evidence]?
+
+    private var level: Double { skill.recent ?? skill.level }
+
+    var body: some View {
+        Form {
+            Section {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(TasteHabits.Level.name(level)).font(.title2.weight(.semibold))
+                    ProgressView(value: min(1, max(0.08, level / 2)))
+                        .tint(.metubeRed)
+                        .accessibilityHidden(true)
+                    HStack {
+                        Text("Beginner")
+                        Spacer()
+                        Text("Advanced")
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                }
+                .padding(.vertical, 4)
+                .accessibilityElement(children: .combine)
+                if let recent = skill.recent, abs(recent - skill.level) >= 0.3 {
+                    LabeledContent("Lately", value: recent > skill.level ? "More Advanced" : "More Basic")
+                }
+                if let area = skill.area { LabeledContent("Field", value: TasteProfile.areaName(area)) }
+                LabeledContent("Lessons", value: skill.videos.formatted())
+                if let first = skill.first { LabeledContent("Since", value: first.formatted(.dateTime.month(.abbreviated).year())) }
+            } footer: {
+                Text("From the level of the lessons you watch most of the way through.")
+            }
+            if let parts = skill.parts, !parts.isEmpty {
+                Section("Parts of It") {
+                    ForEach(parts) { part in
+                        LabeledContent {
+                            Text(TasteHabits.Level.name(part.level))
+                        } label: {
+                            Text(Topic.display(part.name))
+                            Text(counted(part.videos, "lesson"))
+                        }
+                    }
+                }
+            }
+            if let evidence, !evidence.isEmpty {
+                TasteEvidenceSection(title: "Lessons", evidence: evidence, showsLevel: true) { video in
+                    withAnimation(.smooth) { self.evidence?.removeAll { $0.id == video } }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle(Topic.display(skill.topic))
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .task {
+            let found = await LibraryMaintenance.background().tasteEvidence(for: .skills, name: skill.topic, profile: Profiles.currentId)
+            withAnimation(.smooth) { evidence = found }
+        }
     }
 }
 #endif

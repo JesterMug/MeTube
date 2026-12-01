@@ -195,9 +195,15 @@ enum DemoLaunch {
     static func seedWatchLog(_ context: ModelContext) {
         guard CommandLine.arguments.contains("--demo-recap-seed") else { return }
         // What the sample videos are about (kept in memory only), for Recap's subjects.
-        for (index, subjects) in [["chess", "opening"], ["gaming", "hardware"], ["baking", "bread"]].enumerated() {
+        let about: [(area: String, kind: String, subject: String, narrower: [String], level: Int?)] = [
+            ("boardGames", "tutorial", "chess", ["openings", "openings", "endgames", "world championship"], 1),
+            ("technology", "review", "gaming pc", ["graphics cards", "graphics cards", "cooling"], nil),
+            ("food", "tutorial", "bread", ["sourdough", "focaccia", "sourdough", "brioche"], 0)]
+        for (index, entry) in about.enumerated() {
             for offset in 0..<4 {
-                VideoNotes.add(VideoNote(kind: "explainer", topics: subjects, moods: ["educational"], energy: 1, seriousness: 1, isDark: false, level: 1, style: "narrated"), for: "demoSeen\(index)\(offset)a")
+                let narrower = entry.narrower[offset % entry.narrower.count]
+                VideoNotes.add(VideoNote(kind: entry.kind, topics: [entry.subject, narrower], area: entry.area, specific: narrower, moods: ["educational"], energy: 1, seriousness: 1, isDark: false,
+                                         level: entry.level.map { min(2, $0 + offset / 2) }, style: "narrated"), for: "demoSeen\(index)\(offset)a")
             }
         }
         guard ((try? context.fetchCount(FetchDescriptor<WatchSession>(predicate: WatchSession.inProfile))) ?? 0) == 0 else { return }

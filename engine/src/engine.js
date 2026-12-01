@@ -587,7 +587,10 @@ function kindOf(info) {
     for (const key of Object.keys(node)) walk(node[key], depth + 1);
   };
   try { walk(info.page?.[1]?.engagement_panels, 0); } catch { /* the shelf is a bonus */ }
-  return { category: info.basic_info?.category ?? null, isPodcast };
+  // YouTube's own words for it: the uploader's tags, and the line above the title (a place, hashtags, a game).
+  const tags = (info.basic_info?.keywords ?? []).filter((k) => typeof k === 'string' && k.length <= 40).slice(0, 14);
+  const above = text(info.primary_info?.super_title_link) || null;
+  return { category: info.basic_info?.category ?? null, isPodcast, tags: tags.length ? tags : null, above };
 }
 
 // Just that, for a video watched before the app asked (see VideoKinds in the app).

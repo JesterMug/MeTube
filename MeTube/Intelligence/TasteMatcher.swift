@@ -9,6 +9,7 @@ struct TasteMatcher: Sendable {
     private let topics: [String: [(key: String, words: [String], worth: Double, index: Int)]]
     private let avoided: [String: [(key: String, words: [String], worth: Double, index: Int)]]
     private let formats: [String: Double]
+    private let areas: [String: Double]
     private let usualNow: [String: Double]
     private let usualHere: [String: Double]
     private let languages: Set<String>
@@ -32,6 +33,7 @@ struct TasteMatcher: Sendable {
         topics = byWord(record.topics.map { ($0.name, $0.weight * 0.25 * (1 + max(0, $0.trend) * 0.4)) })
         avoided = byWord(record.avoid.map { ($0.name, $0.weight * 0.6) })
         formats = Dictionary(record.formats.map { ($0.name, $0.weight * 0.15) }, uniquingKeysWith: { first, _ in first })
+        areas = Dictionary(record.areas.map { ($0.name, $0.weight * 0.1) }, uniquingKeysWith: { first, _ in first })
         func usual(_ rhythms: [TasteProfile.Rhythm], _ part: String?, _ worth: Double) -> [String: Double] {
             Dictionary(rhythms.first { $0.part == part }?.kinds.map { ($0.name, $0.weight * worth) } ?? [], uniquingKeysWith: { first, _ in first })
         }
@@ -57,6 +59,7 @@ struct TasteMatcher: Sendable {
         }
         score += min(0.45, about)
         if let note {
+            score += note.area.flatMap { areas[$0] } ?? 0
             score += formats[note.kind] ?? 0
             score += usualNow[note.kind] ?? 0
             score += usualHere[note.kind] ?? 0

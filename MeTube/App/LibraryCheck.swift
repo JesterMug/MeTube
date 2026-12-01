@@ -424,6 +424,44 @@ extension EngineCheck {
                 }
                 let levels = TasteProfile.build(from: (0..<3).flatMap { [viewing("t\($0)", Double($0)), viewing("g\($0)", Double($0))] }, now: tasteNow, note: { lessons[$0] }).habits.levels
                 expect("taste: a level only for what's taught, under its main subject", levels.map(\.topic), ["chess"])
+                // Fields, what's under them, skills with their parts, the odd one out of a channel, and what stands out.
+                var filedNotes: [String: VideoNote] = [:]
+                for index in 0..<8 {
+                    filedNotes["gm\(index)"] = VideoNote(kind: index == 7 ? "other" : "gameplay", topics: ["garry's mod", index < 4 ? "prop hunt" : "hide and seek"], area: "gaming",
+                                                         specific: index < 4 ? "prop hunt" : "hide and seek", moods: ["funny"], energy: 2, seriousness: 0, isDark: false)
+                }
+                for index in 0..<4 {
+                    filedNotes["ch\(index)"] = VideoNote(kind: "tutorial", topics: ["chess", index < 2 ? "openings" : "endgames"], area: "boardGames", specific: index < 2 ? "openings" : "endgames",
+                                                         moods: ["educational"], energy: 0, seriousness: 1, isDark: false, level: index < 2 ? 0 : 2, style: "narrated")
+                }
+                let filedViewings = (0..<8).map { viewing("gm\($0)", Double($0), channel: "Harbor") } + (0..<4).map { viewing("ch\($0)", Double($0), channel: "Corner") }
+                let fielded = TasteProfile.build(from: filedViewings, now: tasteNow, note: { filedNotes[$0] })
+                expect("taste: fields, the most watched first", fielded.areas.map(\.name), ["gaming", "boardGames"])
+                expect("taste: subjects under their field, and what's narrower under each",
+                       [fielded.topics(in: "gaming").map(\.name), fielded.topics(under: "garry's mod").map(\.name).sorted(), fielded.topics(in: "boardGames").map(\.name)],
+                       [["garry's mod"], ["hide and seek", "prop hunt"], ["chess"]])
+                expect("taste: the odd one out is its channel's kind", [fielded.formats.first?.name ?? "-", "\(fielded.formats.first?.evidence ?? 0)"], ["gameplay", "8"])
+                let chess = fielded.habits.levels.first
+                expect("taste: a skill, with its parts and their levels",
+                       [chess?.topic ?? "-", chess?.area ?? "-", chess.map { TasteHabits.Level.name($0.level) } ?? "-"] + (chess?.parts ?? []).map { "\($0.name) \(TasteHabits.Level.name($0.level))" }.sorted(),
+                       ["chess", "boardGames", "Intermediate", "endgames Advanced", "openings Beginner"])
+                expect("taste: something in a field that's watched fits better than something from nowhere",
+                       { () -> Bool in
+                           let inField = VideoNote(kind: "review", topics: ["half-life"], area: "gaming", moods: [], energy: 1, seriousness: 0, isDark: false)
+                           let elsewhere = VideoNote(kind: "review", topics: ["gardening"], area: "home", moods: [], energy: 1, seriousness: 0, isDark: false)
+                           VideoNotes.add(inField, for: "fitcheck-in"); VideoNotes.add(elsewhere, for: "fitcheck-out")
+                           return fielded.fit(noteVideo("fitcheck-in", "A")) > fielded.fit(noteVideo("fitcheck-out", "B")) && fielded.matcher().fit(noteVideo("fitcheck-in", "A")) == fielded.fit(noteVideo("fitcheck-in", "A"))
+                       }(), true)
+                expect("taste: shown as it's named", [Topic.display("garry's mod"), Topic.display("gaming pc"), Topic.display("formula 1"), Topic.display("lord of the rings")], ["Garry's Mod", "Gaming PC", "Formula 1", "Lord of the Rings"])
+                expect("taste: fields the model blurs are settled by what the video names",
+                       [VideoNotes.settled(.gameplay, .gaming, subject: "chess", in: "Title: World Chess Championship recap").1.rawValue,
+                        VideoNotes.settled(.tutorial, .technology, subject: "ios", in: "Title: SwiftUI Course for Beginners").1.rawValue,
+                        VideoNotes.settled(.gameplay, .fitness, subject: "bodyweight", in: "Title: Full body workout\nYouTube category: Sports").0.rawValue,
+                        VideoNotes.settled(.gameplay, .gaming, subject: "minecraft", in: "Title: Let's Play").0.rawValue],
+                       ["boardGames", "programming", "other", "gameplay"])
+                var ignoring = TasteSignals.Store()
+                ignoring.ignored = ["gm0"]
+                expect("taste: a video told not to count is kept so, for the other devices", (try? JSONDecoder().decode(TasteSignals.Store.self, from: JSONEncoder().encode(ignoring)))?.ignored ?? [], ["gm0"])
                 expect("taste: why a video was chosen", record.reasons(for: noteVideo("y", "Chess traps")), ["You've been watching more about chess"])
                 let coded = try? JSONDecoder().decode(TasteProfile.self, from: JSONEncoder().encode(record))
                 expect("taste: the record survives being saved", coded == record, true)

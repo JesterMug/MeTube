@@ -12,7 +12,8 @@ import SwiftData
 /// asked for more or less of. Newer counts for more: a thing not watched for a couple of months fades.
 struct TasteProfile: Codable, Sendable, Equatable {
     /// 2: from subjects as they're named, and different videos rather than viewings.
-    static let version = 2
+    /// 3: fields, with their subjects and what's narrower under each; skills; what stands out.
+    static let version = 3
 
     struct Entry: Codable, Sendable, Equatable, Identifiable {
         var name: String
@@ -24,7 +25,18 @@ struct TasteProfile: Codable, Sendable, Equatable {
         var trend: Double
         var first: Date
         var last: Date
+        /// A subject's field ("gaming"), and for something narrower the subject it's part of ("garry's mod").
+        var area: String?
+        var parent: String?
         var id: String { name }
+    }
+
+    /// Something that stands out, worked out by counting: each can be checked against what it names.
+    struct Insight: Codable, Sendable, Equatable, Identifiable {
+        var title: String
+        var detail: String
+        var symbol: String
+        var id: String { title }
     }
 
     struct Music: Codable, Sendable, Equatable {
@@ -52,7 +64,7 @@ struct TasteProfile: Codable, Sendable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case version, built, viewings, understood, music, topics, formats, channels, channelIds, people, moods, lengths, rhythms, avoid, current, themes, languages, places, milestones, habits
+        case version, built, viewings, understood, music, areas, insights, topics, formats, channels, channelIds, people, moods, lengths, rhythms, avoid, current, themes, languages, places, milestones, habits
     }
 
     init() {}
@@ -80,6 +92,8 @@ struct TasteProfile: Codable, Sendable, Equatable {
         places = try values.decodeIfPresent([Rhythm].self, forKey: .places) ?? []
         milestones = try values.decodeIfPresent([Milestone].self, forKey: .milestones) ?? []
         habits = try values.decodeIfPresent(TasteHabits.self, forKey: .habits) ?? TasteHabits()
+        areas = try values.decodeIfPresent([Entry].self, forKey: .areas) ?? []
+        insights = try values.decodeIfPresent([Insight].self, forKey: .insights) ?? []
     }
 
     var version = TasteProfile.version
@@ -89,6 +103,9 @@ struct TasteProfile: Codable, Sendable, Equatable {
     /// Of those, how many had a note.
     var understood = 0
     var music = Music()
+    /// Fields: gaming, science, food… (`VideoNotes.Area`), each holding the topics filed under it.
+    var areas: [Entry] = []
+    var insights: [Insight] = []
     var topics: [Entry] = []
     /// Kinds of video: documentary, comedy, tutorial…
     var formats: [Entry] = []
@@ -134,6 +151,8 @@ struct TasteProfile: Codable, Sendable, Equatable {
         func about(_ topic: String) -> Bool { Topic.fits(topic, title: title, subjects: subjects) }
         score += min(0.45, topics.filter { about($0.name) }.reduce(0) { $0 + $1.weight * 0.25 * (1 + max(0, $1.trend) * 0.4) })
         if let note {
+            // Its field: something new in a field that's watched a lot is likelier wanted than something from nowhere.
+            if let area = note.area, let field = areas.first(where: { $0.name == area }) { score += field.weight * 0.1 }
             if let kind = formats.first(where: { $0.name == note.kind }) { score += kind.weight * 0.15 }
             // What's usually watched at this time of day.
             if let usual = rhythms.first(where: { $0.part == Self.part(of: now) })?.kinds.first(where: { $0.name == note.kind }) { score += usual.weight * 0.08 }
@@ -327,6 +346,8 @@ enum TasteSignals {
         var found: [Found] = []
         /// When it was all erased: anything older, from any device, stays gone.
         var erased: Date?
+        /// Videos not to be counted ("Don't Count This Video").
+        var ignored: Set<String> = []
         /// Videos taken out of History: their signs from then (all of them up to `to`, or one day's) stay gone on every device.
         var forgotten: [Forgotten] = []
 
@@ -343,9 +364,10 @@ enum TasteSignals {
             found = try values.decodeIfPresent([Found].self, forKey: .found) ?? []
             erased = try values.decodeIfPresent(Date.self, forKey: .erased)
             forgotten = try values.decodeIfPresent([Forgotten].self, forKey: .forgotten) ?? []
+            ignored = try values.decodeIfPresent(Set<String>.self, forKey: .ignored) ?? []
         }
 
-        private enum CodingKeys: String, CodingKey { case said, removed, signs, plays, found, erased, forgotten }
+        private enum CodingKeys: String, CodingKey { case said, removed, signs, plays, found, erased, forgotten, ignored }
 
         /// Without what was taken out of History.
         mutating func dropForgotten() {
@@ -367,9 +389,10 @@ enum TasteSignals {
             try values.encode(found, forKey: .found)
             try values.encodeIfPresent(erased, forKey: .erased)
             if !forgotten.isEmpty { try values.encode(forgotten, forKey: .forgotten) }
+            if !ignored.isEmpty { try values.encode(ignored.sorted(), forKey: .ignored) }
         }
 
-        var isEmpty: Bool { said.isEmpty && removed.isEmpty && signs.isEmpty && plays.isEmpty && found.isEmpty && erased == nil && forgotten.isEmpty }
+        var isEmpty: Bool { said.isEmpty && removed.isEmpty && signs.isEmpty && plays.isEmpty && found.isEmpty && erased == nil && forgotten.isEmpty && ignored.isEmpty }
     }
 
     private struct Known<Value: Decodable>: Decodable {
@@ -455,6 +478,15 @@ enum TasteSignals {
         }
     }
 
+    /// "Don't Count This Video": out of the record, and what was said of it with it.
+    static func ignore(_ videoId: String, profile: String = Profiles.currentId) {
+        change(profile) { store in
+            store.ignored.insert(videoId)
+            store.said.removeAll { $0.videoId == videoId }
+            store.signs.removeAll { $0.videoId == videoId }
+        }
+    }
+
     static func remove(_ name: String, profile: String = Profiles.currentId) {
         change(profile) { $0.removed.insert(name) }
     }
@@ -475,6 +507,10 @@ enum TasteSignals {
             for play in theirs.plays where !store.plays.contains(play) { store.plays.append(play) }
             for way in theirs.found where !store.found.contains(way) { store.found.append(way) }
             for span in theirs.forgotten where !store.forgotten.contains(span) { store.forgotten.append(span) }
+            if theirs.erased.map({ cut in store.erased.map { $0 < cut } ?? true }) ?? false { store.ignored = [] }
+            store.ignored.formUnion(theirs.ignored)
+            store.said.removeAll { store.ignored.contains($0.videoId) }
+            store.signs.removeAll { store.ignored.contains($0.videoId) }
             // (Forgotten before everything was erased: nothing left for it to cover.)
             if let erased { store.forgotten.removeAll { $0.to < erased } }
             if let erased {
@@ -521,12 +557,21 @@ extension TasteProfile {
     /// Pure: the same viewings always make the same record.
     static func build(from viewings: [Viewing], said: [TasteSignals.Said] = [], signs: [TasteSignals.Sign] = [], plays: [TasteSignals.Play] = [], found ways: [TasteSignals.Found] = [], passedOver: [String: Date] = [:], artists library: [String: Double] = [:],
                       removed: Set<String> = [], now: Date = .now,
-                      note: (String) -> VideoNote? = VideoNotes.of) -> TasteProfile {
+                      note read: (String) -> VideoNote? = VideoNotes.of) -> TasteProfile {
+        // Each video as it was read, but for the kind of an odd one out (see `kinds`).
+        let usual = kinds(of: viewings, note: read)
+        func note(_ id: String) -> VideoNote? {
+            guard var found = read(id) else { return nil }
+            if let kind = usual[id] { found.kind = kind }
+            return found
+        }
         struct Tally { var weight = 0.0, recent = 0.0, before = 0.0, count = 0, first = Date.distantFuture, last = Date.distantPast, videos: [String: Int] = [:] }
         var topics: [String: Tally] = [:], formats: [String: Tally] = [:], channels: [String: Tally] = [:], people: [String: Tally] = [:]
         var moods: [String: Tally] = [:], artists: [String: Tally] = [:], genres: [String: Tally] = [:], avoid: [String: Tally] = [:]
         var parts: [String: [String: Tally]] = [:], places: [String: [String: Tally]] = [:]
-        var eras: [String: Tally] = [:], languages: [String: Tally] = [:]
+        var eras: [String: Tally] = [:], languages: [String: Tally] = [:], areas: [String: Tally] = [:]
+        // Where each subject is filed, and what it's a narrower part of: whichever is said most.
+        var filed: [String: [String: Int]] = [:], within: [String: [String: Int]] = [:]
         var names: [String: String] = [:]
         var lengths = ["short": 0.0, "medium": 0.0, "long": 0.0]
         var musicSittings: [Double] = []
@@ -573,7 +618,7 @@ extension TasteProfile {
         }
         let musicIds = Set(viewings.filter(\.isMusic).map(\.videoId))
         func isMusic(_ id: String, _ found: VideoNote?) -> Bool { musicIds.contains(id) || found?.genre != nil || ["music", "musicLive"].contains(found?.kind ?? "") }
-        let spoken = Self.languages(of: viewings, note: note)
+        let spoken = Self.languages(of: viewings, note: read)
 
         let cameBy = Dictionary(ways.map { ($0.videoId, $0.how) }, uniquingKeysWith: { _, last in last })
         var record = TasteProfile()
@@ -603,6 +648,13 @@ extension TasteProfile {
             } else {
                 let id = viewing.videoId
                 for topic in found?.topics ?? [] { addTopic(topic, weight, at: viewing.startedAt, to: &topics, video: id) }
+                if let area = found?.area {
+                    add(area, weight, at: viewing.startedAt, to: &areas, video: id)
+                    for topic in found?.topics ?? [] { filed[Topic.key(topic), default: [:]][area, default: 0] += 1 }
+                }
+                if let narrower = found?.specific, let subject = found?.topics.first, Topic.key(subject) != Topic.key(narrower) {
+                    within[Topic.key(narrower), default: [:]][Topic.key(subject), default: 0] += 1
+                }
                 if let found, found.kind != "other" { add(found.kind, weight, at: viewing.startedAt, to: &formats, video: id) }
                 for mood in found?.moods ?? [] { add(mood, weight, at: viewing.startedAt, to: &moods, video: id) }
                 for person in found?.people ?? [] { addPerson(person, weight, at: viewing.startedAt, video: id, channel: viewing.channelName) }
@@ -692,7 +744,17 @@ extension TasteProfile {
 
         record.music = Music(artists: entries(artists, limit: 60), genres: entries(genres, limit: 15), eras: entries(eras, limit: 8),
                              sittingMinutes: musicSittings.isEmpty ? 0 : Int(musicSittings.sorted()[musicSittings.count / 2]))
-        record.topics = entries(topics, limit: 80, least: 2)
+        func commonest(_ counts: [String: Int]?) -> String? { counts?.max { ($0.value, $1.key) < ($1.value, $0.key) }?.key }
+        let kept = Set(entries(topics, limit: 120, least: 2).map { Topic.key($0.name) })
+        record.topics = entries(topics, limit: 120, least: 2).map { entry in
+            var entry = entry
+            let key = Topic.key(entry.name)
+            entry.area = commonest(filed[key])
+            // (Only under a subject that's in the record itself, and never under itself or in a loop.)
+            if let parent = commonest(within[key]), kept.contains(parent), parent != key, commonest(within[parent]) != key { entry.parent = spelled(parent) }
+            return entry
+        }
+        record.areas = entries(areas, limit: 24)
         record.formats = entries(formats, limit: 20)
         let ranked = entries(channels, limit: 60)
         record.channelIds = ranked.map(\.name)
@@ -714,7 +776,7 @@ extension TasteProfile {
         }
         record.languages = entries(languages, limit: 8, least: 2)
         record.places = places.keys.sorted().map { Rhythm(part: $0, kinds: entries(places[$0] ?? [:], limit: 4)) }
-        record.habits = TasteHabits.build(from: viewings, found: ways, removed: removed, now: now, note: note)
+        record.habits = TasteHabits.build(from: viewings, found: ways, removed: removed, now: now, note: { note($0) })
         record.milestones = milestones(in: viewings, names: names.filter { !removed.contains($0.value) }, now: now)
         // Avoided only when it's plainly more than it's watched.
         let wanted = Dictionary(record.topics.map { ($0.name, $0.weight) }, uniquingKeysWith: { first, _ in first })
@@ -724,6 +786,7 @@ extension TasteProfile {
             }
             .sorted { ($0.weight, $1.name) > ($1.weight, $0.name) }
         record.current = record.topics.filter { $0.trend > 0.25 && $0.last >= fortnight && (wanted[$0.name] ?? 0) > 0.15 }.prefix(10).map { $0 }
+        record.insights = insights(in: record, now: now)
         return record
     }
 }
@@ -738,6 +801,78 @@ extension TasteProfile.Music {
 }
 
 extension TasteProfile {
+    /// The subjects filed under a field, or (given a subject) what's narrower under it.
+    func topics(in area: String) -> [Entry] { topics.filter { $0.area == area && $0.parent == nil } }
+    func topics(under subject: String) -> [Entry] { topics.filter { $0.parent == subject } }
+
+    /// What stands out, the most telling first. Counting only: every one names what it rests on.
+    static func insights(in record: TasteProfile, now: Date) -> [Insight] {
+        var found: [Insight] = []
+        func name(_ area: String) -> String { areaName(area) }
+        func percent(_ share: Double) -> String { share.formatted(.percent.precision(.fractionLength(0))) }
+        let all = record.areas.reduce(0) { $0 + $1.evidence }
+        if let top = record.areas.max(by: { $0.evidence < $1.evidence }), all >= 20, Double(top.evidence) / Double(all) >= 0.3 {
+            found.append(Insight(title: "Mostly \(name(top.name))", detail: "\(percent(Double(top.evidence) / Double(all))) of the videos you watch", symbol: "chart.pie"))
+        }
+        let wide = record.areas.filter { $0.evidence >= 3 }.count
+        if wide >= 6 { found.append(Insight(title: "\(wide) Fields", detail: record.areas.filter { $0.evidence >= 3 }.prefix(4).map { name($0.name) }.joined(separator: ", ") + " and more", symbol: "square.grid.2x2")) }
+        if let rising = record.current.first {
+            found.append(Insight(title: "More \(Topic.display(rising.name)) Lately", detail: "\(rising.evidence) videos, most in the last two weeks", symbol: "arrow.up.right"))
+        }
+        let fresh = record.topics.filter { now.timeIntervalSince($0.first) < 21 * 86_400 && $0.evidence >= 3 && $0.parent == nil }
+        if let new = fresh.first, new.name != record.current.first?.name {
+            found.append(Insight(title: "New: \(Topic.display(new.name))", detail: "First watched \(new.first.formatted(.dateTime.day().month(.wide)))", symbol: "sparkles"))
+        }
+        if let gone = record.topics.first(where: { $0.evidence >= 5 && now.timeIntervalSince($0.last) > 60 * 86_400 && $0.parent == nil }) {
+            found.append(Insight(title: "Less \(Topic.display(gone.name))", detail: "\(gone.evidence) videos, none since \(gone.last.formatted(.dateTime.month(.wide)))", symbol: "arrow.down.right"))
+        }
+        let kinds = record.habits.finishes.filter { $0.part == .kind && $0.videos >= 5 }
+        if let most = kinds.max(by: { $0.share < $1.share }), let least = kinds.min(by: { $0.share < $1.share }), most.share - least.share >= 0.3 {
+            found.append(Insight(title: "You Finish \(kindName(most.name))", detail: "\(percent(most.share)) seen through; \(kindName(least.name).lowercased()) \(percent(least.share))", symbol: "checkmark.circle"))
+        }
+        if let length = record.lengths.max(by: { $0.value < $1.value }), length.value >= 0.55 {
+            let words = ["short": "Under 8 Minutes", "medium": "8 to 30 Minutes", "long": "Over 30 Minutes"][length.key] ?? length.key
+            found.append(Insight(title: "Mostly \(words)", detail: "\(percent(length.value)) of what you watch", symbol: "timer"))
+        }
+        if let evening = record.rhythms.compactMap({ rhythm in rhythm.kinds.first.map { (rhythm.part, $0) } }).max(by: { $0.1.evidence < $1.1.evidence }), evening.1.evidence >= 8,
+           Set(record.rhythms.compactMap { $0.kinds.first?.name }).count > 1 {
+            found.append(Insight(title: "\(evening.0.capitalized)s: \(kindName(evening.1.name))", detail: "What you watch most at that time of day", symbol: "clock"))
+        }
+        if let skill = record.habits.levels.first(where: { ($0.recent ?? $0.level) - $0.level >= 0.4 && $0.videos >= 5 }) {
+            found.append(Insight(title: "Going Deeper into \(Topic.display(skill.topic))", detail: "Lately more advanced than before", symbol: "graduationcap"))
+        }
+        if let channel = record.channels.first, channel.evidence >= 20 {
+            found.append(Insight(title: channel.name, detail: "\(channel.evidence) videos: the channel you watch most", symbol: "person.crop.rectangle.stack"))
+        }
+        if record.languages.count >= 2, let second = record.languages.dropFirst().first, second.evidence >= 5 {
+            let named = record.languages.prefix(3).map { Locale.current.localizedString(forIdentifier: $0.name) ?? $0.name }
+            found.append(Insight(title: "\(record.languages.count) Languages", detail: named.joined(separator: ", "), symbol: "globe"))
+        }
+        return Array(found.prefix(8))
+    }
+
+    /// "filmAndTV" as "Film & TV".
+    static func areaName(_ area: String) -> String {
+        switch area {
+        case "boardGames": "Board Games"
+        case "filmAndTV": "Film & TV"
+        case "worldNews": "World News"
+        case "internetCulture": "Internet Culture"
+        case "trueCrime": "True Crime"
+        default: area.prefix(1).uppercased() + area.dropFirst()
+        }
+    }
+
+    /// "musicLive" as "Music Live".
+    static func kindName(_ kind: String) -> String {
+        var name = ""
+        for letter in kind {
+            if letter.isUppercase { name.append(" ") }
+            name.append(letter)
+        }
+        return name.prefix(1).uppercased() + name.dropFirst()
+    }
+
     /// One person, however their name is written.
     static func personKey(_ name: String) -> String { AppleMusic.plain(name) }
 
@@ -746,6 +881,25 @@ extension TasteProfile {
         guard let channel, !channel.isEmpty else { return false }
         let key = personKey(person)
         return key == personKey(channel) || key == personKey(WatchKind.artistName(fromChannel: channel))
+    }
+
+    /// The kind of a video that's unlike the rest of its channel's. A channel that's nearly all one kind
+    /// (commentary, say) is taken to be that for the odd video read as nothing in particular, or as a kind
+    /// it has made once in a long while.
+    static func kinds(of viewings: [Viewing], note: (String) -> VideoNote?) -> [String: String] {
+        var byChannel: [String: [String: String]] = [:]
+        for viewing in viewings where !viewing.isMusic {
+            guard let id = viewing.channelId, !id.isEmpty, byChannel[id]?[viewing.videoId] == nil, let kind = note(viewing.videoId)?.kind else { continue }
+            byChannel[id, default: [:]][viewing.videoId] = kind
+        }
+        var fixed: [String: String] = [:]
+        for videos in byChannel.values where videos.count >= 5 {
+            var counts: [String: Int] = [:]
+            for kind in videos.values where kind != "other" { counts[kind, default: 0] += 1 }
+            guard let most = counts.max(by: { ($0.value, $1.key) < ($1.value, $0.key) }), Double(most.value) / Double(videos.count) >= 0.6 else { continue }
+            for (video, kind) in videos where kind != most.key && (kind == "other" || (counts[kind] ?? 0) == 1 && videos.count >= 8) { fixed[video] = most.key }
+        }
+        return fixed
     }
 
     /// The language each video is in. A title alone can be misread (a few made-up words look Dutch): where
@@ -864,7 +1018,7 @@ extension LibraryMaintenance {
         syncSignals(profile: profile)
         syncNotes(profile: profile, ids: readableIds(profile: profile))
         let signals = TasteSignals.load(profile)
-        var record = TasteProfile.build(from: tasteViewings(profile: profile), said: signals.said, signs: signals.signs, plays: signals.plays, found: signals.found,
+        var record = TasteProfile.build(from: tasteViewings(profile: profile).filter { !signals.ignored.contains($0.videoId) }, said: signals.said, signs: signals.signs, plays: signals.plays, found: signals.found,
                                         passedOver: TastePassedOver.left(profile),
                                         artists: AppleMusicLibrary.artists(profile), removed: signals.removed)
         record.habits.seasons = seasons(profile: profile)

@@ -206,6 +206,9 @@ struct VideoKind: Codable, Sendable, Hashable {
     var song: SongCredit?
     /// Where it's played back most, as a share of its length.
     var replayed: Double?
+    /// The uploader's tags, and the line YouTube puts above the title (a place, hashtags).
+    var tags: [String]?
+    var above: String?
 }
 
 /// YouTube's preview frames for scrubbing: sheets of small thumbnails, `columns` × `rows` per sheet,

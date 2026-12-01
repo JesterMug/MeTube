@@ -22,12 +22,30 @@ struct TasteHabits: Codable, Sendable, Equatable {
         var id: String { first }
     }
 
+    /// What's being learned: a subject, how advanced its lessons are, and the parts of it they cover.
     struct Level: Codable, Sendable, Equatable, Identifiable {
         var topic: String
         /// 0 beginner … 2 advanced.
         var level: Double
         var videos: Int
+        /// Its field ("boardGames").
+        var area: String?
+        /// The last two months' lessons alone, when there are a few.
+        var recent: Double?
+        var first: Date?
+        var last: Date?
+        /// What's narrower within it: openings, endgames.
+        var parts: [Part]?
         var id: String { topic }
+
+        struct Part: Codable, Sendable, Equatable, Identifiable {
+            var name: String
+            var level: Double
+            var videos: Int
+            var id: String { name }
+        }
+
+        static func name(_ level: Double) -> String { level < 0.6 ? "Beginner" : level < 1.5 ? "Intermediate" : "Advanced" }
     }
 
     struct Season: Codable, Sendable, Equatable, Identifiable {
@@ -152,22 +170,41 @@ struct TasteHabits: Codable, Sendable, Equatable {
         }
 
         // How deep, and in what style: of what was really watched.
-        var levels: [String: (name: String, sum: Double, count: Int)] = [:], styles: [String: (Double, Int, Date, Date)] = [:]
+        struct Skill { var name: String, sum = 0.0, count = 0, recentSum = 0.0, recentCount = 0, first = Date.distantFuture, last = Date.distantPast, areas: [String: Int] = [:], parts: [String: (name: String, sum: Double, count: Int)] = [:] }
+        var levels: [String: Skill] = [:], styles: [String: (Double, Int, Date, Date)] = [:]
         for (id, entry) in seen {
             guard let found = note(id), entry.seconds / Double(entry.viewing.length ?? 1) >= 0.35 else { continue }
             // Of what teaches, under what it's chiefly about (not every word it's filed under).
             if let level = found.level, ["tutorial", "lecture", "explainer"].contains(found.kind),
                let topic = found.topics.first(where: { !Topic.isGeneral($0) && !removed.contains($0) }) {
-                let key = Topic.key(topic), old = levels[key] ?? (topic, 0, 0)
-                levels[key] = (old.name, old.sum + Double(level), old.count + 1)
+                let key = Topic.key(topic), at = entry.viewing.startedAt
+                var skill = levels[key] ?? Skill(name: topic)
+                skill.sum += Double(level)
+                skill.count += 1
+                if now.timeIntervalSince(at) < 60 * 86_400 { skill.recentSum += Double(level); skill.recentCount += 1 }
+                skill.first = min(skill.first, at)
+                skill.last = max(skill.last, at)
+                if let area = found.area { skill.areas[area, default: 0] += 1 }
+                // What's narrower: said to be, or the next thing it's about.
+                for part in ([found.specific].compactMap { $0 } + found.topics.dropFirst()).prefix(2) where Topic.key(part) != key && !Topic.isGeneral(part) {
+                    let partKey = Topic.key(part), old = skill.parts[partKey] ?? (part, 0, 0)
+                    skill.parts[partKey] = (old.name, old.sum + Double(level), old.count + 1)
+                }
+                levels[key] = skill
             }
             if let style = found.style {
                 let old = styles[style] ?? (0, 0, entry.viewing.startedAt, entry.viewing.startedAt)
                 styles[style] = (old.0 + pow(0.5, now.timeIntervalSince(entry.viewing.startedAt) / (45 * 86_400)), old.1 + 1, min(old.2, entry.viewing.startedAt), max(old.3, entry.viewing.startedAt))
             }
         }
-        habits.levels = levels.filter { $0.value.count >= 3 }.map { Level(topic: $0.value.name, level: $0.value.sum / Double($0.value.count), videos: $0.value.count) }
-            .sorted { ($0.videos, $1.topic) > ($1.videos, $0.topic) }.prefix(12).map { $0 }
+        habits.levels = levels.values.filter { $0.count >= 3 }.map { skill in
+            Level(topic: skill.name, level: skill.sum / Double(skill.count), videos: skill.count,
+                  area: skill.areas.max { ($0.value, $1.key) < ($1.value, $0.key) }?.key,
+                  recent: skill.recentCount >= 3 ? skill.recentSum / Double(skill.recentCount) : nil, first: skill.first, last: skill.last,
+                  parts: skill.parts.values.filter { $0.count >= 2 }.map { Level.Part(name: $0.name, level: $0.sum / Double($0.count), videos: $0.count) }
+                      .sorted { ($0.videos, $1.name) > ($1.videos, $0.name) }.prefix(8).map { $0 })
+        }
+        .sorted { ($0.videos, $1.topic) > ($1.videos, $0.topic) }.prefix(12).map { $0 }
         if let most = styles.values.map(\.0).max(), most > 0 {
             habits.styles = styles.filter { $0.value.1 >= 3 && !removed.contains($0.key) }
                 .map { TasteProfile.Entry(name: $0.key, weight: $0.value.0 / most, evidence: $0.value.1, trend: 0, first: $0.value.2, last: $0.value.3) }

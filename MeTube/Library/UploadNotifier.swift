@@ -54,6 +54,7 @@ final class UploadNotifier: NSObject {
     /// Taps on notifications open the video; Mac starts its timer.
     func start() {
         UNUserNotificationCenter.current().delegate = self
+        Self.registerCategory()
         #if os(macOS)
         let activity = NSBackgroundActivityScheduler(identifier: Self.refreshTaskId)
         activity.repeats = true
@@ -211,7 +212,8 @@ final class UploadNotifier: NSObject {
         content.relevanceScore = max(0, min(1, 0.5 + TasteProfile.current().fit(video) * 0.5))
         if let channel = video.channelId, Self.isUrgent(channel) { content.interruptionLevel = .timeSensitive }
         content.threadIdentifier = video.channelId ?? channelName
-        content.userInfo = ["videoId": video.id, "title": video.title]
+        content.userInfo = ["videoId": video.id, "title": video.title, "channelId": video.channelId ?? ""]
+        content.categoryIdentifier = Self.category
         if let attachment = await thumbnailAttachment(for: video.id) { content.attachments = [attachment] }
         let request = UNNotificationRequest(identifier: "upload-\(video.id)", content: content, trigger: nil)
         try? await UNUserNotificationCenter.current().add(request)
@@ -235,12 +237,23 @@ extension UploadNotifier: UNUserNotificationCenterDelegate {
         [.banner, .list, .sound]
     }
 
-    /// Tapped: open the video.
+    /// Tapped: open the video. Either way it's a word about what's wanted: opened, or swiped away.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let info = response.notification.request.content.userInfo
         guard let id = info["videoId"] as? String else { return }
         let title = info["title"] as? String
-        await MainActor.run { DeepLinkRouter.shared.open(.video(id: id, title: title)) }
+        let channel = (info["channelId"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let dismissed = response.actionIdentifier == UNNotificationDismissActionIdentifier
+        await MainActor.run {
+            TasteSignals.note(dismissed ? .dismissedAlert : .openedAlert, videoId: id, text: title ?? id, channelId: channel)
+            if !dismissed { DeepLinkRouter.shared.open(.video(id: id, title: title)) }
+        }
+    }
+
+    /// (With its own category, so that swiping one away is told to KoTube.)
+    static let category = "dev.metube.upload"
+    static func registerCategory() {
+        UNUserNotificationCenter.current().setNotificationCategories([UNNotificationCategory(identifier: category, actions: [], intentIdentifiers: [], options: .customDismissAction)])
     }
 }
 extension LibraryMaintenance {

@@ -288,6 +288,10 @@ enum TasteSignals {
         case chapter, captioned, skippedThrough
         /// Went back over a part; left for good part-way.
         case replayedPart, leftAt
+        /// Played faster or slower than usual (`Sign.rate`): says how it's watched, not whether it's liked.
+        case sped
+        /// A notification of a new video: opened, or swiped away.
+        case openedAlert, dismissedAlert
 
         /// Towards liking it: far less than saying so.
         var weight: Double {
@@ -301,6 +305,9 @@ enum TasteSignals {
             case .skippedThrough: -0.4
             case .replayedPart: 0.5
             case .leftAt: -0.25
+            case .sped: 0
+            case .openedAlert: 0.4
+            case .dismissedAlert: -0.15
             }
         }
     }
@@ -315,6 +322,9 @@ enum TasteSignals {
         /// Where in it, and how long it is.
         var seconds: Double?
         var length: Double?
+        /// The speed it was played at, and the channel a notification was from.
+        var rate: Double?
+        var channelId: String?
     }
 
     struct Found: Codable, Sendable, Equatable {
@@ -437,9 +447,10 @@ enum TasteSignals {
     }
 
     /// A small sign, at most once a day for the same thing. Off the main thread: it's a file.
-    static func note(_ act: Act, videoId: String = "", text: String, seconds: Double? = nil, length: Double? = nil, profile: String = Profiles.currentId) {
+    static func note(_ act: Act, videoId: String = "", text: String, seconds: Double? = nil, length: Double? = nil, rate: Double? = nil, channelId: String? = nil,
+                     profile: String = Profiles.currentId) {
         guard TasteProfile.isEnabled, !text.isEmpty else { return }
-        let sign = Sign(act: act, videoId: videoId, text: String(text.prefix(120)), at: .now, seconds: seconds?.rounded(), length: length?.rounded())
+        let sign = Sign(act: act, videoId: videoId, text: String(text.prefix(120)), at: .now, seconds: seconds?.rounded(), length: length?.rounded(), rate: rate, channelId: channelId)
         Task.detached(priority: .utility) {
             change(profile) { store in
                 guard !store.signs.contains(where: { $0.act == sign.act && $0.videoId == sign.videoId && $0.text == sign.text
@@ -708,8 +719,18 @@ extension TasteProfile {
 
         // Small signs: shared, downloaded, searched for, gone back over.
         let returned = Dictionary(viewings.filter { !$0.liked }.map { ($0.videoId, $0.startedAt) }, uniquingKeysWith: max)
+        // The speed each kind is played at, where it isn't the usual one.
+        var speeds: [String: (sum: Double, count: Int)] = [:]
         for sign in signs where sign.at <= now {
             let fade = pow(0.5, now.timeIntervalSince(sign.at) / halfLife)
+            if sign.act == .sped {
+                if let rate = sign.rate, let kind = note(sign.videoId)?.kind, kind != "other", !isMusic(sign.videoId, note(sign.videoId)) {
+                    speeds[kind] = ((speeds[kind]?.sum ?? 0) + rate, (speeds[kind]?.count ?? 0) + 1)
+                }
+                continue
+            }
+            // A notification opened: a word for its channel too.
+            if sign.act == .openedAlert, let id = sign.channelId, !id.isEmpty, names[id] != nil { add(id, 0.4 * fade, at: sign.at, to: &channels) }
             if let seconds = sign.seconds, let length = sign.length {
                 // Come back to since: it wasn't left for good.
                 if sign.act == .leftAt, returned[sign.videoId].map({ $0 > sign.at.addingTimeInterval(600) }) ?? false { continue }
@@ -810,6 +831,11 @@ extension TasteProfile {
         var days: [String: (title: String, days: Set<Int>)] = [:]
         for viewing in viewings where !viewing.liked && !viewing.isMusic && viewing.seconds >= 60 && !viewing.title.isEmpty {
             days[viewing.videoId, default: (viewing.title, [])].days.insert(Int(viewing.startedAt.timeIntervalSince1970 / 86_400))
+        }
+        if let fast = speeds.filter({ $0.value.count >= 3 }).map({ (kind: $0.key, rate: $0.value.sum / Double($0.value.count), count: $0.value.count) })
+            .filter({ abs($0.rate - 1) >= 0.2 }).max(by: { ($0.count, $1.kind) < ($1.count, $0.kind) }), record.insights.count < 8 {
+            let speed = (fast.rate * 4).rounded() / 4
+            record.insights.append(Insight(title: "\(kindName(fast.kind)) at \(speed.formatted())×", detail: "The speed you usually play it at", symbol: "gauge.with.needle"))
         }
         if let again = days.values.filter({ $0.days.count >= 3 }).max(by: { ($0.days.count, $1.title) < ($1.days.count, $0.title) }), record.insights.count < 8 {
             record.insights.append(Insight(title: "Watched on \(again.days.count) Days", detail: again.title, symbol: "arrow.counterclockwise"))

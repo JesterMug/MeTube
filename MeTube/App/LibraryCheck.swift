@@ -459,6 +459,19 @@ extension EngineCheck {
                 let byChoice = TasteProfile.build(from: [inPlaylist, forLater, viewing("whale#1", 5), viewing("chess#1", 5)], following: [TasteProfile.Followed(channelId: "UCsub", name: "Subscribed", at: tasteNow)],
                                                 now: tasteNow, note: { tasteNotes[$0.split(separator: "#").first.map(String.init) ?? ""] })
                 expect("taste: kept in a playlist says more than put by for later; a subscription counts", [byChoice.topics.map(\.name), byChoice.channels.map(\.name).filter { $0 == "Subscribed" }], [["whale", "chess"], ["Subscribed"]])
+                expect("nearby: only what's new to the record, and not the subject under another name",
+                       TasteNearby.accepted(["Chess", "checkers", "chess openings", "people", "Go"], from: "chess", record: fielded).map(\.name), ["checkers", "go"])
+                let nearPick = TopPicks.chosen(from: [], interests: [], taste: Taste(), subscribed: [], limit: 3,
+                                               nearby: [(noteVideo("near1", "Checkers strategy for beginners"), TasteNearby.Subject(name: "checkers", from: "chess")),
+                                                        (noteVideo("near2", "YOU WON'T BELIEVE this insane checkers PRANK!!!"), TasteNearby.Subject(name: "checkers", from: "chess")),
+                                                        (noteVideo("near3", "A walk in the park"), TasteNearby.Subject(name: "checkers", from: "chess"))])
+                expect("nearby: one pick, plainly about it, never bait", nearPick.map { "\($0.video.id) \($0.reason)" }, ["near1 Close to Chess"])
+                var spedSigns: [TasteSignals.Sign] = (0..<3).map { TasteSignals.Sign(act: .sped, videoId: "ch\($0)", text: "x", at: tasteNow, rate: 1.5) }
+                spedSigns.append(TasteSignals.Sign(act: .openedAlert, videoId: "gm0", text: "x", at: tasteNow, channelId: "UCHarbor"))
+                let withSigns = TasteProfile.build(from: filedViewings, signs: spedSigns, now: tasteNow, note: { filedNotes[$0] })
+                expect("signs: the speed a kind is played at stands out, and isn't taken for liking it",
+                       [withSigns.insights.contains { $0.title == "Tutorial at 1.5×" }, withSigns.topics.first { $0.name == "chess" }?.evidence == fielded.topics.first { $0.name == "chess" }?.evidence], [true, true])
+                expect("signs: one from a newer version, with its speed and channel, is read", (try? JSONDecoder().decode(TasteSignals.Sign.self, from: JSONEncoder().encode(spedSigns[3])))?.channelId ?? "-", "UCHarbor")
                 expect("taste: shown as it's named", [Topic.display("garry's mod"), Topic.display("gaming pc"), Topic.display("formula 1"), Topic.display("lord of the rings")], ["Garry's Mod", "Gaming PC", "Formula 1", "Lord of the Rings"])
                 expect("taste: fields the model blurs are settled by what the video names",
                        [VideoNotes.settled(.gameplay, .gaming, subject: "chess", in: "Title: World Chess Championship recap").1.rawValue,

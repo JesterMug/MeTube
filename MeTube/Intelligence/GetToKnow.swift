@@ -368,6 +368,7 @@ final class GetToKnow {
         TasteProfile.erase(profile)
         AppleMusicLibrary.forget(profile)
         MusicMixModel.shared.forget()
+        TasteNearby.forget(profile)
         let library = await LibraryMaintenance.background()
         await library.eraseTaste(profile: profile)
         // Told to the other devices: what they hold from before is forgotten too.

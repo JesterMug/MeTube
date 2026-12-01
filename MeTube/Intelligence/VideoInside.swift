@@ -28,16 +28,63 @@ enum VideoInside {
         return Self.said(cues, length: Double(length ?? 0), replayed: replayed)
     }
 
-    /// The video being watched: what's said in it is kept for when it's read.
+    /// The video being watched: what's said in it is kept for when it's read. From its captions; where
+    /// YouTube has none or won't give them, from a few short stretches of its sound, written down here.
     @MainActor static func hear(_ details: VideoDetails) {
         guard TasteProfile.isEnabled, AppleIntelligence.isReady, !details.isLive, !Connection.shared.isMobile, !Connection.shared.isLowData,
-              let length = details.lengthSeconds, length > 120, VideoNotes.heard(details.id) == nil, VideoNotes.of(details.id)?.outline == nil,
-              let track = track(among: details.captions, title: details.title), CaptionReading.mayRead(.watching) else { return }
+              let length = details.lengthSeconds, length > 120, VideoNotes.heard(details.id) == nil, VideoNotes.of(details.id)?.outline == nil else { return }
+        let track = track(among: details.captions, title: details.title).flatMap { CaptionReading.mayRead(.watching) ? $0 : nil }
+        let manifest = details.hlsManifestUrl.flatMap(URL.init(string:))
+        let mayListen = Listening.mayListenNow
         Task.detached(priority: .utility) {
-            guard let data = try? await HLSSource.captionData(for: track),
-                  let said = said(HLSSource.cues(fromJSON3: data).map { (at: Double($0.start) / 1000, text: $0.text) }, length: Double(length), replayed: nil) else { return }
+            if let track, let data = try? await HLSSource.captionData(for: track),
+               let said = said(HLSSource.cues(fromJSON3: data).map { (at: Double($0.start) / 1000, text: $0.text) }, length: Double(length), replayed: nil) {
+                VideoNotes.hear(said, for: details.id)
+                VideoNotes.save()
+                return
+            }
+            // (A little while in, so nothing's spent on a video that's left at once.)
+            try? await Task.sleep(for: .seconds(30))
+            guard mayListen, let manifest, VideoNotes.heard(details.id) == nil, Listening.take() else { return }
+            guard let heard = try? await DeviceCaptions.samples(manifest: manifest, count: sections, seconds: 20),
+                  let said = said(heard, length: Double(length), replayed: nil) else { return }
+            Log.intelligence.notice("heard \(heard.count, privacy: .public) lines of a video by ear")
             VideoNotes.hear(said, for: details.id)
             VideoNotes.save()
+        }
+    }
+
+    /// Captions the player fetched to show: what's said is known from those, with nothing more asked for.
+    @MainActor static func heard(_ cues: [HLSSource.Cue], in details: VideoDetails) {
+        guard TasteProfile.isEnabled, !cues.isEmpty, let length = details.lengthSeconds, length > 120, VideoNotes.heard(details.id) == nil,
+              VideoNotes.of(details.id)?.outline == nil else { return }
+        let lines = cues.map { (at: Double($0.start) / 1000, text: $0.text) }
+        Task.detached(priority: .utility) {
+            guard let said = said(lines, length: Double(length), replayed: nil) else { return }
+            VideoNotes.hear(said, for: details.id)
+            VideoNotes.save()
+        }
+    }
+
+    /// Writing down a video's sound to know what it's about: only with the speech model here, on Wi-Fi, cool,
+    /// not in Low Power Mode, and a few dozen a day at most.
+    enum Listening {
+        private static let key = "taste.listened"
+        private static let most = 30
+
+        @MainActor static var mayListenNow: Bool {
+            let process = ProcessInfo.processInfo
+            return DeviceCaptions.track != nil && !process.isLowPowerModeEnabled && [.nominal, .fair].contains(process.thermalState)
+        }
+
+        /// One of today's, if any are left.
+        static func take(now: Date = .now) -> Bool {
+            let today = Int(now.timeIntervalSince1970 / 86_400)
+            let kept = UserDefaults.standard.array(forKey: key) as? [Int] ?? []
+            let used = kept.first == today ? kept.last ?? 0 : 0
+            guard used < most else { return false }
+            UserDefaults.standard.set([today, used + 1], forKey: key)
+            return true
         }
     }
 

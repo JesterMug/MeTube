@@ -479,6 +479,8 @@ final class PlaybackSession {
         if leaving, !isStopped, !hasEnded, placeNoted, let length = duration, length > 180, (0.1...0.75).contains(currentPosition / length) {
             TasteSignals.note(.leftAt, videoId: videoId, text: details.title, seconds: currentPosition, length: length)
         }
+        // Played, for a while, at a speed of its own.
+        if leaving, !isStopped, placeNoted, abs(speed - 1) >= 0.2, currentPosition > 120 { TasteSignals.note(.sped, videoId: videoId, text: details.title, rate: speed) }
         isStopped = true
         savePosition(currentPosition, force: true)
         SharePlayModel.shared.unregister(player: player)
@@ -907,6 +909,10 @@ final class PlaybackSession {
             guard selectedCaption == track else { return }
             captionStatus = nil
             captionCues = cues
+            #if !os(tvOS)
+            // Already fetched, to show: what's said in it is known for nothing more.
+            VideoInside.heard(cues, in: details)
+            #endif
             updateCaption(at: currentPosition)
             if cues.isEmpty { captionsUnavailable(track) }
         }

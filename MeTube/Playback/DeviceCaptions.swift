@@ -243,6 +243,38 @@ enum DeviceCaptions {
         return (sound, segments[first].start)
     }
 
+    /// What's said at a few moments of a video, written down here: a short stretch from the middle of each of
+    /// `count` equal parts. For knowing what it's about, not for showing: about two minutes of sound in all
+    /// (under a megabyte), a few seconds' work.
+    static func samples(manifest: URL, count: Int, seconds: Double) async throws -> [(at: Double, text: String)] {
+        let master = String(decoding: try await PrivateNetwork.session.data(from: manifest).0, as: UTF8.self)
+        guard let audio = HLSSource.speechAudio(in: master, relativeTo: manifest) else { throw Failure.noAudio }
+        let spoken = Locale(identifier: audio.language ?? Locale.current.language.languageCode?.identifier ?? "en")
+        guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: spoken) else { throw Failure.unsupportedLanguage(spoken.identifier) }
+        // (Only with the speech model already here: it isn't fetched for this.)
+        let probe = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [], attributeOptions: [.audioTimeRange])
+        guard await AssetInventory.status(forModules: [probe]) == .installed else { throw Failure.noAudio }
+        let segments = try await mediaSegments(audio.url)
+        guard let end = segments.last.map({ $0.start + $0.duration }), end > 60,
+              let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [probe]) else { throw Failure.noAudio }
+        var heard: [(at: Double, text: String)] = []
+        for part in 0..<count {
+            try Task.checkCancellation()
+            let from = end * (Double(part) + 0.5) / Double(count) - seconds / 2
+            guard let first = segments.lastIndex(where: { $0.start <= from }) else { continue }
+            var run: [(url: URL, start: Double, duration: Double)] = [], length = 0.0
+            for segment in segments[first...] where length < seconds { run.append(segment); length += segment.duration }
+            let progress = OSAllocatedUnfairLock(initialState: Progress(cues: []))
+            let transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [], attributeOptions: [.audioTimeRange])
+            let (unused, continuation) = AsyncThrowingStream<Event, Error>.makeStream()
+            _ = unused
+            try await transcribe(run, with: transcriber, format: format, into: progress, continuation)
+            continuation.finish()
+            heard += progress.withLock { $0.cues }.map { (Double($0.start) / 1000, $0.text) }
+        }
+        return heard
+    }
+
     private static func endsSentence(_ text: String) -> Bool {
         [".", "?", "!"].contains(text.trimmingCharacters(in: .whitespaces).last.map(String.init) ?? "")
     }

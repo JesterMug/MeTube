@@ -18,6 +18,17 @@ extension EngineCheck {
             do {
                 let details = try await YouTubeEngine.shared.video(id)
                 print("\(details.title) (\(details.lengthSeconds ?? 0) s, \(details.captions.count) YouTube caption tracks), from \(Int(from)) s")
+                // `--hear`: only a few short stretches, as when working out what a video is about.
+                if args.contains("--hear") {
+                    let start = Date.now
+                    guard let manifest = details.hlsManifestUrl.flatMap(URL.init(string:)) else { print("✗ no stream"); exit(1) }
+                    let heard = try await DeviceCaptions.samples(manifest: manifest, count: VideoInside.sections, seconds: 20)
+                    print(String(format: "  %d lines in %.1f s", heard.count, Date.now.timeIntervalSince(start)))
+                    let said = VideoInside.said(heard, length: Double(details.lengthSeconds ?? 0), replayed: nil)
+                    for line in said?.lines ?? [] { print("  “\(line)”") }
+                    print("  outline: \(said?.outline.map { $0.joined(separator: " ") }.joined(separator: " | ") ?? "-")")
+                    exit(0)
+                }
                 let began = Date.now
                 var firstAt: Double?, latest: [HLSSource.Cue] = []
                 for try await event in DeviceCaptions.make(videoId: id, manifest: details.hlsManifestUrl.flatMap(URL.init(string:)), from: from) {

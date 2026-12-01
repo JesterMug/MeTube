@@ -125,12 +125,20 @@ enum TopPicks {
         if let last = taste.recentVideos.first, let related = try? await YouTubeEngine.shared.watchExtras(last.id).related {
             candidates += related.map { ($0, nil, last.title) }
         }
-        return chosen(from: candidates, interests: interests, taste: taste, subscribed: subscribed, limit: limit)
+        // And one from next to what's watched: a subject near a favourite, not yet in the record.
+        var nearby: [(video: VideoSummary, subject: TasteNearby.Subject)] = []
+        #if !os(tvOS)
+        for subject in await TasteNearby.subjects(for: TasteProfile.current(), profile: Profiles.currentId).prefix(2) {
+            guard let results = try? await YouTubeEngine.shared.search(subject.name).videos else { continue }
+            nearby += results.prefix(12).map { ($0, subject) }
+        }
+        #endif
+        return chosen(from: candidates, interests: interests, taste: taste, subscribed: subscribed, limit: limit, nearby: nearby)
     }
 
     /// The choosing, apart from the fetching (so it can be checked): the best few, one a channel.
     static func chosen(from candidates: [(video: VideoSummary, interest: Interest?, source: String?)], interests: [Interest],
-                       taste: Taste, subscribed: Set<String>, limit: Int) -> [TopPick] {
+                       taste: Taste, subscribed: Set<String>, limit: Int, nearby: [(video: VideoSummary, subject: TasteNearby.Subject)] = []) -> [TopPick] {
         struct Scored { let pick: TopPick; let score: Double; let channel: String }
         var scored: [Scored] = []
         var seen = Set<String>()
@@ -163,6 +171,21 @@ enum TopPicks {
         for entry in scored.sorted(by: { ($0.score, $1.pick.id) > ($1.score, $0.pick.id) }) where picks.count < limit {
             // One a channel: these are for variety.
             if channels.insert(entry.channel).inserted { picks.append(entry.pick) }
+        }
+        // The one from nearby: plainly about that subject by its own title, held to the same bar, and the
+        // likeliest of those to suit. It takes the last place, so there's always room for it.
+        let near = nearby.compactMap { candidate -> (pick: TopPick, score: Double)? in
+            let video = candidate.video
+            guard video.isShort != true, !taste.watched.contains(video.id), !(video.channelId.map(subscribed.contains) ?? false), !seen.contains(video.id),
+                  !channels.contains(video.channelId ?? video.author ?? video.id), video.duration.flatMap(parseDuration).map({ $0 >= 120 }) ?? true,
+                  Topic.fits(candidate.subject.name, title: Set(TitleWords.of(video.title)), subjects: []) else { return nil }
+            let bait = Clickbait.score(video.title)
+            guard bait < Clickbait.limit else { return nil }
+            return (TopPick(video: video, reason: "Close to \(Topic.display(candidate.subject.from))"), mine.fit(video) * 0.5 - bait * 0.4 - TastePassedOver.weariness(video.id))
+        }.max { ($0.score, $1.pick.id) < ($1.score, $0.pick.id) }
+        if let near {
+            if picks.count >= limit, !picks.isEmpty { picks.removeLast() }
+            picks.append(near.pick)
         }
         return picks
     }

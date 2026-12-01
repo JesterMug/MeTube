@@ -1,0 +1,175 @@
+import ImageIO
+import os
+import SwiftUI
+
+/// A GIF or picture posted with a comment. YouTube sends a GIF as an animated WebP; the system plays
+/// it a frame at a time (nothing is unpacked ahead), only while it's on screen. With Reduce Motion, or
+/// while saving data, it waits to be asked.
+struct CommentImageView: View {
+    let image: CommentImage
+    var maxWidth: CGFloat = 260
+    var maxHeight: CGFloat = 220
+    /// Apple TV's cards: a still, until the comment is opened.
+    var plays = true
+    @State private var player = AnimatedImagePlayer()
+    @State private var asked = false
+    @State private var visible = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+
+    private var aspect: CGFloat {
+        guard let width = image.width, let height = image.height, width > 0, height > 0 else { return 4.0 / 3 }
+        return min(3, max(1.0 / 3, CGFloat(width) / CGFloat(height)))
+    }
+
+    /// Loaded without being asked, except while saving data.
+    private var loadsItself: Bool { !DataSaver.isActive }
+    private var mayMove: Bool { plays && image.animated && (asked || !reduceMotion) }
+    private var kind: String { image.animated ? "GIF" : "Picture" }
+
+    var body: some View {
+        let size = fitted
+        ZStack {
+            RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.quaternary)
+            if let frame = player.frame {
+                Image(decorative: frame, scale: 1).resizable().aspectRatio(contentMode: .fill)
+                    .transition(.opacity)
+            } else if player.failed {
+                Label("\(kind) unavailable", systemImage: "photo").font(.caption).foregroundStyle(.muted)
+            } else if !loadsItself && !asked {
+                Label("Show \(kind)", systemImage: "arrow.down.circle").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            } else {
+                ProgressView().controlSize(.small)
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .clipShape(.rect(cornerRadius: 14, style: .continuous))
+        .overlay(alignment: .bottomLeading) {
+            // Still: it says what it is, and that it can move.
+            if image.animated, player.frame != nil, !player.isPlaying, plays {
+                Label("GIF", systemImage: "play.fill")
+                    .font(.caption2.weight(.bold))
+                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .background(.black.opacity(0.55), in: .capsule)
+                    .foregroundStyle(.white)
+                    .padding(8)
+            }
+        }
+        .contentShape(.rect(cornerRadius: 14, style: .continuous))
+        #if !os(tvOS)
+        .onTapGesture {
+            asked = true
+            if player.isPlaying { player.pause() } else { update() }
+        }
+        #endif
+        .onAppear { visible = true; update() }
+        .onDisappear { visible = false; player.pause() }
+        .onChange(of: scenePhase) { update() }
+        .onChange(of: reduceMotion) { update() }
+        .animation(.smooth(duration: 0.2), value: player.frame == nil)
+        .accessibilityElement()
+        .accessibilityLabel(kind)
+        .accessibilityAddTraits(image.animated && plays ? .isButton : .isImage)
+        .accessibilityHint(image.animated && plays ? (player.isPlaying ? "Pauses it" : "Plays it") : "")
+    }
+
+    private var fitted: CGSize {
+        let width = min(maxWidth, maxHeight * aspect)
+        return CGSize(width: width, height: width / aspect)
+    }
+
+    private func update() {
+        guard visible, scenePhase == .active, loadsItself || asked else { return player.pause() }
+        player.show(image.url, moving: mayMove)
+    }
+}
+
+/// Fetches a picture once and shows its first frame, or plays it.
+@MainActor @Observable
+final class AnimatedImagePlayer {
+    private(set) var frame: CGImage?
+    private(set) var failed = false
+    private(set) var isPlaying = false
+    @ObservationIgnored private var data: Data?
+    @ObservationIgnored private var loading: Task<Void, Never>?
+    @ObservationIgnored private var running: Running?
+
+    /// What tells the system's animation to stop: it asks on each frame, from wherever it's drawing.
+    private final class Running: Sendable {
+        private let stopped = OSAllocatedUnfairLock(initialState: false)
+        var isStopped: Bool { stopped.withLock { $0 } }
+        func stop() { stopped.withLock { $0 = true } }
+    }
+
+    private static let kept: NSCache<NSString, NSData> = {
+        let cache = NSCache<NSString, NSData>()
+        cache.totalCostLimit = 24 * 1024 * 1024
+        return cache
+    }()
+    private static let largest = 12 * 1024 * 1024
+
+    func show(_ address: String, moving: Bool) {
+        if let data { return moving ? play(data) : pause() }
+        guard loading == nil, !failed, let url = URL(string: address) else { return }
+        loading = Task {
+            let found = await Self.fetch(url)
+            loading = nil
+            guard let found else { failed = true; return }
+            data = found.data
+            if frame == nil { frame = found.first }
+            // (Gone from the screen meanwhile: `pause` has been called, and nothing starts.)
+            if moving, wanted { play(found.data) }
+        }
+        wanted = true
+    }
+
+    @ObservationIgnored private var wanted = false
+
+    func pause() {
+        wanted = false
+        running?.stop()
+        running = nil
+        if isPlaying { isPlaying = false }
+    }
+
+    private func play(_ data: Data) {
+        wanted = true
+        guard running == nil else { return }
+        let token = Running()
+        running = token
+        isPlaying = true
+        let status = CGAnimateImageDataWithBlock(data as CFData, nil) { [weak self] _, image, stop in
+            if token.isStopped { stop.pointee = true; return }
+            // (The system calls back on the main thread; were it ever not to, the frame still arrives there.)
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { if let self, self.running === token { self.frame = image } }
+            } else {
+                Task { @MainActor in if let self, self.running === token { self.frame = image } }
+            }
+        }
+        if status != noErr {
+            running = nil
+            isPlaying = false
+        }
+    }
+
+    private static func fetch(_ url: URL) async -> (data: Data, first: CGImage)? {
+        let key = url.absoluteString as NSString
+        let data: Data
+        if let known = kept.object(forKey: key) {
+            data = known as Data
+        } else {
+            var request = URLRequest(url: url)
+            request.timeoutInterval = 20
+            guard let (fetched, response) = try? await URLSession.shared.data(for: request), (response as? HTTPURLResponse)?.statusCode == 200,
+                  fetched.count <= largest else { return nil }
+            kept.setObject(fetched as NSData, forKey: key, cost: fetched.count)
+            data = fetched
+        }
+        return await Task.detached(priority: .userInitiated) {
+            guard let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(source) > 0,
+                  let first = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+            return (data, first)
+        }.value
+    }
+}

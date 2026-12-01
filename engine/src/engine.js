@@ -654,14 +654,23 @@ function mapComment(c, thread) {
     author: c.author?.name ?? '',
     authorId: c.author?.id ?? null,
     avatar: c.author?.avatar_thumbnail_url ?? thumb(c.author?.thumbnails),
-    text: text(c.content) ?? '',
+    // (A comment that's only a picture has a stand-in for its words.)
+    text: c.image_attachment && /^\s*N\/A\s*$/.test(text(c.content) ?? '') ? '' : (text(c.content) ?? ''),
     published: c.published_time ?? null,
     likes: c.like_count || null,
     replies: c.reply_count || null,
     isPinned: !!c.is_pinned,
     isOwner: !!c.author_is_channel_owner,
     repliesToken: thread?.has_replies ? stashReplies({ thread }) : null,
+    image: commentImage(c.image_attachment),
   };
+}
+
+// A GIF (an animated WebP) or picture posted with a comment.
+function commentImage(a) {
+  const best = (a?.image || []).filter((i) => i?.url).sort((x, y) => (y.width || 0) - (x.width || 0))[0];
+  if (!best) return null;
+  return { url: best.url, width: a.width || best.width || null, height: a.height || best.height || null, animated: /ANIMATED/.test(a.image_format_hint || '') || /animated/.test(best.url) };
 }
 
 // Reply threads: a token either names a comment thread whose first page of replies hasn't been

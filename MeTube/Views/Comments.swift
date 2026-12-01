@@ -33,6 +33,13 @@ final class CommentsFeed {
     func loadFirst() async {
         guard !loaded, !isLoading else { return }
         await load()
+        #if DEBUG
+        // `--demo-comment-gifs`: a few pages, those with a GIF or picture first.
+        if CommandLine.arguments.contains("--demo-comment-gifs") {
+            for _ in 0..<4 where next != nil { await load() }
+            comments = comments.filter { $0.image != nil } + comments.filter { $0.image == nil }
+        }
+        #endif
     }
 
     func loadMore() async {
@@ -229,7 +236,8 @@ private struct CommentRow: View {
             AvatarView(url: comment.avatar, name: comment.author, size: avatarSize)
             VStack(alignment: .leading, spacing: 5) {
                 CommentHeader(comment: comment, font: isReply ? .footnote : .subheadline)
-                ExpandableText(text: comment.text, font: isReply ? .subheadline : .body)
+                if !comment.text.isEmpty { ExpandableText(text: comment.text, font: isReply ? .subheadline : .body) }
+                if let image = comment.image { CommentImageView(image: image, maxWidth: isReply ? 220 : 260, maxHeight: isReply ? 180 : 220) }
                 if let likes = comment.likes {
                     Label(likes, systemImage: "hand.thumbsup")
                         .font(.caption)
@@ -258,10 +266,14 @@ private struct CommentThreadView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     toggle(thread)
                     if thread.isExpanded {
+                        // Faded in where they'll be, as the room for them opens: never slid over the comment above.
                         replies(thread)
-                            .transition(.opacity.combined(with: .move(edge: .top)))
+                            .transition(.opacity)
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                // (And closing, they're cut off by the space as it shuts, not left over what follows.)
+                .clipped()
                 .padding(.leading, Self.indent)
             }
         }
@@ -445,7 +457,7 @@ struct CommentsPreview: View {
             if let first {
                 HStack(alignment: .top, spacing: 10) {
                     AvatarView(url: first.avatar, name: first.author, size: 24)
-                    Text(first.text)
+                    Text(first.text.isEmpty ? (first.image?.animated == true ? "GIF" : "Picture") : first.text)
                         .font(.subheadline)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
@@ -591,11 +603,14 @@ private struct TVCommentCard: View {
                 AvatarView(url: comment.avatar, name: comment.author, size: 48)
                 CommentHeader(comment: comment, font: .callout)
             }
-            Text(comment.text)
-                .font(.callout)
-                .lineLimit(height < 300 ? 3 : 4)
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, alignment: .topLeading)
+            if !comment.text.isEmpty {
+                Text(comment.text)
+                    .font(.callout)
+                    .lineLimit(comment.image == nil ? (height < 300 ? 3 : 4) : 1)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+            if let image = comment.image { CommentImageView(image: image, maxWidth: 300, maxHeight: comment.text.isEmpty ? 110 : 70, plays: false) }
             Spacer(minLength: 0)
             HStack(spacing: 28) {
                 if let likes = comment.likes {
@@ -665,8 +680,11 @@ private struct TVCommentBody: View {
             AvatarView(url: comment.avatar, name: comment.author, size: avatarSize)
             VStack(alignment: .leading, spacing: 10) {
                 CommentHeader(comment: comment, font: font)
-                Text(comment.text).font(font)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                if !comment.text.isEmpty {
+                    Text(comment.text).font(font)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if let image = comment.image { CommentImageView(image: image, maxWidth: 520, maxHeight: 360) }
                 if let likes = comment.likes {
                     Label(likes, systemImage: "hand.thumbsup")
                         .font(.caption)

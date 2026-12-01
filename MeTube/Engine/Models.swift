@@ -252,6 +252,23 @@ struct Comment: Codable, Identifiable, Hashable {
     let isOwner: Bool
     /// Pass to `YouTubeEngine.replies(continuation:)` for the first page of replies. Absent when there are none.
     var repliesToken: String? = nil
+    /// A GIF or picture posted with it.
+    var image: CommentImage? = nil
+}
+
+struct CommentImage: Codable, Hashable, Sendable {
+    let url: String
+    var width: Int?
+    var height: Int?
+    var animated = false
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        url = try values.decode(String.self, forKey: .url)
+        width = try values.decodeIfPresent(Int.self, forKey: .width)
+        height = try values.decodeIfPresent(Int.self, forKey: .height)
+        animated = try values.decodeIfPresent(Bool.self, forKey: .animated) ?? false
+    }
 }
 
 struct CommentPage: Codable {

@@ -139,7 +139,34 @@ private struct ClearHistoryConfirmation: ViewModifier {
     }
 }
 
-/// Watch history grouped by day. Mac and iPhone add search, a Select mode for removing several
+/// A video on one of the days it was watched.
+struct HistoryEntry: Identifiable {
+    let record: WatchRecord
+    let day: Date
+    /// When, that day (the last time).
+    let at: Date
+    /// Time spent on it that day, where it was measured.
+    let seconds: Double
+    /// The latest day: where it was left belongs to this one.
+    let isLatest: Bool
+
+    var id: String { "\(record.videoId)@\(Int(day.timeIntervalSince1970))" }
+    var videoId: String { record.videoId }
+    var title: String { record.title }
+    var summary: VideoSummary { record.summary }
+
+    /// "12 min", "1 hr 5 min"; nil under a minute or unmeasured.
+    var spentText: String? {
+        guard seconds >= 60 else { return nil }
+        let minutes = Int(seconds / 60)
+        return minutes >= 60 ? "\(minutes / 60) hr \(minutes % 60) min" : "\(minutes) min"
+    }
+
+    /// "Watched 12 min"; nil under a minute or unmeasured.
+    var watchedText: String? { spentText.map { "Watched \($0)" } }
+}
+
+/// Watch history grouped by day: a video watched on several days is under each. Mac and iPhone add search, a Select mode for removing several
 /// videos at once, and a menu to clear today or everything; every card can be removed on its own.
 struct HistoryView: View {
     @Environment(\.modelContext) private var context
@@ -148,10 +175,12 @@ struct HistoryView: View {
     #if !os(tvOS)
     @State private var query = ""
     @State private var isSelecting = false
-    @State private var selection: Set<PersistentIdentifier> = []
+    @State private var selection: Set<String> = []
     #endif
     /// Bumped on every removal, to play a light haptic on iPhone.
     @State private var removals = 0
+    /// The days each video was watched on, from the log.
+    @State private var days: [String: [HistoryDay]] = [:]
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
     #endif
@@ -180,6 +209,11 @@ struct HistoryView: View {
             }
         }
         .navigationTitle("History")
+        // The log is read off the main thread, when a video joins or leaves History.
+        .task(id: "\(records.count)|\(records.first?.videoId ?? "")|\(removals)") {
+            let found = await LibraryMaintenance.background().historyDays(profile: Profiles.currentId)
+            if found != days { days = found }
+        }
         #if os(macOS)
         .navigationSubtitle(videoCount(records.count))
         #endif
@@ -207,7 +241,7 @@ struct HistoryView: View {
         // While selecting, the tab bar steps aside so the selection bar takes its place (like Photos).
         .toolbar(isSelecting ? .hidden : .visible, for: .tabBar)
         #endif
-        .onChange(of: query) { selection = selection.intersection(visibleRecords.map(\.persistentModelID)) }
+        .onChange(of: query) { selection = selection.intersection(visibleRecords.map(\.id)) }
         #endif
         #if os(iOS)
         .sensoryFeedback(.impact(weight: .light), trigger: removals)
@@ -219,7 +253,7 @@ struct HistoryView: View {
         #endif
     }
 
-    private func grid(_ groups: [(day: Date, records: [WatchRecord])]) -> some View {
+    private func grid(_ groups: [(day: Date, records: [HistoryEntry])]) -> some View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: Layout.sectionSpacing) {
                         #if os(tvOS)
@@ -247,7 +281,7 @@ struct HistoryView: View {
     #if os(iOS)
     /// iPhone: this week's watching, then the days as sections of rows (with the time each was watched),
     /// each swiped away on its own or picked in Select.
-    private func phoneList(_ groups: [(day: Date, records: [WatchRecord])]) -> some View {
+    private func phoneList(_ groups: [(day: Date, records: [HistoryEntry])]) -> some View {
         List(selection: $selection) {
             if query.isEmpty, !isSelecting, WatchLog.isEnabled {
                 HistoryWeekCard()
@@ -258,8 +292,8 @@ struct HistoryView: View {
             ForEach(groups, id: \.day) { group in
                 Section {
                     ForEach(group.records) { record in
-                        HistoryRow(record: record, isSelecting: isSelecting) { remove([record]) }
-                            .tag(record.persistentModelID)
+                        HistoryRow(entry: record, isSelecting: isSelecting) { remove([record]) }
+                            .tag(record.id)
                             .listRowInsets(EdgeInsets(top: 6, leading: Layout.pagePadding, bottom: 6, trailing: Layout.pagePadding))
                             .listRowSeparator(.hidden)
                             .swipeActions(edge: .trailing) {
@@ -290,7 +324,7 @@ struct HistoryView: View {
     /// The days as rows (with the time each was watched; click to select, double-click or Return to
     /// play, Delete to remove, right-click for the video's menu or to remove several), and
     /// beside them, when the window is wide enough, this week's watching and what was left unfinished.
-    private func macPage(_ groups: [(day: Date, records: [WatchRecord])]) -> some View {
+    private func macPage(_ groups: [(day: Date, records: [HistoryEntry])]) -> some View {
         let showsSide = pageWidth > 920 && query.isEmpty && !isSelecting
         return HStack(alignment: .top, spacing: 0) {
             List(selection: $selection) {
@@ -301,21 +335,21 @@ struct HistoryView: View {
                             // In Select, each has a tick circle and a click adds or takes away that row.
                             HStack(spacing: 10) {
                                 if isSelecting {
-                                    let picked = selection.contains(record.persistentModelID)
+                                    let picked = selection.contains(record.id)
                                     Image(systemName: picked ? "checkmark.circle.fill" : "circle")
                                         .font(.title3)
                                         .foregroundStyle(picked ? AnyShapeStyle(Color.metubeRed) : AnyShapeStyle(.secondary))
                                         .contentTransition(.symbolEffect(.replace))
                                         .accessibilityHidden(true)
                                 }
-                                HistoryRow(record: record, isSelecting: true) { remove([record]) }
+                                HistoryRow(entry: record, isSelecting: true) { remove([record]) }
                             }
                             .contentShape(Rectangle())
                             // In Select, a click adds or takes away the row (the list's own selection would
                             // replace the picks with each click, and highlight only the last).
                             .gesture(TapGesture().onEnded { toggle(record) }, isEnabled: isSelecting)
                             .selectionDisabled(isSelecting)
-                                .tag(record.persistentModelID)
+                                .tag(record.id)
                                 .listRowSeparator(.hidden)
                                 .padding(.vertical, 3)
                         }
@@ -330,8 +364,8 @@ struct HistoryView: View {
             .listStyle(.inset)
             .scrollContentBackground(.hidden)
             .onDeleteCommand { remove(selectedRecords) }
-            .contextMenu(forSelectionType: PersistentIdentifier.self) { ids in
-                let chosen = visibleRecords.filter { ids.contains($0.persistentModelID) }
+            .contextMenu(forSelectionType: String.self) { ids in
+                let chosen = visibleRecords.filter { ids.contains($0.id) }
                 if chosen.count == 1, let record = chosen.first {
                     Button("Remove from History", systemImage: "minus.circle", role: .destructive) { remove([record]) }
                     Divider()
@@ -341,7 +375,7 @@ struct HistoryView: View {
                 }
             } primaryAction: { ids in
                 // Double-click or Return: the video (the first, when several are picked).
-                guard let record = visibleRecords.first(where: { ids.contains($0.persistentModelID) }) else { return }
+                guard let record = visibleRecords.first(where: { ids.contains($0.id) }) else { return }
                 DeepLinkRouter.shared.open(.video(id: record.videoId, title: record.title))
             }
             if showsSide {
@@ -370,12 +404,12 @@ struct HistoryView: View {
     }
     #endif
 
-    @ViewBuilder private func card(_ record: WatchRecord) -> some View {
+    @ViewBuilder private func card(_ record: HistoryEntry) -> some View {
         #if os(tvOS)
-        HistoryCard(record: record) { remove([record]) }
+        HistoryCard(entry: record) { remove([record]) }
         #else
-        HistoryCard(record: record, isSelecting: isSelecting,
-                    isSelected: selection.contains(record.persistentModelID),
+        HistoryCard(entry: record, isSelecting: isSelecting,
+                    isSelected: selection.contains(record.id),
                     toggle: { toggle(record) }) { remove([record]) }
             .transition(.scale(scale: 0.9).combined(with: .opacity))
         #endif
@@ -383,24 +417,46 @@ struct HistoryView: View {
 
     // MARK: Filtering and grouping
 
-    private var visibleRecords: [WatchRecord] {
+    /// Each day a video was watched, newest first: the days in the log, and the day History has for it.
+    private var entries: [HistoryEntry] {
+        let calendar = Calendar.current
+        var all: [HistoryEntry] = []
+        all.reserveCapacity(records.count)
+        var sorted = true
+        for record in records {
+            let latest = calendar.startOfDay(for: record.lastWatched)
+            let logged = days[record.videoId] ?? []
+            let today = logged.first { $0.day == latest }
+            // (The list itself can be a little out of order until its next save.)
+            if let last = all.last, last.at < record.lastWatched { sorted = false }
+            all.append(HistoryEntry(record: record, day: latest, at: record.lastWatched, seconds: today?.seconds ?? 0, isLatest: true))
+            for earlier in logged where earlier.day < latest {
+                all.append(HistoryEntry(record: record, day: earlier.day, at: earlier.at, seconds: earlier.seconds, isLatest: false))
+                sorted = false
+            }
+        }
+        return sorted ? all : all.sorted { $0.at > $1.at }
+    }
+
+    private var visibleRecords: [HistoryEntry] {
         #if os(tvOS)
-        return records
+        return entries
         #else
-        return query.isEmpty ? records : records.filter { ListSearch.matches(query, title: $0.title, author: $0.author) }
+        let entries = entries
+        return query.isEmpty ? entries : entries.filter { ListSearch.matches(query, title: $0.title, author: $0.record.author) }
         #endif
     }
 
     /// The days, newest first. The records come newest first, so one pass does it, working out where
     /// a day starts once per day rather than once per record (a long history redraws while a video
     /// saves its place).
-    private var groupedByDay: [(day: Date, records: [WatchRecord])] {
+    private var groupedByDay: [(day: Date, records: [HistoryEntry])] {
         let calendar = Calendar.current
-        var groups: [(day: Date, records: [WatchRecord])] = []
+        var groups: [(day: Date, records: [HistoryEntry])] = []
         var dayStart = Date.distantFuture
         for record in visibleRecords {
-            if record.lastWatched < dayStart || groups.isEmpty {
-                dayStart = calendar.startOfDay(for: record.lastWatched)
+            if record.at < dayStart || groups.isEmpty {
+                dayStart = calendar.startOfDay(for: record.at)
                 groups.append((dayStart, [record]))
             } else {
                 groups[groups.count - 1].records.append(record)
@@ -422,13 +478,28 @@ struct HistoryView: View {
 
     // MARK: Removing
 
-    private func remove(_ items: [WatchRecord]) {
+    /// That day's watching of each goes, from the log and from what KoTube knows. A video watched on
+    /// other days too stays in History under the latest of them.
+    private func remove(_ items: [HistoryEntry]) {
         guard !items.isEmpty else { return }
+        let all = Dictionary(grouping: entries, by: \.videoId)
         withAnimation(.smooth) {
-            WatchLog.forget(videoIds: items.map(\.videoId), in: context)
-            items.forEach(context.delete)
+            for gone in Dictionary(grouping: items, by: \.videoId).values {
+                let record = gone[0].record, goneDays = Set(gone.map(\.day))
+                let left = (all[record.videoId] ?? []).filter { !goneDays.contains($0.day) }
+                WatchLog.forget(videoId: record.videoId, days: goneDays, in: context)
+                TasteSignals.forget(record.videoId, days: left.isEmpty ? nil : goneDays)
+                days[record.videoId]?.removeAll { goneDays.contains($0.day) }
+                if let latest = left.map(\.at).max() {
+                    if gone.contains(where: \.isLatest) { record.lastWatched = latest }
+                } else {
+                    context.delete(record)
+                }
+            }
             try? context.save()
         }
+        let profile = Profiles.currentId
+        Task { await GetToKnow.shared.rebuild(profile) }
         #if !os(tvOS)
         LibraryIndex.rebuild()
         #endif
@@ -456,13 +527,13 @@ struct HistoryView: View {
     }
 
     #if !os(tvOS)
-    private var todayRecords: [WatchRecord] { records.filter { Calendar.current.isDateInToday($0.lastWatched) } }
-    private var selectedRecords: [WatchRecord] { visibleRecords.filter { selection.contains($0.persistentModelID) } }
+    private var todayRecords: [HistoryEntry] { entries.filter { Calendar.current.isDateInToday($0.at) } }
+    private var selectedRecords: [HistoryEntry] { visibleRecords.filter { selection.contains($0.id) } }
     private var allSelected: Bool { !visibleRecords.isEmpty && selectedRecords.count == visibleRecords.count }
 
-    private func toggle(_ record: WatchRecord) {
+    private func toggle(_ record: HistoryEntry) {
         withAnimation(.smooth(duration: 0.25)) {
-            if selection.remove(record.persistentModelID) == nil { selection.insert(record.persistentModelID) }
+            if selection.remove(record.id) == nil { selection.insert(record.id) }
         }
     }
 
@@ -506,7 +577,7 @@ struct HistoryView: View {
             HStack(spacing: 12) {
                 Button {
                     withAnimation(.smooth(duration: 0.25)) {
-                        selection = allSelected ? [] : Set(visibleRecords.map(\.persistentModelID))
+                        selection = allSelected ? [] : Set(visibleRecords.map(\.id))
                     }
                 } label: {
                     Text(allSelected ? "Deselect All" : "Select All").noSquish()
@@ -537,7 +608,8 @@ struct HistoryView: View {
 /// History on iPhone and the Mac: the time it was watched, the picture with how far you got, the
 /// title, and how much is left (or that it's been watched).
 private struct HistoryRow: View {
-    let record: WatchRecord
+    let entry: HistoryEntry
+    private var record: WatchRecord { entry.record }
     /// In Select, a tap picks the row (the list's own selection) instead of opening the video.
     var isSelecting = false
     let remove: () -> Void
@@ -566,14 +638,23 @@ private struct HistoryRow: View {
     private var contentRow: some View {
             HStack(spacing: 12) {
                 if !typeSize.isAccessibilitySize {
-                    Text(record.lastWatched, format: .dateTime.hour().minute())
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.muted)
-                        .lineLimit(1)
-                        .fixedSize()  // never broken mid-time at large text sizes
-                        .frame(minWidth: 44, alignment: .leading)
+                    // When, and for how long that day.
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(entry.at, format: .dateTime.hour().minute())
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.muted)
+                        if let spent = entry.spentText {
+                            Text(spent)
+                                .font(.caption2.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .accessibilityLabel("Watched for \(spent)")
+                        }
+                    }
+                    .lineLimit(1)
+                    .fixedSize()  // never broken mid-time at large text sizes
+                    .frame(minWidth: 44, alignment: .leading)
                 }
-                VideoThumbnail(video: video, progress: record.progress, cornerRadius: 10, maxPixels: 400)
+                VideoThumbnail(video: video, progress: entry.isLatest ? record.progress : nil, cornerRadius: 10, maxPixels: 400)
                     .frame(width: typeSize.isAccessibilitySize ? 110 : 124)
                     #if os(iOS)
                     .zoomSource(id: video.id, in: NowPlaying.shared.model?.summary.id == video.id ? nil : transition)
@@ -587,18 +668,22 @@ private struct HistoryRow: View {
             .contentShape(Rectangle())
     }
 
-    /// "Slow Workshop · 20 min left", or "· Watched" once it's finished.
+    /// "Slow Workshop · 20 min left", or "· Watched" once it's finished: where it stands, on its latest day.
     private var detail: String {
         var parts: [String] = []
-        if typeSize.isAccessibilitySize { parts.append(record.lastWatched.formatted(.dateTime.hour().minute())) }
-        if let author = video.author, !author.isEmpty { parts.append(author) }
-        if let views = ViewCountStore.shared.text(for: record.videoId) { parts.append(views) }
-        if Watched.isFinished(progress: record.progress, length: record.lengthSeconds) {
-            parts.append("Watched")
-        } else if let length = record.lengthSeconds, length > 0, record.position > 0 {
-            let left = max(1, Int((Double(length) - record.position) / 60))
-            parts.append("\(left) min left")
+        if typeSize.isAccessibilitySize {
+            parts.append(entry.at.formatted(.dateTime.hour().minute()))
+            if let watched = entry.watchedText { parts.append(watched) }
         }
+        if let author = video.author, !author.isEmpty { parts.append(author) }
+        if entry.isLatest {
+            if Watched.isFinished(progress: record.progress, length: record.lengthSeconds) {
+                parts.append("Watched")
+            } else if let length = record.lengthSeconds, length > 0, record.position > 0 {
+                parts.append("\(max(1, Int((Double(length) - record.position) / 60))) min left")
+            }
+        }
+        if let views = ViewCountStore.shared.text(for: record.videoId) { parts.append(views) }
         return parts.joined(separator: " · ")
     }
 }
@@ -774,7 +859,8 @@ private struct HistoryUnfinishedCard: View {
 /// A history entry: like `VideoCard`, with the watch time in its metadata, "Remove from History"
 /// in its context menu, and (Mac/iPhone) a checkmark while History is in Select mode.
 private struct HistoryCard: View {
-    let record: WatchRecord
+    let entry: HistoryEntry
+    private var record: WatchRecord { entry.record }
     var isSelecting = false
     var isSelected = false
     var toggle: () -> Void = {}
@@ -789,7 +875,7 @@ private struct HistoryCard: View {
     var body: some View {
         #if os(tvOS)
         VStack(alignment: .leading, spacing: 14) {
-            NavigationLink(value: Route.video(video)) { VideoThumbnail(video: video, progress: record.progress) }
+            NavigationLink(value: Route.video(video)) { VideoThumbnail(video: video, progress: entry.isLatest ? record.progress : nil) }
                 .buttonStyle(.card)
                 .contextMenu { menu }
             captions
@@ -846,7 +932,7 @@ private struct HistoryCard: View {
     }
 
     private var thumbnail: some View {
-        VideoThumbnail(video: video, progress: record.progress)
+        VideoThumbnail(video: video, progress: entry.isLatest ? record.progress : nil)
             #if os(iOS)
             .zoomSource(id: video.id, in: NowPlaying.shared.model?.summary.id == video.id ? nil : transition)
             #endif
@@ -910,9 +996,15 @@ private struct HistoryCard: View {
     /// "Unfinished, 38% · 16:38" when it was left part-way, "Started · 16:38" for a glance. An
     /// imported entry says only when: YouTube's history doesn't record how far.
     private var metadata: String {
-        let time = record.lastWatched.formatted(date: .omitted, time: .shortened)
+        let time = entry.at.formatted(date: .omitted, time: .shortened)
         let watched: String
-        if record.isFinished {
+        if let spent = entry.watchedText {
+            // That day's watching; on the latest day, how far it's got too.
+            let far = entry.isLatest && record.isInProgress ? record.progress.map { ", \(Int(($0 * 100).rounded()))%" } ?? "" : ""
+            watched = "\(spent)\(far) · \(time)"
+        } else if !entry.isLatest {
+            watched = time
+        } else if record.isFinished {
             watched = "Watched \(time)"
         } else if record.isInProgress, let progress = record.progress {
             watched = "Unfinished, \(Int((progress * 100).rounded()))% · \(time)"

@@ -302,6 +302,14 @@ enum TasteSignals {
         var at: Date
     }
 
+    struct Forgotten: Codable, Sendable, Equatable {
+        var videoId: String
+        var from: Date
+        var to: Date
+
+        func covers(_ id: String, _ date: Date) -> Bool { id == videoId && date >= from && date < to }
+    }
+
     struct Play: Codable, Sendable, Equatable {
         var videoId: String
         var place: String
@@ -319,6 +327,8 @@ enum TasteSignals {
         var found: [Found] = []
         /// When it was all erased: anything older, from any device, stays gone.
         var erased: Date?
+        /// Videos taken out of History: their signs from then (all of them up to `to`, or one day's) stay gone on every device.
+        var forgotten: [Forgotten] = []
 
         init() {}
 
@@ -332,9 +342,20 @@ enum TasteSignals {
             plays = try values.decodeIfPresent([Play].self, forKey: .plays) ?? []
             found = try values.decodeIfPresent([Found].self, forKey: .found) ?? []
             erased = try values.decodeIfPresent(Date.self, forKey: .erased)
+            forgotten = try values.decodeIfPresent([Forgotten].self, forKey: .forgotten) ?? []
         }
 
-        private enum CodingKeys: String, CodingKey { case said, removed, signs, plays, found, erased }
+        private enum CodingKeys: String, CodingKey { case said, removed, signs, plays, found, erased, forgotten }
+
+        /// Without what was taken out of History.
+        mutating func dropForgotten() {
+            guard !forgotten.isEmpty else { return }
+            let byVideo = Dictionary(grouping: forgotten, by: \.videoId)
+            func gone(_ id: String, _ at: Date) -> Bool { byVideo[id]?.contains { $0.covers(id, at) } ?? false }
+            signs.removeAll { gone($0.videoId, $0.at) }
+            plays.removeAll { gone($0.videoId, $0.at) }
+            found.removeAll { gone($0.videoId, $0.at) }
+        }
 
         func encode(to encoder: Encoder) throws {
             var values = encoder.container(keyedBy: CodingKeys.self)
@@ -345,9 +366,10 @@ enum TasteSignals {
             try values.encode(plays, forKey: .plays)
             try values.encode(found, forKey: .found)
             try values.encodeIfPresent(erased, forKey: .erased)
+            if !forgotten.isEmpty { try values.encode(forgotten, forKey: .forgotten) }
         }
 
-        var isEmpty: Bool { said.isEmpty && removed.isEmpty && signs.isEmpty && plays.isEmpty && found.isEmpty && erased == nil }
+        var isEmpty: Bool { said.isEmpty && removed.isEmpty && signs.isEmpty && plays.isEmpty && found.isEmpty && erased == nil && forgotten.isEmpty }
     }
 
     private struct Known<Value: Decodable>: Decodable {
@@ -374,6 +396,8 @@ enum TasteSignals {
             store.signs = Array(store.signs.sorted { $0.at < $1.at }.suffix(400))
             store.plays = Array(store.plays.sorted { $0.at < $1.at }.suffix(300))
             store.found = Array(store.found.sorted { $0.at < $1.at }.suffix(300))
+            store.forgotten = Array(store.forgotten.sorted { $0.to < $1.to }.suffix(400))
+            store.dropForgotten()
             if let data = try? JSONEncoder().encode(store) { TasteProfile.write(data, to: file(profile)) }
         }
     }
@@ -417,6 +441,20 @@ enum TasteSignals {
         Task.detached(priority: .utility) { change(profile) { $0.found.append(found) } }
     }
 
+    /// Taken out of History: the small signs from its watching go too (what was said outright stays, until
+    /// it's taken back). `days` nil: all of it, up to now.
+    static func forget(_ videoId: String, days: Set<Date>?, profile: String = Profiles.currentId) {
+        let spans: [Forgotten] = days.map { days in
+            days.map { Forgotten(videoId: videoId, from: $0, to: Calendar.current.date(byAdding: .day, value: 1, to: $0) ?? $0.addingTimeInterval(86_400)) }
+        } ?? [Forgotten(videoId: videoId, from: .distantPast, to: .now)]
+        Task.detached(priority: .utility) {
+            change(profile) { store in
+                if days == nil { store.forgotten.removeAll { $0.videoId == videoId } }
+                store.forgotten += spans
+            }
+        }
+    }
+
     static func remove(_ name: String, profile: String = Profiles.currentId) {
         change(profile) { $0.removed.insert(name) }
     }
@@ -436,6 +474,9 @@ enum TasteSignals {
             for sign in theirs.signs where !store.signs.contains(sign) { store.signs.append(sign) }
             for play in theirs.plays where !store.plays.contains(play) { store.plays.append(play) }
             for way in theirs.found where !store.found.contains(way) { store.found.append(way) }
+            for span in theirs.forgotten where !store.forgotten.contains(span) { store.forgotten.append(span) }
+            // (Forgotten before everything was erased: nothing left for it to cover.)
+            if let erased { store.forgotten.removeAll { $0.to < erased } }
             if let erased {
                 store.said.removeAll { $0.at < erased }
                 store.signs.removeAll { $0.at < erased }

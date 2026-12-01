@@ -94,6 +94,18 @@ enum WatchLog {
         "\(source):\(profile)/\(videoId)/\(Int(date.timeIntervalSince1970))"
     }
 
+    /// One video's watching on the days given.
+    @MainActor
+    static func forget(videoId: String, days: Set<Date>, in context: ModelContext) {
+        let profile = Profiles.currentId
+        for day in days {
+            let end = Calendar.current.date(byAdding: .day, value: 1, to: day) ?? day.addingTimeInterval(86_400)
+            try? context.delete(model: WatchSession.self, where: #Predicate {
+                $0.profileId == profile && $0.videoId == videoId && $0.startedAt >= day && $0.startedAt < end
+            })
+        }
+    }
+
     /// Deletes the log for videos removed from history (or, with nil, all of this profile's).
     @MainActor
     static func forget(videoIds: [String]?, in context: ModelContext) {
@@ -179,7 +191,39 @@ final class WatchTimeTracker {
     }
 }
 
+/// A day a video was watched on.
+struct HistoryDay: Sendable, Equatable {
+    let day: Date
+    /// The last time that day.
+    var at: Date
+    /// Measured watching, in seconds (an import has none).
+    var seconds: Double
+}
+
 extension LibraryMaintenance {
+    /// For History: the days each video was watched on, newest first.
+    func historyDays(profile: String) -> [String: [HistoryDay]] {
+        var descriptor = FetchDescriptor<WatchSession>(predicate: #Predicate { $0.profileId == profile }, sortBy: [SortDescriptor(\.startedAt, order: .reverse)])
+        descriptor.propertiesToFetch = [\.videoId, \.startedAt, \.seconds, \.source]
+        let calendar = Calendar.current
+        var found: [String: [HistoryDay]] = [:]
+        var dayStart = Date.distantFuture, dayEnd = Date.distantFuture
+        for session in LibraryMaintenance.unique((try? modelContext.fetch(descriptor)) ?? []) {
+            // (Newest first: where a day starts is worked out once a day.)
+            if session.startedAt < dayStart || session.startedAt >= dayEnd {
+                dayStart = calendar.startOfDay(for: session.startedAt)
+                dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) ?? dayStart.addingTimeInterval(86_400)
+            }
+            let seconds = session.watchedInKoTube ? max(0, session.seconds) : 0
+            if let at = found[session.videoId]?.firstIndex(where: { $0.day == dayStart }) {
+                found[session.videoId]?[at].seconds += seconds
+            } else {
+                found[session.videoId, default: []].append(HistoryDay(day: dayStart, at: session.startedAt, seconds: seconds))
+            }
+        }
+        return found
+    }
+
     /// Once per profile on each device: an estimated log entry for every video already in history
     /// (when it was last watched, and how far in), so the first recap isn't empty. Runs on the
     /// background context; history can be thousands of videos.

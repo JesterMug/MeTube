@@ -1040,6 +1040,31 @@ extension EngineCheck {
                     expect("moving again finds nothing", Legacy.seal(in: ctx), 0)
                 }
 
+                // History by day: a video watched on two days is under both, and one day can go on its own.
+                let dayOne = Calendar.current.startOfDay(for: .now.addingTimeInterval(-3 * 86_400)), dayTwo = Calendar.current.startOfDay(for: .now.addingTimeInterval(-86_400))
+                for (at, seconds) in [(dayOne.addingTimeInterval(3_600), 120.0), (dayOne.addingTimeInterval(7_200), 180.0), (dayTwo.addingTimeInterval(3_600), 240.0)] {
+                    let sitting = WatchSession(videoId: "histday0001", title: "Twice", channelId: nil, channelName: nil, startedAt: at, seconds: seconds, lengthSeconds: 600)
+                    sitting.profileId = profile
+                    context.insert(sitting)
+                }
+                try context.save()
+                let twice = await library.historyDays(profile: profile)["histday0001"] ?? []
+                expect("history: each day it was watched, with that day's time", twice.map { "\($0.day == dayTwo ? "two" : "one") \(Int($0.seconds))" }, ["two 240", "one 300"])
+                WatchLog.forget(videoId: "histday0001", days: [dayTwo], in: context)
+                try context.save()
+                expect("history: one day removed, the other stays", (await library.historyDays(profile: profile)["histday0001"] ?? []).map { Int($0.seconds) }, [300])
+                WatchLog.forget(videoId: "histday0001", days: [dayOne], in: context)
+                try context.save()
+                var signals = TasteSignals.Store()
+                signals.signs = [TasteSignals.Sign(act: .rewound, videoId: "histday0001", text: "Twice", at: dayOne.addingTimeInterval(4_000)),
+                                 TasteSignals.Sign(act: .shared, videoId: "histday0001", text: "Twice", at: dayTwo.addingTimeInterval(4_000)),
+                                 TasteSignals.Sign(act: .shared, videoId: "another0001", text: "Other", at: dayTwo.addingTimeInterval(4_000))]
+                signals.forgotten = [TasteSignals.Forgotten(videoId: "histday0001", from: dayTwo, to: dayTwo.addingTimeInterval(86_400))]
+                signals.dropForgotten()
+                expect("history: that day's signs go with it, no others", signals.signs.map(\.act.rawValue), ["rewound", "shared"])
+                let kept = try JSONDecoder().decode(TasteSignals.Store.self, from: JSONEncoder().encode(signals))
+                expect("history: what was forgotten is kept, for the other devices", kept.forgotten.count, 1)
+
                 // Backup and restore into an empty library, twice.
                 expect("backup covers every model", LibraryBackup.coverageProblems(), [String]())
                 let data = try await library.makeBackup()

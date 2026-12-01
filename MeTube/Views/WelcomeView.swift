@@ -206,13 +206,13 @@ struct WelcomeView: View {
         let music = "After a song comes its radio, and Audio Only carries on."
         #endif
         var newest = [
+            Feature(symbol: "clock.arrow.circlepath", color: .teal, title: "History, day by day",
+                    detail: "A video watched on several days is under each, with the time you spent.", since: "0.42.0"),
+            Feature(symbol: "photo.on.rectangle.angled", color: .mint, title: "GIFs in comments",
+                    detail: "GIFs and pictures posted in comments now show.", since: "0.42.0"),
             Feature(symbol: "music.quarternote.3", color: Color(red: 0.98, green: 0.3, blue: 0.4), title: "Up Next knows music", detail: music, since: "0.41.0"),
             Feature(symbol: "square.stack.fill", color: .pink, title: "A mix for the moment",
                     detail: "Songs for the time of day and your mood, in Top Picks.", since: "0.41.0"),
-            Feature(symbol: "clock.arrow.circlepath", color: .teal, title: "History, day by day",
-                    detail: "A video watched on several days is under each, with the time you spent.", since: "0.41.0"),
-            Feature(symbol: "photo.on.rectangle.angled", color: .mint, title: "GIFs in comments",
-                    detail: "GIFs and pictures posted in comments now show.", since: "0.41.0"),
         ]
         #if !os(tvOS)
         if AppleIntelligence.isReady {
@@ -529,7 +529,7 @@ extension View {
 enum WhatsNew {
     static let seenKey = "whatsNew.seenVersion"
     /// The last version with something to tell (the newest `since` in the list).
-    static let introducedIn = "0.41.0"
+    static let introducedIn = "0.42.0"
     static var current: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? introducedIn }
 
     /// Not seen yet: an earlier version's (or no) record of it.

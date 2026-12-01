@@ -502,16 +502,19 @@ extension LibraryMaintenance {
             found[viewing.videoId] = evidence
         }
         let lessOf = Set(TasteSignals.load(profile).said.filter { !$0.more }.map(\.videoId))
-        for viewing in tasteViewings(profile: profile) where !viewing.title.isEmpty {
+        let viewings = tasteViewings(profile: profile)
+        let spoken = part == .languages ? TasteProfile.languages(of: viewings, note: VideoNotes.of) : [:]
+        let person = TasteProfile.personKey(name)
+        for viewing in viewings where !viewing.title.isEmpty {
             let note = VideoNotes.of(viewing.videoId)
             let isBehind: Bool = switch part {
             case .topics: !viewing.isMusic && (note?.topics.contains { Topic.key($0) == key } ?? false)
             case .formats: !viewing.isMusic && note?.kind == name
             case .moods: !viewing.isMusic && (note?.moods.contains(name) ?? false)
-            case .people: !viewing.isMusic && (note?.people.contains(name) ?? false)
+            case .people: !viewing.isMusic && (note?.people.contains { TasteProfile.personKey($0) == person } ?? false)
             case .genres: viewing.isMusic && note?.genre == name
             case .eras: viewing.isMusic && note?.era.map { "\($0)s" } == name
-            case .languages: note?.language == name
+            case .languages: spoken[viewing.videoId] == name
             case .artists: viewing.isMusic && AppleMusic.sameArtist(WatchKind.artistName(fromChannel: viewing.channelName ?? ""), name)
             case .channels: viewing.channelName == name
             case .avoid: (lessOf.contains(viewing.videoId) || (viewing.seconds > 0 && viewing.seconds < 45))

@@ -395,10 +395,35 @@ extension EngineCheck {
                                                    now: tasteNow, note: { tasteNotes[$0] })
                 expect("taste: less like this is avoided", lessChess.fit(noteVideo("x", "Chess openings")) < 0, true)
 
-                let searched = TasteProfile.build(from: [viewing("whale", 1)], signs: [TasteSignals.Sign(act: .searched, videoId: "", text: "chess openings", at: tasteNow),
+                let searched = TasteProfile.build(from: [viewing("whale", 1)], signs: [TasteSignals.Sign(act: .searched, videoId: "", text: "Chess", at: tasteNow),
                                                                                          TasteSignals.Sign(act: .downloaded, videoId: "chess", text: "", at: tasteNow)],
                                                   artists: ["Queen": 1], now: tasteNow, note: { tasteNotes[$0] })
                 expect("taste: small signs and the Apple Music library count", [searched.topics.map(\.name), searched.music.artists.map(\.name)], [["chess"], ["Queen"]])
+                // What went wrong before: a song's words as subjects, single words of a title, one person twice, a channel as its own person, a language misread.
+                let askMore = { (id: String, title: String, author: String) in TasteSignals.Said(videoId: id, title: title, author: author, channelId: "UC" + author, more: true, at: tasteNow) }
+                let moreSong = TasteProfile.build(from: [viewing("whale", 1)], said: [askMore("song", "Curtain Call", "Kankan")], now: tasteNow, note: { tasteNotes[$0] })
+                expect("taste: more like a song is more of its artist, not its words", [moreSong.topics.map(\.name), moreSong.music.artists.map(\.name), moreSong.music.genres.map(\.name)], [[String](), ["Kankan"], ["j-pop"]])
+                let unread = TasteProfile.build(from: [viewing("whale", 1)], said: [askMore("unread1", "Gmod Prop Hunt Funny Moments", "Harbor"), askMore("unread2", "Prop Hunt Hunt Prop", "Harbor")], now: tasteNow, note: { tasteNotes[$0] })
+                expect("taste: an unread video's title isn't split into subjects", unread.topics.map(\.name), [String]())
+                var withPeople = tasteNotes
+                for (id, names) in ["p1": ["BrambleBox", "PixelHarbor"], "p2": ["bramblebox"], "p3": ["Bramblebox", "pixelharbor"]] {
+                    withPeople[id] = VideoNote(kind: "gameplay", topics: ["chess"], moods: [], energy: 1, seriousness: 0, isDark: false, people: names)
+                }
+                let people = TasteProfile.build(from: [viewing("p1", 1, channel: "PixelHarbor"), viewing("p2", 2, channel: "PixelHarbor"), viewing("p3", 3, channel: "PixelHarbor")], now: tasteNow, note: { withPeople[$0] })
+                expect("taste: one person however it's written, and not the channel itself", people.people.map { "\($0.name.lowercased()) \($0.evidence)" }, ["bramblebox 3"])
+                var tongues: [String: VideoNote] = [:]
+                for (id, language) in ["l1": "en", "l2": "en", "l3": "en", "l4": "nl", "l5": "ja"] {
+                    tongues[id] = VideoNote(kind: "gameplay", topics: ["chess"], moods: [], energy: 1, seriousness: 0, isDark: false, language: language)
+                }
+                let spoken = TasteProfile.languages(of: [viewing("l1", 1), viewing("l2", 2), viewing("l3", 3), viewing("l4", 4), viewing("l5", 5, channel: "Other")], note: { tongues[$0] })
+                expect("taste: the odd one out is in its channel's language", [spoken["l4"] ?? "-", spoken["l5"] ?? "-"], ["en", "ja"])
+                var lessons = tasteNotes
+                for index in 0..<3 {
+                    lessons["t\(index)"] = VideoNote(kind: "tutorial", topics: ["chess", "moves", "map"], moods: [], energy: 1, seriousness: 0, isDark: false, level: 1, style: "narrated")
+                    lessons["g\(index)"] = VideoNote(kind: "gameplay", topics: ["minecraft", "map"], moods: [], energy: 1, seriousness: 0, isDark: false, level: 1, style: "narrated")
+                }
+                let levels = TasteProfile.build(from: (0..<3).flatMap { [viewing("t\($0)", Double($0)), viewing("g\($0)", Double($0))] }, now: tasteNow, note: { lessons[$0] }).habits.levels
+                expect("taste: a level only for what's taught, under its main subject", levels.map(\.topic), ["chess"])
                 expect("taste: why a video was chosen", record.reasons(for: noteVideo("y", "Chess traps")), ["You've been watching more about chess"])
                 let coded = try? JSONDecoder().decode(TasteProfile.self, from: JSONEncoder().encode(record))
                 expect("taste: the record survives being saved", coded == record, true)

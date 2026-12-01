@@ -563,6 +563,17 @@ extension TasteProfile {
             add(key, weight, at: date, to: &tallies, video: video)
         }
         func spelled(_ key: String) -> String { spellings[key]?.max { ($0.value, $1.key) < ($1.value, $0.key) }?.key ?? key }
+        // A person under one name however it's capitalised, and never a channel in its own videos.
+        var written: [String: [String: Int]] = [:]
+        func addPerson(_ name: String, _ weight: Double, at date: Date, video: String, channel: String?) {
+            let key = Self.personKey(name)
+            guard key.count >= 2, !removed.contains(where: { Self.personKey($0) == key }), !Self.isChannel(name, channel) else { return }
+            written[key, default: [:]][name, default: 0] += 1
+            add(key, weight, at: date, to: &people, video: video)
+        }
+        let musicIds = Set(viewings.filter(\.isMusic).map(\.videoId))
+        func isMusic(_ id: String, _ found: VideoNote?) -> Bool { musicIds.contains(id) || found?.genre != nil || ["music", "musicLive"].contains(found?.kind ?? "") }
+        let spoken = Self.languages(of: viewings, note: note)
 
         let cameBy = Dictionary(ways.map { ($0.videoId, $0.how) }, uniquingKeysWith: { _, last in last })
         var record = TasteProfile()
@@ -594,14 +605,14 @@ extension TasteProfile {
                 for topic in found?.topics ?? [] { addTopic(topic, weight, at: viewing.startedAt, to: &topics, video: id) }
                 if let found, found.kind != "other" { add(found.kind, weight, at: viewing.startedAt, to: &formats, video: id) }
                 for mood in found?.moods ?? [] { add(mood, weight, at: viewing.startedAt, to: &moods, video: id) }
-                for person in found?.people ?? [] { add(person, weight, at: viewing.startedAt, to: &people, video: id) }
+                for person in found?.people ?? [] { addPerson(person, weight, at: viewing.startedAt, video: id, channel: viewing.channelName) }
                 if let length = viewing.length, length > 0 { lengths[length < 480 ? "short" : length < 1800 ? "medium" : "long", default: 0] += weight }
                 // Opened and left almost at once: a little towards avoiding it, when it keeps happening.
                 if viewing.seconds > 0, viewing.seconds < 45, (viewing.length ?? 0) > 300 {
                     for topic in found?.topics ?? [] { addTopic(topic, 0.25 * fade, at: viewing.startedAt, to: &avoid, video: id) }
                 }
             }
-            if let language = found?.language { add(language, weight, at: viewing.startedAt, to: &languages, video: viewing.videoId) }
+            if let language = spoken[viewing.videoId] { add(language, weight, at: viewing.startedAt, to: &languages, video: viewing.videoId) }
             if let found, viewing.isMusic || found.kind != "other" {
                 add(viewing.isMusic ? "music" : found.kind, weight, at: viewing.startedAt, to: &parts[part(of: viewing.startedAt), default: [:]])
             }
@@ -609,8 +620,19 @@ extension TasteProfile {
         // What was said outright counts for far more than any one viewing.
         for word in said {
             let found = note(word.videoId)
-            let subjects = found?.topics ?? TitleWords.of(word.title).filter { $0.count >= 4 && !TitleWords.common.contains($0) }
-            for topic in subjects {
+            if isMusic(word.videoId, found) {
+                // A song: more of who it's by and its kind of music, not of what it happens to mention.
+                let artist = WatchKind.artistName(fromChannel: word.author ?? "")
+                if word.more {
+                    for _ in 0..<2 { add(artist, 1, at: word.at, to: &artists) }
+                    if let genre = found?.genre { add(genre, 1, at: word.at, to: &genres) }
+                } else if !artist.isEmpty {
+                    add(artist.lowercased(), 0.6, at: word.at, to: &avoid)
+                }
+                continue
+            }
+            // (Not read yet: it's read first, never guessed at from single words of its title.)
+            for topic in found?.topics ?? [] {
                 // (Twice: said outright, it stands on its own.)
                 if word.more { for _ in 0..<2 { addTopic(topic, 1, at: word.at, to: &topics) } } else { addTopic(topic, 1.5, at: word.at, to: &avoid) }
             }
@@ -626,7 +648,7 @@ extension TasteProfile {
                 // Come back to since: it wasn't left for good.
                 if sign.act == .leftAt, returned[sign.videoId].map({ $0 > sign.at.addingTimeInterval(600) }) ?? false { continue }
                 // That part of it: what's named there.
-                for subject in note(sign.videoId)?.subjects(at: seconds, of: length) ?? [] {
+                for subject in (isMusic(sign.videoId, note(sign.videoId)) ? nil : note(sign.videoId)?.subjects(at: seconds, of: length)) ?? [] {
                     if sign.act.weight >= 0 {
                         addTopic(subject, sign.act.weight * fade, at: sign.at, to: &topics, video: sign.videoId)
                     } else {
@@ -635,7 +657,10 @@ extension TasteProfile {
                 }
                 if sign.act == .leftAt { continue }
             }
-            let subjects = note(sign.videoId)?.topics ?? TitleWords.of(sign.text).filter { $0.count >= 4 && !TitleWords.common.contains($0) }
+            // A video's own subjects; a search, as it was typed.
+            let about = sign.videoId.isEmpty ? nil : note(sign.videoId)
+            if isMusic(sign.videoId, about) { continue }
+            let subjects = about?.topics ?? (sign.videoId.isEmpty ? Topic.tidy([sign.text]) : [])
             for topic in subjects.prefix(6) {
                 if sign.act.weight >= 0 { addTopic(topic, sign.act.weight * fade, at: sign.at, to: &topics) } else { addTopic(topic, -sign.act.weight * fade, at: sign.at, to: &avoid) }
             }
@@ -676,7 +701,11 @@ extension TasteProfile {
             entry.name = names[entry.name] ?? entry.name
             return entry
         }
-        record.people = entries(people, limit: 30, least: 2)
+        record.people = entries(people, limit: 30, least: 2).map { entry in
+            var entry = entry
+            entry.name = written[entry.name]?.max { ($0.value, $1.key) < ($1.value, $0.key) }?.key ?? entry.name
+            return entry
+        }
         record.moods = entries(moods, limit: 16)
         let total = lengths.values.reduce(0, +)
         record.lengths = total > 0 ? lengths.mapValues { $0 / total } : [:]
@@ -709,6 +738,40 @@ extension TasteProfile.Music {
 }
 
 extension TasteProfile {
+    /// One person, however their name is written.
+    static func personKey(_ name: String) -> String { AppleMusic.plain(name) }
+
+    /// The channel itself ("PixelHarbor" in PixelHarbor's videos): who it's by, not who it's about.
+    static func isChannel(_ person: String, _ channel: String?) -> Bool {
+        guard let channel, !channel.isEmpty else { return false }
+        let key = personKey(person)
+        return key == personKey(channel) || key == personKey(WatchKind.artistName(fromChannel: channel))
+    }
+
+    /// The language each video is in. A title alone can be misread (a few made-up words look Dutch): where
+    /// most of a channel's videos are in one language, the odd one out is taken to be in it too.
+    static func languages(of viewings: [Viewing], note: (String) -> VideoNote?) -> [String: String] {
+        var read: [String: String] = [:], channel: [String: String] = [:]
+        var counts: [String: [String: Int]] = [:]
+        for viewing in viewings where read[viewing.videoId] == nil {
+            guard let language = note(viewing.videoId)?.language else { continue }
+            read[viewing.videoId] = language
+            if let id = viewing.channelId, !id.isEmpty {
+                channel[viewing.videoId] = id
+                counts[id, default: [:]][language, default: 0] += 1
+            }
+        }
+        var usual: [String: String] = [:]
+        for (id, found) in counts {
+            let all = found.values.reduce(0, +)
+            if all >= 3, let most = found.max(by: { ($0.value, $1.key) < ($1.value, $0.key) }), Double(most.value) / Double(all) >= 0.6 { usual[id] = most.key }
+        }
+        // One video in a language, from a channel with too few to tell: not enough to say so.
+        return read.reduce(into: [:]) { result, entry in
+            if let id = channel[entry.key], let most = usual[id] { result[entry.key] = most } else { result[entry.key] = entry.value }
+        }
+    }
+
     /// Round numbers reached in the last year, newest first: viewings in all, and of one channel or artist.
     static func milestones(in viewings: [Viewing], names: [String: String], now: Date) -> [Milestone] {
         var found: [Milestone] = []

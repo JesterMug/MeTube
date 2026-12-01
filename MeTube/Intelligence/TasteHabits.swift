@@ -155,11 +155,11 @@ struct TasteHabits: Codable, Sendable, Equatable {
         var levels: [String: (name: String, sum: Double, count: Int)] = [:], styles: [String: (Double, Int, Date, Date)] = [:]
         for (id, entry) in seen {
             guard let found = note(id), entry.seconds / Double(entry.viewing.length ?? 1) >= 0.35 else { continue }
-            if let level = found.level {
-                for topic in found.topics where !Topic.isGeneral(topic) && !removed.contains(topic) {
-                    let key = Topic.key(topic), old = levels[key] ?? (topic, 0, 0)
-                    levels[key] = (old.name, old.sum + Double(level), old.count + 1)
-                }
+            // Of what teaches, under what it's chiefly about (not every word it's filed under).
+            if let level = found.level, ["tutorial", "lecture", "explainer"].contains(found.kind),
+               let topic = found.topics.first(where: { !Topic.isGeneral($0) && !removed.contains($0) }) {
+                let key = Topic.key(topic), old = levels[key] ?? (topic, 0, 0)
+                levels[key] = (old.name, old.sum + Double(level), old.count + 1)
             }
             if let style = found.style {
                 let old = styles[style] ?? (0, 0, entry.viewing.startedAt, entry.viewing.startedAt)

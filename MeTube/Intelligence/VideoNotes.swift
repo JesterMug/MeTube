@@ -509,7 +509,12 @@ enum VideoNotes {
     static func language(of text: String) -> String? {
         let recognizer = NLLanguageRecognizer()
         recognizer.processString(text)
-        guard let best = recognizer.languageHypotheses(withMaximum: 1).first, best.value >= 0.75, best.key != .undetermined else { return nil }
+        // In Latin letters a few words read as anything (names, made-up words: "Gmod Hide and Seek" as Dutch): it
+        // takes a sentence or two, and being sure. Another script says more in less.
+        let letters = text.unicodeScalars.filter { CharacterSet.letters.contains($0) }
+        let latin = letters.count(where: { $0.value < 0x250 }) * 2 > letters.count
+        guard letters.count >= (latin ? 30 : 6), let best = recognizer.languageHypotheses(withMaximum: 1).first,
+              best.value >= (latin ? 0.9 : 0.75), best.key != .undetermined else { return nil }
         return best.key.rawValue
     }
 

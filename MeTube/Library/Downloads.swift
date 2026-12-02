@@ -56,7 +56,8 @@ enum VideoLicense: Equatable, Sendable {
 /// and plays through the same player with no network. Downloads stay on the device that made them.
 ///
 /// Alongside the package, MeTube keeps what the watch page needs offline: the video's details and
-/// extras (title, description, chapters), its caption tracks and its thumbnail.
+/// extras (title, description, chapters), its caption tracks, its thumbnail and its top comments.
+/// Each is shown only when the live one can't be loaded.
 @MainActor @Observable
 final class DownloadManager: NSObject {
     static let shared = DownloadManager()
@@ -140,6 +141,12 @@ final class DownloadManager: NSObject {
                 }
                 self.tidyWatched()
                 self.startNextQueued()
+                #if DEBUG
+                // `--demo-download <id>`: downloads it at 360p.
+                if let id = DemoLaunch.value("--demo-download"), self.item(id) == nil {
+                    self.download(VideoSummary(id: id, title: id, author: nil, channelId: nil, duration: nil, thumbnail: nil, views: nil, published: nil), height: 360)
+                }
+                #endif
                 #if os(iOS)
                 // A Live Activity left from before this launch catches up with what happened meanwhile.
                 DownloadActivity.shared.update(self.items)
@@ -256,6 +263,14 @@ final class DownloadManager: NSObject {
             remove(id)
             download(item.summary, height: item.height)
         }
+    }
+
+    /// Its page loaded YouTube's own description and chapters: if they've changed since, the saved copy
+    /// takes them, so offline shows them as they are now.
+    func refreshed(_ extras: WatchExtras, for id: String) {
+        guard let saved = item(id)?.extras, item(id)?.state == .finished,
+              saved.description != extras.description || saved.chapters != extras.chapters else { return }
+        update(id) { $0.extras = extras }
     }
 
     /// Cancels a download in progress, or deletes a finished one (and its files).
@@ -400,7 +415,7 @@ final class DownloadManager: NSObject {
         }
     }
 
-    private static var folder: URL {
+    nonisolated private static var folder: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let url = base.appending(path: "MeTube/Downloads", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
@@ -409,7 +424,7 @@ final class DownloadManager: NSObject {
 
     private static var indexURL: URL { folder.appending(path: "index.json") }
 
-    static func sideFolder(for id: String) -> URL { folder.appending(path: id, directoryHint: .isDirectory) }
+    nonisolated static func sideFolder(for id: String) -> URL { folder.appending(path: id, directoryHint: .isDirectory) }
 
     private func load() {
         guard let data = try? Data(contentsOf: Self.indexURL),
@@ -566,6 +581,8 @@ extension DownloadManager: AVAssetDownloadDelegate {
                         await self?.setSize(size, of: id)
                     }
                 }
+                // The top comments and some replies, for its page offline.
+                Task { if let saved = await SavedComments.fetch(id) { SavedComments.save(saved, for: id) } }
                 if let group = item(id)?.group { groupMayHaveFinished(group) }
                 if !items.contains(where: { $0.state == .downloading || $0.state == .preparing || $0.state == .queued }) { DownloadShrinker.shared.start() }
             }

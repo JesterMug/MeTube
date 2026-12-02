@@ -14,7 +14,13 @@ final class Connection {
     private(set) var isLowData = false
 
     /// Whether there's a connection at all.
-    nonisolated static var isUp: Bool { up.withLock { $0 } }
+    nonisolated static var isUp: Bool {
+        #if DEBUG
+        // `--demo-offline`: acts as if there were no connection (what's saved is shown first).
+        if CommandLine.arguments.contains("--demo-offline") { return false }
+        #endif
+        return up.withLock { $0 }
+    }
     private nonisolated static let up = OSAllocatedUnfairLock(initialState: true)
 
     @ObservationIgnored private let monitor = NWPathMonitor()

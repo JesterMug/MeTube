@@ -5,6 +5,8 @@ import UIKit
 
 /// Keeps the downloads Live Activity in step with `DownloadManager`: started when something starts
 /// downloading, one activity for everything downloading together, ended when the last one is done.
+/// There's never more than one on screen: a finished one left showing goes when the next run starts,
+/// and it's left only as long as it's news (gone at once if you were in the app to see it finish).
 ///
 /// Cheap by design: it's handed the download list after each change the manager saves (progress
 /// arrives in 1% steps), works out the line to show, and passes it to the system only when something
@@ -80,7 +82,7 @@ final class DownloadActivity {
             guard state.phase == .downloading else { return reset() }
             if !declined { start(state) }
         } else if state.phase == .finished {
-            end(with: state, after: 15 * 60)
+            end(with: state, after: lingering(state))
         } else {
             show(state)
         }
@@ -88,9 +90,18 @@ final class DownloadActivity {
 
     // MARK: -
 
+    /// How long a finished run's last line stays: none if the app was in front to see it, a few minutes
+    /// otherwise, longer when something failed (it needs trying again).
+    private func lingering(_ state: State) -> TimeInterval {
+        if UIApplication.shared.applicationState == .active { return 0 }
+        return state.failed > 0 ? 15 * 60 : 5 * 60
+    }
+
     private func start(_ state: State) {
         // Only an app in front may start one; downloads are started from it, so this is the usual case.
         guard ActivityAuthorizationInfo().areActivitiesEnabled, UIApplication.shared.applicationState == .active else { return }
+        // A finished run still showing goes: one activity at a time.
+        for old in Activity<DownloadActivityAttributes>.activities { Task { await old.end(nil, dismissalPolicy: .immediate) } }
         do {
             activity = try Activity.request(attributes: DownloadActivityAttributes(), content: content(state))
             shown = state

@@ -465,8 +465,8 @@ final class WatchModel {
         if let extras { VideoKinds.remember(extras.kind, for: summary.id) }
         ChannelAvatars.shared.learned(channelId, avatar: extras?.channelAvatar)
         #if !os(tvOS)
-        // Offline: what was saved with the download (no related videos or comments).
-        if extras == nil { extras = download?.extras }
+        // Offline: what was saved with the download. Online, the saved copy is kept up to date.
+        if let loaded { DownloadManager.shared.refreshed(loaded, for: summary.id) } else { extras = download?.extras }
         #endif
         if let extras {
             AudioOnlyCarry.shared.offers(extras.related, after: summary.id, songs: false)

@@ -23,6 +23,8 @@ final class CommentsFeed {
     /// The uploader turned comments off for this video: said so, with nothing to try again.
     private(set) var turnedOff = false
     private(set) var threads: [String: ReplyThread] = [:]
+    /// Shown from what was saved with the download (YouTube's own couldn't be loaded): when it was saved.
+    private(set) var savedAt: Date?
 
     init(videoId: String) {
         self.videoId = videoId
@@ -60,23 +62,55 @@ final class CommentsFeed {
     private func load() async {
         isLoading = true
         defer { isLoading = false; loaded = true }
+        let isFirst = comments.isEmpty
+        #if !os(tvOS)
+        // No connection: a downloaded video's saved comments at once, rather than a wait for a failure.
+        if isFirst, !Connection.isUp, await showSaved() { return }
+        #endif
         do {
             let page = try await YouTubeEngine.shared.comments(videoId, continuation: next)
             let known = Set(comments.map(\.id))
             let fresh = page.comments.filter { !known.contains($0.id) }
             for comment in fresh {
-                if let token = comment.repliesToken { threads[comment.id] = ReplyThread(token: token) }
+                if let token = comment.repliesToken { threads[comment.id] = ReplyThread(token: token, videoId: videoId, commentId: comment.id) }
             }
             comments += fresh
             if count == nil { count = page.count }
             if page.turnedOff == true { turnedOff = true }
             next = page.next
             failed = false
+            #if !os(tvOS)
+            if isFirst { SavedComments.refresh(videoId, with: page) }
+            #endif
         } catch {
+            #if !os(tvOS)
+            if isFirst, await showSaved() { return }
+            #endif
             failed = comments.isEmpty
             if !comments.isEmpty { next = nil }
         }
     }
+
+    #if !os(tvOS)
+    /// What was saved with the download, when there is any.
+    private func showSaved() async -> Bool {
+        guard DownloadManager.shared.isDownloaded(videoId), let saved = await SavedComments.load(videoId), !saved.comments.isEmpty,
+              comments.isEmpty else { return false }
+        for comment in saved.comments {
+            if let replies = saved.replies[comment.id] {
+                threads[comment.id] = ReplyThread(saved: replies.map(\.undated))
+            } else if let token = comment.repliesToken {
+                threads[comment.id] = ReplyThread(token: token, videoId: videoId, commentId: comment.id)
+            }
+        }
+        comments = saved.comments.map(\.undated)
+        count = saved.count
+        next = nil
+        failed = false
+        savedAt = saved.savedAt
+        return true
+    }
+    #endif
 }
 
 extension CommentsFeed {
@@ -92,6 +126,16 @@ extension CommentsFeed {
     }
 }
 
+#if !os(tvOS)
+private extension Comment {
+    /// Without YouTube's "3 days ago", which was so when it was saved, not now.
+    var undated: Comment {
+        Comment(id: id, author: author, authorId: authorId, avatar: avatar, text: text, published: nil, likes: likes, replies: replies,
+                isPinned: isPinned, isOwner: isOwner, repliesToken: repliesToken, image: image)
+    }
+}
+#endif
+
 /// The replies under one comment: collapsed until asked for, then paged with "Show more replies".
 @MainActor @Observable
 final class ReplyThread {
@@ -102,9 +146,19 @@ final class ReplyThread {
     private(set) var loaded = false
     private(set) var failed = false
     var isExpanded = false
+    /// Whose replies, to keep a downloaded video's saved ones up to date.
+    private var owner: (video: String, comment: String)?
 
-    init(token: String) {
+    init(token: String, videoId: String? = nil, commentId: String? = nil) {
         self.token = token
+        if let videoId, let commentId { owner = (videoId, commentId) }
+    }
+
+    /// Replies saved with a download.
+    init(saved: [Comment]) {
+        token = ""
+        replies = saved
+        loaded = true
     }
 
     /// First page, once. Safe to call again.
@@ -131,6 +185,9 @@ final class ReplyThread {
             let page = try await YouTubeEngine.shared.replies(continuation: continuation)
             let known = Set(replies.map(\.id))
             replies += page.comments.filter { !known.contains($0.id) }
+            #if !os(tvOS)
+            if continuation == token, let owner { SavedComments.refresh(owner.video, replies: page.comments, to: owner.comment) }
+            #endif
             next = page.next
             loaded = true
         } catch {
@@ -374,6 +431,10 @@ private struct CommentsList: View {
             }
         } else if feed.comments.isEmpty {
             Text("No comments yet.").foregroundStyle(.muted)
+        } else if let savedAt = feed.savedAt {
+            Label("Saved with the download on \(savedAt.formatted(.dateTime.day().month(.wide)))", systemImage: "arrow.down.circle")
+                .font(.footnote)
+                .foregroundStyle(.muted)
         } else if feed.next != nil {
             if loadsMoreOnScroll {
                 ProgressView()

@@ -47,6 +47,11 @@ struct MusicMix: Codable, Sendable, Equatable {
         var isLibraryArtist = false
         /// Fits the mood.
         var fitsMood = false
+        /// Played around this time of year, a year or more ago.
+        var isSeasonal = false
+        /// Played often once, and not for a while.
+        var isRested = false
+        var timesToday = 0
     }
 
     struct Choice: Sendable {
@@ -59,6 +64,8 @@ struct MusicMix: Codable, Sendable, Equatable {
         var place: String?
         /// What was just played had a say.
         var followsMood = false
+        /// What was just watched (not music) had a say.
+        var followsWatching = false
     }
 
     // MARK: Choosing
@@ -74,6 +81,13 @@ struct MusicMix: Codable, Sendable, Equatable {
         let calendar = Calendar.current
         let part = TasteProfile.part(of: now), weekend = calendar.isDateInWeekend(now)
         func fits(_ date: Date) -> Bool { TasteProfile.part(of: date) == part }
+        let weekday = calendar.component(.weekday, from: now), dayOfYear = calendar.ordinality(of: .day, in: .year, for: now) ?? 1
+        /// Around this time of year, in an earlier one: what comes back with the season.
+        func isThisSeason(_ date: Date) -> Bool {
+            guard now.timeIntervalSince(date) > 300 * 86_400, let day = calendar.ordinality(of: .day, in: .year, for: date) else { return false }
+            let apart = abs(day - dayOfYear)
+            return min(apart, 365 - apart) <= 21
+        }
         let songs = viewings.filter { $0.isMusic && ($0.length.map { $0 >= 60 && $0 <= 12 * 60 } ?? true) && !$0.title.isEmpty }
 
         // How now feels: the moods of what's played at this time, against what's played at any.
@@ -95,6 +109,18 @@ struct MusicMix: Codable, Sendable, Equatable {
                 energyWeight += weight
                 if let genre = note.genre { genres[genre, default: 0] += weight }
             }
+        }
+        // What was just watched, music or not: after something calm, calm; after something lively, lively.
+        // (Less than a song's say, and nothing where songs have already been played since.)
+        var followsWatching = false
+        for play in viewings where !play.isMusic && !play.liked && play.seconds >= 120 {
+            let ago = now.timeIntervalSince(play.startedAt)
+            guard ago >= 0, ago < 2 * 3600, let note = note(play.videoId) else { continue }
+            let weight = 1.2 * (1 - ago / (2 * 3600))
+            for mood in note.moods { here[mood, default: 0] += weight }
+            energy += Double(note.energy) * weight
+            energyWeight += weight
+            followsWatching = true
         }
         let total = here.values.reduce(0, +), totalAll = all.values.reduce(0, +)
         let feels = Dictionary(uniqueKeysWithValues: here.map { ($0.key, total > 0 ? $0.value / total : 0) })
@@ -121,6 +147,10 @@ struct MusicMix: Codable, Sendable, Equatable {
             if !play.liked, heardWell {
                 if fits(play.startedAt) { worth *= 1.8 }
                 if calendar.isDateInWeekend(play.startedAt) == weekend { worth *= 1.15 }
+                // This very day of the week, at this time: a habit.
+                if fits(play.startedAt), calendar.component(.weekday, from: play.startedAt) == weekday { worth *= 1.2 }
+                // Long ago, but at this time of year: it counts as if it were lately.
+                if isThisSeason(play.startedAt) { worth += 0.45 }
             }
             let video = VideoSummary(id: play.videoId, title: play.title, author: play.channelName, channelId: play.channelId,
                                      duration: play.length.map(formatDuration), thumbnail: nil, views: nil, published: nil)
@@ -129,6 +159,8 @@ struct MusicMix: Codable, Sendable, Equatable {
             if play.liked { song.isLiked = true } else if heardWell {
                 song.times += 1
                 if fits(play.startedAt) { song.timesNow += 1 }
+                if fits(play.startedAt), calendar.component(.weekday, from: play.startedAt) == weekday { song.timesToday += 1 }
+                if isThisSeason(play.startedAt) { song.isSeasonal = true }
             }
             if song.video.author == nil { song.video = video; song.artist = artist }
             found[play.videoId] = song
@@ -153,11 +185,16 @@ struct MusicMix: Codable, Sendable, Equatable {
             }
             // Only just heard: something else first.
             if let last = latest[id], now.timeIntervalSince(last) < 6 * 3600 { song.score *= 0.25 }
+            // Played a good deal once and left alone since: due another hearing.
+            if let last = latest[id], song.times >= 4, now.timeIntervalSince(last) > 60 * 86_400, !song.isSeasonal {
+                song.score *= 1.2
+                song.isRested = true
+            }
             ranked.append(song)
         }
         ranked.sort { ($0.score, $1.video.id) > ($1.score, $0.video.id) }
         let justPlayed = songs.contains { !$0.liked && now.timeIntervalSince($0.startedAt) < 3 * 3600 && now >= $0.startedAt }
-        return Choice(songs: ranked, mood: mood, genre: genre, heard: Set(found.keys).union(disliked), unwanted: unwanted, place: place, followsMood: justPlayed)
+        return Choice(songs: ranked, mood: mood, genre: genre, heard: Set(found.keys).union(disliked), unwanted: unwanted, place: place, followsMood: justPlayed, followsWatching: followsWatching && !justPlayed)
     }
 
     private static func lift(_ mood: (key: String, value: Double), _ all: [String: Double], _ total: Double) -> Double {
@@ -263,11 +300,14 @@ struct MusicMix: Codable, Sendable, Equatable {
     static func why(_ song: Song, _ choice: Choice, now: Date) -> String {
         let when = part(now).lowercased(), at = when == "night" ? "at night" : "in the \(when)"
         if song.isWanted { return "You asked for more like it" }
+        if song.timesToday >= 2 { return "You play it on \(now.formatted(.dateTime.weekday(.wide)))s \(at)" }
         if song.timesNow >= 2 { return "You play it \(at)" }
+        if song.isSeasonal { return "You played it this time of year" }
         if song.isLiked { return "You liked it" }
         if song.isPlayedHere, let place = choice.place { return "You play it \(placeName(place))" }
         if song.fitsMood, let mood = choice.mood { return "It feels \(mood.rawValue)" }
         if song.isLibraryArtist { return "Their music is in your library" }
+        if song.isRested { return "You haven't played it in a while" }
         if song.times >= 3 { return "You play it often" }
         return "You played it lately"
     }
@@ -283,9 +323,11 @@ struct MusicMix: Codable, Sendable, Equatable {
         }
         add(when == "morning" ? "sunrise" : when == "afternoon" ? "sun.max" : when == "evening" ? "sunset" : "moon.stars", chosen.count { $0.timesNow > 0 }, "you play \(at)", "you play \(at)")
         if let mood = choice.mood {
-            all.append(.init(symbol: "face.smiling", text: choice.followsMood ? "A \(mood.rawValue) mood, like what you've just played" : "A \(mood.rawValue) mood, like what you usually play \(at)"))
+            all.append(.init(symbol: "face.smiling", text: choice.followsMood ? "A \(mood.rawValue) mood, like what you've just played" : choice.followsWatching ? "A \(mood.rawValue) mood, like what you've just watched" : "A \(mood.rawValue) mood, like what you usually play \(at)"))
         }
         if let genre = choice.genre { all.append(.init(symbol: "guitars", text: "\(genre.prefix(1).uppercased() + genre.dropFirst()), which you play most \(at)")) }
+        add("calendar", chosen.count(where: \.isSeasonal), "you played this time of year", "you played this time of year")
+        add("arrow.counterclockwise", chosen.count(where: \.isRested), "you haven't played in a while", "you haven't played in a while")
         add("hand.thumbsup", chosen.count(where: \.isLiked), "you liked", "you liked")
         add("plus.circle", chosen.count(where: \.isWanted), "you asked for more like", "you asked for more like")
         if let place = choice.place { add("headphones", chosen.count(where: \.isPlayedHere), "you play \(placeName(place))", "you play \(placeName(place))") }

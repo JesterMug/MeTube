@@ -738,6 +738,17 @@ extension EngineCheck {
                        ["3 songs you play in the evening", "You play it in the evening", "New, from Ann's radio"])
                 let unliked = MusicMix.choose(from: evenings, now: mixNow, said: [TasteSignals.Said(videoId: "e1", title: "", author: "Ann - Topic", channelId: nil, more: false, at: mixNow)], note: { _ in nil })
                 expect("mix: less of a song is none of its artist", unliked.songs.map(\.video.id).sorted(), ["e2", "e3"])
+                // What comes back with the season, what's been left a while, and what was just watched.
+                let lastYear = heard("s1", "Ivy", daysAgo: 364, hour: 9, times: 2), longAgo = heard("o1", "Jo", daysAgo: 200, hour: 9, times: 2), restedSongs = heard("r1", "Kit", daysAgo: 90, hour: 9, times: 5)
+                let seasonal = MusicMix.choose(from: evenings + lastYear + longAgo + restedSongs, now: mixNow, note: { _ in nil })
+                let place = { (id: String) in seasonal.songs.firstIndex { $0.video.id == id } ?? 99 }
+                expect("mix: a song of this time of year before one of another, and each says why",
+                       [place("s1") < place("o1"), seasonal.songs.first { $0.video.id == "s1" }?.isSeasonal == true, seasonal.songs.first { $0.video.id == "r1" }?.isRested == true,
+                        seasonal.songs.first { $0.video.id == "o1" }?.isSeasonal == false], [true, true, true, true])
+                let lively = TasteProfile.Viewing(videoId: "v1", title: "A race", channelId: "c", channelName: "Races", startedAt: mixNow.addingTimeInterval(-1200), seconds: 600, length: 700, isMusic: false, isMeasured: true)
+                let afterWatching = MusicMix.choose(from: heard("e1", "Ann", daysAgo: 30, hour: 8, times: 2) + heard("m1", "Di", daysAgo: 30, hour: 8, times: 2) + [lively], now: mixNow,
+                                                    note: { $0 == "e1" ? calm : loud })
+                expect("mix: after something lively, the lively song first", [afterWatching.songs.first?.video.id ?? "-", afterWatching.followsWatching ? "watched" : "-"], ["m1", "watched"])
                 let blended = MusicMix.blend(chosen, fresh: newOnes)
                 expect("mix: no artist more than three times, nor twice running while there's another",
                        [Dictionary(grouping: blended, by: { $0.author ?? "" }).values.map(\.count).max() ?? 0, zip(blended, blended.dropFirst()).prefix(7).filter { $0.author == $1.author }.count], [3, 0])

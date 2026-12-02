@@ -197,12 +197,19 @@ struct MeTubeApp: App {
             try? await Task.sleep(for: .seconds(20))
             await VideoKinds.catchUp()
         }
+        // The day's backup on this device, with iCloud or without, once launch is well out of the way.
+        Task {
+            try? await Task.sleep(for: .seconds(45))
+            await LibraryGuard.backUpIfDue()
+        }
         guard LibraryStore.isSyncing else { return }
         // Once more when iCloud's first imports have gone quiet: a new device's big first import can
         // end while the merge above is still running, before anything below is listening for it.
         Task {
             await CloudSync.shared.waitUntilQuiet()
             await maintenance.mergeDuplicates()
+            // iCloud's copy checked against this device's, once things have settled (see `LibraryGuard`).
+            await LibraryGuard.checkIfDue()
         }
         var pending: Task<Void, Never>?
         let imports = NotificationCenter.default.notifications(named: NSPersistentCloudKitContainer.eventChangedNotification)
@@ -367,7 +374,9 @@ final class AppState {
     }
 
     /// Merges a backup file into the library and restores its settings.
-    func restoreBackup(from url: URL) {
+    /// `applyingSettings`: false for an automatic backup, whose settings are only this device's own
+    /// from that day (the library is what's being put back).
+    func restoreBackup(from url: URL, applyingSettings: Bool = true) {
         guard libraryWork == nil else { return }
         libraryWork = "Restoring…"
         Task {
@@ -379,7 +388,7 @@ final class AppState {
                 guard size <= LibraryBackup.maximumSize else { throw LibraryBackup.BackupError.tooLarge }
                 let data = try await Task.detached { try Data(contentsOf: url, options: .mappedIfSafe) }.value
                 let (result, preferences) = try await LibraryMaintenance.background().restore(data)
-                LibraryBackup.apply(preferences)
+                if applyingSettings { LibraryBackup.apply(preferences) }
                 await GetToKnow.shared.libraryRestored()
                 alert = AlertMessage(title: "Backup Restored", message: result.summary)
             } catch {

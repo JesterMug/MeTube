@@ -22,6 +22,8 @@ struct SettingsView: View {
     @State private var picking = false
     @State private var pickKind = PickKind.takeout
     @State private var exporting = false
+    @State private var checkingCloud = false
+    @State private var cloudCheckResult: String?
     @State private var backup: LibraryBackupDocument?
     #endif
     @State private var confirmClearSearches = false
@@ -353,6 +355,58 @@ struct SettingsView: View {
     }
 
     #if !os(tvOS)
+    /// The daily backups kept on this device (see `LibraryGuard`): one restored is merged into the library.
+    @ViewBuilder private var automaticBackups: some View {
+        let backups = LibraryGuard.backups()
+        if !backups.isEmpty {
+            Menu {
+                ForEach(backups, id: \.self) { backup in
+                    Button(LibraryGuard.date(of: backup)?.formatted(date: .abbreviated, time: .shortened) ?? backup.lastPathComponent) {
+                        restoreAutomatic(backup)
+                    }
+                }
+            } label: {
+                Label("Restore Automatic Backup", systemImage: "clock.badge.checkmark")
+            }
+            .disabled(appState.libraryWork != nil)
+        }
+    }
+
+    private func restoreAutomatic(_ backup: URL) {
+        Task {
+            do {
+                let data = try await Task.detached { try LibraryGuard.contents(of: backup) }.value
+                let file = URL.temporaryDirectory.appending(path: "KoTube Automatic Backup.json")
+                try data.write(to: file, options: .atomic)
+                appState.restoreBackup(from: file, applyingSettings: false)
+            } catch {
+                appState.alert = AppState.AlertMessage(title: "Couldn't Restore", message: error.localizedDescription)
+            }
+        }
+    }
+
+    /// Brings this device and iCloud back in step (see `LibraryGuard.repair`), and says what it did.
+    @ViewBuilder private var iCloudCheckUp: some View {
+        Button("Repair iCloud Sync", systemImage: "arrow.triangle.2.circlepath.icloud") {
+            checkingCloud = true
+            cloudCheckResult = nil
+            Task {
+                let said = await LibraryGuard.repair()
+                checkingCloud = false
+                withAnimation(.smooth) { cloudCheckResult = said }
+            }
+        }
+        .disabled(checkingCloud)
+        if checkingCloud {
+            HStack(spacing: 10) {
+                ProgressView().controlSize(.small)
+                Text("Repairing…").foregroundStyle(.muted)
+            }
+        } else if let cloudCheckResult {
+            Text(cloudCheckResult).font(.callout).foregroundStyle(.muted)
+        }
+    }
+
     /// Importing, backing up and restoring the library.
     @ViewBuilder private var importSection: some View {
         Section {
@@ -378,6 +432,8 @@ struct SettingsView: View {
                     case .backup: appState.restoreBackup(from: url)
                     }
                 }
+            automaticBackups
+            if LibraryStore.isSyncing && LibraryStore.hasCloudEntitlement { iCloudCheckUp }
             if let work = appState.libraryWork {
                 if let fraction = appState.libraryProgress {
                     ProgressView(value: fraction) { Text(work).foregroundStyle(.muted) }

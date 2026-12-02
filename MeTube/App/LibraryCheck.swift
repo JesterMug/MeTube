@@ -985,6 +985,11 @@ extension EngineCheck {
                 expect("groups: moved from a list, adds on two devices both kept, a removal stays removed",
                        [groupsMoved, groupsAdded, groupsRemoved],
                        [["a,b", "a,b,·"], ["a,b,c,d", "a,b,c,d,·"], ["a,c,d", "a,c,d,·"]])
+                // Automatic backups are named so their day and time read back for the list in Settings.
+                let backupName = URL(filePath: "/tmp/Library 2026-12-03 025732.json.lzfse")
+                expect("automatic backup: its time reads back from its name",
+                       [LibraryGuard.date(of: backupName).map { Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: $0) }.map { "\($0.year!)-\($0.month!)-\($0.day!) \($0.hour!):\($0.minute!)" } ?? "nil"],
+                       ["2026-12-3 2:57"])
                 // Quick notes from another device (NowWatching): newer moves History on, older is ignored, a
                 // video not here yet is added, and one taken out here isn't brought back by a late note.
                 let noteBox = try ModelContainer(for: LibraryStore.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))

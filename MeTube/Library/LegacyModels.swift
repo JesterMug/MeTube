@@ -145,7 +145,12 @@ enum Legacy {
 
 /// A library model whose copies can be told apart on every device (`copyId`).
 protocol LibraryCopy: PersistentModel {
-    var copyId: String { get }
+    var copyId: String { get set }
+}
+
+extension LibraryCopy {
+    /// A new ID for this copy: a change iCloud's syncing sends (see `LibraryGuard`).
+    func renewCopyId() { copyId = UUID().uuidString }
 }
 
 /// An old record, and the encrypted type it's moved into (field for field, through the backup copy).

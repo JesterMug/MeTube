@@ -225,8 +225,10 @@ struct WelcomeView: View {
                     detail: "Songs for the time of day and your mood.", since: "0.41.0"),
         ]
         #if !os(tvOS)
+        newest.insert(Feature(symbol: "text.bubble.fill", color: .orange, title: "Comments offline",
+                              detail: "Downloads keep the top comments and replies, to read without a connection.", since: "0.42.1"), at: 0)
         newest.insert(Feature(symbol: "plus.forwardslash.minus", color: .purple, title: "More or less, your call",
-                              detail: "See what you asked more or less of in What KoTube Knows, and remove any.", since: "0.42.0"), at: 2)
+                              detail: "See what you asked more or less of in What KoTube Knows, and remove any.", since: "0.42.0"), at: 3)
         if AppleIntelligence.isReady {
             newest.append(Feature(symbol: "person.crop.circle.badge.checkmark", color: .purple, title: "Made for you",
                                   detail: "KoTube learns what you like. See what it knows, and ask for more or less.", since: "0.41.0"))
@@ -541,7 +543,7 @@ extension View {
 enum WhatsNew {
     static let seenKey = "whatsNew.seenVersion"
     /// The last version with something to tell (the newest `since` in the list).
-    static let introducedIn = "0.42.0"
+    static let introducedIn = "0.42.1"
     static var current: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? introducedIn }
 
     /// Not seen yet: an earlier version's (or no) record of it.

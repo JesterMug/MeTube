@@ -1082,7 +1082,7 @@ extension EngineCheck {
                 expect("what's new: only what's newer than the last list seen",
                        [WhatsNew.isDue(seen: nil), WhatsNew.isDue(seen: "0.3.3"), WhatsNew.isDue(seen: "0.3.4"), WhatsNew.isDue(seen: "0.3.5"),
                         WhatsNew.isDue(seen: "0.30.6"), WhatsNew.isDue(seen: "0.30.7"), WhatsNew.isDue(seen: "0.31.0"),
-                        WhatsNew.isDue(seen: "0.40.0"), WhatsNew.isDue(seen: "0.41.0"), WhatsNew.isDue(seen: "0.42.0")],
+                        WhatsNew.isDue(seen: "0.40.0"), WhatsNew.isDue(seen: "0.41.0"), WhatsNew.isDue(seen: "0.42.1")],
                        [true, true, true, true, true, true, true, true, true, false])
 
                 // Moving videos in a playlist by hand: the new order is the order of their dates.

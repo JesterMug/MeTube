@@ -28,6 +28,16 @@ final class CommentsFeed {
         self.videoId = videoId
     }
 
+    /// The one for this video while anything is showing it: its page and the player's panel (Apple TV)
+    /// read the same comments, fetched once.
+    static func shared(_ videoId: String) -> CommentsFeed {
+        if let live = showing, live.videoId == videoId { return live }
+        let made = CommentsFeed(videoId: videoId)
+        showing = made
+        return made
+    }
+    private static weak var showing: CommentsFeed?
+
     var canLoadMore: Bool { next != nil && !isLoading && !failed }
 
     func loadFirst() async {
@@ -144,7 +154,7 @@ private struct FeedLoader: ViewModifier {
 
     func body(content: Content) -> some View {
         content.task(id: videoId) {
-            if feed?.videoId != videoId { feed = CommentsFeed(videoId: videoId) }
+            if feed?.videoId != videoId { feed = CommentsFeed.shared(videoId) }
             await feed?.loadFirst()
         }
     }

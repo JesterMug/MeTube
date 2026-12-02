@@ -188,7 +188,8 @@ struct DownloadsView: View {
     @State private var query = ""
 
     private var shownItems: [DownloadManager.Item] {
-        downloads.items.filter {
+        guard !query.isEmpty else { return downloads.items }
+        return downloads.items.filter {
             ListSearch.matches(query, title: $0.summary.title.isEmpty ? ($0.details?.title ?? "") : $0.summary.title,
                                author: $0.summary.author ?? $0.details?.author)
         }
@@ -279,10 +280,19 @@ struct DownloadsView: View {
 
     @ViewBuilder private func thumbnail(_ item: DownloadManager.Item) -> some View {
         let local = DownloadManager.thumbnailFile(for: item.id)
-        RemoteImage(url: FileManager.default.fileExists(atPath: local.path) ? local : item.summary.thumbnail.flatMap(URL.init(string:)),
+        RemoteImage(url: Self.hasPicture(item.id, at: local) ? local : item.summary.thumbnail.flatMap(URL.init(string:)),
                     maxPixels: 400) {
             Rectangle().fill(.quaternary)
         }
+    }
+
+    /// Whether its picture was saved with it: once found, not looked for on disk again each time a row is drawn.
+    @MainActor private static var pictured = Set<String>()
+    @MainActor private static func hasPicture(_ id: String, at file: URL) -> Bool {
+        if pictured.contains(id) { return true }
+        guard FileManager.default.fileExists(atPath: file.path) else { return false }
+        pictured.insert(id)
+        return true
     }
 
     private func detail(_ item: DownloadManager.Item) -> String {

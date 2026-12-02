@@ -215,8 +215,12 @@ final class AnimatedImagePlayer {
             data = fetched
         }
         return await Task.detached(priority: .userInitiated) {
+            // The still at the size it's shown at most, decoded here: a phone's photo isn't held whole, nor
+            // decoded on the main thread as it's first drawn.
+            let small: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+                                          kCGImageSourceThumbnailMaxPixelSize: 900, kCGImageSourceShouldCacheImmediately: true]
             guard let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(source) > 0,
-                  let first = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+                  let first = CGImageSourceCreateThumbnailAtIndex(source, 0, small as CFDictionary) ?? CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
             return (data, first)
         }.value
     }

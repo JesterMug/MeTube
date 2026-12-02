@@ -845,9 +845,10 @@ struct WatchView: View {
         // The title is large right under the video; the toolbar keeps just its buttons.
         .toolbar(removing: .title)
         .toolbar(appState.playerFullScreen && isOnScreen ? .hidden : .automatic, for: .windowToolbar)
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { note in
             // The green button or ⌃⌘F while a video is on screen also means "watch full screen".
-            guard isOnScreen, model.playback != nil else { return }
+            // (This window's: not another of the app's, a settings or picture window say.)
+            guard isOnScreen, model.playback != nil, (note.object as? NSWindow)?.isKeyWindow != false else { return }
             withAnimation(.smooth(duration: 0.3)) { appState.playerFullScreen = true }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { _ in
@@ -1942,13 +1943,30 @@ private struct WatchPageLayout: SwiftUI.Layout {
 
     let shape: Shape
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width ?? 800
-        return CGSize(width: width, height: frames(width, subviews).map(\.maxY).max() ?? 0)
+    /// The frames last worked out, and the width they were for: measured once a pass (three whole
+    /// columns, comments and all), not once to size the page and again to place it. Emptied by SwiftUI
+    /// whenever one of the three changes.
+    struct Cache {
+        var width: CGFloat = -1
+        var shape: Shape?
+        var frames: [CGRect] = []
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        for (view, frame) in zip(subviews, frames(bounds.width, subviews)) {
+    func makeCache(subviews: Subviews) -> Cache { Cache() }
+
+    private func frames(_ width: CGFloat, _ views: Subviews, _ cache: inout Cache) -> [CGRect] {
+        if cache.width == width, cache.shape == shape, cache.frames.count == views.count { return cache.frames }
+        cache = Cache(width: width, shape: shape, frames: frames(width, views))
+        return cache.frames
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+        let width = proposal.width ?? 800
+        return CGSize(width: width, height: frames(width, subviews, &cache).map(\.maxY).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+        for (view, frame) in zip(subviews, frames(bounds.width, subviews, &cache)) {
             view.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
                        proposal: ProposedViewSize(width: frame.width, height: frame.height))
         }

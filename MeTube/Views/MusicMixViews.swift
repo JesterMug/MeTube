@@ -59,17 +59,48 @@ struct SquareCover: View {
     }
 }
 
-/// Top Picks' second card: the music mix.
+#if !os(tvOS)
+/// A mix as Continue Listening shows it: its covers, square, in a song's place, with its name.
+struct MixTile: View {
+    let mix: MusicMix
+    let side: CGFloat
+
+    var body: some View {
+        NavigationLink(value: Route.playlist(mix.playlistId)) {
+            VStack(alignment: .leading, spacing: 6) {
+                // The covers rise behind the front one within the same square as a song's.
+                CoverDrawer(tracks: mix.tracks, side: side * 0.86, rise: side * 0.14)
+                    .frame(width: side, height: side)
+                Text(mix.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                Text(mix.reason).font(.footnote).foregroundStyle(.muted).lineLimit(1)
+            }
+            .frame(width: side, alignment: .leading)
+            .contentShape(.rect)
+            .hoverLift()
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            NavigationLink(value: Route.playAll(playlistId: mix.playlistId, shuffled: false)) { Label("Play", systemImage: "play.fill") }
+            NavigationLink(value: Route.playAll(playlistId: mix.playlistId, shuffled: true)) { Label("Shuffle", systemImage: "shuffle") }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(mix.title), \(mix.reason)")
+        .accessibilityHint("\(mix.shortArtists), \(counted(mix.tracks.count, "song"))")
+    }
+}
+#endif
+
+/// Top Picks' second card on Apple TV: the music mix.
 struct MusicMixCard: View {
     let mix: MusicMix
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(mix.reason).font(.caption.weight(.semibold)).foregroundStyle(.muted).lineLimit(1).minimumScaleFactor(0.8)
             #if os(tvOS)
-            NavigationLink(value: Route.playlist(MusicMix.id)) { drawer }.buttonStyle(MixDrawerStyle())
+            NavigationLink(value: Route.playlist(mix.playlistId)) { drawer }.buttonStyle(MixDrawerStyle())
             captions
             #else
-            NavigationLink(value: Route.playlist(MusicMix.id)) {
+            NavigationLink(value: Route.playlist(mix.playlistId)) {
                 VStack(alignment: .leading, spacing: 10) {
                     drawer.hoverLift()
                     captions.frame(height: TopPicksRow.captionHeight, alignment: .top)
@@ -79,8 +110,8 @@ struct MusicMixCard: View {
             }
             .buttonStyle(.plain)
             .contextMenu {
-                NavigationLink(value: Route.playAll(playlistId: MusicMix.id, shuffled: false)) { Label("Play", systemImage: "play.fill") }
-                NavigationLink(value: Route.playAll(playlistId: MusicMix.id, shuffled: true)) { Label("Shuffle", systemImage: "shuffle") }
+                NavigationLink(value: Route.playAll(playlistId: mix.playlistId, shuffled: false)) { Label("Play", systemImage: "play.fill") }
+                NavigationLink(value: Route.playAll(playlistId: mix.playlistId, shuffled: true)) { Label("Shuffle", systemImage: "shuffle") }
             }
             #endif
         }
@@ -125,6 +156,8 @@ private struct MixDrawerStyle: ButtonStyle {
 /// iPhone: everything centred under the covers. iPad and Mac: the covers with the name and buttons
 /// beside them, over the songs. Apple TV: the same on the left, the songs on the right.
 struct MusicMixPage: View {
+    /// Which of the two (`MusicMix.id`, or `MusicMix.otherId`).
+    var mixId = MusicMix.id
     @Environment(\.modelContext) private var context
     @Query(filter: Playlist.inProfile) private var lists: [Playlist]
     private let model = MusicMixModel.shared
@@ -146,7 +179,7 @@ struct MusicMixPage: View {
 
     var body: some View {
         Group {
-            if let mix = model.mix {
+            if let mix = model.mix(for: mixId) {
                 page(mix)
             } else {
                 ContentUnavailableView("No Mix Yet", systemImage: "music.note", description: Text("It's made as you listen to music."))
@@ -154,7 +187,7 @@ struct MusicMixPage: View {
             }
         }
         .sensoryFeedback(.success, trigger: saves)
-        .sheet(isPresented: $showsWhy) { if let mix = model.mix { MixWhySheet(mix: mix) } }
+        .sheet(isPresented: $showsWhy) { if let mix = model.mix(for: mixId) { MixWhySheet(mix: mix) } }
         #if DEBUG
         // `--demo-mix-why`: with the mix's page open, why it was chosen.
         .task { if CommandLine.arguments.contains("--demo-mix-why") { try? await Task.sleep(for: .seconds(3)); showsWhy = true } }
@@ -162,14 +195,14 @@ struct MusicMixPage: View {
         .onPageShowing { showing in
             // (It isn't made again under your eyes.)
             model.isOpen = showing
-            if showing, let mix = model.mix {
-                PlayQueue.shared.browse(playlistId: MusicMix.id, name: mix.title, videos: mix.tracks)
+            if showing, let mix = model.mix(for: mixId) {
+                PlayQueue.shared.browse(playlistId: mixId, name: mix.title, videos: mix.tracks)
             } else if !showing {
-                PlayQueue.shared.stopBrowsing(MusicMix.id)
+                PlayQueue.shared.stopBrowsing(mixId)
             }
         }
-        .onChange(of: model.mix?.tracks) {
-            if let mix = model.mix { PlayQueue.shared.browsedPlaylistChanged(playlistId: MusicMix.id, name: mix.title, videos: mix.tracks) }
+        .onChange(of: model.mix(for: mixId)?.tracks) {
+            if let mix = model.mix(for: mixId) { PlayQueue.shared.browsedPlaylistChanged(playlistId: mixId, name: mix.title, videos: mix.tracks) }
         }
     }
 
@@ -293,11 +326,11 @@ struct MusicMixPage: View {
     }
 
     @ViewBuilder private func playButtons(fill: Bool) -> some View {
-        NavigationLink(value: Route.playAll(playlistId: MusicMix.id, shuffled: false)) {
+        NavigationLink(value: Route.playAll(playlistId: mixId, shuffled: false)) {
             Label("Play", systemImage: "play.fill").lineLimit(1).frame(maxWidth: fill ? .infinity : nil)
         }
         .actionButtonStyle(prominent: .metubeRed)
-        NavigationLink(value: Route.playAll(playlistId: MusicMix.id, shuffled: true)) {
+        NavigationLink(value: Route.playAll(playlistId: mixId, shuffled: true)) {
             Label("Shuffle", systemImage: "shuffle").lineLimit(1).frame(maxWidth: fill ? .infinity : nil)
         }
         .actionButtonStyle()
@@ -355,7 +388,10 @@ struct MusicMixPage: View {
                     #else
                     .buttonStyle(.plain)
                     #endif
-                    .videoMenu(track)
+                    .videoMenu(track) {
+                        Button("Remove from Mix", systemImage: "minus.circle") { model.remove(track.id, from: mixId) }
+                        Divider()
+                    }
                 #if !os(tvOS)
                 if track.id != mix.tracks.last?.id { Divider().padding(.leading, MixSongRow.coverSide + 14) }
                 #endif
@@ -371,7 +407,7 @@ struct MusicMixPage: View {
             context.insert(PlaylistItem(playlistId: list.playlistId, video: track, addedAt: start.addingTimeInterval(-Double(index))))
         }
         try? context.save()
-        withAnimation(.smooth) { model.saved(as: list.playlistId) }
+        withAnimation(.smooth) { model.saved(mix.playlistId, as: list.playlistId) }
         saves += 1
     }
 }

@@ -8,6 +8,9 @@ import SwiftUI
 struct MusicMix: Codable, Sendable, Equatable {
     /// Plays as a playlist (see `ModelContext.playable`).
     static let id = "music-mix"
+    /// Another, beside it: a different mood, or favourites left a while, or what was played this time of year.
+    static let otherId = "music-mix-other"
+    static func isMix(_ playlistId: String) -> Bool { playlistId == id || playlistId == otherId }
     static let length = 25
     /// Fewer isn't a playlist.
     static let least = 8
@@ -25,6 +28,9 @@ struct MusicMix: Codable, Sendable, Equatable {
     /// Why it was chosen, and each song (by its video).
     var why: [WhyThis.Reason]?
     var songWhy: [String: String]?
+    /// Nil for the mix for now; what sets the other apart ("mood", "rested", "seasonal").
+    var angle: String?
+    var playlistId: String { angle == nil ? Self.id : Self.otherId }
 
     /// "Queen and more"
     var shortArtists: String {
@@ -52,6 +58,7 @@ struct MusicMix: Codable, Sendable, Equatable {
         /// Played often once, and not for a while.
         var isRested = false
         var timesToday = 0
+        var moods: [String] = []
     }
 
     struct Choice: Sendable {
@@ -66,6 +73,31 @@ struct MusicMix: Codable, Sendable, Equatable {
         var followsMood = false
         /// What was just watched (not music) had a say.
         var followsWatching = false
+        /// Set on a second mix: what sets it apart from the first ("mood", "rested", "seasonal").
+        var angle: String?
+    }
+
+    /// A second mix worth having beside the first, from the same songs: another mood there's enough of,
+    /// else favourites left a while, else what was played at this time of year. Nil when there's no
+    /// such thing to offer (never the first again under another name). `taken`: the first's songs.
+    static func another(than choice: Choice, taken: Set<String>) -> Choice? {
+        let open = choice.songs.filter { !taken.contains($0.video.id) }
+        func made(_ songs: [Song], angle: String, mood: VideoMood? = nil) -> Choice {
+            Choice(songs: songs, mood: mood, genre: nil, heard: choice.heard, unwanted: choice.unwanted, place: choice.place, angle: angle)
+        }
+        // Another mood: the one most of what's left is in, if that's enough for a mix of its own.
+        var weight: [String: Double] = [:], count: [String: Int] = [:]
+        for song in open { for mood in Set(song.moods) where mood != choice.mood?.rawValue { weight[mood, default: 0] += song.score; count[mood, default: 0] += 1 } }
+        if let best = weight.filter({ (count[$0.key] ?? 0) >= least }).max(by: { ($0.value, $1.key) < ($1.value, $0.key) }), let mood = VideoMood(rawValue: best.key) {
+            var songs = open.filter { $0.moods.contains(best.key) }
+            for index in songs.indices { songs[index].fitsMood = true }
+            return made(songs, angle: "mood", mood: mood)
+        }
+        let rested = open.filter(\.isRested)
+        if rested.count >= least { return made(rested, angle: "rested") }
+        let seasonal = open.filter(\.isSeasonal)
+        if seasonal.count >= least { return made(seasonal, angle: "seasonal") }
+        return nil
     }
 
     // MARK: Choosing
@@ -176,6 +208,7 @@ struct MusicMix: Codable, Sendable, Equatable {
                 if let usualEnergy { song.score *= 1 - abs(Double(note.energy) - usualEnergy) * 0.18 }
                 if let genre, note.genre == genre { song.score *= 1.1 }
                 song.fitsMood = mood.map { note.moods.contains($0.rawValue) } ?? false
+                song.moods = note.moods
             }
             if wanted.contains(id) { song.score *= 1.4; song.isWanted = true }
             if playedHere.contains(id) { song.score *= 1.25; song.isPlayedHere = true }
@@ -300,6 +333,9 @@ struct MusicMix: Codable, Sendable, Equatable {
     static func why(_ song: Song, _ choice: Choice, now: Date) -> String {
         let when = part(now).lowercased(), at = when == "night" ? "at night" : "in the \(when)"
         if song.isWanted { return "You asked for more like it" }
+        if choice.angle == "mood", song.fitsMood, let mood = choice.mood { return "It feels \(mood.rawValue)" }
+        if choice.angle == "rested", song.isRested { return "You haven't played it in a while" }
+        if choice.angle == "seasonal", song.isSeasonal { return "You played it this time of year" }
         if song.timesToday >= 2 { return "You play it on \(now.formatted(.dateTime.weekday(.wide)))s \(at)" }
         if song.timesNow >= 2 { return "You play it \(at)" }
         if song.isSeasonal { return "You played it this time of year" }
@@ -321,8 +357,12 @@ struct MusicMix: Codable, Sendable, Equatable {
         func add(_ symbol: String, _ count: Int, _ one: String, _ many: String) {
             if count > 0 { all.append(.init(symbol: symbol, text: count == 1 ? "1 song \(one)" : "\(count) songs \(many)")) }
         }
-        add(when == "morning" ? "sunrise" : when == "afternoon" ? "sun.max" : when == "evening" ? "sunset" : "moon.stars", chosen.count { $0.timesNow > 0 }, "you play \(at)", "you play \(at)")
-        if let mood = choice.mood {
+        if choice.angle == nil {
+            add(when == "morning" ? "sunrise" : when == "afternoon" ? "sun.max" : when == "evening" ? "sunset" : "moon.stars", chosen.count { $0.timesNow > 0 }, "you play \(at)", "you play \(at)")
+        }
+        if choice.angle == "mood", let mood = choice.mood {
+            all.append(.init(symbol: "face.smiling", text: "A \(mood.rawValue) mood, for a change"))
+        } else if let mood = choice.mood {
             all.append(.init(symbol: "face.smiling", text: choice.followsMood ? "A \(mood.rawValue) mood, like what you've just played" : choice.followsWatching ? "A \(mood.rawValue) mood, like what you've just watched" : "A \(mood.rawValue) mood, like what you usually play \(at)"))
         }
         if let genre = choice.genre { all.append(.init(symbol: "guitars", text: "\(genre.prefix(1).uppercased() + genre.dropFirst()), which you play most \(at)")) }
@@ -351,8 +391,14 @@ struct MusicMix: Codable, Sendable, Equatable {
         var seen = Set<String>()
         let artists = tracks.map { credit($0).artist }.filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
         let names = artists.count > 2 ? "\(artists[0]), \(artists[1]) and more" : artists.joined(separator: " and ")
-        return MusicMix(title: title ?? MixNames.composed(.init(mood: choice.mood, genre: choice.genre, now: now), seed: 0), reason: "Your \(part(now).lowercased()) mix",
-                        artists: names, tracks: tracks, part: TasteProfile.part(of: now), built: now, why: reasons.all, songWhy: reasons.songs)
+        let reason = switch choice.angle {
+        case "mood": "Another mood"
+        case "rested": "Not played lately"
+        case "seasonal": "From this time of year"
+        default: "Your \(part(now).lowercased()) mix"
+        }
+        return MusicMix(title: title ?? MixNames.composed(.init(mood: choice.mood, genre: choice.genre, angle: choice.angle, now: now), seed: 0), reason: reason,
+                        artists: names, tracks: tracks, part: TasteProfile.part(of: now), built: now, why: reasons.all, songWhy: reasons.songs, angle: choice.angle)
     }
 }
 
@@ -370,6 +416,9 @@ final class MusicMixModel {
     static let shared = MusicMixModel()
 
     private(set) var mix: MusicMix?
+    /// A second, different one, when there's one worth offering (see `MusicMix.another`).
+    private(set) var other: MusicMix?
+    func mix(for playlistId: String) -> MusicMix? { playlistId == MusicMix.otherId ? other : mix }
     /// Its page is on screen.
     @ObservationIgnored var isOpen = false
     private var profile: String
@@ -379,13 +428,68 @@ final class MusicMixModel {
     init() {
         profile = Profiles.currentId
         mix = Self.kept(profile)
+        other = mix == nil ? nil : Self.kept(profile, other: true)
     }
 
-    private static func file(_ profile: String) -> URL { URL.cachesDirectory.appending(path: "MeTube/music-mix-v2\(profile.isEmpty ? "" : "-\(profile)").json") }
+    private static func file(_ profile: String, other: Bool = false) -> URL {
+        URL.cachesDirectory.appending(path: "MeTube/music-mix-v2\(other ? "-other" : "")\(profile.isEmpty ? "" : "-\(profile)").json")
+    }
 
-    private static func kept(_ profile: String) -> MusicMix? {
+    private static func kept(_ profile: String, other: Bool = false) -> MusicMix? {
         guard TasteProfile.isEnabled else { return nil }
-        return (try? Data(contentsOf: file(profile))).flatMap { try? JSONDecoder().decode(MusicMix.self, from: $0) }
+        return (try? Data(contentsOf: file(profile, other: other))).flatMap { try? JSONDecoder().decode(MusicMix.self, from: $0) }
+    }
+
+    /// Without the songs taken out of mixes by hand.
+    private static func leaving(_ ids: Set<String>, out choice: MusicMix.Choice) -> MusicMix.Choice {
+        guard !ids.isEmpty else { return choice }
+        var choice = choice
+        choice.songs.removeAll { ids.contains($0.video.id) }
+        return choice
+    }
+
+    private var isPlaying: Bool { PlayQueue.shared.list.map { MusicMix.isMix($0.playlistId) } ?? false }
+
+    /// Songs new to you, from the radios of the best of a choice's, each with whose radio it came from.
+    private func fresh(for choice: MusicMix.Choice, seeds count: Int) async -> (tracks: [VideoSummary], radio: [String: String]) {
+        var fresh: [VideoSummary] = [], radio: [String: String] = [:]
+        guard choice.songs.count >= 3, !Connection.shared.isLowData else { return ([], [:]) }
+        // Taken in turn from each radio, so neither has it to itself.
+        var radios: [[VideoSummary]] = []
+        for seed in MusicMix.seeds(choice, count: count) {
+            guard let tracks = try? await YouTubeEngine.shared.musicRadio(seed.id).tracks.dropFirst().prefix(20) else { continue }
+            radios.append(Array(tracks))
+            for track in tracks where radio[track.id] == nil { radio[track.id] = MusicMix.credit(seed).artist }
+        }
+        for index in 0..<(radios.map(\.count).max() ?? 0) { for radio in radios where radio.indices.contains(index) { fresh.append(radio[index]) } }
+        let matcher = TasteProfile.current().matcher()
+        var seen = Set<String>()
+        return (fresh.filter { seen.insert($0.id).inserted && matcher.fit($0) > -0.2 }, radio)
+    }
+
+    /// The second mix, made after the first from what the first left: a different mood, or favourites
+    /// left a while, or this time of year's. None when there's nothing of the kind.
+    private func makeOther(from choice: MusicMix.Choice, beside first: MusicMix, profile current: String) async {
+        let gone = Self.leftOutIds(current)
+        guard let second = MusicMix.another(than: Self.leaving(gone, out: choice), taken: Set(first.tracks.map(\.id))) else { return setOther(nil) }
+        // (One radio, of its best: few questions asked of YouTube for it. None of the first's songs again.)
+        let found = await fresh(for: second, seeds: 1)
+        let taken = Set(first.tracks.map(\.id)).union(gone)
+        guard current == Profiles.currentId, var made = MusicMix.made(second, fresh: found.tracks.filter { !taken.contains($0.id) }, radio: found.radio) else { return setOther(nil) }
+        made.title = await MixNames.name(for: .init(mood: second.mood, genre: nil, place: ListeningPlace.current, angle: second.angle), tracks: made.tracks, profile: current)
+        guard current == Profiles.currentId, !isOpen, !isPlaying else { return }
+        setOther(made)
+    }
+
+    private func setOther(_ new: MusicMix?) {
+        if new != other { withAnimation(.smooth(duration: 0.35)) { other = new } }
+        let file = Self.file(profile, other: true)
+        if let new, let data = try? JSONEncoder().encode(new) {
+            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: file, options: .atomic)
+        } else {
+            try? FileManager.default.removeItem(at: file)
+        }
     }
 
     func refresh() async {
@@ -397,10 +501,11 @@ final class MusicMixModel {
         if current != profile {
             profile = current
             show(Self.kept(current))
+            other = mix == nil ? nil : Self.kept(current, other: true)
         }
         guard TasteProfile.isEnabled else { return show(nil) }
         // (Not changed while it's being played.)
-        guard !working, !isOpen, PlayQueue.shared.list?.playlistId != MusicMix.id else { return }
+        guard !working, !isOpen, !isPlaying else { return }
         working = true
         defer { working = false }
         // Made already on another device: that one, and the first made where two were.
@@ -409,41 +514,55 @@ final class MusicMixModel {
         let mine = mix.flatMap { Self.isForNow($0) ? $0 : nil }
         if let theirs, mine.map({ theirs.built < $0.built || (theirs.built == $0.built && theirs.savedAs != $0.savedAs) }) ?? true {
             show(theirs)
-            return keep(theirs)
-        }
-        if mine != nil { return }
-        let choice = await LibraryMaintenance.background().musicChoice(profile: current, place: ListeningPlace.current)
-        var fresh: [VideoSummary] = [], radio: [String: String] = [:]
-        if choice.songs.count >= 3, !Connection.shared.isLowData {
-            // Taken in turn from each radio, so neither has it to itself.
-            var radios: [[VideoSummary]] = []
-            for seed in MusicMix.seeds(choice) {
-                guard let tracks = try? await YouTubeEngine.shared.musicRadio(seed.id).tracks.dropFirst().prefix(20) else { continue }
-                radios.append(Array(tracks))
-                for track in tracks where radio[track.id] == nil { radio[track.id] = MusicMix.credit(seed).artist }
+            keep(theirs)
+            // (The other is this device's own, made beside whichever first there is.)
+            if other.map({ !Self.isForNow($0) || !Set($0.tracks.map(\.id)).isDisjoint(with: theirs.tracks.map(\.id)) }) ?? true {
+                let choice = await LibraryMaintenance.background().musicChoice(profile: current, place: ListeningPlace.current)
+                guard current == Profiles.currentId else { return }
+                await makeOther(from: choice, beside: theirs, profile: current)
             }
-            for index in 0..<(radios.map(\.count).max() ?? 0) { for radio in radios where radio.indices.contains(index) { fresh.append(radio[index]) } }
-            let matcher = TasteProfile.current().matcher()
-            var seen = Set<String>()
-            fresh = fresh.filter { seen.insert($0.id).inserted && matcher.fit($0) > -0.2 }
+            return
         }
+        if let mine {
+            if other == nil, !triedOther {
+                triedOther = true
+                let choice = await LibraryMaintenance.background().musicChoice(profile: current, place: ListeningPlace.current)
+                guard current == Profiles.currentId else { return }
+                await makeOther(from: choice, beside: mine, profile: current)
+            }
+            return
+        }
+        let choice = Self.leaving(Self.leftOutIds(current), out: await LibraryMaintenance.background().musicChoice(profile: current, place: ListeningPlace.current))
+        let (fresh, radio) = await fresh(for: choice, seeds: 2)
         guard current == Profiles.currentId else { return }
         // Offline, say: what there was stays.
-        guard var made = MusicMix.made(choice, fresh: fresh, radio: radio) else { return }
+        let gone = Self.leftOutIds(current)
+        guard var made = MusicMix.made(choice, fresh: fresh.filter { !gone.contains($0.id) }, radio: radio) else { return }
         made.title = await MixNames.name(for: .init(mood: choice.mood, genre: choice.genre, place: ListeningPlace.current), tracks: made.tracks, profile: current)
         guard current == Profiles.currentId else { return }
         // (Opened, or started, while it was being made.)
-        guard !isOpen, PlayQueue.shared.list?.playlistId != MusicMix.id else { return }
+        guard !isOpen, !isPlaying else { return }
         show(made)
         keep(made)
         await LibraryMaintenance.background().publishMix(made, profile: current)
+        triedOther = true
+        await makeOther(from: choice, beside: made, profile: current)
     }
+
+    /// (Looked for once a launch where the first was already here: not on every visit to Home.)
+    @ObservationIgnored private var triedOther = false
 
     private static func isForNow(_ mix: MusicMix) -> Bool {
         mix.why != nil && mix.part == TasteProfile.part(of: .now) && (0..<maxAge).contains(Date.now.timeIntervalSince(mix.built))
     }
 
-    func saved(as playlistId: String) {
+    func saved(_ mixId: String = MusicMix.id, as playlistId: String) {
+        if mixId == MusicMix.otherId {
+            guard var other else { return }
+            other.savedAs = playlistId
+            setOther(other)
+            return
+        }
         guard var mix else { return }
         mix.savedAs = playlistId
         self.mix = mix
@@ -459,11 +578,50 @@ final class MusicMixModel {
         try? data.write(to: file, options: .atomic)
     }
 
+    /// Taken out of a mix by hand: gone from it now (and from the list playing, if it's this one), and
+    /// left out of the mixes made after, for a few weeks.
+    func remove(_ videoId: String, from mixId: String) {
+        let profile = profile
+        if mixId == MusicMix.otherId {
+            guard var other, other.tracks.contains(where: { $0.id == videoId }) else { return }
+            other.tracks.removeAll { $0.id == videoId }
+            setOther(other.tracks.isEmpty ? nil : other)
+        } else {
+            guard var mix, mix.tracks.contains(where: { $0.id == videoId }) else { return }
+            mix.tracks.removeAll { $0.id == videoId }
+            withAnimation(.smooth(duration: 0.3)) { self.mix = mix }
+            keep(mix)
+            Task { await LibraryMaintenance.background().publishMix(mix, profile: profile) }
+        }
+        var removed = Self.removed(profile).filter { Date.now.timeIntervalSince($0.value) < Self.leftOut }
+        removed[videoId] = .now
+        UserDefaults.standard.set(removed.mapValues(\.timeIntervalSince1970), forKey: Self.removedKey(profile))
+        if let changed = self.mix(for: mixId) {
+            PlayQueue.shared.follow(playlistId: mixId, name: changed.title, videos: changed.tracks)
+            PlayQueue.shared.browsedPlaylistChanged(playlistId: mixId, name: changed.title, videos: changed.tracks)
+        } else {
+            PlayQueue.shared.follow(playlistId: mixId, name: "", videos: [])
+        }
+    }
+
+    private static let leftOut: TimeInterval = 30 * 86_400
+    private static func removedKey(_ profile: String) -> String { "mix.removed.\(profile)" }
+    /// Songs taken out of mixes, with when.
+    static func removed(_ profile: String) -> [String: Date] {
+        ((UserDefaults.standard.dictionary(forKey: removedKey(profile)) as? [String: Double]) ?? [:]).mapValues(Date.init(timeIntervalSince1970:))
+    }
+    /// Those still left out.
+    private static func leftOutIds(_ profile: String) -> Set<String> {
+        Set(removed(profile).filter { Date.now.timeIntervalSince($0.value) < leftOut }.keys)
+    }
+
     /// With Clear History, or when what's known is erased.
     func forget() {
+        UserDefaults.standard.removeObject(forKey: Self.removedKey(profile))
         try? FileManager.default.removeItem(at: Self.file(profile))
         MixNames.forget(profile)
         show(nil)
+        setOther(nil)
     }
 
     private func show(_ new: MusicMix?) {

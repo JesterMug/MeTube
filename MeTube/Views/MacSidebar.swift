@@ -136,7 +136,7 @@ struct MacSplitView: View {
                 Color.clear
                     .frame(width: 22, height: 22)
                     .overlay {
-                        RemoteImage(url: URL(string: thumbnailURL(for: videoId)), maxPixels: 96) { Rectangle().fill(.quaternary) }
+                        RemoteImage(url: URL(string: thumbnailURL(for: videoId)), maxPixels: 96, trimsBars: true) { Rectangle().fill(.quaternary) }
                             .scaledToFill()
                     }
                     .clipShape(.rect(cornerRadius: 5, style: .continuous))

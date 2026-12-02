@@ -1,5 +1,6 @@
 #if DEBUG && !os(tvOS)
 import Combine
+import CoreGraphics
 import Foundation
 import SwiftData
 
@@ -718,8 +719,21 @@ extension EngineCheck {
                 let newOnes = (0..<9).map { VideoSummary(id: "n\($0)", title: "New \($0)", author: $0 < 5 ? "Gil" : "Hal", channelId: nil, duration: nil, thumbnail: nil, views: nil, published: nil) }
                 let moment = MixNames.Moment(mood: .relaxing, genre: nil, now: mixNow)
                 var mixNames: [String] = []
-                for day in 0..<20 { mixNames.append(MixNames.composed(moment, avoiding: mixNames, seed: day)) }
-                expect("mix: twenty names, no two the same, none too long", [Set(mixNames).count, mixNames.filter { $0.count > 22 }.count], [20, 0])
+                for day in 0..<12 { mixNames.append(MixNames.composed(moment, avoiding: mixNames, seed: day)) }
+                let grounds = MixNames.grounds(moment)
+                expect("mix: twelve names, no two the same, none too long, each saying the mood or the moment",
+                       [Set(mixNames).count, mixNames.filter { $0.count > 24 }.count, mixNames.filter { name in !grounds.contains { name.localizedCaseInsensitiveContains($0) } }.count], [12, 0, 0])
+                expect("mix: a made-up name with nothing of the mood or moment in it won't do",
+                       [MixNames.tidy("Velvet Afterglow", tracks: [], avoiding: [], grounds: grounds) ?? "-", MixNames.tidy("Calm Evening Hours", tracks: [], avoiding: [], grounds: grounds) ?? "-"], ["-", "Calm Evening Hours"])
+                // A second mix: another mood where there's enough of one, and none of the first's songs.
+                let livelySongs = (0..<9).flatMap { heard("x\($0)", "Lou\($0)", daysAgo: 4, hour: 9, times: 2) }
+                let bothMoods = MusicMix.choose(from: evenings + livelySongs, now: mixNow, note: { $0.hasPrefix("e") ? calm : loud })
+                let secondMix = MusicMix.another(than: bothMoods, taken: ["e1", "e2", "e3"])
+                expect("mix: another, of another mood, with none of the first's songs",
+                       [secondMix?.angle ?? "-", secondMix?.mood?.rawValue ?? "-", "\(secondMix?.songs.count ?? 0)", "\(secondMix?.songs.contains { $0.video.id.hasPrefix("e") } ?? true)"], ["mood", "energetic", "9", "false"])
+                expect("mix: no second one where there's nothing different to offer", MusicMix.another(than: chosen, taken: []) == nil, true)
+                expect("mix: the second's name says what it is", [MixNames.composed(.init(mood: nil, genre: nil, angle: "rested", now: mixNow), seed: 0), MixNames.composed(.init(mood: nil, genre: nil, angle: "seasonal", now: mixNow), seed: 0)],
+                       ["Back in Rotation", "This Time Last Year"])
                 print("   names: \(mixNames.prefix(6).joined(separator: ", "))")
                 let byAnn = [VideoSummary(id: "x", title: "Ann Lee - Paper Moon", author: "Ann Lee", channelId: nil, duration: nil, thumbnail: nil, views: nil, published: nil)]
                 expect("mix: a name that's a song, an artist, used, or not a name won't do",
@@ -1231,6 +1245,24 @@ extension EngineCheck {
                 let saidAgain = TasteSignals.merge(theirWords, profile: sayProfile).said.map(\.more)
                 expect("more like this: taken back stays taken back; said again later, it stands", ["\(afterUnsay)", "\(saidAgain)"], ["[]", "[false]"])
                 TasteSignals.erase(sayProfile)
+
+                // A square cover between plain bars is cut out of them; a picture without bars isn't touched.
+                func picture(bars: Int, barShade: UInt8) -> CGImage? {
+                    let width = 320, height = 180
+                    var bytes = [UInt8](repeating: 0, count: width * height)
+                    var seed: UInt32 = 7
+                    for y in 0..<height { for x in 0..<width {
+                        seed = seed &* 1_664_525 &+ 1_013_904_223
+                        bytes[y * width + x] = x < bars || x >= width - bars ? barShade : UInt8(truncatingIfNeeded: seed >> 24)
+                    } }
+                    guard let provider = CGDataProvider(data: Data(bytes) as CFData) else { return nil }
+                    return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
+                                   bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue), provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+                }
+                let squareInWide = picture(bars: 70, barShade: 120).flatMap(ImageCache.inside)
+                expect("pictures: a square cover's bars are found and cut; a picture without them is left whole",
+                       ["\(Int(squareInWide?.minX ?? 0) >= 70 && Int(squareInWide?.minX ?? 0) <= 80)", "\(Int(squareInWide?.width ?? 0) >= 160 && Int(squareInWide?.width ?? 0) <= 180)",
+                        "\(picture(bars: 0, barShade: 0).flatMap(ImageCache.inside) == nil)"], ["true", "true", "true"])
 
                 // A song come to in turn (a mix, the queue, Autoplay) starts over; opened by itself, or not a song, it doesn't.
                 @MainActor func over(_ id: String, _ title: String, _ author: String) -> Bool { PlaybackSession.startsOver(id: id, title: title, channelId: nil, author: author, length: 215) }

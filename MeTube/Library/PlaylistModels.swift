@@ -189,7 +189,10 @@ extension ModelContext {
     @MainActor
     func playable(_ playlistId: String) -> (name: String, videos: [VideoSummary]) {
         // The music mix is made, not kept.
-        if playlistId == MusicMix.id { return (MusicMixModel.shared.mix?.title ?? "Music", MusicMixModel.shared.mix?.tracks ?? []) }
+        if MusicMix.isMix(playlistId) {
+            let mix = MusicMixModel.shared.mix(for: playlistId)
+            return (mix?.title ?? "Music", mix?.tracks ?? [])
+        }
         // A shared playlist isn't in the library: it's kept by `SharedPlaylists`.
         if playlistId.hasPrefix(SharedPlaylist.idPrefix) {
             let shared = SharedPlaylists.shared.list(playlistId)

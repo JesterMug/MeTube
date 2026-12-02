@@ -366,8 +366,13 @@ struct TopPicksRow: View {
                             }
                             .modifier(TopPickWidth())
                         // Second: music.
-                        if pick.id == picks.first?.id, let mix = MusicMixModel.shared.mix {
+                        // (Apple TV, which has no Continue Listening: the mixes here. Elsewhere they lead Continue Listening.)
+                        if TopPicksRow.showsMixes, pick.id == picks.first?.id, let mix = MusicMixModel.shared.mix {
                             MusicMixCard(mix: mix).modifier(TopPickWidth(isMix: true))
+                            // And another beside it, where there's a different one to offer.
+                            if let other = MusicMixModel.shared.other {
+                                MusicMixCard(mix: other).modifier(TopPickWidth(isMix: true))
+                            }
                         }
                     }
                 }
@@ -382,6 +387,11 @@ struct TopPicksRow: View {
     /// The mix's front cover beside a picture's height (the rest is the covers rising behind it), and
     /// its card, as wide as that cover, beside another card.
     static let mixFront: CGFloat = 0.84
+    #if os(tvOS)
+    static let showsMixes = true
+    #else
+    static let showsMixes = false
+    #endif
     static let mixWidth = mixFront * 9 / 16
 
     #if os(tvOS)
@@ -407,9 +417,11 @@ private struct TopPickWidth: ViewModifier {
     func body(content: Content) -> some View {
         #if os(macOS)
         // Four exactly across the page (the rest a scroll away), in any window width; the mix, square, is narrower.
-        let hasMix = MusicMixModel.shared.mix != nil
+        let mixes: CGFloat = !TopPicksRow.showsMixes || MusicMixModel.shared.mix == nil ? 0 : MusicMixModel.shared.other == nil ? 1 : 2
         content.containerRelativeFrame(.horizontal) { length, _ in
-            let card = (length - 3 * TopPicksRow.spacing) / (hasMix ? 3 + TopPicksRow.mixWidth : 4)
+            // (Each mix, narrower, in a card's place; with two, five across.)
+            let cards = mixes == 2 ? 3 : 4 - mixes
+            let card = (length - (cards + mixes - 1) * TopPicksRow.spacing) / (cards + mixes * TopPicksRow.mixWidth)
             return isMix ? card * TopPicksRow.mixWidth : card
         }
         #else

@@ -945,7 +945,7 @@ struct LibraryView: View {
                     Rectangle().fill(color.mix(with: .black, by: 0.35).gradient)
                     if let picture {
                         Color.clear.overlay {
-                            RemoteImage(url: URL(string: thumbnailURL(for: picture.id)), maxPixels: 640) { Color.clear }
+                            RemoteImage(url: URL(string: thumbnailURL(for: picture.id)), maxPixels: 640, trimsBars: true) { Color.clear }
                                 .scaledToFill()
                         }
                         .clipped()
@@ -1194,12 +1194,16 @@ struct PlaylistStack: View {
     let videos: [VideoSummary]
     let count: Int
     var width: CGFloat = 112
+    /// The newest picture's own shape (width over height): a song's square cover makes a square stack.
+    @State private var shape: CGFloat = 16 / 9
+    private var height: CGFloat { width * 9 / 16 }
+    private var front: CGFloat { height * shape }
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            layer(videos.count > 2 ? videos[2] : nil, width: width - 24).offset(y: -8).opacity(0.4)
-            layer(videos.count > 1 ? videos[1] : nil, width: width - 12).offset(y: -4).opacity(0.7)
-            layer(videos.first, width: width)
+            layer(videos.count > 2 ? videos[2] : nil, width: front - 24).offset(y: -8).opacity(0.4)
+            layer(videos.count > 1 ? videos[1] : nil, width: front - 12).offset(y: -4).opacity(0.7)
+            layer(videos.first, width: front)
                 .overlay(alignment: .bottomTrailing) {
                     if count > 0 {
                         Text("\(count)")
@@ -1212,15 +1216,23 @@ struct PlaylistStack: View {
                 }
         }
         .padding(.top, 8)
-        .accessibilityHidden(true)
+        // (In the width a wide one takes, so the names beside the stacks stay in line.)
+        .frame(width: width, alignment: .leading)
+        .animation(.smooth(duration: 0.25), value: shape)
+        .task(id: videos.first?.id) {
+            guard let first = videos.first, let url = URL(string: thumbnailURL(for: first.id)),
+                  let found = await ImageCache.shared.shape(of: url, maxPixels: 480) else { return }
+            // Square-ish or wide: nothing in between is worth a stack of its own shape.
+            shape = found < 1.25 ? 1 : 16 / 9
+        }
     }
 
     private func layer(_ video: VideoSummary?, width: CGFloat) -> some View {
         Color.clear
-            .frame(width: width, height: self.width * 9 / 16)
+            .frame(width: max(0, width), height: height)
             .overlay {
                 if let video {
-                    RemoteImage(url: URL(string: thumbnailURL(for: video.id)), maxPixels: 480) { Rectangle().fill(.quaternary) }
+                    RemoteImage(url: URL(string: thumbnailURL(for: video.id)), maxPixels: 480, trimsBars: true) { Rectangle().fill(.quaternary) }
                         .scaledToFill()
                 } else {
                     Rectangle().fill(.quaternary)
@@ -1258,7 +1270,7 @@ struct PlaylistCover: View {
     private func picture(_ video: VideoSummary) -> some View {
         Color.clear
             .overlay {
-                RemoteImage(url: URL(string: thumbnailURL(for: video.id)), maxPixels: 480) { Rectangle().fill(.quaternary) }
+                RemoteImage(url: URL(string: thumbnailURL(for: video.id)), maxPixels: 480, trimsBars: true) { Rectangle().fill(.quaternary) }
                     .scaledToFill()
             }
             .clipped()

@@ -308,8 +308,8 @@ struct FeedView: View {
                 FeedFilterBar(groupId: $filters.groupId, hideWatched: $filters.hideWatched, compact: true) { editingGroups = true }
                 #endif
                 #if !os(tvOS)
-                if !listening.isEmpty && activeGroup == nil {
-                    ContinueListeningRow(records: listening)
+                if (!listening.isEmpty || MusicMixModel.shared.mix != nil) && activeGroup == nil {
+                    ContinueListeningRow(records: listening, mixes: [MusicMixModel.shared.mix, MusicMixModel.shared.other].compactMap(\.self))
                 }
                 #endif
                 if visibleVideos.isEmpty {
@@ -576,6 +576,8 @@ struct ContinueMenuItems: View {
 /// tap one to play it again or pick it up where it stopped.
 struct ContinueListeningRow: View {
     let records: [WatchRecord]
+    /// Made for now: first, before what was played.
+    var mixes: [MusicMix] = []
 
     #if os(macOS)
     private static let side: CGFloat = 132
@@ -588,6 +590,7 @@ struct ContinueListeningRow: View {
             Text("Continue Listening").font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: 14) {
+                    ForEach(mixes, id: \.playlistId) { mix in MixTile(mix: mix, side: Self.side) }
                     ForEach(records) { record in
                         NavigationLink(value: Route.video(record.summary)) { cover(record) }
                             .buttonStyle(.plain)

@@ -285,10 +285,20 @@ struct PlayingListSection: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.bouncy)
-                    .allowsHitTesting(!isCurrent)
                     .accessibilityAddTraits(isCurrent ? .isSelected : [])
                     .accessibilityRemoveTraits(isCurrent ? .isButton : [])
-                    .videoMenu(video)
+                    .videoMenu(video) {
+                        // A mix playing: a song can be taken out of it as it plays.
+                        if MusicMix.isMix(list.playlistId) {
+                            Button("Remove from Mix", systemImage: "minus.circle") {
+                                // The one playing: the next song starts in its place.
+                                let next = isCurrent ? list.videos.drop { $0.id != video.id }.dropFirst().first : nil
+                                MusicMixModel.shared.remove(video.id, from: list.playlistId)
+                                if let next { onPlay(next) }
+                            }
+                            Divider()
+                        }
+                    }
                 }
                 if list.videos.count > shown.count || showsAll {
                     Button(showsAll ? "Show Less" : "Show All \(list.videos.count)") { withAnimation(.smooth) { showsAll.toggle() } }

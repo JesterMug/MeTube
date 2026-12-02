@@ -31,6 +31,7 @@ extension View {
                 case .video(let video): WatchView(summary: video)
                 case .channel(let id, let name): ChannelView(channelId: id, fallbackName: name)
                 case .playlist(MusicMix.id): MusicMixPage()
+                case .playlist(MusicMix.otherId): MusicMixPage(mixId: MusicMix.otherId)
                 case .playlist(let id): PlaylistView(playlistId: id)
                 case .sharedPlaylist(let id): SharedPlaylistView(id: id)
                 case .history: HistoryView()

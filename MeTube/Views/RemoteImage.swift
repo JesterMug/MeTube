@@ -45,6 +45,83 @@ final class ImageCache: @unchecked Sendable {
 
     private static func key(_ url: URL, _ maxPixels: Int) -> String { "\(maxPixels)|\(url.absoluteString)" }
 
+    // MARK: Bars
+
+    /// The shape a picture has once any side bars are cut away (width over height), once it's here:
+    /// a song's square cover in a wide video is 1.
+    func shape(of url: URL, maxPixels: Int) async -> CGFloat? {
+        guard let image = await image(for: url, maxPixels: maxPixels) else { return nil }
+        let cut = trimmed(image)
+        return cut.height > 0 ? CGFloat(cut.width) / CGFloat(cut.height) : nil
+    }
+
+    /// Pictures with their side bars cut away, by the picture they were cut from.
+    private let trimmedPictures: NSCache<CGImage, CGImage> = {
+        let cache = NSCache<CGImage, CGImage>()
+        cache.countLimit = 600
+        return cache
+    }()
+    /// Pictures found to have no bars to cut (so they aren't looked at again).
+    private let untrimmed = NSHashTable<CGImage>.weakObjects()
+
+    /// `image` without the bars down its sides, where it has them: a square cover (a song's, mostly) in
+    /// a wide video, with plain bars of one colour either side. Cut away, the cover fills a wide frame
+    /// instead of sitting small between them. Anything else comes back as it was.
+    func trimmed(_ image: CGImage) -> CGImage {
+        if let known = trimmedPictures.object(forKey: image) { return known }
+        if lock.withLock({ untrimmed.contains(image) }) { return image }
+        guard let inner = Self.inside(image), let cut = image.cropping(to: inner) else {
+            lock.withLock { untrimmed.add(image) }
+            return image
+        }
+        trimmedPictures.setObject(cut, forKey: image)
+        return cut
+    }
+
+    /// Where the picture is between bars down both sides, if it has them. Looked at small and in grey:
+    /// each column's brightness and how much it varies, from either edge inwards, ignoring the top and
+    /// bottom (a 4:3 picture's own black bars there).
+    static func inside(_ image: CGImage) -> CGRect? {
+        let width = 64, height = 36
+        guard image.width > image.height else { return nil }
+        var pixels = [UInt8](repeating: 0, count: width * height)
+        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+                                          space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+            context.interpolationQuality = .low
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard drawn else { return nil }
+        let rows = 6..<(height - 6)
+        func column(_ x: Int) -> (mean: Double, spread: Double) {
+            let values = rows.map { Double(pixels[$0 * width + x]) }
+            let mean = values.reduce(0, +) / Double(values.count)
+            return (mean, (values.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Double(values.count)).squareRoot())
+        }
+        let columns = (0..<width).map(column)
+        func bar(_ order: [Int]) -> Int {
+            let edge = columns[order[0]]
+            guard edge.spread < 7 else { return 0 }
+            var count = 0
+            for x in order {
+                let here = columns[x]
+                guard here.spread < 7, abs(here.mean - edge.mean) < 10 else { break }
+                count += 1
+            }
+            return count
+        }
+        let left = bar(Array(0..<width)), right = bar(Array((0..<width).reversed()))
+        // Both sides, about alike, a real bar each, and something left between them that isn't the bar.
+        guard left >= 5, right >= 5, abs(left - right) <= 4, width - left - right >= 24 else { return nil }
+        let inner = columns[left..<(width - right)]
+        guard inner.contains(where: { $0.spread > 12 }) else { return nil }
+        // Just inside the edges found, so no sliver of bar is left.
+        let scale = Double(image.width) / Double(width)
+        let x = (Double(left) + 0.5) * scale, end = (Double(width - right) - 0.5) * scale
+        return CGRect(x: x.rounded(.up), y: 0, width: (end - x).rounded(.down), height: Double(image.height)).integral
+    }
+
     func cached(_ url: URL, maxPixels: Int) -> CGImage? {
         memory.object(forKey: Self.key(url, maxPixels) as NSString)
     }
@@ -282,6 +359,9 @@ struct RemoteImage<Placeholder: View>: View {
     var fallback: URL? = nil
     /// Tried when neither of those loads.
     var lastResort: URL? = nil
+    /// A square cover between plain bars (a song's, in a wide picture) is shown without them, filling
+    /// the frame (see `ImageCache.trimmed`).
+    var trimsBars = false
     @ViewBuilder var placeholder: () -> Placeholder
 
     @State private var loaded: CGImage?
@@ -291,7 +371,7 @@ struct RemoteImage<Placeholder: View>: View {
         let image = current
         ZStack {
             if let image {
-                Image(decorative: image, scale: 1)
+                Image(decorative: trimsBars ? ImageCache.shared.trimmed(image) : image, scale: 1)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
                     .transition(.opacity)

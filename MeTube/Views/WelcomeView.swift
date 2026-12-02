@@ -205,16 +205,30 @@ struct WelcomeView: View {
         #else
         let music = "After a song comes its radio, and Audio Only carries on."
         #endif
+        #if os(tvOS)
+        let mixes = "A second mix in another mood joins the first in Top Picks, each named for the mood and the moment."
+        #else
+        let mixes = "Your mixes lead Continue Listening: a second in another mood joins the first, each named for the moment. Remove any song you don't want."
+        #endif
         var newest = [
+            Feature(symbol: "checkmark.circle.fill", color: .green, title: "Mark as Watched",
+                    detail: "Hold a video in Continue Watching to mark it watched. It counts in your watch time and what KoTube knows.", since: "0.42.0"),
+            Feature(symbol: "square.stack.fill", color: .pink, title: "Two mixes for the moment", detail: mixes, since: "0.42.0"),
+            Feature(symbol: "backward.end.fill", color: .orange, title: "Songs from the top",
+                    detail: "A song from a mix, a playlist or Autoplay starts at its beginning.", since: "0.42.0"),
+            Feature(symbol: "leaf.fill", color: .mint, title: "Steadier and lighter",
+                    detail: "Many fixes for playback, syncing and Apple TV, and less work done while you watch.", since: "0.42.0"),
             Feature(symbol: "clock.arrow.circlepath", color: .teal, title: "History, day by day",
                     detail: "A video watched on several days is under each, with the time you spent.", since: "0.42.0"),
             Feature(symbol: "photo.on.rectangle.angled", color: .mint, title: "GIFs in comments",
                     detail: "GIFs and pictures posted in comments now show.", since: "0.42.0"),
             Feature(symbol: "music.quarternote.3", color: Color(red: 0.98, green: 0.3, blue: 0.4), title: "Up Next knows music", detail: music, since: "0.41.0"),
             Feature(symbol: "square.stack.fill", color: .pink, title: "A mix for the moment",
-                    detail: "Songs for the time of day and your mood, in Top Picks.", since: "0.41.0"),
+                    detail: "Songs for the time of day and your mood.", since: "0.41.0"),
         ]
         #if !os(tvOS)
+        newest.insert(Feature(symbol: "plus.forwardslash.minus", color: .purple, title: "More or less, your call",
+                              detail: "See every video you asked more or less of in What KoTube Knows, and take any back.", since: "0.42.0"), at: 3)
         if AppleIntelligence.isReady {
             newest.append(Feature(symbol: "person.crop.circle.badge.checkmark", color: .purple, title: "Made for you",
                                   detail: "KoTube learns what you like. See what it knows, and ask for more or less.", since: "0.41.0"))

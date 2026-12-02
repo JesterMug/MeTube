@@ -195,6 +195,13 @@ struct FeedView: View {
             #endif
             await TopPicksModel.shared.refresh(feed: feed.videos, subscribed: Set(subscriptions.map(\.channelId)))
         }
+        // A pick was started: others are chosen in its place, with that watching taken into account.
+        .task(id: startedPicks) {
+            guard startedPicks > 0 else { return }
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            await TopPicksModel.shared.refresh(feed: feed.videos, subscribed: Set(subscriptions.map(\.channelId)), anew: true)
+        }
         // Once the launch has settled, and as the time of day changes.
         .task {
             try? await Task.sleep(for: .seconds(3))
@@ -270,7 +277,7 @@ struct FeedView: View {
                 // What you started, then what's picked for you, then your channels; the group chips
                 // sit over the timeline, and Unwatched and the groups' editor are in the toolbar.
                 if !inProgress.isEmpty && activeGroup == nil { MacContinueHero(records: inProgress) }
-                if showsTopPicks { TopPicksRow(picks: TopPicksModel.shared.picks) }
+                if showsTopPicks { TopPicksRow(picks: topPicks) }
                 if activeGroup == nil {
                     VStack(alignment: .leading, spacing: 14) {
                         Text("New from Your Channels").font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
@@ -288,7 +295,7 @@ struct FeedView: View {
                 }
                 // With no hero artwork above, start below the tab bar instead of under it.
                 .padding(.top, inProgress.isEmpty ? 150 : 0)
-                if showsTopPicks { TopPicksRow(picks: TopPicksModel.shared.picks).focusSection() }
+                if showsTopPicks { TopPicksRow(picks: topPicks).focusSection() }
                 FeedFilterBar(groupId: $filters.groupId, hideWatched: $filters.hideWatched) { editingGroups = true }
                 #else
                 // Your channels first, then what's picked for you. Unwatched and the groups' editor are in
@@ -297,7 +304,7 @@ struct FeedView: View {
                     Text("New from Your Channels").font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
                     ChannelStrip(subscriptions: subscriptions, videos: feed.videos, watched: watchedIds)
                 }
-                if showsTopPicks { TopPicksRow(picks: TopPicksModel.shared.picks) }
+                if showsTopPicks { TopPicksRow(picks: topPicks) }
                 FeedFilterBar(groupId: $filters.groupId, hideWatched: $filters.hideWatched, compact: true) { editingGroups = true }
                 #endif
                 #if !os(tvOS)
@@ -413,7 +420,15 @@ struct FeedView: View {
     #endif
 
     /// Top Picks belong to the whole feed, not to one group of channels.
-    private var showsTopPicks: Bool { activeGroup == nil && TopPicksModel.shared.picks.count >= 3 }
+    private var showsTopPicks: Bool { activeGroup == nil && topPicks.count >= 3 }
+
+    /// Without any that's been started since it was picked: that one's in Continue Watching now.
+    private var topPicks: [TopPick] {
+        let all = TopPicksModel.shared.picks
+        return startedPicks == 0 ? all : all.filter { (progress[$0.id] ?? 0) <= Self.started }
+    }
+    private var startedPicks: Int { TopPicksModel.shared.picks.count { (progress[$0.id] ?? 0) > Self.started } }
+    private static let started = 0.03
 
     /// "Updated 3 min ago", at the head of the feed (the Mac says it under the window's title).
     private var feedNote: String? {

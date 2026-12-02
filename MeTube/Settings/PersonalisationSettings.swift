@@ -131,6 +131,8 @@ struct TasteProfilePage: View {
     /// Names taken out of the record, and how many videos were told not to count.
     @State private var takenOut: [String] = []
     @State private var notCounted: [String] = []
+    /// Videos more or less like which were asked for, the latest first.
+    @State private var said: [TasteSignals.Said] = []
     private let know = GetToKnow.shared
 
     var body: some View {
@@ -228,6 +230,12 @@ struct TasteProfilePage: View {
                         }
                     }
                     part("Less Of", .avoid, record.avoid)
+                    if !said.isEmpty {
+                        Section("You Asked For") {
+                            saidLink("More Like This", more: true)
+                            saidLink("Less Like This", more: false)
+                        }
+                    }
                     if !takenOut.isEmpty || !notCounted.isEmpty {
                         Section("Taken Out") {
                             ForEach(takenOut, id: \.self) { name in
@@ -267,11 +275,26 @@ struct TasteProfilePage: View {
             let signals = TasteSignals.load(Profiles.currentId)
             takenOut = signals.removed.sorted()
             notCounted = signals.ignored.sorted()
+            said = signals.said.sorted { $0.at > $1.at }
             // None yet, or one an earlier version made: made now (counting only, a moment).
             if record.isEmpty, know.rebuilt == 0 {
                 isBuilding = true
                 await know.rebuild(Profiles.currentId)
                 isBuilding = false
+            }
+        }
+    }
+
+    @ViewBuilder private func saidLink(_ title: String, more: Bool) -> some View {
+        let videos = said.filter { $0.more == more }
+        if !videos.isEmpty {
+            NavigationLink {
+                TasteSaidPage(title: title, said: videos) { id in
+                    TasteFeedback.takeBack(id)
+                    withAnimation(.smooth) { said.removeAll { $0.videoId == id } }
+                }
+            } label: {
+                LabeledContent(title, value: counted(videos.count, "video"))
             }
         }
     }
@@ -306,6 +329,52 @@ struct TasteProfilePage: View {
 }
 
 /// One thing in the record: its name, whether it's rising, how strong it is. Opens to what it rests on.
+/// The videos more (or less) like which were asked for, each of which can be taken back.
+private struct TasteSaidPage: View {
+    let title: String
+    @State var said: [TasteSignals.Said]
+    let remove: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(said, id: \.videoId) { word in
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(word.title.isEmpty ? "Video" : word.title).lineLimit(2)
+                            Text([word.author, word.at.formatted(.dateTime.day().month(.abbreviated).year())].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 8)
+                        Button("Remove") { take(word.videoId) }
+                            .settingsButton()
+                            .accessibilityLabel("Remove \(word.title)")
+                    }
+                    #if os(iOS)
+                    .swipeActions { Button("Remove", role: .destructive) { take(word.videoId) } }
+                    #endif
+                }
+            } footer: {
+                Text("Removing one takes back what you asked. The video stays in your history.")
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle(title)
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+    }
+
+    private func take(_ id: String) {
+        remove(id)
+        withAnimation(.smooth) { said.removeAll { $0.videoId == id } }
+        if said.isEmpty { dismiss() }
+    }
+}
+
 private struct TasteEntryRow: View {
     let part: TasteProfile.Part
     let entry: TasteProfile.Entry

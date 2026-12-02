@@ -365,12 +365,17 @@ enum TasteSignals {
         var removedAt: [String: Date] = [:]
         var restoredAt: [String: Date] = [:]
 
+        /// Where "More Like This" or "Less Like This" being taken back is kept (among `removedAt`).
+        static func saidKey(_ videoId: String) -> String { "said:\(videoId)" }
+
         /// What's been put back since it was taken out is in again.
         mutating func settle() {
             for (key, back) in restoredAt where back >= (removedAt[key] ?? .distantPast) {
                 removed.remove(key)
                 ignored.remove(key)
             }
+            // What was said of a video and taken back since stays taken back, on every device (said again later, it stands).
+            said.removeAll { word in removedAt[Self.saidKey(word.videoId)].map { $0 >= word.at } ?? false }
         }
         /// Videos taken out of History: their signs from then (all of them up to `to`, or one day's) stay gone on every device.
         var forgotten: [Forgotten] = []
@@ -528,6 +533,14 @@ enum TasteSignals {
         change(profile) { store in
             store.removed.insert(name)
             store.removedAt[name] = .now
+        }
+    }
+
+    /// "More Like This" or "Less Like This" taken back: as if nothing had been said of it.
+    static func unsay(_ videoId: String, profile: String = Profiles.currentId) {
+        change(profile) { store in
+            store.said.removeAll { $0.videoId == videoId }
+            store.removedAt[Store.saidKey(videoId)] = .now
         }
     }
 

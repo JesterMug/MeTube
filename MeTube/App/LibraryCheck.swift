@@ -1219,6 +1219,18 @@ extension EngineCheck {
                 context.delete(moving)
                 try context.save()
 
+                // More like this, taken back: gone, and not brought back by another device that still has it.
+                let sayProfile = "saycheck"
+                let askedVideo = VideoSummary(id: "saycheck001", title: "Asked", author: "Someone", channelId: nil, duration: nil, thumbnail: nil, views: nil, published: nil)
+                TasteSignals.say(more: true, askedVideo, profile: sayProfile)
+                var theirWords = TasteSignals.load(sayProfile)
+                TasteSignals.unsay("saycheck001", profile: sayProfile)
+                let afterUnsay = TasteSignals.merge(theirWords, profile: sayProfile).said.map(\.videoId)
+                theirWords.said = [TasteSignals.Said(videoId: "saycheck001", title: "Asked", author: nil, channelId: nil, more: false, at: .now.addingTimeInterval(60))]
+                let saidAgain = TasteSignals.merge(theirWords, profile: sayProfile).said.map(\.more)
+                expect("more like this: taken back stays taken back; said again later, it stands", ["\(afterUnsay)", "\(saidAgain)"], ["[]", "[false]"])
+                TasteSignals.erase(sayProfile)
+
                 // Marked as watched by hand: at its end, the rest of it counted once, and no longer started.
                 let marked = WatchRecord(videoId: "markcheck01", title: "Marked", author: "Someone", channelId: "UCmark", lengthSeconds: 600, position: 150, lastWatched: .now.addingTimeInterval(-86_400))
                 context.insert(marked)

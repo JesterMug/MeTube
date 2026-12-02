@@ -259,14 +259,15 @@ final class TopPicksModel {
     }
 
     /// Rebuilds when the profile or the feed has changed since the last time, or it has been a while.
-    func refresh(feed: [VideoSummary], subscribed: Set<String>) async {
+    /// `anew`: even if it was built for this feed a moment ago (something in it has been watched since).
+    func refresh(feed: [VideoSummary], subscribed: Set<String>, anew: Bool = false) async {
         #if DEBUG
         // `--demo-picks`: what's kept stays as it is, to look at.
         if CommandLine.arguments.contains("--demo-picks") { return }
         #endif
         let profile = Profiles.currentId
         let key = (profile, feed.count)
-        if let builtFor, builtFor == key, Date.now.timeIntervalSince(builtAt) < Self.maxAge { return }
+        if !anew, let builtFor, builtFor == key, Date.now.timeIntervalSince(builtAt) < Self.maxAge { return }
         if picksProfile != profile, !picks.isEmpty { picks = [] }
         generation += 1
         let mine = generation

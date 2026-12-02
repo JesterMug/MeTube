@@ -397,6 +397,24 @@ enum TasteFeedback {
     /// What was said of a video last: more, less, or nothing.
     static func said(_ id: String) -> Bool? { TasteSignals.load(Profiles.currentId).said.last { $0.videoId == id }?.more }
 
+    /// Said from a button that shows what was said: the same again takes it back.
+    static func toggle(more: Bool, _ video: VideoSummary, was said: Bool?, appState: AppState?) -> Bool? {
+        guard said == more else {
+            say(more: more, video, appState: appState)
+            return more
+        }
+        takeBack(video.id)
+        appState?.announce(more ? "No Longer More Like This" : "No Longer Less Like This")
+        return nil
+    }
+
+    /// As if nothing had been said of it.
+    static func takeBack(_ videoId: String) {
+        let profile = Profiles.currentId
+        TasteSignals.unsay(videoId, profile: profile)
+        Task { await GetToKnow.shared.rebuild(profile) }
+    }
+
     static func say(more: Bool, _ video: VideoSummary, appState: AppState?) {
         TasteSignals.say(more: more, video)
         appState?.announce(more ? "You'll See More Like This" : "You'll See Less Like This")
@@ -432,8 +450,7 @@ struct TVTasteButtons: View {
     }
 
     private func say(_ more: Bool) {
-        TasteFeedback.say(more: more, video, appState: appState)
-        said = more
+        said = TasteFeedback.toggle(more: more, video, was: said, appState: appState)
     }
 }
 #else
@@ -465,7 +482,7 @@ struct TastePill: View {
     }
 
     private func button(more: Bool) -> some View {
-        Button { TasteFeedback.say(more: more, video, appState: appState); said = more } label: {
+        Button { said = TasteFeedback.toggle(more: more, video, was: said, appState: appState) } label: {
             Image(systemName: said == more ? (more ? "plus.circle.fill" : "minus.circle.fill") : (more ? "plus.circle" : "minus.circle"))
                 .contentTransition(.symbolEffect(.replace))
                 .frame(minWidth: 22, minHeight: 36)

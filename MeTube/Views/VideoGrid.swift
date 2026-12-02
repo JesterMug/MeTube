@@ -701,12 +701,14 @@ struct SubscribeButton: View {
                     return
                 }
             }
-            let record = settings.first ?? {
+            // Every copy (two devices can each have made one before iCloud folds them together): the
+            // fold keeps a bell rung on either, so one left on would ring it again.
+            if settings.isEmpty {
                 let new = ChannelSettings(channelId: channelId)
+                new.notifies = on
                 context.insert(new)
-                return new
-            }()
-            record.notifies = on
+            }
+            for record in settings { record.notifies = on }
             try? context.save()
             if on {
                 UploadNotifier.shared.startWatching(channelId)

@@ -530,11 +530,14 @@ extension ModelContext {
     }
 
     func setSpeed(_ speed: Double, forChannel channelId: String) {
-        if let existing = channelSettings(for: channelId) {
-            guard existing.speed != speed else { return }
-            existing.speed = speed
-        } else {
+        let profile = Profiles.currentId
+        // Every copy (see `setNotifies`): the fold keeps a speed other than 1× from either.
+        let copies = (try? fetch(FetchDescriptor<ChannelSettings>(predicate: #Predicate { $0.channelId == channelId && $0.profileId == profile }))) ?? []
+        if copies.isEmpty {
             insert(ChannelSettings(channelId: channelId, speed: speed))
+        } else {
+            guard copies.contains(where: { $0.speed != speed }) else { return }
+            for copy in copies where copy.speed != speed { copy.speed = speed }
         }
         try? save()
     }

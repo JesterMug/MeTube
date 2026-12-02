@@ -661,6 +661,12 @@ struct ContinueWatchingHero: View {
         }
         .scrollTargetBehavior(.paging)
         .scrollPosition(id: $shown)
+        // A video just watched comes first, and is the one shown (rather than the page staying on
+        // the video that was first before).
+        .onChange(of: records.first?.videoId) { _, first in
+            guard shown != first else { return }
+            withAnimation(.smooth) { shown = first }
+        }
         .scrollIndicators(.hidden)
         // The picture stretches up past the hero's top when Home is pulled down.
         .scrollClipDisabled()
@@ -990,6 +996,8 @@ struct MacContinueHero: View {
             VideoContextMenu(video: record.summary)
         }
         .onChange(of: records.count) { if index >= records.count { index = 0 } }
+        // A video just watched comes first, and is the one shown.
+        .onChange(of: records.first?.videoId) { if index != 0 { withAnimation(.smooth(duration: 0.25)) { index = 0 } } }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Continue Watching")
     }
@@ -1201,7 +1209,10 @@ struct TVHomeHero: View {
             guard !Task.isCancelled, focus == nil else { return }
             step()
         }
-        .onChange(of: records.map(\.videoId)) { if index >= records.count { index = 0 } }
+        .onChange(of: records.map(\.videoId)) { old, new in
+            // A video just watched comes first, and is the one shown.
+            if index >= records.count || old.first != new.first { index = 0 }
+        }
     }
 
     /// The video's own artwork, sharp and full bleed, darkened on the left and towards the foot of the

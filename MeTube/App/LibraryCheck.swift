@@ -1011,8 +1011,10 @@ extension EngineCheck {
                        [true, false, true, false, true, false, false, true])
                 expect("watched: in progress is started and not finished",
                        [Watched.isInProgress(progress: 0.02, length: 600), Watched.isInProgress(progress: 0.5, length: 600),
-                        Watched.isInProgress(progress: 0.97, length: 600), Watched.isInProgress(progress: nil, length: 600)],
-                       [false, true, false, false])
+                        Watched.isInProgress(progress: 0.97, length: 600), Watched.isInProgress(progress: nil, length: 600),
+                        // A minute of an hour: started, though under 3%.
+                        Watched.isInProgress(progress: 0.017, length: 3600), Watched.isInProgress(progress: 0.01, length: 3600)],
+                       [false, true, false, false, true, false])
                 // A playlist plays as a playlist.
                 let playlistResults: [(String, [String], [String])] = await MainActor.run {
                     var results: [(String, [String], [String])] = []

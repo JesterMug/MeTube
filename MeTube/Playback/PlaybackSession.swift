@@ -123,6 +123,12 @@ final class PlaybackSession {
     @ObservationIgnored private var foregroundObserver: NSObjectProtocol?
     #endif
     @ObservationIgnored private var lastSaved: Double = 0
+    /// When this player last wrote the video's History entry: a later time there was written by
+    /// another device (watching it there since), and a player left paused here doesn't undo that.
+    @ObservationIgnored private var wroteAt = Date.distantPast
+    /// Played (or moved by hand) here since its place was last saved.
+    @ObservationIgnored private var movedSinceSave = false
+    @ObservationIgnored private var importObserver: NSObjectProtocol?
     @ObservationIgnored private var skipped: Set<String> = []
     @ObservationIgnored private var clearSkipTask: Task<Void, Never>?
     #if !os(tvOS)
@@ -200,6 +206,7 @@ final class PlaybackSession {
         record.author = details.author ?? record.author
         record.channelId = details.channelId ?? record.channelId
         self.record = record
+        wroteAt = record.lastWatched
         // Saved under a name that isn't its channel's (read wrongly from a list): put right.
         if let author = details.author {
             let id = details.id
@@ -234,6 +241,12 @@ final class PlaybackSession {
             PlaybackSession.current?.pause()
             PlaybackSession.current = self
             if !followsGroup { player.play() }
+        }
+        // Watched further on another device while this one sat paused: it moves to there, so playing on
+        // here carries on from the furthest point rather than going back.
+        CloudSync.shared.start()
+        importObserver = NotificationCenter.default.addObserver(forName: CloudSync.didImport, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.catchUp() }
         }
         // Positions save every 30 s while playing; also save the moment the app is backgrounded or quit,
         // so a swipe-away or ⌘Q never loses where you were.
@@ -411,6 +424,7 @@ final class PlaybackSession {
 
     func seek(to seconds: Double) {
         hasEnded = false
+        movedSinceSave = true
         let clamped = max(0, min(seconds, (duration ?? seconds) - 1))
         time = clamped
         updateCurrentChapter()
@@ -470,7 +484,7 @@ final class PlaybackSession {
         // (Never stopped: closed with its page.)
         heatTasks.forEach { $0.cancel() }
         if let timeObserver { player.removeTimeObserver(timeObserver) }
-        for observer in [endObserver, backgroundObserver].compactMap(\.self) { NotificationCenter.default.removeObserver(observer) }
+        for observer in [endObserver, backgroundObserver, importObserver].compactMap(\.self) { NotificationCenter.default.removeObserver(observer) }
         #if !os(macOS)
         if let foregroundObserver { NotificationCenter.default.removeObserver(foregroundObserver) }
         #endif
@@ -542,6 +556,8 @@ final class PlaybackSession {
         endObserver = nil
         if let backgroundObserver { NotificationCenter.default.removeObserver(backgroundObserver) }
         backgroundObserver = nil
+        if let importObserver { NotificationCenter.default.removeObserver(importObserver) }
+        importObserver = nil
         #if !os(macOS)
         if let foregroundObserver { NotificationCenter.default.removeObserver(foregroundObserver) }
         foregroundObserver = nil
@@ -563,6 +579,7 @@ final class PlaybackSession {
 
     private func tick(_ seconds: Double) {
         guard seconds.isFinite else { return }
+        if player.rate != 0 { movedSinceSave = true }
         // Nothing of it on screen (sound alone, behind a locked screen or another app): only what keeps
         // its place, counts the watching and skips sponsors, once a second. Nothing is redrawn four times
         // a second for nobody.
@@ -690,7 +707,13 @@ final class PlaybackSession {
         // Every 30 s while playing, and always on pause, leaving, or the app going to the background.
         // Each save is a write to disk, an upload to iCloud and a refresh of every view showing history;
         // every 15 s, as it was, kept the phone busy the whole time a video played.
-        guard seconds.isFinite, seconds > 0, force || abs(seconds - lastSaved) >= 30 else { return }
+        // (Also the moment it first counts as started, so Continue Watching has it then.)
+        guard seconds.isFinite, seconds > 0,
+              force || abs(seconds - lastSaved) >= 30 || (lastSaved < Watched.startedSeconds && seconds >= Watched.startedSeconds) else { return }
+        // Nothing new here, and another device has watched it since (or taken it out of History):
+        // what's there stays. Only watching here, or moving it here, writes over that.
+        let gone = record.isDeleted || record.modelContext == nil
+        guard movedSinceSave || (!gone && record.lastWatched <= wroteAt) else { return }
         // Taken out of History with this still open: nothing is saved until more of it is watched,
         // and that's a viewing of its own.
         guard WatchLog.maySave(videoId, at: seconds) else { heldBack = true; return }
@@ -710,8 +733,27 @@ final class PlaybackSession {
         }
         record.position = seconds
         record.lastWatched = .now
+        wroteAt = record.lastWatched
+        movedSinceSave = false
         watchTime.write(into: context)
         try? context.save()
+    }
+
+    /// iCloud brought in another device's watching of this video while it sat paused here: the player
+    /// moves to where that was left (unless it was finished there), and is shown there at once.
+    private func catchUp() {
+        guard !isStopped, !hasEnded, !followsGroup, player.rate == 0, !movedSinceSave,
+              !record.isDeleted, record.modelContext != nil, record.lastWatched > wroteAt else { return }
+        wroteAt = record.lastWatched
+        let place = record.position
+        guard abs(place - currentPosition) > 5, let length = duration ?? details.lengthSeconds.map(Double.init),
+              !Watched.isFinished(position: place, length: length) else { return }
+        lastSaved = place
+        player.seek(to: CMTime(seconds: place, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        time = place
+        updateCurrentChapter()
+        updateCaption(at: place)
+        onStateChange?()
     }
 
     // MARK: Quality and speed

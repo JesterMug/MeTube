@@ -536,7 +536,7 @@ final class MusicMixModel {
         let theirs = await library.syncedMix(profile: current).flatMap { Self.isForNow($0) ? $0 : nil }
         guard current == Profiles.currentId else { return }
         let mine = mix.flatMap { Self.isForNow($0) ? $0 : nil }
-        if let theirs, mine.map({ theirs.built < $0.built || (theirs.built == $0.built && theirs.savedAs != $0.savedAs) }) ?? true {
+        if let theirs, mine.map({ theirs.built < $0.built || (theirs.built == $0.built && theirs.savedAs != nil && $0.savedAs == nil) }) ?? true {
             show(theirs)
             keep(theirs)
             await takeOther(beside: theirs, profile: current)

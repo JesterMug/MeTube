@@ -22,9 +22,14 @@ enum Watched {
         return isFinished(position: progress * Double(length), length: Double(length))
     }
 
-    /// Started (more than a glance) and not finished: what Continue Watching and "unfinished" mean.
+    /// Played this long, a video is started whatever its length (a minute of an hour-long one is
+    /// under 3% of it, yet more than a glance).
+    static let startedSeconds: Double = 45
+
+    /// Started (more than a glance: 3% of it, or 45 seconds) and not finished: what Continue Watching
+    /// and "unfinished" mean.
     static func isInProgress(progress: Double?, length: Int?) -> Bool {
-        guard let progress, progress > 0.03 else { return false }
+        guard let progress, progress > 0.03 || length.map({ progress * Double($0) >= startedSeconds }) == true else { return false }
         return !isFinished(progress: progress, length: length)
     }
 }

@@ -64,9 +64,9 @@ final class ImageCache: @unchecked Sendable {
     /// Pictures found to have no bars to cut (so they aren't looked at again).
     private let untrimmed = NSHashTable<CGImage>.weakObjects()
 
-    /// `image` without the bars down its sides, where it has them: a square cover (a song's, mostly) in
-    /// a wide video, with plain bars of one colour either side. Cut away, the cover fills a wide frame
-    /// instead of sitting small between them. Anything else comes back as it was.
+    /// `image` without its plain bars, where it has them: down the sides of a square cover (a song's, mostly)
+    /// in a wide video, or above and below a wide picture in YouTube's 4:3 thumbnails. Anything else comes
+    /// back as it was.
     func trimmed(_ image: CGImage) -> CGImage {
         if let known = trimmedPictures.object(forKey: image) { return known }
         if lock.withLock({ untrimmed.contains(image) }) { return image }
@@ -78,48 +78,52 @@ final class ImageCache: @unchecked Sendable {
         return cut
     }
 
-    /// Where the picture is between bars down both sides, if it has them. Looked at small and in grey:
-    /// each column's brightness and how much it varies, from either edge inwards, ignoring the top and
-    /// bottom (a 4:3 picture's own black bars there).
+    /// Where the picture is between plain bars, down both sides (a square cover in a wide video) or above
+    /// and below (YouTube's 4:3 thumbnails of a wide video), or both. Looked at small and in grey: each
+    /// line's brightness and how much it varies, from either edge inwards.
     static func inside(_ image: CGImage) -> CGRect? {
-        let width = 64, height = 36
-        guard image.width > image.height else { return nil }
-        var pixels = [UInt8](repeating: 0, count: width * height)
+        let side = 64
+        var pixels = [UInt8](repeating: 0, count: side * side)
         let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
-            guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+            guard let context = CGContext(data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side,
                                           space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
             context.interpolationQuality = .low
-            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
             return true
         }
         guard drawn else { return nil }
-        let rows = 6..<(height - 6)
-        func column(_ x: Int) -> (mean: Double, spread: Double) {
-            let values = rows.map { Double(pixels[$0 * width + x]) }
+        // Each line across or down, looked at only through the middle half (clear of any bars the other way).
+        let middle = (side / 4)..<(side * 3 / 4)
+        func line(_ index: Int, down: Bool) -> (mean: Double, spread: Double) {
+            let values = middle.map { Double(down ? pixels[$0 * side + index] : pixels[index * side + $0]) }
             let mean = values.reduce(0, +) / Double(values.count)
             return (mean, (values.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Double(values.count)).squareRoot())
         }
-        let columns = (0..<width).map(column)
-        func bar(_ order: [Int]) -> Int {
-            let edge = columns[order[0]]
-            guard edge.spread < 7 else { return 0 }
-            var count = 0
-            for x in order {
-                let here = columns[x]
-                guard here.spread < 7, abs(here.mean - edge.mean) < 10 else { break }
-                count += 1
+        /// How deep the plain bars are at each end, along one way: (from the start, from the end), or nil when there aren't two alike.
+        func bars(down: Bool) -> (Int, Int)? {
+            let lines = (0..<side).map { line($0, down: down) }
+            func depth(_ order: [Int]) -> Int {
+                let edge = lines[order[0]]
+                guard edge.spread < 7 else { return 0 }
+                return order.prefix { lines[$0].spread < 7 && abs(lines[$0].mean - edge.mean) < 10 }.count
             }
-            return count
+            let start = depth(Array(0..<side)), end = depth(Array((0..<side).reversed()))
+            // Both ends, about alike, a real bar each, and something between them that isn't bar.
+            guard start >= 5, end >= 5, abs(start - end) <= 4, side - start - end >= 20,
+                  lines[start..<(side - end)].contains(where: { $0.spread > 12 }) else { return nil }
+            return (start, end)
         }
-        let left = bar(Array(0..<width)), right = bar(Array((0..<width).reversed()))
-        // Both sides, about alike, a real bar each, and something left between them that isn't the bar.
-        guard left >= 5, right >= 5, abs(left - right) <= 4, width - left - right >= 24 else { return nil }
-        let inner = columns[left..<(width - right)]
-        guard inner.contains(where: { $0.spread > 12 }) else { return nil }
+        let across = bars(down: true), upAndDown = bars(down: false)
+        guard across != nil || upAndDown != nil else { return nil }
         // Just inside the edges found, so no sliver of bar is left.
-        let scale = Double(image.width) / Double(width)
-        let x = (Double(left) + 0.5) * scale, end = (Double(width - right) - 0.5) * scale
-        return CGRect(x: x.rounded(.up), y: 0, width: (end - x).rounded(.down), height: Double(image.height)).integral
+        func span(_ found: (Int, Int)?, _ length: Int) -> (Double, Double) {
+            guard let (start, end) = found else { return (0, Double(length)) }
+            let scale = Double(length) / Double(side)
+            let from = ((Double(start) + 0.5) * scale).rounded(.up), to = ((Double(side - end) - 0.5) * scale).rounded(.down)
+            return (from, to - from)
+        }
+        let (x, width) = span(across, image.width), (y, height) = span(upAndDown, image.height)
+        return CGRect(x: x, y: y, width: width, height: height).integral
     }
 
     func cached(_ url: URL, maxPixels: Int) -> CGImage? {

@@ -53,6 +53,23 @@ public enum Vocabulary {
         "chess bots": "chess engines", "chess bot": "chess engines", "chess computer": "chess engines",
     ]
 
+    /// Whether `text` names `name` itself, or by another of its names ("gmod" for Garry's Mod): a game or
+    /// show a reading says a video is of must be named in what the video says of itself, or it was guessed.
+    public static func isNamed(_ name: String, in text: String) -> Bool {
+        let wanted = canonical(name)
+        guard !wanted.isEmpty else { return false }
+        let plain = " " + words(of: text).joined(separator: " ") + " "
+        let spellings = [wanted] + aliases.filter { $0.value == wanted || wanted.hasPrefix($0.value + " ") }.map(\.key)
+        return spellings.contains { plain.contains(" " + words(of: $0).joined(separator: " ") + " ") }
+            // (Run together, "slither.io" as "slitherio": only for names long enough not to turn up inside other words.)
+            || (compact(wanted).count >= 6 && plain.replacingOccurrences(of: " ", with: "").contains(compact(wanted)))
+    }
+
+    /// Lowercase words, apostrophes kept within them ("garry's").
+    static func words(of text: String) -> [String] {
+        text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "'" && $0 != "’" }).map { $0.replacingOccurrences(of: "’", with: "'") }
+    }
+
     // MARK: Written
 
     /// How a subject is written where that isn't plain title case ("AI", "iPhone", "Garry's Mod"); nil

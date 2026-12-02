@@ -82,7 +82,7 @@ struct MiniPlayer: View {
                     // An AVPlayer shows its picture in only its newest layer: while a watch page is open
                     // over it, the mini player shows the thumbnail so the page keeps the video.
                     if nowPlaying.playerCoverShown {
-                        RemoteImage(url: model.summary.thumbnail.flatMap(URL.init(string:)), maxPixels: 300) { Color.black }
+                        RemoteImage(url: model.summary.thumbnail.flatMap(URL.init(string:)), maxPixels: 300, trimsBars: true) { Color.black }
                     } else {
                         MiniVideo(session: session)
                     }
@@ -257,7 +257,7 @@ struct MiniVideo: View {
             .background {
                 // Audio only, or ended (a player at its end has no picture to show): the artwork.
                 if session.isAudioOnly || session.hasEnded {
-                    RemoteImage(url: URL(string: thumbnailURL(for: session.videoId)), maxPixels: 320) { Color.black }
+                    RemoteImage(url: URL(string: thumbnailURL(for: session.videoId)), maxPixels: 320, trimsBars: true) { Color.black }
                         .scaledToFill()
                 } else {
                     Color.black

@@ -113,7 +113,9 @@ public enum UnderstandingBench {
             check(.field, reading.field.map(item.fields.contains) ?? false, "\(reading.field ?? "none"), wanted \(item.fields.joined(separator: " or "))")
             if let work = item.work.map(Self.titled) {
                 // ("The Odyssey" and "Odyssey" are the same work.)
-                let named = reading.work.map(Self.titled) == work || names.map(Self.titled).contains(work)
+                // (A numbered one is the same work: "Ace Combat 8" is Ace Combat, "GTA 6" Grand Theft Auto.)
+                func sameWork(_ name: String) -> Bool { let name = Self.titled(name); return name == work || name.hasPrefix(work + " ") }
+                let named = reading.work.map(sameWork) == true || names.contains(where: sameWork)
                 check(.work, named, "\(reading.work ?? "no work"); subjects \(reading.subjects.sorted()), wanted \(work)")
             }
             if let groups = item.core, !groups.isEmpty {

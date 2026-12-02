@@ -5,20 +5,25 @@ import ImageIO
 import UniformTypeIdentifiers
 
 extension EngineCheck {
-    /// `--notes-bench <cases.json> <cache folder>`: reads a set of videos whose kind and field are
+    /// `--notes-bench <cases.json> <cache folder> [--hints <hints.json>] [--out <notes.json>]`: reads a set of videos whose kind and field are
     /// known, and says how many came out right, and how long each took. What's fetched of each video is kept
     /// in the folder, so a second run asks YouTube nothing and reads the very same material.
     ///
     /// A case: `{"find": "words to search for" or "id": "…", "kinds": ["gameplay"], "areas": ["gaming"], "subject": ["garry"]}`
-    /// (any listed kind or field is right; `subject`: words one of which its subjects must hold).
+    /// (any listed kind or field is right; `subject`: words one of which its subjects must hold). The cases of
+    /// `tools/understanding-bench.json` (`fields` for `areas`) read too. `--hints`: what each channel usually is,
+    /// in place of this Mac's own (`understanding-bench --hints`). `--out`: every reading, as a notes file, for
+    /// `understanding-bench` to score.
     static func notesBenchAndExit() -> Never {
         setvbuf(stdout, nil, _IONBF, 0)
         struct Case: Decodable {
             var find: String?
             var id: String?
             var kinds: [String]
-            var areas: [String]
+            var areas: [String]?
+            var fields: [String]?
             var subject: [String]?
+            var allowedFields: [String] { areas ?? fields ?? [] }
         }
         struct Kept: Codable {
             var id: String
@@ -31,6 +36,15 @@ extension EngineCheck {
             var picture: Data?
         }
         let args = CommandLine.arguments.drop { $0 != "--notes-bench" }.dropFirst().prefix { !$0.hasPrefix("-") }.map { $0 }
+        func value(_ flag: String) -> String? { CommandLine.arguments.firstIndex(of: flag).flatMap { CommandLine.arguments.indices.contains($0 + 1) ? CommandLine.arguments[$0 + 1] : nil } }
+        if let path = value("--hints"), let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
+           let hints = try? JSONDecoder().decode([String: String].self, from: data) {
+            VideoNotes.hintsInstead.withLock { $0 = hints }
+        }
+        let out = value("--out").map { URL(fileURLWithPath: $0) }
+        if CommandLine.arguments.contains("--no-captions") { VideoNotes.withoutCaptions.withLock { $0 = true } }
+        struct Readings: Encodable { var notes: [String: VideoNote] }
+        var readings = Readings(notes: [:])
         Task { @MainActor in
             guard args.count == 2, let data = try? Data(contentsOf: URL(fileURLWithPath: args[0])), let cases = try? JSONDecoder().decode([Case].self, from: data) else {
                 print("usage: --notes-bench <cases.json> <cache folder>"); exit(1)
@@ -65,7 +79,8 @@ extension EngineCheck {
                 let took = Date.now.timeIntervalSince(start)
                 read += 1
                 seconds += took
-                let kindRight = item.kinds.contains(note.kind), areaRight = item.areas.contains(note.area ?? "other")
+                readings.notes[kept.id] = note
+                let kindRight = item.kinds.contains(note.kind), areaRight = item.allowedFields.contains(note.area ?? "other")
                 var subjectRight: Bool?
                 if let wanted = item.subject {
                     subjectsAsked += 1
@@ -75,9 +90,10 @@ extension EngineCheck {
                 if kindRight { kindsRight += 1 }
                 if areaRight { areasRight += 1 }
                 let title = kept.text.split(separator: "\n").first.map { String($0.dropFirst(7).prefix(60)) } ?? kept.id
-                print("\(kindRight ? "✓" : "✗")\(areaRight ? "✓" : "✗")\(subjectRight.map { $0 ? "✓" : "✗" } ?? "·") \(title)\n     \(note.kind) · \(note.area ?? "-") · \(note.topics.joined(separator: " | ")) [\(note.specific ?? "-")] · \(note.moods.joined(separator: " ")) · \(note.people.joined(separator: ", ")) · \(note.language ?? "-") level \(note.level.map(String.init) ?? "-")  \(String(format: "%.1f", took)) s"
-                      + (kindRight && areaRight ? "" : "\n     wanted \(item.kinds.joined(separator: "/")) · \(item.areas.joined(separator: "/"))"))
+                print("\(kindRight ? "✓" : "✗")\(areaRight ? "✓" : "✗")\(subjectRight.map { $0 ? "✓" : "✗" } ?? "·") \(title)\n     \(note.kind) · \(note.area ?? "-") · work \(note.work ?? "-") · \(note.topics.joined(separator: " | ")) [\(note.specific ?? "-")] · backdrop \((note.backdrop ?? []).joined(separator: ", ")) · \(note.moods.joined(separator: " ")) · \(note.language ?? "-")  \(String(format: "%.1f", took)) s"
+                      + (kindRight && areaRight ? "" : "\n     wanted \(item.kinds.joined(separator: "/")) · \(item.allowedFields.joined(separator: "/"))"))
             }
+            if let out { try? JSONEncoder().encode(readings).write(to: out) }
             print("\n\(read) read. Kind right: \(kindsRight) (\(read > 0 ? kindsRight * 100 / read : 0)%). Field right: \(areasRight) (\(read > 0 ? areasRight * 100 / read : 0)%). Subject right: \(subjectsRight) of \(subjectsAsked). \(String(format: "%.1f", read > 0 ? seconds / Double(read) : 0)) s each.")
             exit(0)
         }

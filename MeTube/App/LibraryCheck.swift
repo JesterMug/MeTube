@@ -686,7 +686,7 @@ extension EngineCheck {
                 expect("music: a song's name from a title in Japanese quotation marks", AppleMusic.songName(inTitle: "YOASOBI「アイドル」 Official Music Video", artists: ["YOASOBI"]), "アイドル")
                 // What one device read is known on the others.
                 let synced = (0..<40).map { "sync\($0)" }
-                for id in synced { VideoNotes.add(VideoNote(kind: "music", topics: [], area: "music", moods: ["relaxing"], energy: 0, seriousness: 0, isDark: false, read: Date(timeIntervalSince1970: 1_700_000_000)), for: id) }
+                for id in synced { VideoNotes.add(VideoNote(kind: "music", topics: [], area: "music", moods: ["relaxing"], energy: 0, seriousness: 0, isDark: false, read: Date(timeIntervalSince1970: 1_700_000_000), backdrop: []), for: id) }
                 let device = TasteSync.Notes(notes: VideoNotes.known(Set(synced)).notes, tried: ["gone": 2])
                 expect("notes: packed and unpacked the same", device.packed.flatMap(TasteSync.Notes.unpacked) == device, true)
                 var fuller = device.notes["sync1"]!
@@ -696,6 +696,14 @@ extension EngineCheck {
                 expect("notes: none from before everything was erased", both.merged(with: device, since: Date(timeIntervalSince1970: 1_800_000_000)).notes.count, 0)
                 VideoNotes.learn(TasteSync.Notes(notes: ["sync1": fuller, "other": fuller], tried: ["gone": 2]))
                 expect("notes: another device's reading counts as done here", [VideoNotes.isDone("other"), VideoNotes.isDone("gone"), VideoNotes.of("sync1")?.outline != nil], [true, true, true])
+                // Passed through a device on an earlier version, which drops what it doesn't know: the full one is kept, and a
+                // stripped one alone is read again.
+                var stripped = fuller
+                stripped.backdrop = nil
+                expect("notes: a reading stripped by an earlier version is the lesser, and isn't done",
+                       [fuller.isFuller(than: stripped), !stripped.isFuller(than: fuller)], [true, true])
+                VideoNotes.learn(TasteSync.Notes(notes: ["strippedOnly": stripped]))
+                expect("notes: a stripped reading alone is read again", VideoNotes.isDone("strippedOnly"), false)
                 expect("notes: spread over every row", Set((0..<600).map { TasteSync.shard("video\($0)") }).count, 12)
                 let picked = VideoSummary(id: "why", title: "T", author: "PixelHarbor", channelId: nil, duration: nil, thumbnail: nil, views: nil, published: nil)
                 expect("why this: each thing said once", WhyThis(video: picked, note: "Because you watch PixelHarbor", others: ["You watch PixelHarbor", "You've been watching more about minecraft", "You watch videos about minecraft"]).reasons.map(\.text),
@@ -1259,6 +1267,23 @@ extension EngineCheck {
                     return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
                                    bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue), provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
                 }
+                // A wide picture with black bars above and below (YouTube's 4:3 thumbnails).
+                func letterboxed() -> CGImage? {
+                    let width = 480, height = 360
+                    var bytes = [UInt8](repeating: 0, count: width * height)
+                    var seed: UInt32 = 11
+                    for y in 0..<height { for x in 0..<width {
+                        seed = seed &* 1_664_525 &+ 1_013_904_223
+                        bytes[y * width + x] = y < 45 || y >= height - 45 ? 0 : UInt8(truncatingIfNeeded: seed >> 24)
+                    } }
+                    guard let provider = CGDataProvider(data: Data(bytes) as CFData) else { return nil }
+                    return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
+                                   bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue), provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+                }
+                let wideIn43 = letterboxed().flatMap(ImageCache.inside)
+                expect("pictures: bars above and below are cut, leaving the wide picture",
+                       ["\(Int(wideIn43?.minY ?? 0) >= 45 && Int(wideIn43?.minY ?? 0) <= 56)", "\(Int(wideIn43?.width ?? 0) == 480)", "\(Int(wideIn43?.height ?? 0) >= 250 && Int(wideIn43?.height ?? 0) <= 270)"],
+                       ["true", "true", "true"])
                 let squareInWide = picture(bars: 70, barShade: 120).flatMap(ImageCache.inside)
                 expect("pictures: a square cover's bars are found and cut; a picture without them is left whole",
                        ["\(Int(squareInWide?.minX ?? 0) >= 70 && Int(squareInWide?.minX ?? 0) <= 80)", "\(Int(squareInWide?.width ?? 0) >= 160 && Int(squareInWide?.width ?? 0) <= 180)",

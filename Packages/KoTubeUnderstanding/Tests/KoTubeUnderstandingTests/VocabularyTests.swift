@@ -11,6 +11,15 @@ struct VocabularyTests {
         #expect(Vocabulary.canonical(pair.0) == pair.1)
     }
 
+    @Test("A work counts as named only if the video names it", arguments: [
+        ("garry's mod", "Title: Gmod Deathrun Funny Moments", true), ("meccha chameleon", "Title: I Can't Believe This Worked (Meccha Chameleon)", true),
+        ("grand theft auto vi", "Title: I'm Getting Very Wacky in GTA 6", true), ("slither.io", "Title: BrambleBox Tries To Win A Game Of Slither.IO", true),
+        ("garry's mod", "Title: Fears to Fathom - Full Playthrough", false), ("wordle", "Title: BrambleBox Is Back to Debunking Every Ghost Video", false), ("uno", "Title: The unofficial guide", false), ("uno", "Title: Uno Funny Moments", true),
+    ])
+    func named(_ item: (String, String, Bool)) {
+        #expect(Vocabulary.isNamed(item.0, in: item.1) == item.2)
+    }
+
     @Test("Spellings that differ only in spaces become the one used most")
     func spellings() {
         let merged = Vocabulary.spellings(["death run": 10, "deathrun": 26, "open source": 3, "opensource": 1, "chess": 60])

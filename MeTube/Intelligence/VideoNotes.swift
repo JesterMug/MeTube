@@ -17,7 +17,8 @@ import UIKit
 struct VideoNote: Codable, Sendable, Hashable {
     /// 2: subjects kept as they're named ("x-men", not "men").
     /// 3: how it's made (`kind`) apart from what it's about (`area`, then its subject and anything narrower).
-    static let version = 3
+    /// 4: the game, show or book it's of (`work`), and what it's only set in or mentions on the way (`backdrop`).
+    static let version = 4
 
     var version = VideoNote.version
     /// How it's made: gameplay, commentary, interview… (`VideoNotes.Kind`).
@@ -49,6 +50,12 @@ struct VideoNote: Codable, Sendable, Hashable {
     /// How it's presented (`VideoNotes.Style`).
     var style: String?
     var read = Date.now
+    /// The game, show, book or event it's of ("garry's mod", "the flash"), where it's of one.
+    var work: String?
+    /// What it's only set in, themed on or mentions on the way ("bakery" in a game set in one): never what
+    /// someone's taste is about. Nil in a note from before version 4 (or one passed on by a device that
+    /// couldn't keep it); empty when there's none.
+    var backdrop: [String]?
 
     /// What's named at a moment of it.
     func subjects(at seconds: Double, of length: Double) -> [String] {
@@ -135,6 +142,15 @@ enum VideoMood: String, CaseIterable, Sendable {
 
 enum VideoNotes {
     nonisolated static func of(_ id: String) -> VideoNote? { store.withLock { $0.notes[id] } }
+
+    /// What a channel's videos usually are, as last worked out from what's been read (see `ChannelHints`).
+    nonisolated static func channelHint(_ channel: String) -> String? {
+        hintsInstead.withLock { $0 }?[channel] ?? TasteProfile.saved(Profiles.currentId).channelHints?[channel]
+    }
+    /// Nothing said in videos is fetched (`--notes-bench --no-captions`: YouTube refuses captions after a few dozen).
+    static let withoutCaptions = OSAllocatedUnfairLock(initialState: false)
+    /// Hints to use instead of the profile's own (`--notes-bench --hints`).
+    static let hintsInstead = OSAllocatedUnfairLock<[String: String]?>(initialState: nil)
     nonisolated static var count: Int { store.withLock { $0.notes.count } }
 
     /// With Clear History, and when the profile is erased: in effect a list of what's been watched and saved.
@@ -287,8 +303,8 @@ enum VideoNotes {
             // What's said in it has been heard since: read again, with that.
             if note.outline == nil, known.heard?[id] != nil { return false }
             #endif
-            // (Its field gone: passed on by a device with an earlier version, which can't keep one.)
-            return note.version >= VideoNote.version && note.area != nil
+            // (Its field, or its backdrop, gone: passed on by a device with an earlier version, which can't keep them.)
+            return note.version >= VideoNote.version && note.area != nil && note.backdrop != nil
         }
     }
 
@@ -368,14 +384,18 @@ enum VideoNotes {
     struct What {
         @Guide(description: "How it is made. Choose by what happens in it, not by a word in its title.")
         var kind: Kind
-        @Guide(description: "The field it belongs to.")
+        @Guide(description: "The video game, show, film, book or event it is of, exactly as the title, tags or description name it, such as Tetris, Elden Ring or Breaking Bad. For gameplay, the game being played. A map, mode or theme inside a game is not the game. Empty when none is named, and for most commentary, explainers, vlogs and device reviews.")
+        var work: String
+        @Guide(description: "The field it belongs to. Gameplay of a video game is gaming, whatever the game is set in.")
         var area: Area
-        @Guide(description: "The one main thing it is about, as a viewer would search for it, lowercase, one to three words: the game, sport, show, person, dish, device or field. Examples: garry's mod, chess, formula 1, sourdough, iphone 17, black holes. Never the channel's name, a general word (video, moments, funny, life, people) or a single word of a longer name.")
+        @Guide(description: "The one main thing it is about, as a viewer would search for it, lowercase, one to three words: the game, sport, show, person, dish, device or field. Examples: garry's mod, chess, formula 1, sourdough, iphone 17, black holes. For gameplay, the game itself. Never the channel's name, a general word (video, moments, funny, life, people) or a single word of a longer name.")
         var subject: String
         @Guide(description: "The narrower thing within that subject, if there is one: a game mode, an opening, a race, a technique, an episode, a model. Examples: prop hunt, sicilian defence, monaco grand prix. Empty when there is none.")
         var specific: String
         @Guide(description: "Other distinct subjects it is really about, if any. Not words from the title that only decorate it.", .maximumCount(2))
         var others: [String]
+        @Guide(description: "What it is only set in, themed on or mentions on the way, that a viewer isn't there for: the bakery a game takes place in, a Tomb Raider map made inside Garry's Mod, a holiday mentioned in a commentary. Empty when there is none.", .maximumCount(3))
+        var backdrop: [String]
         @Guide(description: "People it is about or who appear in it by name, other than the channel itself.", .maximumCount(3))
         var people: [String]
         @Guide(description: "Who it teaches, when it sets out to teach something; notTeaching for everything else, such as gameplay, commentary, vlogs and music.")
@@ -499,7 +519,13 @@ enum VideoNotes {
         var said: VideoInside.Said?
         // (Nothing more is fetched over mobile data.)
         let isMobile = await MainActor.run { Connection.shared.isMobile || Connection.shared.isLowData }
-        if kind.category != "Music", (kind.lengthSeconds ?? 1) > 0, !isMobile || heard(id) != nil {
+        // Read before, with what's said in it: what's named along it is kept, so captions aren't asked for again
+        // (YouTube refuses them after a few dozen).
+        let known = heard(id) == nil ? of(id)?.outline : nil
+        if let known, !known.isEmpty {
+            parts.append("Named along it, part by part: " + known.map { $0.joined(separator: ", ") }.joined(separator: "; "))
+            said = VideoInside.Said(lines: [], outline: known)
+        } else if kind.category != "Music", (kind.lengthSeconds ?? 1) > 0, !isMobile || heard(id) != nil, !withoutCaptions.withLock({ $0 }) {
             said = await VideoInside.said(id, title: kind.title ?? title, length: kind.lengthSeconds, replayed: kind.replayed)
             if let said, !said.lines.isEmpty { parts.append("Said in it, from start to end: " + said.lines.map { "“\($0)”" }.joined(separator: " ")) }
         }
@@ -519,16 +545,34 @@ enum VideoNotes {
 
     static func read(_ material: Material) async -> Outcome {
         guard !Task.isCancelled, AppleIntelligence.isReady else { return .later }
-        let (id, text, picture, music) = (material.id, material.text, material.picture, material.isMusic)
+        let (id, picture, music) = (material.id, material.picture, material.isMusic)
+        // What this channel's videos usually are, from those already read: a hint, said to be one.
+        let hint = material.channel.flatMap(channelHint)
+        let text = material.text + (hint.map { "\nWhat you've watched from this channel is \($0). A hint only: this one can be something else." } ?? "")
         let (era, language, outline) = (material.era, material.language, material.outline)
         func note(_ reading: Reading) -> VideoNote {
             let (what, feel) = (reading.what, reading.feel)
-            let (kind, field) = Self.settled(what.kind, what.area, subject: what.subject, in: text)
+            var (kind, field) = Self.settled(what.kind, what.area, subject: what.subject, in: text)
             let isSong = music || [.music, .musicLive].contains(kind)
-            let subject = Topic.tidy([what.subject]).first
-            // (Narrower only if it says something its subject doesn't.)
-            let specific = Topic.tidy([what.specific]).first.flatMap { $0 == subject || subject == nil ? nil : $0 }
-            let topics = Topic.tidy([what.subject, what.specific] + what.others)
+            // (Only a work the video names itself: one that isn't was guessed.)
+            // (Its whole name, however long: "who wants to be a millionaire", not its first three words.)
+            let work = Optional(Vocabulary.canonical(what.work)).flatMap { name in
+                !name.isEmpty && name.count <= 60 && name.split(separator: " ").count <= 7 && !Vocabulary.isNoise(name)
+                    && Vocabulary.isNamed(name, in: material.text) ? name : nil
+            }
+            // What it's only set in: never what it's about, and never the work itself.
+            let backdrop = Topic.tidy(what.backdrop).filter { $0 != work }
+            let backdropWords = backdrop.map { Set(Topic.words($0)) }.filter { !$0.isEmpty }
+            // (Backdrop in other words too: "us presidential election" when the backdrop said "election".)
+            func isBackdrop(_ topic: String) -> Bool { let words = Set(Topic.words(topic)); return backdropWords.contains { $0.isSubset(of: words) || words.isSubset(of: $0) } }
+            // Gameplay of a named game is the game: whatever it's set in, it's gaming (a board game stays one).
+            if kind == .gameplay, work != nil, field != .boardGames { field = .gaming }
+            let subject = (kind == .gameplay ? work : nil) ?? Topic.tidy([what.subject]).first
+            // (Narrower only if it says something its subject doesn't: a mode of the game, or what was said to be the subject.)
+            let narrower = [what.specific, kind == .gameplay ? what.subject : ""].lazy.compactMap { Topic.tidy([$0]).first }.first { $0 != subject && $0 != work }
+            let specific = subject == nil || narrower.map(isBackdrop) == true ? nil : narrower
+            let topics = Topic.tidy([subject ?? "", specific ?? ""] + [what.subject] + what.others)
+                .filter { !isBackdrop($0) && !Vocabulary.isNoise($0, field: field.rawValue) }
             let channel = material.channel
             return VideoNote(kind: kind.rawValue, topics: topics, area: isSong ? Area.music.rawValue : field.rawValue, specific: specific,
                       moods: Array(Set(feel.moods.map(\.rawValue))).sorted(),
@@ -537,7 +581,8 @@ enum VideoNotes {
                       people: what.people.map { String($0.prefix(40)).trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty && !TasteProfile.isChannel($0, channel) },
                       genre: isSong ? genre(feel.genre) : nil, era: era, language: language, outline: outline,
                       // Only what sets out to teach has a level.
-                      level: [.tutorial, .lecture, .explainer].contains(kind) ? [.beginner: 0, .intermediate: 1, .advanced: 2][what.level] : nil, style: feel.style.rawValue)
+                      level: [.tutorial, .lecture, .explainer].contains(kind) ? [.beginner: 0, .intermediate: 1, .advanced: 2][what.level] : nil, style: feel.style.rawValue,
+                      work: isSong ? nil : work, backdrop: isSong ? [] : backdrop)
         }
         // With its picture, then (the model's caution is as often about the picture) in words alone, then in few.
         var last: Error?

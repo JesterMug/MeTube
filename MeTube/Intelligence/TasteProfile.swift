@@ -68,7 +68,7 @@ struct TasteProfile: Codable, Sendable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case version, built, viewings, understood, music, areas, insights, topics, formats, channels, channelIds, people, moods, lengths, rhythms, avoid, current, themes, languages, places, milestones, habits
+        case version, built, viewings, understood, music, areas, insights, topics, formats, channels, channelIds, people, moods, lengths, rhythms, avoid, current, themes, languages, places, milestones, habits, channelHints
     }
 
     init() {}
@@ -98,6 +98,7 @@ struct TasteProfile: Codable, Sendable, Equatable {
         habits = try values.decodeIfPresent(TasteHabits.self, forKey: .habits) ?? TasteHabits()
         areas = try values.decodeIfPresent([Entry].self, forKey: .areas) ?? []
         insights = try values.decodeIfPresent([Insight].self, forKey: .insights) ?? []
+        channelHints = try values.decodeIfPresent([String: String].self, forKey: .channelHints)
     }
 
     var version = TasteProfile.version
@@ -127,6 +128,9 @@ struct TasteProfile: Codable, Sendable, Equatable {
     var current: [Entry] = []
     /// The topics gathered under a few names (Apple Intelligence's wording; the topics are always this record's own).
     var themes: [Theme] = []
+    /// What each channel's videos usually are, by channel name ("mostly gameplay: Garry's Mod and Minecraft"):
+    /// a hint for reading the next one (see `ChannelHints`).
+    var channelHints: [String: String]?
     /// Languages, by code.
     var languages: [Entry] = []
     /// What's played where: through headphones, a speaker, the car, a TV (`Rhythm.part`).
@@ -677,8 +681,9 @@ extension TasteProfile {
         var moods: [String: Tally] = [:], artists: [String: Tally] = [:], genres: [String: Tally] = [:], avoid: [String: Tally] = [:]
         var parts: [String: [String: Tally]] = [:], places: [String: [String: Tally]] = [:]
         var eras: [String: Tally] = [:], languages: [String: Tally] = [:], areas: [String: Tally] = [:]
-        // What each video said about where its subjects belong (see `InterestGraph`).
+        // What each video said about where its subjects belong (see `InterestGraph`), and what its channel is.
         var sightings: [InterestGraph.Sighting] = []
+        var channelSightings: [ChannelHints.Sighting] = []
         var names: [String: String] = [:]
         var lengths = ["short": 0.0, "medium": 0.0, "long": 0.0]
         var musicSittings: [Double] = []
@@ -760,6 +765,9 @@ extension TasteProfile {
                 if let found {
                     sightings.append(InterestGraph.Sighting(video: id, subjects: found.topics.map(Topic.key), field: found.area,
                                                             narrower: found.specific.map(Topic.key)))
+                    if let channel = viewing.channelName, !channel.isEmpty {
+                        channelSightings.append(ChannelHints.Sighting(channel: channel, kind: found.kind, subject: found.work ?? found.topics.first))
+                    }
                 }
                 if let found, found.kind != "other" { add(found.kind, weight, at: viewing.startedAt, to: &formats, video: id) }
                 for mood in found?.moods ?? [] { add(mood, weight, at: viewing.startedAt, to: &moods, video: id) }
@@ -891,6 +899,8 @@ extension TasteProfile {
             entry.parent = placement?.parent.map(spelled)
             return entry
         }
+        let hints = ChannelHints.build(channelSightings)
+        record.channelHints = hints.isEmpty ? nil : hints
         record.areas = entries(areas, limit: 24)
         record.formats = entries(formats, limit: 20)
         let ranked = entries(channels, limit: 60)

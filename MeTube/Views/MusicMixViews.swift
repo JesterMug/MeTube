@@ -305,7 +305,7 @@ struct MusicMixPage: View {
 
     @ViewBuilder private func whyButton(_ mix: MusicMix) -> some View {
         if mix.why?.isEmpty == false {
-            Button { showsWhy = true } label: { Label("Why This Mix?", systemImage: "exclamationmark.circle") }
+            Button { showsWhy = true } label: { Label("Why This Mix?", systemImage: "info.circle") }
                 #if os(macOS)
                 .help("Why This Mix?")
                 #endif

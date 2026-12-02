@@ -253,6 +253,8 @@ final class TopPicksModel {
         generation += 1
         builtFor = nil
         builtAt = .distantPast
+        // (What was found beyond the feed too: it was chosen by what's now forgotten.)
+        try? FileManager.default.removeItem(at: Self.outsideFile(Profiles.currentId))
         publish([])
     }
 

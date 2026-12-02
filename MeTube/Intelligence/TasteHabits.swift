@@ -328,7 +328,16 @@ enum TastePassedOver {
             store[profile] = seen
             return seen
         }
-        if let changed, let data = try? JSONEncoder().encode(changed) { TasteProfile.write(data, to: file(profile)) }
+        if changed != nil { write(profile) }
+    }
+
+    /// One write at a time, each of what's known when its turn comes: an older one never lands on a newer.
+    private static let writing = DispatchQueue(label: "dev.metube.passed-over", qos: .utility)
+    private static func write(_ profile: String) {
+        writing.async {
+            guard let seen = store.withLock({ $0[profile] }), let data = try? JSONEncoder().encode(seen) else { return }
+            TasteProfile.write(data, to: file(profile))
+        }
     }
 
     static func everything(_ profile: String) -> [String: Seen] { all(profile) }
@@ -342,7 +351,7 @@ enum TastePassedOver {
             store[profile] = merged
             return merged
         }
-        if let data = try? JSONEncoder().encode(merged) { TasteProfile.write(data, to: file(profile)) }
+        if !merged.isEmpty { write(profile) }
     }
 
     static func opened(_ videoId: String, profile: String = Profiles.currentId) {
@@ -352,7 +361,7 @@ enum TastePassedOver {
                 guard store[profile]?.removeValue(forKey: videoId) != nil else { return nil }
                 return store[profile]
             }
-            if let changed, let data = try? JSONEncoder().encode(changed) { TasteProfile.write(data, to: file(profile)) }
+            if changed != nil { write(profile) }
         }
     }
 
@@ -367,7 +376,7 @@ enum TastePassedOver {
 
     static func erase(_ profile: String) {
         store.withLock { $0[profile] = [:] }
-        try? FileManager.default.removeItem(at: file(profile))
+        writing.async { try? FileManager.default.removeItem(at: file(profile)) }
     }
 }
 

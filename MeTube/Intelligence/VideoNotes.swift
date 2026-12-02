@@ -136,8 +136,17 @@ enum VideoNotes {
     /// With Clear History, and when the profile is erased: in effect a list of what's been watched and saved.
     static func forgetAll() {
         store.withLock { $0 = Known() }
-        try? FileManager.default.removeItem(at: file)
+        eras.withLock { $0 += 1 }
+        // (In its turn: a save already under way doesn't put the file back after this.)
+        writing.async { try? FileManager.default.removeItem(at: file) }
     }
+
+    /// Counts each forgetting: what was learned before one isn't kept after it.
+    private static let eras = OSAllocatedUnfairLock(initialState: 0)
+    nonisolated static var era: Int { eras.withLock { $0 } }
+    /// One write at a time, each of what's known when its turn comes: the newest is what stays.
+    private static let writing = DispatchQueue(label: "dev.metube.video-notes", qos: .utility)
+    private static let waiting = OSAllocatedUnfairLock(initialState: false)
 
     // MARK: Other devices'
 
@@ -199,7 +208,11 @@ enum VideoNotes {
             known.notes = known.notes.filter { $0.value.read > erased }
             known.order.removeAll { known.notes[$0] == nil }
             known.tried = nil
+            #if !os(tvOS)
+            known.heard = nil
+            #endif
         }
+        eras.withLock { $0 += 1 }
         save()
     }
 
@@ -252,9 +265,12 @@ enum VideoNotes {
     static func prepare() { Task.detached(priority: .userInitiated) { _ = count } }
 
     static func save() {
-        let snapshot = store.withLock { $0 }
-        Task.detached(priority: .utility) {
-            guard let data = try? JSONEncoder().encode(snapshot) else { return }
+        // (Asked for several times before its turn: written once.)
+        guard waiting.withLock({ queued in defer { queued = true }; return !queued }) else { return }
+        writing.async {
+            waiting.withLock { $0 = false }
+            let snapshot = store.withLock { $0 }
+            guard !snapshot.isEmpty || FileManager.default.fileExists(atPath: file.path), let data = try? JSONEncoder().encode(snapshot) else { return }
             TasteProfile.write(data, to: file)
         }
     }
@@ -275,9 +291,12 @@ enum VideoNotes {
     #if !os(tvOS)
     nonisolated static func heard(_ id: String) -> VideoInside.Said? { store.withLock { $0.heard?[id] } }
 
-    static func hear(_ said: VideoInside.Said, for id: String) {
+    /// `since`: the era it was heard in (nothing from before a forgetting is kept).
+    static func hear(_ said: VideoInside.Said, for id: String, since: Int? = nil) {
+        if let since, since != era { return }
         store.withLock { known in
-            if (known.heard?.count ?? 0) > 200 { known.heard = nil }
+            // Full: some make room, not all.
+            if let heard = known.heard, heard.count > 200 { known.heard = Dictionary(uniqueKeysWithValues: Array(heard).suffix(150)) }
             known.heard = (known.heard ?? [:]).merging([id: said]) { $1 }
         }
     }
@@ -285,7 +304,7 @@ enum VideoNotes {
 
     static func couldNotRead(_ id: String) {
         store.withLock { known in
-            if (known.tried?.count ?? 0) > 2_000 { known.tried = nil }
+            if let tried = known.tried, tried.count > 2_000 { known.tried = Dictionary(uniqueKeysWithValues: Array(tried).suffix(1_500)) }
             known.tried = (known.tried ?? [:]).merging([id: 1], uniquingKeysWith: +)
         }
     }

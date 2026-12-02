@@ -56,9 +56,10 @@ enum ThumbnailWords {
         while let video = queue.first, readThisLaunch < launchLimit, !GetToKnow.shared.isRunning, AppleIntelligence.isReady, !Connection.shared.isMobile, !Connection.shared.isLowData,
               await AppleIntelligence.rest() {
             queue.removeFirst()
+            // (Each try counts, read or not: a run of videos that can't be fetched isn't asked for one after another.)
+            readThisLaunch += 1
             guard let note = await VideoNotes.read(video.id, title: video.title) else { continue }  // not fetched: tried another time
             VideoNotes.add(note, for: video.id)
-            readThisLaunch += 1
             unsaved += 1
             if unsaved >= 20 { VideoNotes.save(); unsaved = 0 }
         }

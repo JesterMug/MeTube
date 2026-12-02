@@ -36,22 +36,24 @@ enum VideoInside {
               let length = details.lengthSeconds, length > 120, VideoNotes.heard(details.id) == nil, VideoNotes.of(details.id)?.outline == nil else { return }
         let track = track(among: details.captions, title: details.title).flatMap { CaptionReading.mayRead(.watching) ? $0 : nil }
         let manifest = details.hlsManifestUrl.flatMap(URL.init(string:))
-        let mayListen = Listening.mayListenNow
+        let era = VideoNotes.era
         Task.detached(priority: .utility) {
             if let track, let data = try? await HLSSource.captionData(for: track),
                let said = said(HLSSource.cues(fromJSON3: data).map { (at: Double($0.start) / 1000, text: $0.text) }, length: Double(length), replayed: nil) {
-                VideoNotes.hear(said, for: details.id)
+                VideoNotes.hear(said, for: details.id, since: era)
                 VideoNotes.save()
                 return
             }
             // (A little while in, so nothing's spent on a video that's left at once.)
             try? await Task.sleep(for: .seconds(30))
-            guard mayListen, let manifest, VideoNotes.heard(details.id) == nil, await MainActor.run(body: { PlaybackSession.current?.videoId == details.id }),
+            // (As things are now, half a minute on: not as they were when it started.)
+            guard let manifest, VideoNotes.heard(details.id) == nil, TasteProfile.isEnabled,
+                  await MainActor.run(body: { Listening.mayListenNow && PlaybackSession.current?.videoId == details.id }),
                   Listening.take() else { return }
             guard let heard = try? await DeviceCaptions.samples(manifest: manifest, count: sections, seconds: 20),
                   let said = said(heard, length: Double(length), replayed: nil) else { return }
             Log.intelligence.notice("heard \(heard.count, privacy: .public) lines of a video by ear")
-            VideoNotes.hear(said, for: details.id)
+            VideoNotes.hear(said, for: details.id, since: era)
             VideoNotes.save()
         }
     }
@@ -61,9 +63,10 @@ enum VideoInside {
         guard TasteProfile.isEnabled, !cues.isEmpty, let length = details.lengthSeconds, length > 120, VideoNotes.heard(details.id) == nil,
               VideoNotes.of(details.id)?.outline == nil else { return }
         let lines = cues.map { (at: Double($0.start) / 1000, text: $0.text) }
+        let era = VideoNotes.era
         Task.detached(priority: .utility) {
             guard let said = said(lines, length: Double(length), replayed: nil) else { return }
-            VideoNotes.hear(said, for: details.id)
+            VideoNotes.hear(said, for: details.id, since: era)
             VideoNotes.save()
         }
     }

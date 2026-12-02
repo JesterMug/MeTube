@@ -86,6 +86,11 @@ extension LibraryMaintenance {
         guard let note = tasteNote(TasteSync.recordPeriod, profile), now.timeIntervalSince(note.writtenAt) < 14 * 86_400,
               let theirs = try? JSONDecoder().decode(TasteProfile.self, from: note.payload), theirs.version == TasteProfile.version,
               theirs.understood > mine.understood else { return nil }
+        // Made before the last word here (erased, a name taken out or put back, more or less like this):
+        // it doesn't know of that yet, and would undo it. Its device makes another once it has heard.
+        let signals = TasteSignals.load(profile)
+        let lastWord = ([signals.erased].compactMap(\.self) + signals.removedAt.values + signals.restoredAt.values + signals.said.map(\.at)).max()
+        if let lastWord, theirs.built <= lastWord { return nil }
         return theirs
     }
 

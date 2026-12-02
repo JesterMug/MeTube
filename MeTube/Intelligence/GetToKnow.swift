@@ -313,6 +313,11 @@ final class GetToKnow {
             isResting = false
         }
         #if !os(macOS)
+        // Not in Low Power Mode: the battery was asked to be spared.
+        while !Task.isCancelled, process.isLowPowerModeEnabled {
+            isResting = true
+            try? await Task.sleep(for: .seconds(10))
+        }
         // Beside a video, at a gentler pace, and not at all once that has warmed it. (A Mac has room for both.)
         if PlaybackSession.anythingPlaying {
             try? await Task.sleep(for: .seconds(2))
@@ -344,10 +349,20 @@ final class GetToKnow {
         guard TasteProfile.isEnabled else { return }
         var record = await LibraryMaintenance.background().buildTasteProfile(profile: profile)
         #if !os(tvOS)
-        if themes, record.isWorthUsing, let named = await TasteThemes.named(for: record), profile == Profiles.currentId {
-            record.themes = named
-            record.save(profile)
-            await LibraryMaintenance.background().publishTaste(record, profile: profile)
+        // Once a day (or where there are none yet), and never beside a video: it's the model's longest question.
+        let themesKey = "taste.themesDay.\(profile)"
+        let today = Int(Date.now.timeIntervalSince1970 / 86_400)
+        if themes, record.isWorthUsing, record.themes.isEmpty || UserDefaults.standard.integer(forKey: themesKey) != today, AppleIntelligence.mayWorkNow,
+           let named = await TasteThemes.named(for: record), profile == Profiles.currentId {
+            UserDefaults.standard.set(today, forKey: themesKey)
+            // (The record as it stands now: it may have been built again, or erased, while the model thought.)
+            var latest = TasteProfile.saved(profile)
+            if !latest.isEmpty {
+                latest.themes = named.filter { theme in theme.topics.contains { name in latest.topics.contains { $0.name == name } } }
+                latest.save(profile)
+                record = latest
+                await LibraryMaintenance.background().publishTaste(latest, profile: profile)
+            }
         }
         #endif
         #if !os(tvOS)
@@ -373,6 +388,8 @@ final class GetToKnow {
         AppleMusicLibrary.forget(profile)
         MusicMixModel.shared.forget()
         TasteNearby.forget(profile)
+        Interests.forget(profile: profile)
+        if profile == Profiles.currentId { TopPicksModel.shared.forget() }
         let library = await LibraryMaintenance.background()
         await library.eraseTaste(profile: profile)
         // Told to the other devices: what they hold from before is forgotten too.
@@ -438,6 +455,8 @@ final class GetToKnow {
             VideoNotes.save()
         }
         #endif
+        // Out of time: nothing more is started.
+        guard !Task.isCancelled else { return }
         await AppleMusicLibrary.refresh(profile)
         await rebuild(profile, themes: !Task.isCancelled)
         #if !os(tvOS)

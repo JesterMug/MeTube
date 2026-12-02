@@ -1,4 +1,5 @@
 import Foundation
+import KoTubeUnderstanding
 import NaturalLanguage
 import os
 #if !os(tvOS)
@@ -65,7 +66,8 @@ enum Topic {
 
     static func words(_ topic: String) -> [String] {
         if let words = known.withLock({ $0[topic] }) { return words }
-        let words = TitleWords.of(topic)
+        // (Under its usual name: "gmod" is Garry's Mod.)
+        let words = TitleWords.of(Vocabulary.canonical(topic))
         known.withLock { if $0.count > 4_000 { $0 = [:] }; $0[topic] = words }
         return words
     }
@@ -81,6 +83,8 @@ enum Topic {
 
     /// As it's shown: "Garry's Mod", "Gaming PC", "Formula 1", "Lord of the Rings".
     static func display(_ topic: String) -> String {
+        // Written as it's usually written ("AI", "iPhone", "Garry's Mod"); otherwise in title case.
+        if let written = Vocabulary.written(topic) { return written }
         let small: Set<String> = ["of", "the", "and", "in", "on", "a", "an", "to", "for", "vs"]
         let vowels = Set("aeiouy")
         return topic.split(separator: " ").enumerated().map { index, word in

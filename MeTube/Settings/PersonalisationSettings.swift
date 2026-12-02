@@ -520,6 +520,9 @@ private struct TasteEntryPage: View {
         Form {
             Section {
                 if part == .topics, let area = entry.area { LabeledContent("Field", value: TasteProfile.areaName(area)) }
+                if part == .topics, let also = entry.alsoIn, !also.isEmpty {
+                    LabeledContent("Also In", value: also.map(TasteProfile.areaName).formatted(.list(type: .and)))
+                }
                 if let parent = entry.parent { LabeledContent("Part Of", value: Topic.display(parent)) }
                 if entry.evidence > 0 { LabeledContent("Videos", value: entry.evidence.formatted()) }
                 LabeledContent("Lately", value: entry.trend > 0.3 ? "More" : entry.trend < -0.3 ? "Less" : "About the Same")

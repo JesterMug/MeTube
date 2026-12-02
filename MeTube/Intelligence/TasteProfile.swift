@@ -2,6 +2,7 @@
 import AVFAudio
 #endif
 import Foundation
+import KoTubeUnderstanding
 import Observation
 import os
 import SwiftData
@@ -13,7 +14,8 @@ import SwiftData
 struct TasteProfile: Codable, Sendable, Equatable {
     /// 2: from subjects as they're named, and different videos rather than viewings.
     /// 3: fields, with their subjects and what's narrower under each; skills; what stands out.
-    static let version = 3
+    /// 4: subjects placed by `InterestGraph` (a record built the old way isn't taken from another device).
+    static let version = 4
 
     struct Entry: Codable, Sendable, Equatable, Identifiable {
         var name: String
@@ -28,6 +30,8 @@ struct TasteProfile: Codable, Sendable, Equatable {
         /// A subject's field ("gaming"), and for something narrower the subject it's part of ("garry's mod").
         var area: String?
         var parent: String?
+        /// Other fields a subject is really in too ("AI" joked about as well as explained).
+        var alsoIn: [String]?
         var id: String { name }
     }
 
@@ -651,12 +655,30 @@ extension TasteProfile {
             return found
         }
         struct Tally { var weight = 0.0, recent = 0.0, before = 0.0, count = 0, first = Date.distantFuture, last = Date.distantPast, videos: [String: Int] = [:] }
+        /// Tallies under names now kept as one, added together: a video both were seen in counts once.
+        func merging(_ tallies: [String: Tally], _ names: [String: String]) -> [String: Tally] {
+            var merged: [String: Tally] = [:]
+            for (name, tally) in tallies {
+                let key = names[name] ?? name
+                guard var kept = merged[key] else { merged[key] = tally; continue }
+                let both = Set(kept.videos.keys).intersection(tally.videos.keys).count
+                kept.weight += tally.weight
+                kept.recent += tally.recent
+                kept.before += tally.before
+                kept.count += tally.count - both
+                kept.first = min(kept.first, tally.first)
+                kept.last = max(kept.last, tally.last)
+                kept.videos.merge(tally.videos, uniquingKeysWith: +)
+                merged[key] = kept
+            }
+            return merged
+        }
         var topics: [String: Tally] = [:], formats: [String: Tally] = [:], channels: [String: Tally] = [:], people: [String: Tally] = [:]
         var moods: [String: Tally] = [:], artists: [String: Tally] = [:], genres: [String: Tally] = [:], avoid: [String: Tally] = [:]
         var parts: [String: [String: Tally]] = [:], places: [String: [String: Tally]] = [:]
         var eras: [String: Tally] = [:], languages: [String: Tally] = [:], areas: [String: Tally] = [:]
-        // Where each subject is filed, and what it's a narrower part of: whichever is said most.
-        var filed: [String: [String: Int]] = [:], within: [String: [String: Int]] = [:]
+        // What each video said about where its subjects belong (see `InterestGraph`).
+        var sightings: [InterestGraph.Sighting] = []
         var names: [String: String] = [:]
         var lengths = ["short": 0.0, "medium": 0.0, "long": 0.0]
         var musicSittings: [Double] = []
@@ -686,9 +708,10 @@ extension TasteProfile {
         // A subject under whichever way of writing it is commonest.
         var spellings: [String: [String: Int]] = [:]
         let removedTopics = Set(removed.map(Topic.key))
-        func addTopic(_ topic: String, _ weight: Double, at date: Date, to tallies: inout [String: Tally], video: String? = nil) {
+        /// `field`: the video's own field, where known (a subject that's only that field again adds nothing).
+        func addTopic(_ topic: String, _ weight: Double, at date: Date, to tallies: inout [String: Tally], video: String? = nil, field: String? = nil) {
             let key = Topic.key(topic)
-            guard !Topic.isGeneral(topic), !removedTopics.contains(key) else { return }
+            guard !Topic.isGeneral(topic), !Vocabulary.isNoise(topic, field: field), !removedTopics.contains(key) else { return }
             spellings[key, default: [:]][topic, default: 0] += 1
             add(key, weight, at: date, to: &tallies, video: video)
         }
@@ -732,13 +755,11 @@ extension TasteProfile {
                 if viewing.seconds > 60 { musicSittings.append(viewing.seconds / 60) }
             } else {
                 let id = viewing.videoId
-                for topic in found?.topics ?? [] { addTopic(topic, weight, at: viewing.startedAt, to: &topics, video: id) }
-                if let area = found?.area, area != "other" {
-                    add(area, weight, at: viewing.startedAt, to: &areas, video: id)
-                    for topic in found?.topics ?? [] { filed[Topic.key(topic), default: [:]][area, default: 0] += 1 }
-                }
-                if let narrower = found?.specific, let subject = found?.topics.first, Topic.key(subject) != Topic.key(narrower) {
-                    within[Topic.key(narrower), default: [:]][Topic.key(subject), default: 0] += 1
+                for topic in found?.topics ?? [] { addTopic(topic, weight, at: viewing.startedAt, to: &topics, video: id, field: found?.area) }
+                if let area = found?.area, area != "other" { add(area, weight, at: viewing.startedAt, to: &areas, video: id) }
+                if let found {
+                    sightings.append(InterestGraph.Sighting(video: id, subjects: found.topics.map(Topic.key), field: found.area,
+                                                            narrower: found.specific.map(Topic.key)))
                 }
                 if let found, found.kind != "other" { add(found.kind, weight, at: viewing.startedAt, to: &formats, video: id) }
                 for mood in found?.moods ?? [] { add(mood, weight, at: viewing.startedAt, to: &moods, video: id) }
@@ -844,14 +865,30 @@ extension TasteProfile {
 
         record.music = Music(artists: entries(artists, limit: 60), genres: entries(genres, limit: 15), eras: entries(eras, limit: 8),
                              sittingMinutes: musicSittings.isEmpty ? 0 : Int(musicSittings.sorted()[musicSittings.count / 2]))
-        func commonest(_ counts: [String: Int]?) -> String? { counts?.max { ($0.value, $1.key) < ($1.value, $0.key) }?.key }
-        let kept = Set(entries(topics, limit: 120, least: 2).map { Topic.key($0.name) })
-        record.topics = entries(topics, limit: 120, least: 2).map { entry in
+        // Taken out under one spelling: out under every other too ("open source" and "opensource").
+        let removedCompact = Set(removedTopics.map(Vocabulary.compact))
+        if !removedCompact.isEmpty { topics = topics.filter { !removedCompact.contains(Vocabulary.compact($0.key)) } }
+        // One subject however it's spelt ("death run" and "deathrun"), under the spelling used most.
+        let respelt = Vocabulary.spellings(topics.mapValues(\.weight))
+        if !respelt.isEmpty {
+            topics = merging(topics, respelt)
+            avoid = merging(avoid, respelt)
+            for (from, to) in respelt { spellings[to, default: [:]].merge(spellings[from] ?? [:], uniquingKeysWith: +) }
+            sightings = sightings.map { sighting in
+                var sighting = sighting
+                sighting.subjects = sighting.subjects.map { respelt[$0] ?? $0 }
+                sighting.narrower = sighting.narrower.map { respelt[$0] ?? $0 }
+                return sighting
+            }
+        }
+        let keptTopics = entries(topics, limit: 120, least: 2)
+        let graph = InterestGraph(sightings: sightings, subjects: Set(keptTopics.map { Topic.key($0.name) }))
+        record.topics = keptTopics.map { entry in
             var entry = entry
-            let key = Topic.key(entry.name)
-            entry.area = commonest(filed[key])
-            // (Only under a subject that's in the record itself, and never under itself or in a loop.)
-            if let parent = commonest(within[key]), kept.contains(parent), parent != key, commonest(within[parent]) != key { entry.parent = spelled(parent) }
+            let placement = graph[Topic.key(entry.name)]
+            entry.area = placement?.field
+            entry.alsoIn = placement.flatMap { $0.alsoIn.isEmpty ? nil : $0.alsoIn }
+            entry.parent = placement?.parent.map(spelled)
             return entry
         }
         record.areas = entries(areas, limit: 24)
@@ -915,7 +952,7 @@ extension TasteProfile.Music {
 
 extension TasteProfile {
     /// The subjects filed under a field, or (given a subject) what's narrower under it.
-    func topics(in area: String) -> [Entry] { topics.filter { $0.area == area && $0.parent == nil } }
+    func topics(in area: String) -> [Entry] { topics.filter { ($0.area == area || $0.alsoIn?.contains(area) == true) && $0.parent == nil } }
     func topics(under subject: String) -> [Entry] { topics.filter { $0.parent == subject } }
 
     /// What stands out, the most telling first. Counting only: every one names what it rests on.

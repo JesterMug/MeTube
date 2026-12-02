@@ -10,6 +10,7 @@
 		7E0000000000000000000020 /* KoTubeWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 7E0000000000000000000012 /* KoTubeWidgets.appex */; platformFilters = (ios, macos, ); settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		7E0000000000000000000031 /* KoTubeEngineDownloader.appex in Embed ExtensionKit Extensions */ = {isa = PBXBuildFile; fileRef = 7E0000000000000000000030 /* KoTubeEngineDownloader.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		7E0000000000000000000041 /* KoTubeTopShelf.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 7E0000000000000000000040 /* KoTubeTopShelf.appex */; platformFilters = (tvos, ); settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		7E0000000000000000000062 /* KoTubeUnderstanding in Frameworks */ = {isa = PBXBuildFile; productRef = 7E0000000000000000000061 /* KoTubeUnderstanding */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -107,6 +108,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				7E0000000000000000000062 /* KoTubeUnderstanding in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -184,6 +186,7 @@
 			);
 			name = MeTube;
 			packageProductDependencies = (
+				7E0000000000000000000061 /* KoTubeUnderstanding */,
 			);
 			productName = MeTube;
 			productReference = 7E0000000000000000000001 /* MeTube.app */;
@@ -287,6 +290,9 @@
 			);
 			mainGroup = 7E0000000000000000000005;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				7E0000000000000000000060 /* XCLocalSwiftPackageReference "Packages/KoTubeUnderstanding" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 7E0000000000000000000006 /* Products */;
 			projectDirPath = "";
@@ -766,6 +772,19 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+/* Begin XCLocalSwiftPackageReference section */
+		7E0000000000000000000060 /* XCLocalSwiftPackageReference "Packages/KoTubeUnderstanding" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/KoTubeUnderstanding;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		7E0000000000000000000061 /* KoTubeUnderstanding */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = KoTubeUnderstanding;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 7E000000000000000000000A /* Project object */;
 }

@@ -196,11 +196,17 @@ struct MeTubeApp: App {
                       event.type == .import, event.endDate != nil, event.succeeded else { return nil }
                 return true
             }
+        // One run covers a burst of imports; one that ends while a run is under way (which may already
+        // have read the library) gets a run of its own after it.
+        var again = false
         for await _ in imports {
-            guard pending == nil else { continue }  // one run already queued covers this burst
+            guard pending == nil else { again = true; continue }
             pending = Task {
-                try? await Task.sleep(for: .seconds(8))
-                await maintenance.mergeDuplicates()
+                repeat {
+                    again = false
+                    try? await Task.sleep(for: .seconds(8))
+                    await maintenance.mergeDuplicates()
+                } while again
                 pending = nil
             }
         }

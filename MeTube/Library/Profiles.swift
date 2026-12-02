@@ -216,27 +216,33 @@ extension ModelContext {
     func deleteProfile(_ profile: Profile) {
         let id = profile.profileId
         guard id != Profiles.mainId else { return }
-        eraseLibrary(ofProfile: id)
-        delete(profile)
-        try? save()
+        eraseLibrary(ofProfile: id, alsoDeleting: profile)
     }
 
     /// Empties a profile: everything in its library goes, on all devices; its name, picture and
     /// colour stay. (Any profile, the main one too.)
     func resetProfile(_ profile: Profile) {
-        eraseLibrary(ofProfile: profile.profileId)
-        try? save()
+        eraseLibrary(ofProfile: profile.profileId, alsoDeleting: nil)
     }
 
-    private func eraseLibrary(ofProfile id: String) {
-        try? delete(model: Subscription.self, where: #Predicate { $0.profileId == id })
-        try? delete(model: WatchRecord.self, where: #Predicate { $0.profileId == id })
-        try? delete(model: ChannelSettings.self, where: #Predicate { $0.profileId == id })
-        try? delete(model: Playlist.self, where: #Predicate { $0.profileId == id })
-        try? delete(model: PlaylistItem.self, where: #Predicate { $0.profileId == id })
-        try? delete(model: ChannelGroup.self, where: #Predicate { $0.profileId == id })
-        try? delete(model: WatchSession.self, where: #Predicate { $0.profileId == id })
-        try? delete(model: RecapNote.self, where: #Predicate { $0.profileId == id })
+    private func eraseLibrary(ofProfile id: String, alsoDeleting profile: Profile?) {
+        do {
+            try delete(model: Subscription.self, where: #Predicate { $0.profileId == id })
+            try delete(model: WatchRecord.self, where: #Predicate { $0.profileId == id })
+            try delete(model: ChannelSettings.self, where: #Predicate { $0.profileId == id })
+            try delete(model: Playlist.self, where: #Predicate { $0.profileId == id })
+            try delete(model: PlaylistItem.self, where: #Predicate { $0.profileId == id })
+            try delete(model: ChannelGroup.self, where: #Predicate { $0.profileId == id })
+            try delete(model: WatchSession.self, where: #Predicate { $0.profileId == id })
+            try delete(model: RecapNote.self, where: #Predicate { $0.profileId == id })
+            if let profile { delete(profile) }
+            try save()
+        } catch {
+            // Not gone from the library: what this device keeps beside it stays too, so the two still agree.
+            Log.library.error("profile not erased: \(error.localizedDescription, privacy: .public)")
+            rollback()
+            return
+        }
         Interests.forget(profile: id)
         TasteProfile.erase(id)
         #if !os(tvOS)

@@ -85,8 +85,11 @@ extension NotificationCenter {
     /// worked out from the library (progress bars, counts, the sidebar's dots) follows both; views
     /// showing it through a query follow both by themselves.
     static var libraryChanged: AnyPublisher<Void, Never> {
+        // On the main thread, whichever context saved (the background worker saves on its own queue, and
+        // what listens reads the interface's state).
         Publishers.Merge(NotificationCenter.default.publisher(for: ModelContext.didSave).map { _ in () },
                          NotificationCenter.default.publisher(for: CloudSync.didImport).map { _ in () })
+            .receive(on: DispatchQueue.main)
             .eraseToAnyPublisher()
     }
 }

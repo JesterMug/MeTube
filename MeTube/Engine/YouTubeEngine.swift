@@ -155,7 +155,9 @@ final class YouTubeEngine: @unchecked Sendable {
             Log.engine.warning("\(level, privacy: .public): \(String(message.prefix(2000)))")
         }
         let setTimer: @convention(block) (Int, Double) -> Void = { [unowned self, weak context] id, ms in
-            queue.asyncAfter(deadline: .now() + .milliseconds(Int(ms))) {
+            // (Whatever the script asks for: never, or longer than a day, is a day.)
+            let delay = ms.isFinite ? Int(min(max(ms, 0), 86_400_000)) : 86_400_000
+            queue.asyncAfter(deadline: .now() + .milliseconds(delay)) {
                 context?.objectForKeyedSubscript("__timerFire").call(withArguments: [id])
             }
         }
@@ -244,6 +246,9 @@ final class YouTubeEngine: @unchecked Sendable {
         #endif
     }
 
+    private static let allowedHosts = ["youtube.com", "youtu.be", "youtube-nocookie.com", "googlevideo.com", "google.com", "googleapis.com", "ytimg.com",
+                                       "ggpht.com", "gstatic.com", "googleusercontent.com"]
+
     private func perform(_ json: String) async throws -> [String: Any] {
         guard let message = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any],
               let urlString = message["url"] as? String, let url = URL(string: urlString) else {
@@ -251,6 +256,12 @@ final class YouTubeEngine: @unchecked Sendable {
         }
         // The engine asking for a proof-of-origin token (its backup playback route).
         if url.host == "potoken.kotube.invalid" { return await mintToken(message, url: urlString) }
+        // The script is fetched code: it reaches YouTube and Google over HTTPS, and nothing else. (Never a
+        // file on this device, or a server of someone else's choosing.)
+        guard url.scheme == "https", let host = url.host?.lowercased(), Self.allowedHosts.contains(where: { host == $0 || host.hasSuffix("." + $0) }) else {
+            Log.engine.error("engine asked for a host it isn't allowed: \(url.host ?? "-", privacy: .public)")
+            throw URLError(.unsupportedURL)
+        }
         var request = URLRequest(url: url)
         request.httpMethod = message["method"] as? String ?? "GET"
         for (name, value) in message["headers"] as? [String: String] ?? [:]

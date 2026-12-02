@@ -60,7 +60,8 @@ extension PrivateNetwork {
 
     /// How long to wait after this answer, or nil when it isn't "busy".
     static func busyDelay(_ response: HTTPURLResponse, attempt: Int) -> Double? {
-        let retryAfter = (response.value(forHTTPHeaderField: "Retry-After")).flatMap(Double.init)
+        // (A number, and a sane one: "nan" and "inf" are numbers too, and can't be waited for.)
+        let retryAfter = (response.value(forHTTPHeaderField: "Retry-After")).flatMap(Double.init).flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
         switch response.statusCode {
         case 429: break
         case 503 where retryAfter != nil: break
@@ -82,7 +83,8 @@ actor Courtesy {
     }
 
     func pause(_ host: String, for seconds: Double) {
-        let until = ContinuousClock.now + .milliseconds(Int(seconds * 1000))
+        guard seconds.isFinite, seconds > 0 else { return }
+        let until = ContinuousClock.now + .milliseconds(Int(min(seconds, 60) * 1000))
         if pausedUntil[host].map({ $0 < until }) ?? true { pausedUntil[host] = until }
     }
 }

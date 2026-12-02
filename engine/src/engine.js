@@ -811,8 +811,10 @@ globalThis.__engineCall = (callId, fn, jsonArgs) => {
       if (!engine[fn]) throw new Error(`Unknown engine function ${fn}`);
       return engine[fn](JSON.parse(jsonArgs || '{}'));
     })
+    // (Made into text in a step of its own: were that to fail, it's an error like any other, not a call left waiting.)
+    .then((result) => JSON.stringify(result))
     .then(
-      (result) => globalThis.__hostDone(callId, JSON.stringify(result)),
+      (json) => globalThis.__hostDone(callId, json),
       (error) => globalThis.__hostError(callId, String(error?.message || error)),
     );
 };

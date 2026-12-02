@@ -320,125 +320,111 @@ enum LibraryStore {
     }
     #endif
 
-    /// CloudKit can deliver the same channel or video from two devices. Keep one of each:
-    /// the earliest subscription (with any avatar we know) and the most recently watched record.
-    /// Runs on `LibraryMaintenance`'s background context, never on the main thread: it reads the
-    /// whole library, which would freeze the UI.
-    /// Every copy of a model, in the order duplicates are kept by (the first of each stays): by
-    /// `value`, then by each copy's own ID, so that two devices merging the same copies always keep the
-    /// same one. Were each to keep its own, both deletions would sync and the record would be gone
-    /// everywhere (copies moved into the encrypted types on two devices at once say exactly the same).
-    private static func ordered<M: LibraryCopy, V: Comparable>(_: M.Type, in context: ModelContext, by value: (M) -> V,
-                                                               newestFirst: Bool = false) -> [M]? {
-        guard let all = try? context.fetch(FetchDescriptor<M>()) else { return nil }
-        return all.sorted { a, b in
-            let x = value(a), y = value(b)
-            if x != y { return newestFirst ? x > y : x < y }
-            return a.copyId < b.copyId
+    /// CloudKit can deliver the same channel or video from two devices. One of each is kept.
+    /// Runs on `LibraryMaintenance`'s background context, never on the main thread.
+    ///
+    /// Which copy stays is decided by the copies' own IDs alone, which never change: two devices looking
+    /// at the same copies always keep the same one, whatever each has heard of the others' edits so far.
+    /// (Chosen by anything that changes, such as when a video was last watched, one device could keep the
+    /// copy the other deletes: both deletions sync, and the record is gone everywhere.) What the copies
+    /// that go knew is folded into the one that stays.
+    ///
+    /// Only what tells copies apart is read at first; whole records only where there are duplicates.
+    private static func duplicates<M: LibraryCopy>(_: M.Type, in context: ModelContext, reading properties: [PartialKeyPath<M>],
+                                                   key: (M) -> String) -> [(keeper: M, others: [M])] {
+        var descriptor = FetchDescriptor<M>()
+        descriptor.propertiesToFetch = properties
+        guard let all = try? context.fetch(descriptor) else { return [] }
+        var groups: [String: [M]] = [:]
+        var doubled = Set<String>()
+        for copy in all {
+            let id = key(copy)
+            if groups[id] != nil { doubled.insert(id) }
+            groups[id, default: []].append(copy)
+        }
+        return doubled.sorted().compactMap { id in
+            guard let copies = groups[id]?.sorted(by: { $0.copyId < $1.copyId }), let keeper = copies.first else { return nil }
+            return (keeper, Array(copies.dropFirst()))
         }
     }
 
     static func mergeDuplicates(in context: ModelContext) {
         var changed = false
-        if let subs = ordered(Subscription.self, in: context, by: \.subscribedAt) {
-            var kept: [String: Subscription] = [:]
-            for sub in subs {
-                let key = sub.profileId + "/" + sub.channelId
-                if let keeper = kept[key] {
-                    if keeper.avatarURL == nil { keeper.avatarURL = sub.avatarURL }
-                    context.delete(sub)
-                    changed = true
-                } else {
-                    kept[key] = sub
-                }
-            }
-        }
-        if let records = ordered(WatchRecord.self, in: context, by: \.lastWatched, newestFirst: true) {
-            var kept: Set<String> = []
-            for record in records {
-                if kept.insert(record.profileId + "/" + record.videoId).inserted { continue }
-                context.delete(record)
-                changed = true
-            }
-        }
-        if let settings = ordered(ChannelSettings.self, in: context, by: \.copyId) {
-            var kept: Set<String> = []
-            for item in settings where !kept.insert(item.profileId + "/" + item.channelId).inserted {
-                context.delete(item)
-                changed = true
-            }
-        }
-        // Playlists and groups: keep the earliest copy of each ID; groups merge their channel lists.
-        if let lists = ordered(Playlist.self, in: context, by: \.createdAt) {
-            var kept: Set<String> = []
-            for list in lists where !kept.insert(list.profileId + "/" + list.playlistId).inserted {
-                context.delete(list)
-                changed = true
-            }
-        }
-        if let items = ordered(PlaylistItem.self, in: context, by: \.addedAt) {
-            var kept: Set<String> = []
-            for item in items where !kept.insert(item.profileId + "/" + item.playlistId + "/" + item.videoId).inserted {
-                context.delete(item)
-                changed = true
-            }
-        }
-        if let groups = ordered(ChannelGroup.self, in: context, by: \.createdAt) {
-            var kept: [String: ChannelGroup] = [:]
-            for group in groups {
-                if let keeper = kept[group.groupId] {
-                    keeper.channelIds = Array(Set(keeper.channelIds).union(group.channelIds)).sorted()
-                    context.delete(group)
-                    changed = true
-                } else {
-                    kept[group.groupId] = group
-                }
-            }
-        }
-        // The watch log: one of each sitting.
-        if let sessions = ordered(WatchSession.self, in: context, by: \.seconds, newestFirst: true) {
-            var kept: Set<String> = []
-            for session in sessions where !kept.insert(session.sessionId).inserted {
-                context.delete(session)
-                changed = true
-            }
-        }
-        // Recap captions: the newest of each (two devices can write the same recap's).
-        if let notes = ordered(RecapNote.self, in: context, by: \.writtenAt, newestFirst: true) {
-            var kept: Set<String> = []
-            for note in notes where !kept.insert(note.noteId).inserted {
-                context.delete(note)
-                changed = true
-            }
-        }
-        // Profiles: one of each (the main one can arrive from two devices that each created it). The
-        // copy someone set up is the one kept, with anything only the others have: both main profiles
-        // carry the same creation date, so keeping "the first" could keep the blank one and delete a
-        // name and photo on every device.
-        if let profiles = try? context.fetch(FetchDescriptor<Profile>(sortBy: [SortDescriptor(\.createdAt)])) {
-            func rank(_ profile: Profile) -> Int { profile.setUpRank }
-            for copies in Dictionary(grouping: profiles, by: \.profileId).values where copies.count > 1 {
-                // The same choice on every device: by what the copy holds, then by its own values.
-                func key(_ profile: Profile) -> (Int, Double, String, Int, Int, String) {
-                    (rank(profile), -profile.createdAt.timeIntervalSinceReferenceDate, profile.name, profile.colorIndex, profile.photo?.count ?? 0,
-                     profile.copyId)
-                }
-                let ordered = copies.sorted { key($0) > key($1) }
-                let keeper = ordered[0]
-                for other in ordered.dropFirst() {
-                    // Copies are told apart by their own ID last, so every device keeps the same one
-                    // (were each to keep its own, both deletions would sync and the profile would be
-                    // gone everywhere).
-                    if key(other) == key(keeper) { continue }
-                    if keeper.photo == nil, let photo = other.photo { keeper.photo = photo }
-                    if keeper.name.isEmpty || keeper.name == Profiles.mainDefaultName, other.isSetUp, !other.name.isEmpty {
-                        keeper.name = other.name
-                        keeper.colorIndex = other.colorIndex
-                    }
+        func fold<M: LibraryCopy>(_ type: M.Type, reading properties: [PartialKeyPath<M>], key: (M) -> String, into merge: (M, M) -> Void = { _, _ in }) {
+            for group in duplicates(type, in: context, reading: properties, key: key) {
+                for other in group.others {
+                    merge(group.keeper, other)
                     context.delete(other)
-                    changed = true
                 }
+                changed = true
             }
+        }
+        fold(Subscription.self, reading: [\.copyId, \.profileId, \.channelId], key: { $0.profileId + "/" + $0.channelId }) { keeper, other in
+            if keeper.avatarURL == nil { keeper.avatarURL = other.avatarURL }
+            if other.subscribedAt < keeper.subscribedAt { keeper.subscribedAt = other.subscribedAt }
+            if keeper.origin == nil { keeper.origin = other.origin }
+        }
+        // History: the latest watching of the two, and where it was left.
+        fold(WatchRecord.self, reading: [\.copyId, \.profileId, \.videoId], key: { $0.profileId + "/" + $0.videoId }) { keeper, other in
+            if other.lastWatched > keeper.lastWatched {
+                keeper.lastWatched = other.lastWatched
+                keeper.position = other.position
+            }
+            if keeper.title.isEmpty { keeper.title = other.title }
+            if keeper.author == nil { keeper.author = other.author }
+            if keeper.channelId == nil { keeper.channelId = other.channelId }
+            if keeper.lengthSeconds == nil { keeper.lengthSeconds = other.lengthSeconds }
+        }
+        // A bell rung on either device stays rung; a speed chosen on either stays chosen.
+        fold(ChannelSettings.self, reading: [\.copyId, \.profileId, \.channelId], key: { $0.profileId + "/" + $0.channelId }) { keeper, other in
+            if other.notifies { keeper.notifies = true }
+            if keeper.speed == 1, other.speed != 1 { keeper.speed = other.speed }
+        }
+        fold(Playlist.self, reading: [\.copyId, \.profileId, \.playlistId], key: { $0.profileId + "/" + $0.playlistId }) { keeper, other in
+            if other.createdAt < keeper.createdAt { keeper.createdAt = other.createdAt }
+            if other.updatedAt > keeper.updatedAt {
+                keeper.updatedAt = other.updatedAt
+                keeper.name = other.name
+                keeper.details = other.details
+            }
+        }
+        fold(PlaylistItem.self, reading: [\.copyId, \.profileId, \.playlistId, \.videoId], key: { $0.profileId + "/" + $0.playlistId + "/" + $0.videoId }) { keeper, other in
+            if other.addedAt < keeper.addedAt { keeper.addedAt = other.addedAt }
+            if keeper.title.isEmpty { keeper.title = other.title }
+            if keeper.author == nil { keeper.author = other.author }
+            if keeper.channelId == nil { keeper.channelId = other.channelId }
+            if keeper.lengthSeconds == nil { keeper.lengthSeconds = other.lengthSeconds }
+            if keeper.origin == nil { keeper.origin = other.origin }
+        }
+        // Groups: channels in either copy stay in the group.
+        fold(ChannelGroup.self, reading: [\.copyId, \.groupId], key: \.groupId) { keeper, other in
+            let both = Array(Set(keeper.channelIds).union(other.channelIds)).sorted()
+            if both != keeper.channelIds { keeper.channelIds = both }
+        }
+        // The watch log: one of each sitting, as long as its longest copy.
+        fold(WatchSession.self, reading: [\.copyId, \.sessionId], key: \.sessionId) { keeper, other in
+            if other.seconds > keeper.seconds { keeper.seconds = other.seconds }
+            if other.skippedSeconds > keeper.skippedSeconds { keeper.skippedSeconds = other.skippedSeconds }
+            if keeper.kind == nil { keeper.kind = other.kind }
+            if keeper.lengthSeconds == nil { keeper.lengthSeconds = other.lengthSeconds }
+        }
+        // Recap captions and what's been learned: the newest of each.
+        fold(RecapNote.self, reading: [\.copyId, \.noteId], key: \.noteId) { keeper, other in
+            if other.writtenAt > keeper.writtenAt {
+                keeper.writtenAt = other.writtenAt
+                keeper.fingerprint = other.fingerprint
+                keeper.payload = other.payload
+            }
+        }
+        // Profiles: one of each (the main one can arrive from two devices that each created it). Whichever
+        // copy stays, it ends up with the name, colour and picture of the one someone set up.
+        fold(Profile.self, reading: [\.copyId, \.profileId], key: \.profileId) { keeper, other in
+            if keeper.photo == nil, let photo = other.photo { keeper.photo = photo }
+            if other.setUpRank > keeper.setUpRank, !other.name.isEmpty {
+                keeper.name = other.name
+                keeper.colorIndex = other.colorIndex
+            }
+            if other.createdAt < keeper.createdAt { keeper.createdAt = other.createdAt }
         }
         guard changed else { return }
         do { try context.save() } catch {
@@ -470,11 +456,17 @@ actor LibraryMaintenance {
 
     /// Saves what this worker has changed. Refused (the same thing was changed in the interface at that
     /// moment): put back, so the next save isn't refused too; it's done again in its own time.
-    func keepChanges() {
-        guard modelContext.hasChanges else { return }
-        do { try modelContext.save() } catch {
+    /// False when it was refused.
+    @discardableResult
+    func keepChanges() -> Bool {
+        guard modelContext.hasChanges else { return true }
+        do {
+            try modelContext.save()
+            return true
+        } catch {
             Log.library.error("background save refused: \(error.localizedDescription, privacy: .public)")
             modelContext.rollback()
+            return false
         }
     }
 

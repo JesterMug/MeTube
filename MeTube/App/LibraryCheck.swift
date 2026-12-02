@@ -922,7 +922,25 @@ extension EngineCheck {
                 expect("identical copies: every device keeps the same one",
                        [try await keptCopy([("A", "May"), ("B", "May")], subscription: false), try await keptCopy([("B", "May"), ("A", "May")], subscription: false),
                         try await keptCopy([("A", "Sub"), ("B", "Sub")], subscription: true), try await keptCopy([("B", "Sub"), ("A", "Sub")], subscription: true)],
-                       [["B"], ["B"], ["A"], ["A"]])
+                       [["A"], ["A"], ["A"], ["A"]])
+                // Which copy stays never depends on anything that changes: a device that has heard of a later
+                // watching and one that hasn't keep the same copy, and it ends with the latest of both.
+                @MainActor func keptRecord(_ copies: [(copy: String, minutesAgo: Double, position: Double)]) async throws -> [String] {
+                    let box = try ModelContainer(for: LibraryStore.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+                    let base = Date(timeIntervalSince1970: 1_800_000_000)
+                    for copy in copies {
+                        let record = WatchRecord(videoId: "samevideo01", title: copy.copy == "A" ? "" : "Titled", author: nil, channelId: nil, lengthSeconds: 600,
+                                                 position: copy.position, lastWatched: base.addingTimeInterval(-copy.minutesAgo * 60))
+                        record.copyId = copy.copy
+                        box.mainContext.insert(record)
+                    }
+                    try box.mainContext.save()
+                    await LibraryMaintenance(modelContainer: box).mergeDuplicates()
+                    return try ModelContext(box).fetch(FetchDescriptor<WatchRecord>()).map { "\($0.copyId) \(Int($0.position)) \($0.title)" }
+                }
+                expect("copies that differ: the same one stays on every device, with the latest of both",
+                       [try await keptRecord([("A", 5, 100), ("B", 0, 300)]), try await keptRecord([("A", 0, 400), ("B", 2, 300)]), try await keptRecord([("B", 9, 50), ("A", 20, 10)])],
+                       [["A 300 Titled"], ["A 400 Titled"], ["A 50 Titled"]])
                 expect("each new copy has its own ID",
                        Set((0..<3).map { _ in Subscription(channelId: "UCx", name: "x").copyId }).count, 3)
                 // A blank copy and a set-up copy of one profile, before they're merged: the set-up one shows.
@@ -1011,8 +1029,8 @@ extension EngineCheck {
                 expect("what's new: only what's newer than the last list seen",
                        [WhatsNew.isDue(seen: nil), WhatsNew.isDue(seen: "0.3.3"), WhatsNew.isDue(seen: "0.3.4"), WhatsNew.isDue(seen: "0.3.5"),
                         WhatsNew.isDue(seen: "0.30.6"), WhatsNew.isDue(seen: "0.30.7"), WhatsNew.isDue(seen: "0.31.0"),
-                        WhatsNew.isDue(seen: "0.40.0"), WhatsNew.isDue(seen: "0.41.0")],
-                       [true, true, true, true, true, true, true, true, false])
+                        WhatsNew.isDue(seen: "0.40.0"), WhatsNew.isDue(seen: "0.41.0"), WhatsNew.isDue(seen: "0.42.0")],
+                       [true, true, true, true, true, true, true, true, true, false])
 
                 // Moving videos in a playlist by hand: the new order is the order of their dates.
                 func orderCheck(_ dates: [TimeInterval], moving: [String], at index: Int) -> [String] {

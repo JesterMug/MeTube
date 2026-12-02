@@ -623,7 +623,13 @@ extension LibraryMaintenance {
     func importTakeout(from folder: URL, profile: String, previous: TakeoutImporter.Snapshot?,
                        progress: (@Sendable (String, Double) -> Void)? = nil) throws
         -> (result: TakeoutImporter.Result, snapshot: TakeoutImporter.Snapshot) {
-        try TakeoutImporter.run(from: folder, into: modelContext, profile: profile, previous: previous, progress: progress)
+        do {
+            return try TakeoutImporter.run(from: folder, into: modelContext, profile: profile, previous: previous, progress: progress)
+        } catch {
+            // Half an import isn't left waiting to be saved with whatever this worker does next.
+            modelContext.rollback()
+            throw error
+        }
     }
 }
 
@@ -649,7 +655,8 @@ enum TakeoutBackfill {
                     for await (id, info) in group { if let info { found[id] = info } }
                     return found
                 }
-                for item in batch {
+                // (Removed while its title was being asked for: nothing to fill in.)
+                for item in batch where !item.isDeleted && item.modelContext != nil {
                     guard let info = resolved[item.videoId] else { continue }
                     item.title = info.title
                     item.author = info.author_name
@@ -667,7 +674,10 @@ enum TakeoutBackfill {
 
             let bare = (try? context.fetch(FetchDescriptor<Subscription>(predicate: #Predicate { $0.avatarURL == nil }))) ?? []
             for sub in bare {
-                if let page = try? await YouTubeEngine.shared.channel(sub.channelId) {
+                guard !Task.isCancelled else { break }
+                guard !sub.isDeleted, sub.modelContext != nil else { continue }
+                let id = sub.channelId
+                if let page = try? await YouTubeEngine.shared.channel(id), !sub.isDeleted, sub.modelContext != nil {
                     sub.avatarURL = page.avatar
                     if sub.name.isEmpty { sub.name = page.name }
                 }

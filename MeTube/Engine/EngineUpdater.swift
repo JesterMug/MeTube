@@ -43,12 +43,18 @@ final class EngineUpdater {
         defer { isChecking = false }
         running = await YouTubeEngine.shared.library()
         var state = State.load()
-        state.lastChecked = .now
-        lastChecked = state.lastChecked
-        state.save()
 
         do {
             let release = try await EngineLibrary.release(version ?? "latest")
+            // Answered: checked. (Unanswered, offline say, it's asked again in an hour, not in twelve.)
+            state.lastChecked = .now
+            lastChecked = state.lastChecked
+            state.save()
+            // (It names files, and goes into the script: nothing but a version.)
+            guard release.version.range(of: #"^\d+\.\d+\.\d+$"#, options: .regularExpression) != nil else {
+                message = "The update couldn't be read."
+                return
+            }
             let current = running?.version ?? "0"
             guard version != nil || EngineLibrary.isNewer(release.version, than: current) else {
                 message = "Up to date."

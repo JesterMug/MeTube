@@ -267,7 +267,8 @@ extension LibraryMaintenance {
             entry.profileId = profile
             modelContext.insert(entry)
         }
-        keepChanges()
+        // (Refused: not marked as done, so it's done on the next launch.)
+        guard keepChanges() else { return }
         UserDefaults.standard.set(true, forKey: key)
     }
 }

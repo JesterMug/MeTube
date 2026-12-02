@@ -453,8 +453,13 @@ extension ChannelSettings: Backupable {
         return model
     }
     static func key(of backup: Backup) -> String { "\(backup.profileId)/\(backup.channelId)" }
-    /// What's set on this device stays.
-    func merge(_ backup: Backup) -> Bool { false }
+    /// A bell rung in either stays rung; a speed chosen in either stays chosen (as copies are folded).
+    func merge(_ backup: Backup) -> Bool {
+        var changed = false
+        if backup.notifies, !notifies { notifies = true; changed = true }
+        if speed == 1, backup.speed != 1 { speed = backup.speed; changed = true }
+        return changed
+    }
 }
 
 extension Playlist: Backupable {
@@ -475,7 +480,14 @@ extension Playlist: Backupable {
         return model
     }
     static func key(of backup: Backup) -> String { "\(backup.profileId)/\(backup.playlistId)" }
-    func merge(_ backup: Backup) -> Bool { false }
+    /// Renamed or described later in the other copy (an older device's change, say): that's kept.
+    func merge(_ backup: Backup) -> Bool {
+        guard backup.updatedAt > updatedAt else { return false }
+        name = backup.name
+        details = backup.details
+        updatedAt = backup.updatedAt
+        return true
+    }
 }
 
 extension PlaylistItem: Backupable {

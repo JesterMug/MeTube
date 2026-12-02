@@ -397,6 +397,12 @@ struct SettingsView: View {
             }
         }
         .disabled(checkingCloud)
+        let behind = DeviceVersions.behind()
+        if !behind.isEmpty {
+            Label("Update KoTube on your \(behind.formatted(.list(type: .and))) to keep everything in step.", systemImage: "exclamationmark.arrow.triangle.2.circlepath")
+                .font(.callout)
+                .foregroundStyle(.muted)
+        }
         if checkingCloud {
             HStack(spacing: 10) {
                 ProgressView().controlSize(.small)

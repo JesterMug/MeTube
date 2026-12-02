@@ -311,6 +311,28 @@ enum VideoNotes {
     #if !os(tvOS)
     nonisolated static func heard(_ id: String) -> VideoInside.Said? { store.withLock { $0.heard?[id] } }
 
+    /// What's been heard here and still waits to be read, for the other devices (at most a hundred,
+    /// the same hundred on every device that has the same).
+    nonisolated static func waitingHeard() -> [String: VideoInside.Said] {
+        store.withLock { known in
+            let waiting = (known.heard ?? [:]).filter { known.notes[$0.key]?.outline == nil }
+            return Dictionary(uniqueKeysWithValues: waiting.sorted { $0.key < $1.key }.prefix(100).map { ($0.key, $0.value) })
+        }
+    }
+
+    /// Heard on another device: kept here too, so it's waiting to be read everywhere, and any device
+    /// can read it. Only for videos not read with what's said yet.
+    static func learnHeard(_ theirs: [String: VideoInside.Said]) {
+        guard !theirs.isEmpty else { return }
+        let added = store.withLock { known in
+            let wanted = theirs.filter { id, _ in known.notes[id]?.outline == nil && known.heard?[id] == nil }
+            guard !wanted.isEmpty else { return false }
+            known.heard = (known.heard ?? [:]).merging(wanted) { mine, _ in mine }
+            return true
+        }
+        if added { save() }
+    }
+
     /// `since`: the era it was heard in (nothing from before a forgetting is kept).
     static func hear(_ said: VideoInside.Said, for id: String, since: Int? = nil) {
         if let since, since != era { return }

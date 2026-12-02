@@ -985,6 +985,58 @@ extension EngineCheck {
                 expect("groups: moved from a list, adds on two devices both kept, a removal stays removed",
                        [groupsMoved, groupsAdded, groupsRemoved],
                        [["a,b", "a,b,·"], ["a,b,c,d", "a,b,c,d,·"], ["a,c,d", "a,c,d,·"]])
+                // Recap counts a watch once: a late device's estimate beside a sitting measured elsewhere goes,
+                // others stay; and the backfill doesn't estimate a video that has sittings already.
+                let logBox = try ModelContainer(for: LibraryStore.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+                let lc = logBox.mainContext
+                let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+                func sitting(_ id: String, _ video: String, _ at: Date, _ source: String) {
+                    let s = WatchSession(sessionId: id, videoId: video, title: video, channelId: nil, channelName: nil, startedAt: at, seconds: 300, lengthSeconds: 600, source: source)
+                    s.profileId = "chk"
+                    lc.insert(s)
+                }
+                sitting("m1", "logvideoA", t0.addingTimeInterval(-600), "app")
+                sitting("history:chk/logvideoA", "logvideoA", t0, "history")
+                sitting("history:chk/logvideoB", "logvideoB", t0, "history")
+                for video in ["logvideoC", "logvideoD"] {
+                    let r = WatchRecord(videoId: video, title: video, author: nil, channelId: nil, lengthSeconds: 600, position: 200, lastWatched: t0)
+                    r.profileId = "chk"
+                    lc.insert(r)
+                }
+                sitting("m2", "logvideoC", t0.addingTimeInterval(-300), "app")
+                try lc.save()
+                UserDefaults.standard.removeObject(forKey: "watchLog.backfilled.chk")
+                let logWorker = LibraryMaintenance(modelContainer: logBox)
+                await logWorker.dropDoubledEstimates(profile: "chk")
+                await logWorker.backfillWatchLog(profile: "chk")
+                UserDefaults.standard.removeObject(forKey: "watchLog.backfilled.chk")
+                let logLeft = try ModelContext(logBox).fetch(FetchDescriptor<WatchSession>()).map(\.sessionId).sorted()
+                expect("watch log: an estimate beside a measured sitting goes; backfill skips videos with sittings",
+                       logLeft, ["history:chk/logvideoB", "history:chk/logvideoD", "m1", "m2"])
+                // Every device keeps the same taste record: more read, then more viewings, then richer; a tie
+                // keeps the shared one.
+                var tasteA = TasteProfile(), tasteB = TasteProfile()
+                tasteA.understood = 10; tasteB.understood = 10; tasteA.viewings = 50; tasteB.viewings = 50
+                let tie = tasteA.ranks(above: tasteB)
+                tasteA.viewings = 51
+                let moreViewings = tasteA.ranks(above: tasteB)
+                tasteB.understood = 11
+                let moreRead = tasteB.ranks(above: tasteA)
+                expect("taste record: one rule on every device", [tie, moreViewings, moreRead], [false, true, true])
+                expect("device versions: compared by number", [DeviceVersions.isOlder("0.42.1", than: "0.43.0"), DeviceVersions.isOlder("0.43.0", than: "0.42.10"),
+                                                             DeviceVersions.isOlder("0.42", than: "0.42.0")], [true, false, false])
+                // An older device's rename, or a bell rung there, isn't dropped when its copy is sealed in.
+                let mergeBox = try ModelContainer(for: LibraryStore.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+                let olderRenamed = Playlist(playlistId: "mergelist", name: "Old", details: nil, createdAt: .distantPast)
+                olderRenamed.updatedAt = Date(timeIntervalSince1970: 1_000)
+                mergeBox.mainContext.insert(olderRenamed)
+                let olderRang = ChannelSettings(channelId: "UCmerge", speed: 1)
+                mergeBox.mainContext.insert(olderRang)
+                let olderTookName = olderRenamed.merge(.init(playlistId: "mergelist", name: "New", details: "d", createdAt: .distantPast, updatedAt: Date(timeIntervalSince1970: 2_000), profileId: ""))
+                let olderKeptName = olderRenamed.merge(.init(playlistId: "mergelist", name: "Older", details: nil, createdAt: .distantPast, updatedAt: Date(timeIntervalSince1970: 500), profileId: ""))
+                let olderTookBell = olderRang.merge(.init(channelId: "UCmerge", speed: 1.5, notifies: true, profileId: ""))
+                expect("older devices' edits: newer name kept, bell and speed kept",
+                       ["\(olderTookName) \(olderKeptName) \(olderRenamed.name)", "\(olderTookBell) \(olderRang.notifies) \(olderRang.speed)"], ["true false New", "true true 1.5"])
                 // Automatic backups are named so their day and time read back for the list in Settings.
                 let backupName = URL(filePath: "/tmp/Library 2026-12-03 025732.json.lzfse")
                 expect("automatic backup: its time reads back from its name",

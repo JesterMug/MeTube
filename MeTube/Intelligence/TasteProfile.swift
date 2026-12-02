@@ -101,6 +101,18 @@ struct TasteProfile: Codable, Sendable, Equatable {
         channelHints = try values.decodeIfPresent([String: String].self, forKey: .channelHints)
     }
 
+    /// Which of two records every device keeps: the one built from more read videos, then from more
+    /// viewings, then from more of what only some devices can add (an Apple Music library, Apple
+    /// Intelligence's themes). On a tie the shared one stays, so devices don't take turns.
+    func ranks(above other: TasteProfile) -> Bool {
+        if understood != other.understood { return understood > other.understood }
+        if viewings != other.viewings { return viewings > other.viewings }
+        return richness > other.richness
+    }
+
+    /// What only some devices can add to a record.
+    var richness: Int { (music.artists.isEmpty ? 0 : 1) + (themes.isEmpty ? 0 : 1) }
+
     var version = TasteProfile.version
     var built = Date.now
     /// Viewings it was built from.

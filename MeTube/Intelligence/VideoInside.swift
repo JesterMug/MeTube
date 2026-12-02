@@ -9,7 +9,7 @@ import os
 enum VideoInside {
     static let sections = 6
 
-    struct Said: Codable, Sendable {
+    struct Said: Codable, Sendable, Equatable {
         /// A line from each part of the video, as it's said.
         var lines: [String]
         /// Each part's own words: what's named there more than elsewhere.

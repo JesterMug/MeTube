@@ -273,6 +273,29 @@ extension LibraryMaintenance {
         return found
     }
 
+    /// Estimates from History made beside a sitting measured for the same watch (a device that joined
+    /// late estimated what another had measured): the estimate goes, so Recap counts it once. The same
+    /// rule on every device, so they all remove the same ones.
+    func dropDoubledEstimates(profile: String) {
+        let estimated = (try? modelContext.fetch(FetchDescriptor<WatchSession>(
+            predicate: #Predicate { $0.profileId == profile && $0.source == "history" }))) ?? []
+        guard !estimated.isEmpty else { return }
+        var measured = FetchDescriptor<WatchSession>(predicate: #Predicate { $0.profileId == profile && $0.source == "app" })
+        measured.propertiesToFetch = [\.videoId, \.startedAt]
+        let starts = Dictionary(grouping: (try? modelContext.fetch(measured)) ?? [], by: \.videoId).mapValues { $0.map(\.startedAt) }
+        var dropped = 0
+        for estimate in estimated {
+            // History's time is when the last sitting saved its place: within a day after it started.
+            guard let times = starts[estimate.videoId],
+                  times.contains(where: { $0 <= estimate.startedAt.addingTimeInterval(60) && $0 > estimate.startedAt.addingTimeInterval(-86_400) }) else { continue }
+            modelContext.delete(estimate)
+            dropped += 1
+        }
+        guard dropped > 0 else { return }
+        keepChanges()
+        Log.library.info("watch log: \(dropped, privacy: .public) estimates beside measured sittings removed")
+    }
+
     /// Once per profile on each device: an estimated log entry for every video already in history
     /// (when it was last watched, and how far in), so the first recap isn't empty. Runs on the
     /// background context; history can be thousands of videos.
@@ -280,9 +303,14 @@ extension LibraryMaintenance {
         let key = "watchLog.backfilled.\(profile.isEmpty ? "main" : profile)"
         guard WatchLog.isEnabled, !UserDefaults.standard.bool(forKey: key) else { return }
         let records = (try? modelContext.fetch(FetchDescriptor<WatchRecord>(predicate: #Predicate { $0.profileId == profile }))) ?? []
-        let existing = Set(((try? modelContext.fetch(FetchDescriptor<WatchSession>(
-            predicate: #Predicate { $0.profileId == profile && $0.source == "history" }))) ?? []).map(\.sessionId))
-        for record in records {
+        var sessions = FetchDescriptor<WatchSession>(predicate: #Predicate { $0.profileId == profile })
+        sessions.propertiesToFetch = [\.sessionId, \.videoId]
+        let all = (try? modelContext.fetch(sessions)) ?? []
+        let existing = Set(all.map(\.sessionId))
+        // A video with any sitting already (measured on another device, say) has its watching counted:
+        // an estimate beside it would count it twice.
+        let logged = Set(all.map(\.videoId))
+        for record in records where !logged.contains(record.videoId) {
             let id = "history:\(profile)/\(record.videoId)"
             guard !existing.contains(id) else { continue }
             let length = record.lengthSeconds.map(Double.init)

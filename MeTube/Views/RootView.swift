@@ -110,6 +110,11 @@ struct RootView: View {
             try? await Task.sleep(for: .seconds(25))
             await GetToKnow.shared.refreshIfStale()
             GetToKnow.shared.resumeIfUnfinished()
+            await GetToKnow.shared.syncedChanged()
+        }
+        // Another device's taste changes: the record follows (see `GetToKnow.syncedChanged`).
+        .onReceive(NotificationCenter.default.publisher(for: CloudSync.didImport).debounce(for: .seconds(5), scheduler: RunLoop.main)) { _ in
+            Task { await GetToKnow.shared.syncedChanged() }
         }
         #if !os(tvOS)
         .task { await DeviceCaptions.findLanguages() }

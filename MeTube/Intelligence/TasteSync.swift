@@ -13,12 +13,17 @@ enum TasteSync {
     static let otherMixPeriod = "taste.mix.other", mixRemovedPeriod = "taste.mix.removed"
     /// What Private Cloud Compute made of videos and of how subjects relate (see `CloudChecks`).
     static let checksPeriod = "taste.checks"
+    /// What was said in videos watched on one device and not read yet: the reading they wait for can
+    /// happen on any device, and each counts the same videos as waiting.
+    static let heardPeriod = "taste.heard"
     /// The videos' notes, spread over a few rows so that reading a few more sends little.
     static let notePeriods = (0..<shards).map { "taste.notes.\($0)" }
-    static let periods: Set<String> = Set([recordPeriod, signalsPeriod, mixPeriod, otherMixPeriod, mixRemovedPeriod, checksPeriod] + notePeriods)
+    static let periods: Set<String> = Set([recordPeriod, signalsPeriod, mixPeriod, otherMixPeriod, mixRemovedPeriod, checksPeriod, heardPeriod] + notePeriods)
 
     /// Kept as a file on each device, and only passed between them here.
-    static func isShared(_ period: String) -> Bool { period == signalsPeriod || period == mixRemovedPeriod || period == checksPeriod || notePeriods.contains(period) }
+    static func isShared(_ period: String) -> Bool {
+        period == signalsPeriod || period == mixRemovedPeriod || period == checksPeriod || period == heardPeriod || notePeriods.contains(period)
+    }
 
     private static let shards = 12
     /// The same on every device (Swift's own hashes aren't).
@@ -30,12 +35,19 @@ enum TasteSync {
         /// Given up on, and how often they were tried.
         var tried: [String: Int] = [:]
 
-        /// The fuller of each, then the later. The oldest go when there are too many.
-        func merged(with other: Notes, since erased: Date?) -> Notes {
+        /// The fuller of each, then the later. When there are too many, notes for videos no longer in
+        /// the library go first (`keeping`: the ones that are), then the oldest: a new device then has
+        /// what it needs and reads nothing twice.
+        func merged(with other: Notes, since erased: Date?, keeping: Set<String> = []) -> Notes {
             var all = Notes(notes: notes.merging(other.notes) { $1.isFuller(than: $0) ? $1 : $0 }, tried: tried.merging(other.tried, uniquingKeysWith: max))
             if let erased { all.notes = all.notes.filter { $0.value.read > erased } }
             if all.notes.count > TasteSync.mostInShard {
-                all.notes = Dictionary(uniqueKeysWithValues: all.notes.sorted { ($0.value.read, $0.key) > ($1.value.read, $1.key) }.prefix(TasteSync.mostInShard).map { ($0.key, $0.value) })
+                let ranked = all.notes.sorted { a, b in
+                    let aKept = keeping.contains(a.key), bKept = keeping.contains(b.key)
+                    if aKept != bKept { return aKept }
+                    return (a.value.read, a.key) > (b.value.read, b.key)
+                }
+                all.notes = Dictionary(uniqueKeysWithValues: ranked.prefix(TasteSync.mostInShard).map { ($0.key, $0.value) })
             }
             all.tried = all.tried.filter { all.notes[$0.key] == nil }
             return all
@@ -90,17 +102,27 @@ extension LibraryMaintenance {
         keepChanges()
     }
 
-    /// Another device's record, if it understands more than `mine` and isn't old.
+    /// The shared record, unless the one just built here ranks above it (see `TasteProfile.ranks`):
+    /// every device chooses by the same rule, so all of them show the same record rather than each
+    /// its own. (A device that can't add as much, like Apple TV, takes the richer one and never
+    /// overwrites it.)
     func syncedTaste(profile: String, over mine: TasteProfile, now: Date = .now) -> TasteProfile? {
-        guard let note = tasteNote(TasteSync.recordPeriod, profile), now.timeIntervalSince(note.writtenAt) < 14 * 86_400,
+        guard let note = tasteNote(TasteSync.recordPeriod, profile),
               let theirs = try? JSONDecoder().decode(TasteProfile.self, from: note.payload), theirs.version == TasteProfile.version,
-              theirs.understood > mine.understood else { return nil }
+              !mine.ranks(above: theirs) else { return nil }
         // Made before the last word here (erased, a name taken out or put back, more or less like this):
         // it doesn't know of that yet, and would undo it. Its device makes another once it has heard.
         let signals = TasteSignals.load(profile)
         let lastWord = ([signals.erased].compactMap(\.self) + signals.removedAt.values + signals.restoredAt.values + signals.said.map(\.at)).max()
         if let lastWord, theirs.built <= lastWord { return nil }
         return theirs
+    }
+
+    /// When the shared taste rows last changed (any device), for following them.
+    func tasteRowsChanged(profile: String) -> Date? {
+        let ids = [TasteSync.recordPeriod, TasteSync.signalsPeriod].map { "\(profile)/\($0)" }
+        let rows = (try? modelContext.fetch(FetchDescriptor<RecapNote>(predicate: #Predicate { ids.contains($0.noteId) }))) ?? []
+        return rows.map(\.writtenAt).max()
     }
 
     func publishTaste(_ record: TasteProfile, profile: String) {
@@ -130,13 +152,34 @@ extension LibraryMaintenance {
         for (index, period) in TasteSync.notePeriods.enumerated() {
             let row = tasteNote(period, profile)
             let theirs = row.flatMap { TasteSync.Notes.unpacked($0.payload) } ?? TasteSync.Notes()
-            let all = theirs.merged(with: byShard[index], since: erased)
+            let all = theirs.merged(with: byShard[index], since: erased, keeping: ids)
             VideoNotes.learn(all)
             // (Compared as they are, not as packed.)
             guard all != theirs, let data = all.packed else { continue }
             put(data, period, profile)
         }
+        #if !os(tvOS)
+        syncHeard(profile: profile)
+        #endif
     }
+
+    #if !os(tvOS)
+    /// Both ways, like the notes: what was heard on the other devices waits here too, and what was heard
+    /// here is told to them. (Once read, a video drops out of it on the next pass.)
+    private func syncHeard(profile: String) {
+        let row = tasteNote(TasteSync.heardPeriod, profile)
+        let theirs = row.flatMap { row in
+            (try? (row.payload as NSData).decompressed(using: .lzfse) as Data).flatMap { try? JSONDecoder().decode([String: VideoInside.Said].self, from: $0) }
+        } ?? [:]
+        VideoNotes.learnHeard(theirs)
+        let all = VideoNotes.waitingHeard()
+        guard all != theirs else { return }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        guard let data = (try? encoder.encode(all)).flatMap({ try? ($0 as NSData).compressed(using: .lzfse) as Data }) else { return }
+        put(data, TasteSync.heardPeriod, profile)
+    }
+    #endif
 
     /// The mix made for now on whichever device made it first: the same one on them all.
     func syncedMix(profile: String) -> MusicMix? {

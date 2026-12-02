@@ -344,6 +344,24 @@ final class GetToKnow {
         await rebuild(profile)
     }
 
+    /// What another device learned or was told (More or Less, a name taken out) has arrived: the record
+    /// is made again with it, so every device shows the same within a minute or so. Not while a video
+    /// plays (it waits for the next time), and not for this device's own changes.
+    private var followedRows: Date?
+    private var lastFollow = Date.distantPast
+
+    func syncedChanged() async {
+        guard TasteProfile.isEnabled, !PlaybackSession.anythingPlaying, Date.now.timeIntervalSince(lastFollow) > 60 else { return }
+        let profile = Profiles.currentId
+        let library = await LibraryMaintenance.background()
+        guard let changed = await library.tasteRowsChanged(profile: profile) else { return }
+        defer { lastFollow = .now }
+        guard let seen = followedRows else { followedRows = changed; return }
+        guard changed > seen else { return }
+        await rebuild(profile)
+        followedRows = await library.tasteRowsChanged(profile: profile)
+    }
+
     /// `themes`: also gathered under a few names, by Apple Intelligence (a daily job, not after every word).
     func rebuild(_ profile: String, themes: Bool = false) async {
         guard TasteProfile.isEnabled else { return }

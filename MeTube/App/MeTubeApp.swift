@@ -93,6 +93,11 @@ struct MeTubeApp: App {
                 .task { SharedPlaylists.shared.listenForChanges() }
                 #endif
                 // Where videos were left on the other devices, in seconds (see `NowWatching`).
+                // The settings that are about you, the same on all your devices.
+                .task {
+                    SyncedSettings.start()
+                    DeviceVersions.announce()
+                }
                 .task {
                     NowWatching.shared.listenForChanges()
                     await NowWatching.shared.refresh()
@@ -191,7 +196,8 @@ struct MeTubeApp: App {
     private func watchForSyncedChanges() async {
         let maintenance = await LibraryMaintenance.background()
         await maintenance.mergeDuplicates()
-        await maintenance.backfillWatchLog(profile: Profiles.currentId)
+        // (Without iCloud now; with it, once its imports have gone quiet, so History is all here.)
+        if !LibraryStore.isSyncing { await maintenance.backfillWatchLog(profile: Profiles.currentId) }
         // Once the app has settled: what YouTube says the most recently watched videos are, for Recap.
         Task {
             try? await Task.sleep(for: .seconds(20))
@@ -208,6 +214,8 @@ struct MeTubeApp: App {
         Task {
             await CloudSync.shared.waitUntilQuiet()
             await maintenance.mergeDuplicates()
+            await maintenance.backfillWatchLog(profile: Profiles.currentId)
+            await maintenance.dropDoubledEstimates(profile: Profiles.currentId)
             // iCloud's copy checked against this device's, once things have settled (see `LibraryGuard`).
             await LibraryGuard.checkIfDue()
         }

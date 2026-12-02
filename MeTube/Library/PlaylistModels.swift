@@ -136,6 +136,84 @@ final class SealedChannelGroup: LibraryCopy {
     }
 }
 
+/// One channel in one group: each its own record, so a channel added on one device and another added
+/// on another both stay, and taking one out deletes just that one (`channelIds` as one list kept
+/// whichever device saved last). The group's `channelIds` is kept as a copy of these, rebuilt from
+/// them after iCloud brings changes in: what the app reads, and what older versions still use.
+typealias GroupMember = SealedGroupMember
+
+@Model
+final class SealedGroupMember: LibraryCopy {
+    /// This copy's own ID, the same on every device: picks which of two identical copies stays (see
+    /// `LibraryStore.mergeDuplicates`).
+    var copyId: String = UUID().uuidString
+    var groupId: String = ""
+    /// Empty for the group's marker: its channels have been moved into records of their own (see
+    /// `LibraryStore.moveGroupMembers`).
+    @Attribute(.allowsCloudEncryption) var channelId: String = ""
+    var profileId: String = ""
+    var addedAt: Date = Date.now
+
+    init(groupId: String, channelId: String, profileId: String) {
+        self.groupId = groupId
+        self.channelId = channelId
+        self.profileId = profileId
+    }
+
+    var isMarker: Bool { channelId.isEmpty }
+}
+
+extension ModelContext {
+    /// A group's member records (its marker included).
+    func memberRecords(of group: ChannelGroup) -> [GroupMember] {
+        let id = group.groupId, profile = group.profileId
+        return (try? fetch(FetchDescriptor<GroupMember>(predicate: #Predicate { $0.groupId == id && $0.profileId == profile }))) ?? []
+    }
+
+    /// A new group with these channels (the caller saves).
+    @discardableResult
+    func makeGroup(name: String, channelIds: [String]) -> ChannelGroup {
+        let group = ChannelGroup(name: name, channelIds: [])
+        insert(group)
+        change(group, adding: Set(channelIds), removing: [])
+        return group
+    }
+
+    /// Puts a channel in a group or takes it out (the caller saves).
+    func setChannel(_ channelId: String, in group: ChannelGroup, to on: Bool) {
+        change(group, adding: on ? [channelId] : [], removing: on ? [] : [channelId])
+    }
+
+    /// An edit of the whole group (Apple TV's form): what was added and taken out since `before`,
+    /// and nothing else, so channels another device put in meanwhile stay (the caller saves).
+    func setChannels(_ channelIds: [String], in group: ChannelGroup, before: [String]) {
+        let now = Set(channelIds), was = Set(before)
+        change(group, adding: now.subtracting(was), removing: was.subtracting(now))
+    }
+
+    /// Only the records for these channels are written; the group's list is then rebuilt from all of them.
+    private func change(_ group: ChannelGroup, adding: Set<String>, removing: Set<String>) {
+        LibraryStore.moveMembers(of: group, in: self)
+        var records = memberRecords(of: group).filter { !$0.isDeleted }
+        for record in records where removing.contains(record.channelId) { delete(record) }
+        records.removeAll { removing.contains($0.channelId) }
+        let present = Set(records.map(\.channelId))
+        for id in adding.subtracting(present) where !id.isEmpty {
+            let new = GroupMember(groupId: group.groupId, channelId: id, profileId: group.profileId)
+            insert(new)
+            records.append(new)
+        }
+        let list = Set(records.map(\.channelId).filter { !$0.isEmpty }).sorted()
+        if group.channelIds != list { group.channelIds = list }
+    }
+
+    /// A group and its member records (the caller saves).
+    func deleteGroup(_ group: ChannelGroup) {
+        for record in memberRecords(of: group) { delete(record) }
+        delete(group)
+    }
+}
+
 /// "12:34" or "1:02:03" → seconds.
 func parseDuration(_ text: String) -> Int? {
     let parts = text.split(separator: ":").compactMap { Int($0) }

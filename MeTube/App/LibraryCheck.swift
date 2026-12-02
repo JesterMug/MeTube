@@ -950,6 +950,41 @@ extension EngineCheck {
                 await LibraryMaintenance(modelContainer: profileBox).mergeDuplicates()
                 let merged = try ModelContext(profileBox).fetch(FetchDescriptor<Profile>())
                 expect("profile: duplicates merge into the one that was set up", merged.map { "\($0.name) \($0.colorIndex) \($0.isSetUp)" }, ["Sam 3 true"])
+                // Groups across devices: each channel in a group is a record of its own, so two devices'
+                // edits both count however the group's list was last saved.
+                let groupBox = try ModelContainer(for: LibraryStore.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+                let groupWorker = LibraryMaintenance(modelContainer: groupBox)
+                let gc = groupBox.mainContext
+                func groupState() throws -> [String] {
+                    let fresh = ModelContext(groupBox)
+                    let list = try fresh.fetch(FetchDescriptor<ChannelGroup>()).map { $0.channelIds.joined(separator: ",") }
+                    let records = try fresh.fetch(FetchDescriptor<GroupMember>()).map { $0.isMarker ? "·" : $0.channelId }.sorted()
+                    return list + [records.joined(separator: ",")]
+                }
+                // Made by an older version: a list only. Moved into records.
+                let oldGroup = ChannelGroup(name: "Tech", channelIds: ["a", "b"])
+                gc.insert(oldGroup)
+                try gc.save()
+                await groupWorker.mergeDuplicates()
+                let groupsMoved = try groupState()
+                // This device adds c; another added d and saved the list without c (it hadn't heard of it).
+                gc.setChannel("c", in: oldGroup, to: true)
+                gc.insert(GroupMember(groupId: oldGroup.groupId, channelId: "d", profileId: oldGroup.profileId))
+                gc.insert(GroupMember(groupId: oldGroup.groupId, channelId: "d", profileId: oldGroup.profileId))
+                oldGroup.channelIds = ["a", "b", "d"]
+                try gc.save()
+                await groupWorker.mergeDuplicates()
+                let groupsAdded = try groupState()
+                // This device takes b out; the other saves its older list with b still in.
+                gc.setChannel("b", in: oldGroup, to: false)
+                try gc.save()
+                oldGroup.channelIds = ["a", "b", "c", "d"]
+                try gc.save()
+                await groupWorker.mergeDuplicates()
+                let groupsRemoved = try groupState()
+                expect("groups: moved from a list, adds on two devices both kept, a removal stays removed",
+                       [groupsMoved, groupsAdded, groupsRemoved],
+                       [["a,b", "a,b,·"], ["a,b,c,d", "a,b,c,d,·"], ["a,c,d", "a,c,d,·"]])
                 // Two copies that say exactly the same thing (two devices moved the same records into
                 // the encrypted types at once): every device keeps the same one, by its own ID, so
                 // they don't each delete the other's.

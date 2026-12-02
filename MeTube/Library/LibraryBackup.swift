@@ -529,11 +529,15 @@ extension ChannelGroup: Backupable {
         return model
     }
     static func key(of backup: Backup) -> String { backup.groupId }
-    /// Channels in either copy stay in the group.
+    /// Channels in either copy stay in the group (each a record of its own; see `GroupMember`).
     func merge(_ backup: Backup) -> Bool {
-        let merged = Set(channelIds).union(backup.channelIds)
-        guard merged.count > channelIds.count else { return false }
-        channelIds = merged.sorted()
+        let missing = Set(backup.channelIds).subtracting(channelIds)
+        guard !missing.isEmpty else { return false }
+        if let context = modelContext {
+            context.setChannels(channelIds + missing, in: self, before: channelIds)
+        } else {
+            channelIds = Set(channelIds).union(missing).sorted()
+        }
         return true
     }
 }

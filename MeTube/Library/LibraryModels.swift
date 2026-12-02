@@ -121,7 +121,8 @@ enum LibraryStore {
     /// The models, and their records from before encryption (moved across when found; see `Legacy`).
     static var schema: Schema { Schema(allModels) }
     static var allModels: [any PersistentModel.Type] {
-        models.map { $0 as any PersistentModel.Type } + Legacy.models.map { $0 as any PersistentModel.Type }
+        // (A group's member records are backed up as the group's list of channels.)
+        models.map { $0 as any PersistentModel.Type } + [GroupMember.self] + Legacy.models.map { $0 as any PersistentModel.Type }
     }
 
     static let cloudContainer = "iCloud.dev.metube.app"
@@ -348,6 +349,20 @@ enum LibraryStore {
         }
     }
 
+    /// A group without its marker (made, or last changed, before its channels had records of their own,
+    /// or restored from a backup): its list becomes records. Once only; true when something was added.
+    @discardableResult
+    static func moveMembers(of group: ChannelGroup, in context: ModelContext) -> Bool {
+        let records = context.memberRecords(of: group)
+        guard !records.contains(where: \.isMarker) else { return false }
+        context.insert(GroupMember(groupId: group.groupId, channelId: "", profileId: group.profileId))
+        let present = Set(records.map(\.channelId))
+        for id in Set(group.channelIds).subtracting(present) where !id.isEmpty {
+            context.insert(GroupMember(groupId: group.groupId, channelId: id, profileId: group.profileId))
+        }
+        return true
+    }
+
     static func mergeDuplicates(in context: ModelContext) {
         var changed = false
         func fold<M: LibraryCopy>(_ type: M.Type, reading properties: [PartialKeyPath<M>], key: (M) -> String, into merge: (M, M) -> Void = { _, _ in }) {
@@ -397,9 +412,27 @@ enum LibraryStore {
             if keeper.origin == nil { keeper.origin = other.origin }
         }
         // Groups: channels in either copy stay in the group.
-        fold(ChannelGroup.self, reading: [\.copyId, \.groupId], key: \.groupId) { keeper, other in
-            let both = Array(Set(keeper.channelIds).union(other.channelIds)).sorted()
-            if both != keeper.channelIds { keeper.channelIds = both }
+        // Groups made or changed by a version from before their channels had records of their own: moved
+        // into records first (a channel in either copy stays).
+        if let groups = try? context.fetch(FetchDescriptor<ChannelGroup>()) {
+            for group in groups where moveMembers(of: group, in: context) { changed = true }
+        }
+        fold(ChannelGroup.self, reading: [\.copyId, \.groupId], key: \.groupId)
+        // A channel put in a group on two devices: one record of it.
+        fold(GroupMember.self, reading: [\.copyId, \.profileId, \.groupId, \.channelId],
+             key: { $0.profileId + "/" + $0.groupId + "/" + $0.channelId }) { keeper, other in
+            if other.addedAt < keeper.addedAt { keeper.addedAt = other.addedAt }
+        }
+        // Each group's list, from its records: two devices' edits both count, whichever saved the list last.
+        if let groups = try? context.fetch(FetchDescriptor<ChannelGroup>()) {
+            var members: [String: Set<String>] = [:]
+            for record in (try? context.fetch(FetchDescriptor<GroupMember>())) ?? [] where !record.isMarker && !record.isDeleted {
+                members[record.profileId + "/" + record.groupId, default: []].insert(record.channelId)
+            }
+            for group in groups where !group.isDeleted {
+                let list = (members[group.profileId + "/" + group.groupId] ?? []).sorted()
+                if group.channelIds != list { group.channelIds = list; changed = true }
+            }
         }
         // The watch log: one of each sitting, as long as its longest copy.
         fold(WatchSession.self, reading: [\.copyId, \.sessionId], key: \.sessionId) { keeper, other in

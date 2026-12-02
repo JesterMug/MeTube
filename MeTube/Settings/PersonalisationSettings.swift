@@ -5,7 +5,7 @@ import SwiftUI
 /// Settings › Apple Intelligence: Personalisation, what's known, and getting to know you now.
 struct PersonalisationSection: View {
     @AppStorage(TasteProfile.enabledKey) private var enabled = true
-    @AppStorage(PrivateCloud.enabledKey) private var cloud = true
+    @AppStorage(PrivateCloud.enabledKey) private var cloud = false
     @AppStorage(AppleMusicLibrary.enabledKey) private var appleMusic = false
     #if os(macOS)
     @State private var showing = false
@@ -708,12 +708,12 @@ private struct TasteSkillPage: View {
 #endif
 
 /// Private Cloud Compute: Apple's larger model, for the profile. Used only once Apple has granted
-/// KoTube its entitlement, and only while it's switched on.
+/// KoTube its entitlement, and only once it's been switched on: it starts off.
 enum PrivateCloud {
     static let enabledKey = "intelligence.privateCloud"
     /// Apple's answer is awaited: nothing is sent until it's granted.
     static let isGranted = false
-    static var isOn: Bool { isGranted && (UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true) }
+    static var isOn: Bool { isGranted && UserDefaults.standard.bool(forKey: enabledKey) }
 }
 
 extension View {

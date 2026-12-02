@@ -270,8 +270,9 @@ struct WelcomeView: View {
     private var whatsNew: [Feature] {
         let titles = Set(Self.news(since: seenBefore))
         let unseen = Self.everythingNew.filter { titles.contains($0.title) }
-        // All of the newest update's news; older things only if there's room (six).
-        let newest = unseen.filter { $0.since == WhatsNew.introducedIn }.count
+        // All of the newest update's news (0.42.0 and 0.42.1 alike); older things only if there's room (six).
+        let series = WhatsNew.introducedIn.split(separator: ".").prefix(2)
+        let newest = unseen.filter { $0.since.split(separator: ".").prefix(2) == series }.count
         return Array(unseen.prefix(max(6, newest)))
     }
 

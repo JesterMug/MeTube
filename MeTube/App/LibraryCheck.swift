@@ -1307,12 +1307,14 @@ extension EngineCheck {
                 TasteSignals.remove("Chess", profile: learner)
                 TastePassedOver.note("passedover1", profile: learner, now: .now)
                 MixNames.restore(["Night Drive"], learner)
+                MusicMixModel.restoreRemoved(["mixgone0001": .now], profile: learner)
                 VideoNotes.add(VideoNote(kind: "explainer", topics: ["chess"], moods: ["funny"], energy: 1, seriousness: 1, isDark: false), for: noteId)
                 TakeoutImporter.Snapshot(importedAt: .now, subscriptions: ["UCalpha"], playlists: [:]).save(profile: learner)
                 let packed = try LibraryBackup.encoder().encode(LibraryBackup.Learned.current(profiles: [learner]))
                 TasteSignals.erase(learner)
                 TastePassedOver.erase(learner)
                 MixNames.forget(learner)
+                MusicMixModel.forgetRemoved(profile: learner)
                 VideoNotes.forgetAll()
                 // (As on a new device, where nothing was ever erased.)
                 let fresh = TasteProfile.folder.appending(path: "signals-\(learner).json")
@@ -1324,6 +1326,7 @@ extension EngineCheck {
                 expect("learned: what was said and removed come back", [TasteSignals.load(learner).said.first?.videoId ?? "-", TasteSignals.load(learner).removed.first?.lowercased() ?? "-"], [noteId, "chess"])
                 expect("learned: notes, passed over, mix names, the last import come back",
                        [VideoNotes.of(noteId)?.topics.first ?? "-", TastePassedOver.everything(learner).keys.first ?? "-", MixNames.used(learner).first ?? "-", learned.takeout[learner]?.subscriptions?.first ?? "-"], ["chess", "passedover1", "Night Drive", "UCalpha"])
+                expect("learned: songs taken out of mixes come back", Array(MusicMixModel.removed(learner).keys), ["mixgone0001"])
                 learned.restore()
                 expect("learned: restoring again adds nothing", [TasteSignals.load(learner).said.count, MixNames.used(learner).count], [1, 1])
                 // Erased here: a backup from before doesn't undo it.
@@ -1333,6 +1336,7 @@ extension EngineCheck {
                 for name in ["signals-\(learner).json", "passed-\(learner).json"] { try? FileManager.default.removeItem(at: TasteProfile.folder.appending(path: name)) }
                 TasteSignals.reread(learner)
                 MixNames.forget(learner)
+                MusicMixModel.forgetRemoved(profile: learner)
                 let old = String(decoding: data, as: UTF8.self).replacingOccurrences(of: "\"learned\"", with: "\"unknownLater\"")
                 expect("a backup from before any of that still restores", (try? LibraryBackup.decoder().decode(LibraryBackup.self, from: Data(old.utf8)))?.learned == nil, true)
                 // Every choice made in Settings.

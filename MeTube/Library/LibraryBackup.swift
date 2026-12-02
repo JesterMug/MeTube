@@ -39,6 +39,8 @@ struct LibraryBackup: Sendable {
         #endif
         /// Names its music mixes have had.
         var mixNames: [String: [String]]?
+        /// Songs taken out of mixes by hand, with when.
+        var mixRemoved: [String: [String: Date]]?
 
         static func current(profiles: [String]) -> Learned {
             var learned = Learned(notes: VideoNotes.packed())
@@ -52,6 +54,8 @@ struct LibraryBackup: Sendable {
                 #endif
                 let names = MixNames.used(profile)
                 if !names.isEmpty { learned.mixNames = (learned.mixNames ?? [:]).merging([profile: names]) { $1 } }
+                let removed = MusicMixModel.removed(profile)
+                if !removed.isEmpty { learned.mixRemoved = (learned.mixRemoved ?? [:]).merging([profile: removed]) { $1 } }
             }
             return learned
         }
@@ -73,6 +77,7 @@ struct LibraryBackup: Sendable {
             }
             #endif
             for (profile, names) in mixNames ?? [:] { MixNames.restore(names, profile) }
+            for (profile, removed) in mixRemoved ?? [:] { MusicMixModel.restoreRemoved(removed, profile: profile) }
         }
     }
 

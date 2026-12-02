@@ -605,11 +605,19 @@ final class MusicMixModel {
     }
 
     private static let leftOut: TimeInterval = 30 * 86_400
-    private static func removedKey(_ profile: String) -> String { "mix.removed.\(profile)" }
+    nonisolated private static func removedKey(_ profile: String) -> String { "mix.removed.\(profile)" }
     /// Songs taken out of mixes, with when.
-    static func removed(_ profile: String) -> [String: Date] {
+    nonisolated static func removed(_ profile: String) -> [String: Date] {
         ((UserDefaults.standard.dictionary(forKey: removedKey(profile)) as? [String: Double]) ?? [:]).mapValues(Date.init(timeIntervalSince1970:))
     }
+    nonisolated static func forgetRemoved(profile: String) { UserDefaults.standard.removeObject(forKey: removedKey(profile)) }
+
+    /// A backup's: the later of each song's two dates.
+    nonisolated static func restoreRemoved(_ theirs: [String: Date], profile: String) {
+        let merged = removed(profile).merging(theirs) { max($0, $1) }
+        UserDefaults.standard.set(merged.mapValues(\.timeIntervalSince1970), forKey: removedKey(profile))
+    }
+
     /// Those still left out.
     private static func leftOutIds(_ profile: String) -> Set<String> {
         Set(removed(profile).filter { Date.now.timeIntervalSince($0.value) < leftOut }.keys)

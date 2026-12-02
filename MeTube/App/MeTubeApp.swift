@@ -236,6 +236,8 @@ struct MeTubeApp: App {
                     again = false
                     try? await Task.sleep(for: .seconds(8))
                     await maintenance.mergeDuplicates()
+                    // Records seen missing from iCloud before this import: sent again now (see `LibraryGuard`).
+                    await LibraryGuard.followUpIfWaiting()
                 } while again
                 pending = nil
             }
@@ -384,7 +386,7 @@ final class AppState {
     /// Merges a backup file into the library and restores its settings.
     /// `applyingSettings`: false for an automatic backup, whose settings are only this device's own
     /// from that day (the library is what's being put back).
-    func restoreBackup(from url: URL, applyingSettings: Bool = true) {
+    func restoreBackup(from url: URL, applyingSettings: Bool = true, deletingAfter: Bool = false) {
         guard libraryWork == nil else { return }
         libraryWork = "Restoring…"
         Task {
@@ -394,7 +396,9 @@ final class AppState {
             do {
                 let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
                 guard size <= LibraryBackup.maximumSize else { throw LibraryBackup.BackupError.tooLarge }
-                let data = try await Task.detached { try Data(contentsOf: url, options: .mappedIfSafe) }.value
+                let data = try await Task.detached { try Data(contentsOf: url) }.value
+                // (A copy made for this restore: gone once read.)
+                if deletingAfter { try? FileManager.default.removeItem(at: url) }
                 let (result, preferences) = try await LibraryMaintenance.background().restore(data)
                 if applyingSettings { LibraryBackup.apply(preferences) }
                 await GetToKnow.shared.libraryRestored()

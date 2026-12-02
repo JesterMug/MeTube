@@ -216,6 +216,8 @@ struct HistoryView: View {
         }
         .navigationTitle("History")
         .onReceive(NotificationCenter.libraryShapeChanged) { listStamp += 1 }
+        .onReceive(NotificationCenter.default.publisher(for: CloudSync.didSettle)) { _ in listStamp += 1 }
+        .onReceive(NotificationCenter.libraryChanged) { savedStamp += 1 }
         // The log is read off the main thread, when a video joins or leaves History.
         // (And when iCloud brings anything in: another device's sittings come with it.)
         .task(id: "\(records.count)|\(records.first?.videoId ?? "")|\(removals)|\(listStamp)") {
@@ -435,14 +437,9 @@ struct HistoryView: View {
     /// Each day a video was watched, newest first: the days in the log, and the day History has for it.
     /// Worked out once for each state of the list, however often it's asked for in a pass.
     private var entries: [HistoryEntry] {
-        // Every video and when it was last watched: one watched again on another device moves up from
-        // the middle of the list, which the first and last alone never showed (it stayed under its old day).
-        var hasher = Hasher()
-        for record in records {
-            hasher.combine(record.videoId)
-            hasher.combine(record.lastWatched)
-        }
-        let stamp = "\(records.count)|\(hasher.finalize())|\(daysStamp)|\(listStamp)"
+        // (`savedStamp`: any save or import. One watched again on another device moves up from the middle
+        // of the list, which the first and last alone never showed: it stayed under its old day.)
+        let stamp = "\(records.count)|\(records.first?.videoId ?? "")|\(savedStamp)|\(daysStamp)|\(listStamp)"
         if cache.stamp == stamp { return cache.entries }
         let calendar = Calendar.current
         var all: [HistoryEntry] = []
@@ -478,6 +475,8 @@ struct HistoryView: View {
     @State private var cache = EntryCache()
     /// Bumped whenever `days` changes.
     @State private var daysStamp = 0
+    /// Bumped by every save and import: a record can change anywhere in the list.
+    @State private var savedStamp = 0
     /// Bumped when the library changes shape (a merge can swap one record for another and leave the count as it was).
     @State private var listStamp = 0
 
@@ -585,7 +584,11 @@ struct HistoryView: View {
         withAnimation(.smooth) {
             WatchLog.leave(records.prefix(200).map(\.videoId))
             NowWatching.shared.removedAll(profile: Profiles.currentId)
-            try? context.delete(model: WatchRecord.self, where: WatchRecord.inProfile)
+            do {
+                try context.delete(model: WatchRecord.self, where: WatchRecord.inProfile)
+            } catch {
+                Log.library.error("History not cleared: \(String(describing: error), privacy: .public)")
+            }
             WatchLog.forget(videoIds: nil, in: context)
             Task {
                 await AppleMusic.shared.forgetAll()

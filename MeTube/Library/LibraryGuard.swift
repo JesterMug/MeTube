@@ -66,6 +66,8 @@ enum LibraryGuard {
     struct CheckUp: Sendable, Equatable {
         /// What iCloud lacked and was sent again, by kind ("channels", "playlists"…).
         var resent: [String: Int] = [:]
+        /// Seen missing for the first time: sent once an import has worked since (see `pending`).
+        var waiting = 0
         var total: Int { resent.values.reduce(0, +) }
     }
 
@@ -96,35 +98,62 @@ enum LibraryGuard {
         guard LibraryStore.isSyncing, LibraryStore.hasCloudEntitlement else { return }
         let last = UserDefaults.standard.double(forKey: checkedKey)
         guard Date.now.timeIntervalSince1970 - last > 20 * 3600 else { return }
-        if (try? await checkUp()) != nil { UserDefaults.standard.set(Date.now.timeIntervalSince1970, forKey: checkedKey) }
+        do {
+            _ = try await checkUp()
+            UserDefaults.standard.set(Date.now.timeIntervalSince1970, forKey: checkedKey)
+        } catch {
+            Log.sync.error("iCloud check-up didn't run: \(String(describing: error), privacy: .public)")
+        }
     }
 
-    /// Compares this device's library with iCloud's copy and sends again what iCloud lacks.
+    /// What iCloud was found to lack, and when it was first seen missing: sent again only once an
+    /// import that began after that has worked. That import brought in every change made anywhere
+    /// before it, deletions included, so whatever is still here and still missing was never sent, not
+    /// deleted on another device on its way here.
+    private static let pendingKey = "libraryGuard.pending"
+
+    private static var pending: [String: Double] {
+        get { UserDefaults.standard.dictionary(forKey: pendingKey) as? [String: Double] ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: pendingKey) }
+    }
+
+    /// Compares this device's library with iCloud's copy, and sends again what iCloud lacked both now
+    /// and before an import that has worked since. What's newly missing waits for the next look.
     @MainActor static func checkUp() async throws -> CheckUp {
         guard LibraryStore.isSyncing, LibraryStore.hasCloudEntitlement else { return CheckUp() }
         let container = LibraryStore.shared
         await CloudSync.shared.waitUntilQuiet()
-        let first = missing(local: await localKeys(in: container), remote: try await remoteKeys())
-        guard !first.isEmpty else {
-            Log.sync.info("iCloud check-up: iCloud has everything")
-            return CheckUp()
-        }
-        // Missing both times, with imports quiet in between: not a deletion on its way here.
-        try? await Task.sleep(for: .seconds(10))
-        await CloudSync.shared.waitUntilQuiet()
-        let second = missing(local: await localKeys(in: container), remote: try await remoteKeys())
+        let found = missing(local: await localKeys(in: container), remote: try await remoteKeys())
+        let imported = CloudSync.shared.lastImportBegan.timeIntervalSince1970
+        let now = Date.now.timeIntervalSince1970
+        var waiting: [String: Double] = [:]
         var wanted: [String: Set<String>] = [:]
-        for kind in kinds {
-            let keys = (first[kind.type] ?? []).intersection(second[kind.type] ?? [])
-            if !keys.isEmpty { wanted[kind.type] = keys }
+        let before = pending
+        for (type, keys) in found {
+            for key in keys {
+                let id = type + "|" + key
+                if let seen = before[id], seen < imported {
+                    wanted[type, default: []].insert(key)
+                } else {
+                    waiting[id] = before[id] ?? now
+                }
+            }
         }
+        pending = waiting
+        if !waiting.isEmpty { Log.sync.info("iCloud check-up: \(waiting.count, privacy: .public) records to look at again after the next import") }
         let report = await Task.detached(priority: .utility) { resend(wanted, in: container) }.value
         if report.total > 0 {
             Log.sync.notice("iCloud check-up: sent again \(report.resent.map { "\($0.value) \($0.key)" }.sorted().joined(separator: ", "), privacy: .public)")
-        } else {
+        } else if waiting.isEmpty {
             Log.sync.info("iCloud check-up: iCloud has everything")
         }
-        return report
+        return CheckUp(resent: report.resent, waiting: waiting.count)
+    }
+
+    /// Something was seen missing and an import has worked since: looked at again now, not tomorrow.
+    @MainActor static func followUpIfWaiting() async {
+        guard let oldest = pending.values.min(), oldest < CloudSync.shared.lastImportBegan.timeIntervalSince1970 else { return }
+        _ = try? await checkUp()
     }
 
     /// Settings › Repair iCloud Sync: what's new from the other devices brought in, copies made one,
@@ -145,7 +174,10 @@ enum LibraryGuard {
         await maintenance.syncSignals(profile: profile)
         await maintenance.syncNotes(profile: profile, ids: await maintenance.readableIds(profile: profile))
         UserDefaults.standard.set(Date.now.timeIntervalSince1970, forKey: checkedKey)
-        guard report.total > 0 else { return "Everything on this device is in iCloud." }
+        guard report.total > 0 else {
+            return report.waiting > 0 ? "Some of this device's library isn't in iCloud yet. It's sent once iCloud has brought in your other devices' latest changes."
+                : "Everything on this device is in iCloud."
+        }
         return "Sent to iCloud again: " + report.resent.sorted { $0.key < $1.key }.map { "\($0.value) \($0.key)" }.joined(separator: ", ") + "."
     }
 
@@ -165,6 +197,13 @@ enum LibraryGuard {
                 let parts = kind.fields.map { field in
                     (record.encryptedValues["CD_" + field] as? String) ?? (record["CD_" + field] as? String) ?? ""
                 }
+                // Its own fields unreadable (only a profile, or nothing): iCloud has it, but which it is
+                // can't be told. Nothing of that kind is sent again (see `unreadable`).
+                let own = zip(kind.fields, parts).filter { $0.0 != "profileId" && $0.0 != "channelId" || kind.type != "SealedGroupMember" && $0.0 != "profileId" }
+                if own.allSatisfy({ $0.1.isEmpty }) {
+                    keys[unreadable + kind.type, default: []].insert("")
+                    continue
+                }
                 keys[kind.type, default: []].insert(parts.joined(separator: "/"))
             }
             token = page.changeToken
@@ -173,10 +212,19 @@ enum LibraryGuard {
         return keys
     }
 
-    /// This device's keys iCloud doesn't have, by type.
+    /// Marks, in the remote keys, a kind with records whose keys couldn't be read.
+    private static let unreadable = "?"
+
+    /// This device's keys iCloud doesn't have, by type. A kind iCloud has records of that couldn't be
+    /// read (its encryption keys changed, say) is left alone: everything of it would look missing, and
+    /// all of it would be sent again for nothing.
     private static func missing(local: [String: Set<String>], remote: [String: Set<String>]) -> [String: Set<String>] {
         var found: [String: Set<String>] = [:]
         for kind in kinds {
+            if remote[unreadable + kind.type] != nil {
+                Log.sync.notice("iCloud check-up: \(kind.noun, privacy: .public) in iCloud couldn't be read; left alone")
+                continue
+            }
             let gone = (local[kind.type] ?? []).subtracting(remote[kind.type] ?? [])
             if !gone.isEmpty { found[kind.type] = gone }
         }

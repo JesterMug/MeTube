@@ -14,11 +14,17 @@ final class CloudSync {
     static let shared = CloudSync()
     /// iCloud has brought another device's changes into the library (posted once per import).
     nonisolated static let didImport = Notification.Name("CloudSync.didImport")
+    /// A moment after an import, once the interface's own copy of the library has it: for screens that
+    /// keep something worked out from it (History's rows).
+    nonisolated static let didSettle = Notification.Name("CloudSync.didSettle")
 
     private var watching: Task<Void, Never>?
     /// Imports under way, by the event's identifier.
     private var running = Set<UUID>()
     private var finishedAny = false
+    /// When the latest import that worked had begun: what it brought in includes every change made
+    /// anywhere before then (deletions too).
+    private(set) var lastImportBegan = Date.distantPast
     private var lastActivity = ContinuousClock.now
 
     /// Starts listening (once). Without iCloud there is nothing to wait for.
@@ -27,11 +33,11 @@ final class CloudSync {
         watching = Task { [weak self] in
             let events = NotificationCenter.default
                 .notifications(named: NSPersistentCloudKitContainer.eventChangedNotification)
-                .compactMap { note -> (id: UUID, ended: Bool, delivered: Bool, export: Bool)? in
+                .compactMap { note -> (id: UUID, ended: Bool, delivered: Bool, export: Bool, began: Date)? in
                     guard let event = note.userInfo?[NSPersistentCloudKitContainer.eventNotificationUserInfoKey] as? NSPersistentCloudKitContainer.Event else { return nil }
                     // Every finished send and fetch goes in the sync log, with why when it failed.
                     if event.endDate != nil { CloudSync.log(event) }
-                    return (event.identifier, event.endDate != nil, event.type == .import && event.succeeded, event.type == .export)
+                    return (event.identifier, event.endDate != nil, event.type == .import && event.succeeded, event.type == .export, event.startDate)
                 }
             for await event in events {
                 guard let self else { return }
@@ -45,6 +51,7 @@ final class CloudSync {
                     // delivered nothing, and the library is no more complete than before it.
                     if event.delivered {
                         self.finishedAny = true
+                        self.lastImportBegan = max(self.lastImportBegan, event.began)
                         self.announceImport()
                     }
                 } else {
@@ -56,16 +63,16 @@ final class CloudSync {
 
     private var settling: Task<Void, Never>?
 
-    /// What iCloud brought in is in the store: said at once, and once more a moment later. The
-    /// interface's own copy of the library takes the import in on its own schedule, and a screen
-    /// that rebuilt itself at the first signal from what it still had would keep that until the next.
+    /// What iCloud brought in is in the store: said at once, and a moment later that it has settled. The
+    /// interface's own copy of the library takes the import in on its own schedule, and a screen that
+    /// rebuilt itself at the first signal from what it still had would keep that until the next.
     private func announceImport() {
         NotificationCenter.default.post(name: CloudSync.didImport, object: nil)
         settling?.cancel()
         settling = Task {
             try? await Task.sleep(for: .milliseconds(1500))
             guard !Task.isCancelled else { return }
-            NotificationCenter.default.post(name: CloudSync.didImport, object: nil)
+            NotificationCenter.default.post(name: CloudSync.didSettle, object: nil)
         }
     }
 

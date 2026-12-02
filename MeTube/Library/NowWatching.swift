@@ -16,15 +16,17 @@ import UIKit
 /// changed. A note is applied only when it's newer than what History has: the library's copy, when
 /// it arrives, says the same thing (and duplicates are folded together as before).
 ///
-/// Personal details are encrypted (as the library's are), and a note's name is a digest, not the
-/// video's ID. Notes older than three days are tidied away. Videos taken out of History are never
-/// brought back by a late note.
+/// Taking a video out of History (or clearing it) leaves a note too, saying so, in place of the
+/// video's: every device then knows not to bring it back from an earlier note, even one that was
+/// offline when it happened. Notes not sent yet (no connection) are kept on the device and sent
+/// later. Personal details are encrypted (as the library's are), a note's name is a digest, not the
+/// video's ID, and notes older than three days are tidied away.
 @MainActor
 final class NowWatching {
     static let shared = NowWatching()
 
     /// What a note says.
-    struct Place: Equatable, Sendable {
+    struct Place: Equatable, Sendable, Codable {
         var videoId: String
         var profile: String
         var title: String
@@ -33,6 +35,8 @@ final class NowWatching {
         var length: Int?
         var position: Double
         var watchedAt: Date
+        /// Taken out of History at `watchedAt` (with `videoId` "*", all of the profile's History).
+        var removed = false
     }
 
     /// Only where the app is signed for iCloud and the library syncs: CloudKit traps in a build that
@@ -47,113 +51,158 @@ final class NowWatching {
     private static let zoneKey = "nowWatching.zone"
     private static let tokenKey = "nowWatching.token"
     private static let removedKey = "nowWatching.removed"
+    private static let outboxKey = "nowWatching.outbox"
+    private static let subscribedKey = "nowWatching.subscribed"
+    private static let sweptKey = "nowWatching.swept"
     /// How long a note is kept: long enough for a device that's been off for a weekend.
     static let keptFor: TimeInterval = 3 * 86_400
 
-    private init() {}
+    private init() {
+        // Another Apple Account: what's known of the old one's zone no longer holds.
+        NotificationCenter.default.addObserver(forName: .CKAccountChanged, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { NowWatching.forgetZone(keepingOutbox: false) }
+        }
+    }
 
     // MARK: Writing
 
-    private var pending: [String: Place] = [:]
     private var sending: Task<Void, Never>?
 
-    /// Leaves a note for the other devices (gathered for a moment: a pause and a close come together).
-    func note(_ place: Place) {
-        guard isAvailable, !place.videoId.isEmpty else { return }
-        pending[Self.key(place.profile, place.videoId)] = place
-        guard sending == nil else { return }
+    /// Leaves a note for the other devices. Gathered for a moment (a pause and a close come together),
+    /// or sent at once when `now` (the app going to the background). Kept until it's been sent.
+    func note(_ place: Place, now: Bool = false) {
+        guard isAvailable, !place.videoId.isEmpty, place.removed || !Self.isRemoved(place) else { return }
+        var outbox = Self.outbox
+        outbox[Self.key(place.profile, place.videoId)] = place
+        Self.outbox = outbox
+        flush(after: now ? 0 : 0.8)
+    }
+
+    /// Sends what's waiting, after `delay` seconds (calls meanwhile join it).
+    func flush(after delay: Double = 0) {
+        guard isAvailable, sending == nil, !Self.outbox.isEmpty else { return }
         sending = Task {
-            try? await Task.sleep(for: .milliseconds(800))
-            let places = Array(pending.values)
-            pending.removeAll()
+            if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
+            await sendWaiting()
             sending = nil
-            await send(places)
         }
     }
 
-    private func send(_ places: [Place]) async {
-        guard !places.isEmpty else { return }
-        let records = places.map(Self.record)
-        do {
-            try await ensureZone()
-            _ = try await database.modifyRecords(saving: records, deleting: [], savePolicy: .allKeys, atomically: false)
-        } catch let error as CKError where error.code == .zoneNotFound || error.code == .userDeletedZone {
-            UserDefaults.standard.removeObject(forKey: Self.zoneKey)
-            Log.sync.info("watching notes: zone gone, made again")
-            try? await ensureZone()
-            _ = try? await database.modifyRecords(saving: records, deleting: [], savePolicy: .allKeys, atomically: false)
-        } catch {
-            Log.sync.info("watching notes: not sent: \(String(describing: error), privacy: .public)")
+    private func sendWaiting() async {
+        #if os(iOS)
+        // Sent even as the app goes to the background.
+        let work = UIApplication.shared.beginBackgroundTask(withName: "Watching notes")
+        defer { if work != .invalid { UIApplication.shared.endBackgroundTask(work) } }
+        #endif
+        for attempt in 0..<2 {
+            let waiting = Self.outbox
+            guard !waiting.isEmpty else { return }
+            do {
+                try await ensureZone()
+                let records = waiting.values.map(Self.record)
+                let (saved, _) = try await database.modifyRecords(saving: records, deleting: [], savePolicy: .allKeys, atomically: false)
+                var outbox = Self.outbox
+                var zoneGone = false
+                for (key, place) in waiting {
+                    let id = CKRecord.ID(recordName: Self.name(place.profile, place.videoId), zoneID: Self.zoneID)
+                    switch saved[id] {
+                    case .success:
+                        // (Unless a newer one for it came while this was on its way.)
+                        if outbox[key] == place { outbox[key] = nil }
+                    case .failure(let error):
+                        if (error as? CKError)?.code == .zoneNotFound || (error as? CKError)?.code == .userDeletedZone { zoneGone = true }
+                        Log.sync.info("watching notes: one not sent: \(String(describing: error), privacy: .public)")
+                    case nil: break
+                    }
+                }
+                Self.outbox = outbox
+                guard zoneGone, attempt == 0 else { return }
+                Self.forgetZone(keepingOutbox: true)
+            } catch let error as CKError where (error.code == .zoneNotFound || error.code == .userDeletedZone) && attempt == 0 {
+                Self.forgetZone(keepingOutbox: true)
+            } catch {
+                // (Kept, and sent with the next note or look.)
+                Log.sync.info("watching notes: not sent: \(String(describing: error), privacy: .public)")
+                return
+            }
         }
     }
 
-    /// Taken out of History here: its note goes, and a note that arrives later for an earlier watch
-    /// doesn't bring it back.
+    /// Taken out of History here: a note saying so takes the video's place, so no device brings it
+    /// back from an earlier note.
     func removed(_ videoIds: [String], profile: String) {
         guard !videoIds.isEmpty else { return }
         var removed = Self.removedAt
-        for id in videoIds { removed[Self.key(profile, id)] = Date.now.timeIntervalSince1970 }
+        let now = Date.now
+        for id in videoIds { removed[Self.key(profile, id)] = now.timeIntervalSince1970 }
         Self.removedAt = removed
-        guard isAvailable else { return }
-        let ids = videoIds.map { CKRecord.ID(recordName: Self.name(profile, $0), zoneID: Self.zoneID) }
-        Task { _ = try? await database.modifyRecords(saving: [], deleting: ids, savePolicy: .allKeys, atomically: false) }
+        for id in videoIds {
+            note(Place(videoId: id, profile: profile, title: "", position: 0, watchedAt: now, removed: true), now: true)
+        }
     }
 
-    /// History cleared, or a profile emptied: every note of that profile goes.
+    /// History cleared, or a profile emptied: one note for all of it.
     func removedAll(profile: String) {
         var removed = Self.removedAt
-        removed[Self.key(profile, "*")] = Date.now.timeIntervalSince1970
+        let now = Date.now
+        removed[Self.key(profile, "*")] = now.timeIntervalSince1970
         Self.removedAt = removed
-        guard isAvailable else { return }
-        Task {
-            let places = (try? await fetchAll()) ?? []
-            let ids = places.filter { $0.place.profile == profile }.map(\.id)
-            guard !ids.isEmpty else { return }
-            _ = try? await database.modifyRecords(saving: [], deleting: ids, savePolicy: .allKeys, atomically: false)
-        }
+        Self.outbox = Self.outbox.filter { $0.value.profile != profile }
+        note(Place(videoId: "*", profile: profile, title: "", position: 0, watchedAt: now, removed: true), now: true)
     }
 
     // MARK: Reading
 
     private var refreshing: Task<Bool, Never>?
-    private var lastRefresh = Date.distantPast
+    /// Asked for again while a look was under way (it may have read before the change): one more after.
+    private var again = false
 
-    /// Reads what's new since the last look and applies it. True when History changed. Calls made
-    /// while one runs share it; one within a second of the last is skipped.
+    /// Reads what's new since the last look and applies it, and sends anything waiting. True when
+    /// History changed. A call made while one runs waits for it and for one more look after it, so
+    /// nothing told of meanwhile is missed.
     @discardableResult
     func refresh(into context: ModelContext? = nil) async -> Bool {
         guard isAvailable else { return false }
-        if let refreshing { return await refreshing.value }
-        guard Date.now.timeIntervalSince(lastRefresh) > 1 else { return false }
+        flush()
+        if let refreshing {
+            again = true
+            return await refreshing.value
+        }
         let context = context ?? LibraryStore.shared.mainContext
-        let task = Task { await load(into: context) }
+        let task = Task {
+            var changed = false
+            repeat {
+                again = false
+                if await load(into: context) { changed = true }
+            } while again
+            return changed
+        }
         refreshing = task
         let changed = await task.value
         refreshing = nil
-        lastRefresh = .now
+        await sweepIfDue()
         return changed
     }
 
     private func load(into context: ModelContext) async -> Bool {
         do {
             try await ensureZone()
-            let (places, stale, token) = try await changes(since: Self.token)
-            let changed = Self.apply(places, removed: Self.removedAt, in: context)
+            let (places, token) = try await changes(since: Self.token)
+            var removed = Self.removedAt
+            let changed = Self.apply(places, removed: &removed, in: context)
+            Self.removedAt = removed
             if changed {
-                context.saveOrLog()
+                // (Not read again only once it's kept: a refused save is read again next time.)
+                guard context.saveOrLog() else { return false }
                 NotificationCenter.default.post(name: CloudSync.didImport, object: nil)
             }
             Self.token = token
-            if !stale.isEmpty {
-                _ = try? await database.modifyRecords(saving: [], deleting: stale, savePolicy: .allKeys, atomically: false)
-            }
             return changed
         } catch let error as CKError where error.code == .changeTokenExpired {
             Self.token = nil
             return false
         } catch let error as CKError where error.code == .zoneNotFound || error.code == .userDeletedZone {
-            UserDefaults.standard.removeObject(forKey: Self.zoneKey)
-            Self.token = nil
+            Self.forgetZone(keepingOutbox: true)
             return false
         } catch {
             Log.sync.info("watching notes: not read: \(String(describing: error), privacy: .public)")
@@ -161,46 +210,70 @@ final class NowWatching {
         }
     }
 
-    /// The notes changed since `token`, and those old enough to tidy away.
-    private func changes(since token: CKServerChangeToken?) async throws -> (places: [Place], stale: [CKRecord.ID], token: CKServerChangeToken?) {
-        var places: [Place] = [], stale: [CKRecord.ID] = []
+    /// The notes changed since `token`.
+    private func changes(since token: CKServerChangeToken?) async throws -> (places: [Place], token: CKServerChangeToken?) {
+        var places: [Place] = []
         var token = token, more = true
         while more {
             let page = try await database.recordZoneChanges(inZoneWith: Self.zoneID, since: token)
-            for (id, result) in page.modificationResultsByID {
-                guard let record = try? result.get().record, let place = Self.place(from: record) else { continue }
-                if Date.now.timeIntervalSince(place.watchedAt) > Self.keptFor { stale.append(id) } else { places.append(place) }
+            for (_, result) in page.modificationResultsByID {
+                if let record = try? result.get().record, let place = Self.place(from: record) { places.append(place) }
             }
             token = page.changeToken
             more = page.moreComing
         }
-        return (places, stale, token)
+        return (places, token)
     }
 
-    private func fetchAll() async throws -> [(id: CKRecord.ID, place: Place)] {
-        var found: [(id: CKRecord.ID, place: Place)] = []
+    /// Once a day: notes older than three days go (each device's look only sees what changed since its
+    /// last, so old ones would otherwise stay for good).
+    private func sweepIfDue() async {
+        let last = UserDefaults.standard.double(forKey: Self.sweptKey)
+        guard Date.now.timeIntervalSince1970 - last > 86_400 else { return }
+        UserDefaults.standard.set(Date.now.timeIntervalSince1970, forKey: Self.sweptKey)
+        var stale: [CKRecord.ID] = []
         var token: CKServerChangeToken?, more = true
-        while more {
-            let page = try await database.recordZoneChanges(inZoneWith: Self.zoneID, since: token)
-            for (id, result) in page.modificationResultsByID {
-                if let record = try? result.get().record, let place = Self.place(from: record) { found.append((id, place)) }
+        do {
+            while more {
+                let page = try await database.recordZoneChanges(inZoneWith: Self.zoneID, since: token)
+                for (id, result) in page.modificationResultsByID {
+                    guard let date = (try? result.get().record)?["watchedAt"] as? Date else { continue }
+                    if Date.now.timeIntervalSince(date) > Self.keptFor { stale.append(id) }
+                }
+                token = page.changeToken
+                more = page.moreComing
             }
-            token = page.changeToken
-            more = page.moreComing
+            guard !stale.isEmpty else { return }
+            let (_, deleted) = try await database.modifyRecords(saving: [], deleting: stale, savePolicy: .allKeys, atomically: false)
+            let failed = deleted.values.filter { if case .failure = $0 { true } else { false } }.count
+            if failed > 0 { Log.sync.info("watching notes: \(failed, privacy: .public) old ones not tidied") }
+        } catch {
+            Log.sync.info("watching notes: not tidied: \(String(describing: error), privacy: .public)")
         }
-        return found
     }
 
     /// Notes applied to History: a video's newest copy takes a newer place; one that isn't there yet
-    /// is added, unless it was taken out here after that watch. True when anything changed (the caller
-    /// saves). Pure library work, so the checks can run it without iCloud.
-    static func apply(_ places: [Place], removed: [String: Double], in context: ModelContext) -> Bool {
+    /// is added, unless it was taken out after that watch (here, or anywhere: those notes are kept in
+    /// `removed`, which the caller keeps). True when anything changed (the caller saves). Pure library
+    /// work, so the checks can run it without iCloud.
+    static func apply(_ places: [Place], removed: inout [String: Double], in context: ModelContext) -> Bool {
+        // Taken out somewhere: known first, so an earlier watch in the same batch isn't put back.
+        for place in places where place.removed {
+            let key = key(place.profile, place.videoId)
+            removed[key] = max(removed[key] ?? 0, place.watchedAt.timeIntervalSince1970)
+        }
         var changed = false
-        for place in places {
-            let cutoff = max(removed[key(place.profile, place.videoId)] ?? 0, removed[key(place.profile, "*")] ?? 0)
-            guard place.watchedAt.timeIntervalSince1970 > cutoff else { continue }
+        for place in places where !place.removed {
+            guard !isRemoved(place, removed: removed) else { continue }
             let id = place.videoId, profile = place.profile
-            let copies = (try? context.fetch(FetchDescriptor<WatchRecord>(predicate: #Predicate { $0.videoId == id && $0.profileId == profile }))) ?? []
+            let copies: [WatchRecord]
+            do {
+                copies = try context.fetch(FetchDescriptor<WatchRecord>(predicate: #Predicate { $0.videoId == id && $0.profileId == profile }))
+            } catch {
+                // (Not known whether it's there: left for the next look rather than added twice.)
+                Log.sync.error("watching notes: History not read: \(String(describing: error), privacy: .public)")
+                continue
+            }
             if let newest = copies.max(by: { $0.lastWatched < $1.lastWatched }) {
                 // (Half a second's leeway: the same save seen twice, by two routes.)
                 guard place.watchedAt.timeIntervalSince(newest.lastWatched) > 0.5 else { continue }
@@ -219,6 +292,14 @@ final class NowWatching {
         return changed
     }
 
+    /// Whether a place is from before its video (or its whole profile) was taken out of History.
+    nonisolated static func isRemoved(_ place: Place, removed: [String: Double]) -> Bool {
+        let cutoff = max(removed[key(place.profile, place.videoId)] ?? 0, removed[key(place.profile, "*")] ?? 0)
+        return place.watchedAt.timeIntervalSince1970 <= cutoff
+    }
+
+    private static func isRemoved(_ place: Place) -> Bool { isRemoved(place, removed: removedAt) }
+
     // MARK: Told of changes
 
     /// Asks iCloud to say when the notes change (a silent notice), once.
@@ -229,7 +310,7 @@ final class NowWatching {
         #elseif os(macOS)
         NSApplication.shared.registerForRemoteNotifications()
         #endif
-        let key = "nowWatching.subscribed"
+        let key = Self.subscribedKey
         guard !UserDefaults.standard.bool(forKey: key) else { return }
         Task {
             do {
@@ -264,6 +345,14 @@ final class NowWatching {
         UserDefaults.standard.set(true, forKey: Self.zoneKey)
     }
 
+    /// The zone is gone (deleted, or another Apple Account): made again, and asked about again, next time.
+    private static func forgetZone(keepingOutbox: Bool) {
+        for key in [zoneKey, subscribedKey, tokenKey] { UserDefaults.standard.removeObject(forKey: key) }
+        if !keepingOutbox { UserDefaults.standard.removeObject(forKey: outboxKey) }
+        Log.sync.info("watching notes: zone to be made again")
+        if keepingOutbox { NowWatching.shared.listenForChanges() }
+    }
+
     nonisolated static func key(_ profile: String, _ videoId: String) -> String { profile + "/" + videoId }
 
     /// The note's name: a digest of profile and video, so neither is readable in it.
@@ -282,6 +371,7 @@ final class NowWatching {
         secret["position"] = place.position
         record["length"] = place.length
         record["watchedAt"] = place.watchedAt
+        record["removed"] = place.removed ? 1 : 0
         return record
     }
 
@@ -290,7 +380,8 @@ final class NowWatching {
         guard let videoId = secret["videoId"] as? String, !videoId.isEmpty, let profile = secret["profile"] as? String,
               let watchedAt = record["watchedAt"] as? Date, let position = secret["position"] as? Double, position.isFinite, position >= 0 else { return nil }
         return Place(videoId: videoId, profile: profile, title: secret["title"] as? String ?? "", author: secret["author"] as? String,
-                     channelId: secret["channelId"] as? String, length: record["length"] as? Int, position: position, watchedAt: watchedAt)
+                     channelId: secret["channelId"] as? String, length: record["length"] as? Int, position: position, watchedAt: watchedAt,
+                     removed: (record["removed"] as? Int ?? 0) != 0)
     }
 
     #if DEBUG
@@ -302,8 +393,10 @@ final class NowWatching {
         let sample = Place(videoId: "schemacheck", profile: "schema", title: "Schema", author: "Schema", channelId: "UCschema",
                            length: 60, position: 1, watchedAt: .now)
         let record = NowWatching.record(sample)
-        _ = try await database.modifyRecords(saving: [record], deleting: [], savePolicy: .allKeys, atomically: true)
-        _ = try await database.modifyRecords(saving: [], deleting: [record.recordID], savePolicy: .allKeys, atomically: true)
+        let (saved, _) = try await database.modifyRecords(saving: [record], deleting: [], savePolicy: .allKeys, atomically: true)
+        if case .failure(let error) = saved[record.recordID] { throw error }
+        let (_, deleted) = try await database.modifyRecords(saving: [], deleting: [record.recordID], savePolicy: .allKeys, atomically: true)
+        if case .failure(let error) = deleted[record.recordID] { throw error }
     }
     #endif
 
@@ -320,7 +413,20 @@ final class NowWatching {
         }
     }
 
-    /// When videos (or a whole profile, as "profile/*") were taken out of History here, for three days.
+    /// Notes not sent yet, by profile and video.
+    private static var outbox: [String: Place] {
+        get { UserDefaults.standard.data(forKey: outboxKey).flatMap { try? JSONDecoder().decode([String: Place].self, from: $0) } ?? [:] }
+        set {
+            // (Only the last three days' worth: an older one would be tidied away at once.)
+            let kept = newValue.filter { Date.now.timeIntervalSince($0.value.watchedAt) < keptFor }
+            if kept.isEmpty { UserDefaults.standard.removeObject(forKey: outboxKey) } else {
+                UserDefaults.standard.set(try? JSONEncoder().encode(kept), forKey: outboxKey)
+            }
+        }
+    }
+
+    /// When videos (or a whole profile, as "profile/*") were taken out of History, here or on another
+    /// device, for three days.
     static var removedAt: [String: Double] {
         get { UserDefaults.standard.dictionary(forKey: removedKey) as? [String: Double] ?? [:] }
         set {

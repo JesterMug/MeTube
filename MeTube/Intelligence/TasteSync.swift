@@ -110,6 +110,9 @@ extension LibraryMaintenance {
         guard let note = tasteNote(TasteSync.recordPeriod, profile),
               let theirs = try? JSONDecoder().decode(TasteProfile.self, from: note.payload), theirs.version == TasteProfile.version,
               !mine.ranks(above: theirs) else { return nil }
+        // A shared record left behind (built days before, from no more viewings than this one): the
+        // fresh one wins, or an old record that read more videos would keep newer watching out for good.
+        if mine.built.timeIntervalSince(theirs.built) > 2 * 86_400, mine.viewings >= theirs.viewings { return nil }
         // Made before the last word here (erased, a name taken out or put back, more or less like this):
         // it doesn't know of that yet, and would undo it. Its device makes another once it has heard.
         let signals = TasteSignals.load(profile)
@@ -168,9 +171,16 @@ extension LibraryMaintenance {
     /// here is told to them. (Once read, a video drops out of it on the next pass.)
     private func syncHeard(profile: String) {
         let row = tasteNote(TasteSync.heardPeriod, profile)
-        let theirs = row.flatMap { row in
-            (try? (row.payload as NSData).decompressed(using: .lzfse) as Data).flatMap { try? JSONDecoder().decode([String: VideoInside.Said].self, from: $0) }
-        } ?? [:]
+        var theirs: [String: VideoInside.Said] = [:]
+        if let row {
+            // A row this version can't read (another version's, or damaged) isn't written over: the
+            // other devices' waiting videos would go with it.
+            guard let read = (try? (row.payload as NSData).decompressed(using: .lzfse) as Data).flatMap({ try? JSONDecoder().decode([String: VideoInside.Said].self, from: $0) }) else {
+                Log.intelligence.info("heard captions row not readable here; left as it is")
+                return
+            }
+            theirs = read
+        }
         VideoNotes.learnHeard(theirs)
         let all = VideoNotes.waitingHeard()
         guard all != theirs else { return }

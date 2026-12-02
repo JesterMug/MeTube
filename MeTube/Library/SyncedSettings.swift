@@ -16,6 +16,9 @@ enum SyncedSettings {
                        "sponsorBlock.enabled", "playback.defaultSpeed", "autoplay", "notify.allChannels", "notify.urgent"]
     private static let prefix = "setting."
     private static let joinedKey = "syncedSettings.joined"
+    /// Each key's value as last sent or taken from iCloud: only what has changed here since is sent,
+    /// so a device that hasn't heard of a change elsewhere yet never sends its older value back over it.
+    private static let lastKey = "syncedSettings.last"
     private static var observers: [NSObjectProtocol] = []
     /// Being applied from iCloud: not sent straight back.
     private static var applying = false
@@ -26,17 +29,40 @@ enum SyncedSettings {
         observers.append(NotificationCenter.default.addObserver(forName: NSUbiquitousKeyValueStore.didChangeExternallyNotification,
                                                                 object: store, queue: .main) { note in
             let changed = note.userInfo?[NSUbiquitousKeyValueStoreChangedKeysKey] as? [String]
-            MainActor.assumeIsolated { pull(changed?.compactMap { $0.hasPrefix(prefix) ? String($0.dropFirst(prefix.count)) : nil }) }
+            let reason = note.userInfo?[NSUbiquitousKeyValueStoreChangeReasonKey] as? Int
+            MainActor.assumeIsolated {
+                pull(changed?.compactMap { $0.hasPrefix(prefix) ? String($0.dropFirst(prefix.count)) : nil })
+                // The first download from iCloud: joined now (see below).
+                if reason == NSUbiquitousKeyValueStoreInitialSyncChange { join() }
+            }
         })
         observers.append(NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { push() }
         })
         store.synchronize()
-        // Joining: what's in iCloud is taken first (chosen on another device), then this device's own
-        // choices fill in what iCloud doesn't have yet.
+        pull(nil)
+        if UserDefaults.standard.bool(forKey: joinedKey) {
+            push()
+        } else {
+            // Joining: what's in iCloud is taken first (chosen on another device), and this device's own
+            // choices are sent only after iCloud's first download has arrived, or after a while without one.
+            Task {
+                try? await Task.sleep(for: .seconds(20))
+                join()
+            }
+        }
+    }
+
+    private static func join() {
+        guard !UserDefaults.standard.bool(forKey: joinedKey) else { return }
         pull(nil)
         UserDefaults.standard.set(true, forKey: joinedKey)
         push()
+    }
+
+    private static var last: [String: Any] {
+        get { UserDefaults.standard.dictionary(forKey: lastKey) ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: lastKey) }
     }
 
     /// iCloud's values put here (nil: all of them).
@@ -45,21 +71,30 @@ enum SyncedSettings {
         let defaults = UserDefaults.standard
         applying = true
         defer { applying = false }
+        var seen = last
         for key in changed.map({ Set($0).intersection(keys) }).map(Array.init) ?? keys {
             guard let theirs = store.object(forKey: prefix + key) as? NSObject else { continue }
+            seen[key] = theirs
             if (defaults.object(forKey: key) as? NSObject) != theirs { defaults.set(theirs, forKey: key) }
             if key == "autoplay", let on = theirs as? Bool, PlayQueue.shared.autoplay != on { PlayQueue.shared.autoplay = on }
         }
+        last = seen
     }
 
-    /// This device's values sent to iCloud, where they differ.
+    /// What was changed here since it was last sent or taken, sent to iCloud.
     private static func push() {
         guard !applying, UserDefaults.standard.bool(forKey: joinedKey) else { return }
         let store = NSUbiquitousKeyValueStore.default
+        var seen = last
+        var sent = false
         for key in keys {
             guard let mine = UserDefaults.standard.object(forKey: key) as? NSObject else { continue }
-            if (store.object(forKey: prefix + key) as? NSObject) != mine { store.set(mine, forKey: prefix + key) }
+            guard (seen[key] as? NSObject) != mine else { continue }
+            store.set(mine, forKey: prefix + key)
+            seen[key] = mine
+            sent = true
         }
+        if sent { last = seen }
     }
 }
 

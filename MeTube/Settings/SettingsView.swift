@@ -23,6 +23,7 @@ struct SettingsView: View {
     @State private var pickKind = PickKind.takeout
     @State private var exporting = false
     @State private var checkingCloud = false
+    @State private var backups: [URL] = []
     @State private var cloudCheckResult: String?
     @State private var backup: LibraryBackupDocument?
     #endif
@@ -357,7 +358,7 @@ struct SettingsView: View {
     #if !os(tvOS)
     /// The daily backups kept on this device (see `LibraryGuard`): one restored is merged into the library.
     @ViewBuilder private var automaticBackups: some View {
-        let backups = LibraryGuard.backups()
+        Group {
         if !backups.isEmpty {
             Menu {
                 ForEach(backups, id: \.self) { backup in
@@ -370,6 +371,9 @@ struct SettingsView: View {
             }
             .disabled(appState.libraryWork != nil)
         }
+        }
+        // (Read from disk when the page appears, not on every redraw.)
+        .task { backups = LibraryGuard.backups() }
     }
 
     private func restoreAutomatic(_ backup: URL) {
@@ -378,7 +382,7 @@ struct SettingsView: View {
                 let data = try await Task.detached { try LibraryGuard.contents(of: backup) }.value
                 let file = URL.temporaryDirectory.appending(path: "KoTube Automatic Backup.json")
                 try data.write(to: file, options: .atomic)
-                appState.restoreBackup(from: file, applyingSettings: false)
+                appState.restoreBackup(from: file, applyingSettings: false, deletingAfter: true)
             } catch {
                 appState.alert = AppState.AlertMessage(title: "Couldn't Restore", message: error.localizedDescription)
             }

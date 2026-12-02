@@ -277,7 +277,7 @@ struct RootView: View {
         #if os(iOS)
         // Already playing here: it just moves to that moment.
         if let playing = NowPlaying.shared.model, playing.summary.id == id, let session = playing.playback {
-            if position >= 5 { session.seek(to: position) }
+            if position >= 5 { session.seek(to: position, byHand: false) }
             DeepLinkRouter.shared.open(.video(id: id, title: title))
             return
         }

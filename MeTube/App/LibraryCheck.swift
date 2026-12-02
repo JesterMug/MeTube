@@ -1065,16 +1065,25 @@ extension EngineCheck {
                 func notedState() throws -> [String] {
                     try nc.fetch(FetchDescriptor<WatchRecord>(sortBy: [SortDescriptor(\.videoId)])).map { "\($0.videoId)@\(Int($0.position))/\($0.profileId)" }
                 }
-                let newer = NowWatching.apply([notePlace("notevideo01", 400, 10)], removed: [:], in: nc)
-                let older = NowWatching.apply([notePlace("notevideo01", 50, -10)], removed: [:], in: nc)
-                let added = NowWatching.apply([notePlace("notevideo02", 200, 5)], removed: [:], in: nc)
-                let takenOut = NowWatching.apply([notePlace("notevideo03", 300, 5)], removed: [NowWatching.key("p", "notevideo03"): base.addingTimeInterval(600).timeIntervalSince1970], in: nc)
-                let cleared = NowWatching.apply([notePlace("notevideo04", 300, 5)], removed: [NowWatching.key("p", "*"): base.addingTimeInterval(600).timeIntervalSince1970], in: nc)
-                let afterClear = NowWatching.apply([notePlace("notevideo05", 300, 20)], removed: [NowWatching.key("p", "*"): base.addingTimeInterval(600).timeIntervalSince1970], in: nc)
+                @MainActor func noteApply(_ places: [NowWatching.Place], _ removed: [String: Double] = [:]) -> Bool {
+                    var removed = removed
+                    return NowWatching.apply(places, removed: &removed, in: nc)
+                }
+                let newer = noteApply([notePlace("notevideo01", 400, 10)])
+                let older = noteApply([notePlace("notevideo01", 50, -10)])
+                let added = noteApply([notePlace("notevideo02", 200, 5)])
+                let takenOut = noteApply([notePlace("notevideo03", 300, 5)], [NowWatching.key("p", "notevideo03"): base.addingTimeInterval(600).timeIntervalSince1970])
+                let cleared = noteApply([notePlace("notevideo04", 300, 5)], [NowWatching.key("p", "*"): base.addingTimeInterval(600).timeIntervalSince1970])
+                let afterClear = noteApply([notePlace("notevideo05", 300, 20)], [NowWatching.key("p", "*"): base.addingTimeInterval(600).timeIntervalSince1970])
+                // Taken out on another device: its note says so, and an earlier note in the same batch isn't put back.
+                var gone = notePlace("notevideo06", 0, 10)
+                gone.removed = true
+                var heard: [String: Double] = [:]
+                let tombstoned = NowWatching.apply([notePlace("notevideo06", 300, 5), gone], removed: &heard, in: nc)
                 try nc.save()
                 expect("quick notes: newer applies, older ignored, new added, removed stays removed",
-                       ["\(newer) \(older) \(added) \(takenOut) \(cleared) \(afterClear)"] + (try notedState()),
-                       ["true false true false false true", "notevideo01@400/p", "notevideo02@200/p", "notevideo05@300/p"])
+                       ["\(newer) \(older) \(added) \(takenOut) \(cleared) \(afterClear) \(tombstoned) \(heard.count)"] + (try notedState()),
+                       ["true false true false false true false 1", "notevideo01@400/p", "notevideo02@200/p", "notevideo05@300/p"])
                 expect("quick notes: a note's name never shows the video", ["\(NowWatching.name("p", "notevideo01").contains("notevideo01"))", "\(NowWatching.name("p", "notevideo01").count)"], ["false", "34"])
                 // Two copies that say exactly the same thing (two devices moved the same records into
                 // the encrypted types at once): every device keeps the same one, by its own ID, so

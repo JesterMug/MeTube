@@ -247,10 +247,12 @@ final class PlaybackSession {
             // Whatever was playing (the page this one was opened from, say) stops first: one video at a time.
             PlaybackSession.current?.pause()
             PlaybackSession.current = self
-            // (Not if the sleep timer has just stopped what was playing: this one was on its way in.)
-            if !followsGroup, !SleepTimer.shared.holdsPlayback { player.play() }
-            // Come to by itself with a sleep timer running: heard half asleep, if at all.
-            if SleepTimer.shared.isActive, Self.comesInTurnNow(details.id) { noteAsleep() }
+            // (Not if the sleep timer has just stopped what was playing and this one came next by itself:
+            // it was on its way in. One opened by hand plays.)
+            let inTurn = Self.comesInTurnNow(details.id)
+            if !followsGroup, !(SleepTimer.shared.holdsPlayback && inTurn) { player.play() }
+            // Come to by itself in a sleep timer's last quarter hour: heard half asleep, if at all.
+            if inTurn, let left = SleepTimer.shared.left(), left.seconds < 15 * 60 { noteAsleep() }
         }
         // Watched further on another device while this one sat paused: it moves to there, so playing on
         // here carries on from the furthest point rather than going back.
@@ -437,8 +439,10 @@ final class PlaybackSession {
     /// Watching together: the group's position, play state and speed come from SharePlay.
     private var followsGroup: Bool { SharePlayModel.shared.isWatching(videoId) }
 
-    func seek(to seconds: Double) {
-        noteSeek(from: currentPosition, to: seconds)
+    /// `byHand`: moved by the person (the scrubber, a chapter, a time in the description), which says
+    /// something about how it's watched; not when carrying on from another device.
+    func seek(to seconds: Double, byHand: Bool = true) {
+        if byHand { noteSeek(from: currentPosition, to: seconds) }
         hasEnded = false
         movedSinceSave = true
         let clamped = max(0, min(seconds, (duration ?? seconds) - 1))
@@ -802,7 +806,8 @@ final class PlaybackSession {
         context.saveOrLog()
         if tellsOthers {
             NowWatching.shared.note(.init(videoId: record.videoId, profile: record.profileId, title: record.title, author: record.author,
-                                          channelId: record.channelId, length: record.lengthSeconds, position: seconds, watchedAt: record.lastWatched))
+                                          channelId: record.channelId, length: record.lengthSeconds, position: seconds, watchedAt: record.lastWatched),
+                                    now: force)
         }
     }
 
@@ -1588,6 +1593,11 @@ final class PlaybackSession {
         handingOver = true
         hasEnded = true
         player.pause()
+        // The next one should have taken over by now; if it couldn't, this one can be played again.
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(20))
+            self?.handingOver = false
+        }
     }
 
     /// The video ended with the Up Next screen still counting down: the next one now, as Play Now

@@ -2,6 +2,7 @@
 import Combine
 import CoreGraphics
 import Foundation
+import KoTubeUnderstanding
 import SwiftData
 
 extension EngineCheck {
@@ -392,6 +393,23 @@ extension EngineCheck {
                 expect("taste: music is kept apart", [record.music.artists.map(\.name), record.music.genres.map(\.name)], [["YOASOBI"], ["j-pop"]])
                 expect("taste: what was removed stays out",
                        TasteProfile.build(from: [viewing("chess", 1), viewing("chess", 2)], removed: ["chess"], now: tasteNow, note: { tasteNotes[$0] }).topics.count, 0)
+                // Checked by the larger model: a game set in a bakery counts towards the game, and a link found not to hold isn't made.
+                let bakeryNotes: [String: VideoNote] = [
+                    "bakery": VideoNote(kind: "gameplay", topics: ["bakery", "customer service"], area: "food", moods: ["funny"], energy: 1, seriousness: 0, isDark: false),
+                    "bots": VideoNote(kind: "commentary", topics: ["chess", "endgames"], area: "gaming", specific: "endgames", moods: ["funny"], energy: 1, seriousness: 0, isDark: false)]
+                let bakeryViewings = (1...3).map { viewing("bakery#\($0)", Double($0)) } + (1...3).map { viewing("bots#\($0)", Double($0)) }
+                let bakeryNote: (String) -> VideoNote? = { bakeryNotes[$0.split(separator: "#").first.map(String.init) ?? ""] }
+                let unchecked = TasteProfile.build(from: bakeryViewings, now: tasteNow, note: bakeryNote, checks: CloudCheck.Kept())
+                var bakeryChecks = CloudCheck.Kept()
+                for n in 1...3 { bakeryChecks.checked["bakery#\(n)"] = .init(work: "bakery simulator", core: ["bakery simulator"], backdrop: ["bakery"], framing: .plain) }
+                let botsLink = CloudCheck.Link(narrower: Topic.key("endgames"), broader: "chess")
+                bakeryChecks.verdicts[botsLink] = .init(link: botsLink, holds: false)
+                let checkedRecord = TasteProfile.build(from: bakeryViewings, now: tasteNow, note: bakeryNote, checks: bakeryChecks)
+                expect("cloud check: unchecked, the bakery is an interest and endgames are part of chess",
+                       [unchecked.topics.contains { $0.name == "bakery" } ? "bakery" : "-", unchecked.topics.first { $0.name == "endgames" }?.parent ?? "-"], ["bakery", "chess"])
+                expect("cloud check: checked, the game is the interest, not where it's set; a link found not to hold isn't made",
+                       [checkedRecord.topics.contains { $0.name == "bakery" } ? "bakery" : "-", checkedRecord.topics.contains { $0.name == "bakery simulator" } ? "game" : "-",
+                        checkedRecord.topics.first { $0.name == "endgames" }?.parent ?? "-"], ["-", "game", "-"])
                 let lessChess = TasteProfile.build(from: [viewing("whale", 1), viewing("whale", 2)],
                                                    said: [TasteSignals.Said(videoId: "chess", title: "", author: nil, channelId: nil, more: false, at: tasteNow)],
                                                    now: tasteNow, note: { tasteNotes[$0] })
@@ -1377,6 +1395,29 @@ extension EngineCheck {
                 expect("mix sync: songs taken out anywhere are left out everywhere", mergedRemoved.keys.sorted(), ["gone1", "gone2"])
                 expect("mix sync: the later of two dates", mergedRemoved["gone1"] == later, true)
                 await library.eraseTaste(profile: mixer)
+                // What was checked goes to the other devices, comes back from them, and is in backups.
+                let checker = "cloud-check-\(UUID().uuidString)", checkedId = "cloudcheck\(Int.random(in: 1000...9999))"
+                CloudChecks.add([checkedId: .init(work: "garry's mod", core: ["garry's mod"], backdrop: [], framing: .joke)],
+                                verdicts: [.init(link: CloudCheck.Link(narrower: "prop hunt", broader: "garry's mod"), holds: true)], era: CloudChecks.era)
+                // An answer to a question asked before a forgetting isn't kept; a video with nothing that held up is counted as tried.
+                let askedBefore = CloudChecks.era
+                CloudChecks.add([:], asked: ["triedonce"], era: askedBefore)
+                CloudChecks.add([:], asked: ["triedonce"], era: askedBefore)
+                expect("cloud check: asked twice with nothing that held up, given up on", CloudChecks.kept.isGivenUp("triedonce"), true)
+                let packedChecks = CloudChecks.packed()
+                await library.syncChecks(profile: checker, ids: [checkedId], subjects: ["prop hunt", "garry's mod"])
+                CloudChecks.forgetAll()
+                expect("cloud check: forgotten here", CloudChecks.of(checkedId) == nil, true)
+                CloudChecks.add(["late": .init(work: nil, core: ["chess"], backdrop: [], framing: .plain)], era: askedBefore)
+                expect("cloud check: an answer still on its way when history is cleared isn't kept", CloudChecks.of("late") == nil, true)
+                await library.syncChecks(profile: checker, ids: [checkedId], subjects: ["prop hunt", "garry's mod"])
+                expect("cloud check: back from iCloud, the video and the link", [CloudChecks.of(checkedId)?.work ?? "-", CloudChecks.kept.confirmed["prop hunt"] ?? "-"], ["garry's mod", "garry's mod"])
+                CloudChecks.forgetAll()
+                let fromBackup = packedChecks.flatMap(CloudChecks.unpack)
+                if let fromBackup { CloudChecks.learn(fromBackup) }
+                expect("cloud check: back from a backup", CloudChecks.of(checkedId)?.framing.rawValue ?? "-", "joke")
+                CloudChecks.forgetAll()
+                await library.eraseTaste(profile: checker)
                 for name in ["signals-\(learner).json", "passed-\(learner).json"] { try? FileManager.default.removeItem(at: TasteProfile.folder.appending(path: name)) }
                 TasteSignals.reread(learner)
                 MixNames.forget(learner)

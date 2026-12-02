@@ -41,9 +41,12 @@ struct LibraryBackup: Sendable {
         var mixNames: [String: [String]]?
         /// Songs taken out of mixes by hand, with when.
         var mixRemoved: [String: [String: Date]]?
+        /// What Private Cloud Compute made of videos and how subjects relate (`CloudChecks`, packed).
+        var checks: Data?
 
         static func current(profiles: [String]) -> Learned {
             var learned = Learned(notes: VideoNotes.packed())
+            learned.checks = CloudChecks.packed()
             for profile in profiles {
                 let signals = TasteSignals.load(profile)
                 if !signals.isEmpty { learned.signals[profile] = signals }
@@ -69,7 +72,9 @@ struct LibraryBackup: Sendable {
                 _ = TasteSignals.merge(theirs, profile: profile)
             }
             let profiles = Set(signals.keys).union([Profiles.mainId, Profiles.currentId])
-            if let notes { VideoNotes.learn(packed: notes, since: profiles.compactMap { TasteSignals.load($0).erased }.max()) }
+            let erased = profiles.compactMap { TasteSignals.load($0).erased }.max()
+            if let notes { VideoNotes.learn(packed: notes, since: erased) }
+            if let theirs = checks.flatMap(CloudChecks.unpack) { CloudChecks.learn(theirs, since: erased) }
             for (profile, passed) in passedOver { TastePassedOver.restore(passed, profile: profile, since: TasteSignals.load(profile).erased) }
             #if !os(tvOS)
             for (profile, snapshot) in takeout where TakeoutImporter.Snapshot.load(profile: profile).map({ $0.importedAt < snapshot.importedAt }) ?? true {

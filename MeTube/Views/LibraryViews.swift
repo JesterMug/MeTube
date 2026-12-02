@@ -576,6 +576,7 @@ struct HistoryView: View {
                 await HeroFraming.shared.forgetAll()
                 ChannelAvatars.shared.forgetAll()
                 VideoNotes.forgetAll()
+                CloudChecks.forgetAll()
                 await GetToKnow.shared.erase(Profiles.currentId)
                 TasteChanges.shared.changed()
             }

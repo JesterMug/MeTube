@@ -366,6 +366,11 @@ final class GetToKnow {
         }
         #endif
         #if !os(tvOS)
+        // After the themes, with what's left of the day's allowance: a second look at the most watched
+        // videos, and at how their subjects relate (only with Private Cloud Compute, see `CloudChecker`).
+        if themes, PrivateCloud.isOn, profile == Profiles.currentId, !Task.isCancelled, await CloudChecker.run(profile: profile) {
+            record = await LibraryMaintenance.background().buildTasteProfile(profile: profile)
+        }
         // With the day's themes: what's next to the most watched, for Top Picks to look beyond with.
         if themes, profile == Profiles.currentId { _ = await TasteNearby.subjects(for: record, profile: profile) }
         #endif
@@ -534,7 +539,8 @@ extension LibraryMaintenance {
         let person = TasteProfile.personKey(name)
         let usual = part == .formats ? TasteProfile.kinds(of: viewings, note: VideoNotes.of) : [:]
         for viewing in viewings where !viewing.title.isEmpty {
-            let note = VideoNotes.of(viewing.videoId)
+            // (As the record counts it: checked by the larger model, where it was.)
+            let note = CloudChecks.note(viewing.videoId)
             let isBehind: Bool = switch part {
             case .topics: !viewing.isMusic && (note?.topics.contains { Topic.key($0) == key } ?? false)
             case .formats: !viewing.isMusic && (usual[viewing.videoId] ?? note?.kind) == name

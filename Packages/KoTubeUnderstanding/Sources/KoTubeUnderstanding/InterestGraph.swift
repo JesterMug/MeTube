@@ -49,8 +49,9 @@ public struct InterestGraph: Sendable, Equatable {
     static let linkLeast = 2
 
     /// `subjects`: the subjects being kept (a link to anything else is dropped). `confirmed`: links
-    /// confirmed elsewhere (by the larger model), narrower first, taken as they are.
-    public init(sightings: [Sighting], subjects: Set<String>, confirmed: [String: String] = [:]) {
+    /// confirmed elsewhere (by the larger model), narrower first, taken as they are. `rejected`: links
+    /// found not to hold (computer isn't part of chess), never made however often they're noted.
+    public init(sightings: [Sighting], subjects: Set<String>, confirmed: [String: String] = [:], rejected: Set<CloudCheck.Link> = []) {
         var fields: [String: [String: Int]] = [:]
         var videos: [String: Set<String>] = [:]
         var within: [String: [String: Set<String>]] = [:]
@@ -68,9 +69,10 @@ public struct InterestGraph: Sendable, Equatable {
 
         var parents: [String: String] = [:]
         for subject in subjects {
-            if let parent = confirmed[subject] ?? Vocabulary.knownParent(of: subject), subjects.contains(parent), parent != subject {
+            func holds(_ broader: String) -> Bool { !rejected.contains(CloudCheck.Link(narrower: subject, broader: broader)) }
+            if let parent = confirmed[subject] ?? Vocabulary.knownParent(of: subject).flatMap({ holds($0) ? $0 : nil }), subjects.contains(parent), parent != subject {
                 parents[subject] = parent
-            } else if let (broader, seen) = within[subject]?.max(by: { ($0.value.count, $1.key) < ($1.value.count, $0.key) }),
+            } else if let (broader, seen) = within[subject]?.filter({ holds($0.key) }).max(by: { ($0.value.count, $1.key) < ($1.value.count, $0.key) }),
                       subjects.contains(broader), broader != subject, seen.count >= Self.linkLeast,
                       seen.count * 2 > (videos[subject]?.count ?? 0) {
                 parents[subject] = broader

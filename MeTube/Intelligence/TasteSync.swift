@@ -11,12 +11,14 @@ enum TasteSync {
     static let recordPeriod = "taste", signalsPeriod = "taste.signals", mixPeriod = "taste.mix"
     /// The second mix, made beside the first; and the songs taken out of mixes by hand.
     static let otherMixPeriod = "taste.mix.other", mixRemovedPeriod = "taste.mix.removed"
+    /// What Private Cloud Compute made of videos and of how subjects relate (see `CloudChecks`).
+    static let checksPeriod = "taste.checks"
     /// The videos' notes, spread over a few rows so that reading a few more sends little.
     static let notePeriods = (0..<shards).map { "taste.notes.\($0)" }
-    static let periods: Set<String> = Set([recordPeriod, signalsPeriod, mixPeriod, otherMixPeriod, mixRemovedPeriod] + notePeriods)
+    static let periods: Set<String> = Set([recordPeriod, signalsPeriod, mixPeriod, otherMixPeriod, mixRemovedPeriod, checksPeriod] + notePeriods)
 
     /// Kept as a file on each device, and only passed between them here.
-    static func isShared(_ period: String) -> Bool { period == signalsPeriod || period == mixRemovedPeriod || notePeriods.contains(period) }
+    static func isShared(_ period: String) -> Bool { period == signalsPeriod || period == mixRemovedPeriod || period == checksPeriod || notePeriods.contains(period) }
 
     private static let shards = 12
     /// The same on every device (Swift's own hashes aren't).
@@ -72,6 +74,9 @@ extension LibraryMaintenance {
         descriptor.fetchLimit = 1
         return try? modelContext.fetch(descriptor).first
     }
+
+    func tasteRow(_ period: String, _ profile: String) -> Data? { tasteNote(period, profile)?.payload }
+    func putTasteRow(_ payload: Data, _ period: String, _ profile: String) { put(payload, period, profile) }
 
     private func put(_ payload: Data, _ period: String, _ profile: String) {
         if let note = tasteNote(period, profile) {

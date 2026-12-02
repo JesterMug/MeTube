@@ -648,7 +648,7 @@ extension TasteProfile {
     /// Pure: the same viewings always make the same record.
     static func build(from viewings: [Viewing], said: [TasteSignals.Said] = [], signs: [TasteSignals.Sign] = [], plays: [TasteSignals.Play] = [], found ways: [TasteSignals.Found] = [], passedOver: [String: Date] = [:], artists library: [String: Double] = [:],
                       following: [Followed] = [], removed: Set<String> = [], now: Date = .now,
-                      note read: (String) -> VideoNote? = VideoNotes.of) -> TasteProfile {
+                      note read: (String) -> VideoNote? = VideoNotes.of, checks: CloudCheck.Kept = CloudChecks.kept) -> TasteProfile {
         // Each video as it was read, but for the kind of an odd one out (see `kinds`).
         let usual = kinds(of: viewings, note: read)
         func note(_ id: String) -> VideoNote? {
@@ -656,6 +656,8 @@ extension TasteProfile {
             if let kind = usual[id] { found.kind = kind }
             // Read before kinds and fields were told apart, and not yet read again: its "kind" may be a field.
             if found.version < 3, Self.onceKinds.contains(found.kind) { found.kind = "other" }
+            // Checked by the larger model: what it's of and about, and what it's only set in, as it found.
+            if let checked = checks.checked[id] { found.take(checked) }
             return found
         }
         struct Tally { var weight = 0.0, recent = 0.0, before = 0.0, count = 0, first = Date.distantFuture, last = Date.distantPast, videos: [String: Int] = [:] }
@@ -890,7 +892,7 @@ extension TasteProfile {
             }
         }
         let keptTopics = entries(topics, limit: 120, least: 2)
-        let graph = InterestGraph(sightings: sightings, subjects: Set(keptTopics.map { Topic.key($0.name) }))
+        let graph = InterestGraph(sightings: sightings, subjects: Set(keptTopics.map { Topic.key($0.name) }), confirmed: checks.confirmed, rejected: checks.rejected)
         record.topics = keptTopics.map { entry in
             var entry = entry
             let placement = graph[Topic.key(entry.name)]
@@ -1188,7 +1190,9 @@ extension LibraryMaintenance {
     /// Builds and saves the record. Plain arithmetic: well under a second, on this background worker.
     func buildTasteProfile(profile: String) -> TasteProfile {
         syncSignals(profile: profile)
-        syncNotes(profile: profile, ids: readableIds(profile: profile))
+        let ids = readableIds(profile: profile)
+        syncNotes(profile: profile, ids: ids)
+        syncChecks(profile: profile, ids: ids, subjects: Set(TasteProfile.saved(profile).topics.map { Topic.key($0.name) }))
         let signals = TasteSignals.load(profile)
         var record = TasteProfile.build(from: tasteViewings(profile: profile).filter { !signals.ignored.contains($0.videoId) }, said: signals.said, signs: signals.signs, plays: signals.plays, found: signals.found,
                                         passedOver: TastePassedOver.left(profile),

@@ -1,6 +1,8 @@
 #if DEBUG && !os(tvOS)
 import CoreGraphics
 import Foundation
+import FoundationModels
+import KoTubeUnderstanding
 import ImageIO
 import UniformTypeIdentifiers
 
@@ -13,7 +15,9 @@ extension EngineCheck {
     /// (any listed kind or field is right; `subject`: words one of which its subjects must hold). The cases of
     /// `tools/understanding-bench.json` (`fields` for `areas`) read too. `--hints`: what each channel usually is,
     /// in place of this Mac's own (`understanding-bench --hints`). `--out`: every reading, as a notes file, for
-    /// `understanding-bench` to score.
+    /// `understanding-bench` to score. `--check`: then each reading is checked as Private Cloud Compute would
+    /// check it (`CloudChecker`), by this Mac's own model in small batches, and the checked readings go to
+    /// `<out>.checked.json`: what's asked can be tried without sending anything anywhere.
     static func notesBenchAndExit() -> Never {
         setvbuf(stdout, nil, _IONBF, 0)
         struct Case: Decodable {
@@ -45,6 +49,7 @@ extension EngineCheck {
         if CommandLine.arguments.contains("--no-captions") { VideoNotes.withoutCaptions.withLock { $0 = true } }
         struct Readings: Encodable { var notes: [String: VideoNote] }
         var readings = Readings(notes: [:])
+        var toCheck: [CloudCheck.Video] = []
         Task { @MainActor in
             guard args.count == 2, let data = try? Data(contentsOf: URL(fileURLWithPath: args[0])), let cases = try? JSONDecoder().decode([Case].self, from: data) else {
                 print("usage: --notes-bench <cases.json> <cache folder>"); exit(1)
@@ -80,6 +85,9 @@ extension EngineCheck {
                 read += 1
                 seconds += took
                 readings.notes[kept.id] = note
+                let titleLine = kept.text.split(separator: "\n").first.map { String($0.dropFirst(7)) } ?? kept.title
+                toCheck.append(CloudCheck.Video(id: kept.id, title: titleLine, channel: kept.channel ?? "", kind: note.kind, field: note.area, work: note.work,
+                                                subjects: note.topics, backdrop: note.backdrop ?? [], outline: note.outline ?? []))
                 let kindRight = item.kinds.contains(note.kind), areaRight = item.allowedFields.contains(note.area ?? "other")
                 var subjectRight: Bool?
                 if let wanted = item.subject {
@@ -94,6 +102,26 @@ extension EngineCheck {
                       + (kindRight && areaRight ? "" : "\n     wanted \(item.kinds.joined(separator: "/")) · \(item.allowedFields.joined(separator: "/"))"))
             }
             if let out { try? JSONEncoder().encode(readings).write(to: out) }
+            if CommandLine.arguments.contains("--check"), let out {
+                let channels = Dictionary(grouping: toCheck, by: \.channel).mapValues { $0.map(\.title) }
+                var checked = readings, kept = 0
+                // (Three at a time: the device's model has far less room than the larger one.)
+                for start in stride(from: 0, to: toCheck.count, by: 3) {
+                    let batch = Array(toCheck[start..<min(start + 3, toCheck.count)])
+                    let session = LanguageModelSession(instructions: CloudChecker.instructions)
+                    do {
+                        for (id, answer) in try await CloudChecker.check(batch, channels: channels, in: session) {
+                            checked.notes[id]?.take(answer)
+                            kept += 1
+                            print("  checked \(id): work \(answer.work ?? "-") · core \(answer.core.joined(separator: ", ")) · backdrop \(answer.backdrop.joined(separator: ", ")) · \(answer.framing.rawValue)")
+                        }
+                    } catch {
+                        print("  ✗ batch at \(start): \(String(describing: error).prefix(120))")
+                    }
+                }
+                try? JSONEncoder().encode(checked).write(to: out.deletingPathExtension().appendingPathExtension("checked.json"))
+                print("Checked: \(kept) of \(toCheck.count) kept.")
+            }
             print("\n\(read) read. Kind right: \(kindsRight) (\(read > 0 ? kindsRight * 100 / read : 0)%). Field right: \(areasRight) (\(read > 0 ? areasRight * 100 / read : 0)%). Subject right: \(subjectsRight) of \(subjectsAsked). \(String(format: "%.1f", read > 0 ? seconds / Double(read) : 0)) s each.")
             exit(0)
         }

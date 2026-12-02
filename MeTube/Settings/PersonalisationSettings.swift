@@ -79,9 +79,12 @@ struct PersonalisationSection: View {
                     }
             }
             if PrivateCloud.isGranted {
-                Toggle("Private Cloud Compute", isOn: $cloud)
-                    .tint(.metubeRed)
-                    .disabled(!enabled)
+                Toggle(isOn: $cloud) {
+                    Text("Private Cloud Compute")
+                    Text("Apple's larger model checks what KoTube learns. The titles and channels of the videos you watch most, what was learned of them, and your subjects are sent to it. Apple doesn't keep them or tie them to you. When it's off, everything stays on your devices.")
+                }
+                .tint(.metubeRed)
+                .disabled(!enabled)
             }
         } header: {
             Text("Personalisation")
@@ -257,6 +260,7 @@ struct TasteProfilePage: View {
                             .confirmationDialog("Erase what KoTube knows?", isPresented: $confirmErase, titleVisibility: .visible) {
                                 Button("Erase", role: .destructive) {
                                     VideoNotes.forgetAll()
+                                    CloudChecks.forgetAll()
                                     Task { await GetToKnow.shared.erase(Profiles.currentId) }
                                     TasteChanges.shared.changed()
                                     withAnimation(.smooth) { record = TasteProfile() }

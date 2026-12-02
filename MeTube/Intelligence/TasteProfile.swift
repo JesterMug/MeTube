@@ -312,6 +312,14 @@ enum TasteSignals {
         case sped
         /// A notification of a new video: opened, or swiped away.
         case openedAlert, dismissedAlert
+        /// Started again from the beginning: wanted again.
+        case restarted
+        /// A video not seen before, jumped to its end after little of it: not for them.
+        case skimmedToEnd
+        /// One seen before, moved through quickly: looking for a part, which says nothing either way.
+        case searchedWithin
+        /// Playing as the sleep timer ran (or stopped it): half heard at most, and leaving it says nothing.
+        case asleep
 
         /// Towards liking it: far less than saying so.
         var weight: Double {
@@ -328,6 +336,9 @@ enum TasteSignals {
             case .sped: 0
             case .openedAlert: 0.4
             case .dismissedAlert: -0.15
+            case .restarted: 0.4
+            case .skimmedToEnd: -0.3
+            case .searchedWithin, .asleep: 0
             }
         }
     }
@@ -748,6 +759,10 @@ extension TasteProfile {
         let spoken = Self.languages(of: viewings, note: read)
 
         let cameBy = Dictionary(ways.map { ($0.videoId, $0.how) }, uniquingKeysWith: { _, last in last })
+        // Played as a sleep timer ran: within half a day of that sign, a viewing counts for a third, and
+        // anything against it (left, skipped) is no sign at all.
+        let asleep = Dictionary(grouping: signs.filter { $0.act == .asleep }, by: \.videoId).mapValues { $0.map(\.at) }
+        func wasAsleep(_ id: String, _ date: Date) -> Bool { asleep[id]?.contains { abs($0.timeIntervalSince(date)) < 12 * 3600 } ?? false }
         var record = TasteProfile()
         record.built = now
         for viewing in viewings where viewing.startedAt <= now.addingTimeInterval(60) {
@@ -757,7 +772,8 @@ extension TasteProfile {
             let share = viewing.seconds <= 0 ? 0.5 : min(1, viewing.seconds / max(60, Double(viewing.length ?? 600)))
             // Looked for, or only what came next.
             let how = viewing.liked ? 1 : cameBy[viewing.videoId].flatMap(FoundWay.worth) ?? 1
-            let weight = fade * ((viewing.liked ? 1.2 : 0.25) + share) * how * viewing.worth
+            let drowsy = !viewing.liked && wasAsleep(viewing.videoId, viewing.startedAt) ? 0.35 : 1
+            let weight = fade * ((viewing.liked ? 1.2 : 0.25) + share) * how * viewing.worth * drowsy
             record.viewings += 1
             let found = note(viewing.videoId)
             if let found, !found.topics.isEmpty || found.genre != nil { record.understood += 1 }
@@ -826,6 +842,9 @@ extension TasteProfile {
         var speeds: [String: (sum: Double, count: Int)] = [:]
         for sign in signs where sign.at <= now {
             let fade = pow(0.5, now.timeIntervalSince(sign.at) / halfLife)
+            // Context only: how a sitting went, not a word for or against what's in it.
+            if sign.act == .searchedWithin || sign.act == .asleep { continue }
+            if sign.act.weight < 0, wasAsleep(sign.videoId, sign.at) { continue }
             if sign.act == .sped {
                 if let rate = sign.rate, let kind = note(sign.videoId)?.kind, kind != "other", !isMusic(sign.videoId, note(sign.videoId)) {
                     speeds[kind] = ((speeds[kind]?.sum ?? 0) + rate, (speeds[kind]?.count ?? 0) + 1)

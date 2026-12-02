@@ -196,6 +196,9 @@ final class WatchTimeTracker {
                   lengthSeconds: details.lengthSeconds)
     }
 
+    /// Watched so far in this sitting, in seconds.
+    var watchedSeconds: Double { watched }
+
     /// Called every quarter second. Counts wall-clock time while the video is really playing; a gap
     /// (the app suspended, the Mac asleep) never counts as watching.
     func tick(playing: Bool) {

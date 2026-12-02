@@ -54,6 +54,11 @@ final class PlaybackSession {
     /// The video come to as the next of several (a mix or playlist, the queue, Up Next, Autoplay), and when.
     @ObservationIgnored private static var nextInTurn: (videoId: String, at: Date)?
     static func comesInTurn(_ videoId: String) { nextInTurn = (videoId, .now) }
+    /// Come to just now as the next of several (not opened by hand).
+    static func comesInTurnNow(_ videoId: String) -> Bool {
+        guard let nextInTurn else { return false }
+        return nextInTurn.videoId == videoId && Date.now.timeIntervalSince(nextInTurn.at) < 60
+    }
     /// A song come to in turn starts at its beginning, as in any music player, not where it was once
     /// left. (One opened by itself, from Continue Listening or History, is taken up where it stopped.)
     static func startsOver(_ details: VideoDetails) -> Bool {
@@ -199,6 +204,8 @@ final class PlaybackSession {
             context.insert(new)
             return new
         }()
+        // Seen before (left part-way through, or finished): moving through it now is looking for a part.
+        knownVideo = record.position > 30
         record.lastWatched = .now
         record.title = details.title
         record.lengthSeconds = details.lengthSeconds ?? record.lengthSeconds
@@ -242,6 +249,8 @@ final class PlaybackSession {
             PlaybackSession.current = self
             // (Not if the sleep timer has just stopped what was playing: this one was on its way in.)
             if !followsGroup, !SleepTimer.shared.holdsPlayback { player.play() }
+            // Come to by itself with a sleep timer running: heard half asleep, if at all.
+            if SleepTimer.shared.isActive, Self.comesInTurnNow(details.id) { noteAsleep() }
         }
         // Watched further on another device while this one sat paused: it moves to there, so playing on
         // here carries on from the furthest point rather than going back.
@@ -404,6 +413,8 @@ final class PlaybackSession {
     /// From the Replay button, once the video has ended: the start again, as a viewing of its own
     /// (another play, and a rewatch, wherever those are counted).
     func replay() {
+        TasteSignals.note(.restarted, videoId: videoId, text: details.title)
+        restartedHere = true
         watchTime.write(into: context)
         watchTime.startNewSitting()
         restart()
@@ -427,6 +438,7 @@ final class PlaybackSession {
     private var followsGroup: Bool { SharePlayModel.shared.isWatching(videoId) }
 
     func seek(to seconds: Double) {
+        noteSeek(from: currentPosition, to: seconds)
         hasEnded = false
         movedSinceSave = true
         let clamped = max(0, min(seconds, (duration ?? seconds) - 1))
@@ -462,10 +474,51 @@ final class PlaybackSession {
         } else {
             skipsForward += 1
             // Hurried through: not so interesting after all (a long one, a lot of it).
-            if skipsForward == 12, let length = duration, length > 300, length < 3600 { TasteSignals.note(.skippedThrough, videoId: videoId, text: details.title) }
+            if skipsForward == 12, !knownVideo, !restartedHere, !throughNoted, !SleepTimer.shared.isActive, let length = duration, length > 300, length < 3600 {
+                throughNoted = true
+                TasteSignals.note(.skippedThrough, videoId: videoId, text: details.title)
+            }
         }
         seek(to: currentPosition + delta)
     }
+    // MARK: How it's watched (see `TasteSignals.Act`)
+
+    /// Seen before this sitting.
+    @ObservationIgnored private var knownVideo = false
+    /// Started again from the beginning in this sitting.
+    @ObservationIgnored private var restartedHere = false
+    @ObservationIgnored private var skimNoted = false
+    @ObservationIgnored private var throughNoted = false
+    @ObservationIgnored private var skippedForward = 0.0
+
+    /// A move by hand through the video: to its start again after a while (wanted again), to its end
+    /// after little of it (not for them, unless it was seen before: then it's looking for a part), or
+    /// through most of it.
+    private func noteSeek(from: Double, to: Double) {
+        guard let length = duration, length > 120, !isLive, !followsGroup, from.isFinite, to.isFinite else { return }
+        if to < 5, from > 60 {
+            if !restartedHere {
+                restartedHere = true
+                TasteSignals.note(.restarted, videoId: videoId, text: details.title)
+            }
+            return
+        }
+        guard to > from + 5 else { return }
+        skippedForward += to - from
+        let watchedShare = watchTime.watchedSeconds / length
+        guard watchedShare < 0.3, !SleepTimer.shared.isActive else { return }
+        if length - to <= max(30, length * 0.08), !skimNoted {
+            skimNoted = true
+            TasteSignals.note(knownVideo ? .searchedWithin : .skimmedToEnd, videoId: videoId, text: details.title, seconds: knownVideo ? nil : to, length: knownVideo ? nil : length)
+        } else if skippedForward > length * 0.5, !throughNoted, !knownVideo, !restartedHere {
+            throughNoted = true
+            TasteSignals.note(.skippedThrough, videoId: videoId, text: details.title)
+        }
+    }
+
+    /// The sleep timer ran while this played (or it stopped it): see `TasteSignals.Act.asleep`.
+    func noteAsleep() { TasteSignals.note(.asleep, videoId: videoId, text: details.title) }
+
     @ObservationIgnored private var rewinds = 0
     @ObservationIgnored private var lastRewind: Double?
     @ObservationIgnored private var skipsForward = 0
@@ -538,7 +591,10 @@ final class PlaybackSession {
 
     /// `leaving`: rather than about to start again from the same moment.
     func stop(leaving: Bool = true) {
-        if leaving, !isStopped, !hasEnded, placeNoted, let length = duration, length > 180, (0.1...0.75).contains(currentPosition / length) {
+        // Left for good part-way: unless it was seen before, started again here, or the sleep timer was on
+        // (none of which says it wasn't wanted).
+        let leftAwake = !SleepTimer.shared.isActive && !SleepTimer.shared.holdsPlayback
+        if leaving, !isStopped, !hasEnded, placeNoted, !knownVideo, !restartedHere, leftAwake, let length = duration, length > 180, (0.1...0.75).contains(currentPosition / length) {
             TasteSignals.note(.leftAt, videoId: videoId, text: details.title, seconds: currentPosition, length: length)
         }
         // Played, for a while, at a speed of its own.

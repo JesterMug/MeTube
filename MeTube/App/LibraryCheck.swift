@@ -538,6 +538,14 @@ extension EngineCheck {
                        [wider.music.eras.map(\.name), wider.languages.map(\.name), wider.places.map { "\($0.part) \($0.kinds.map(\.name).joined())" }, wider.milestones.map(\.text)],
                        [["1980s"], ["ja"], ["car music"], ["50 plays of YOASOBI"]])
                 expect("taste: skipping through one video isn't disliking it", wider.avoid.count, 0)
+                // Watched as the sleep timer ran: counts for far less, and leaving it is no sign against it.
+                let evenly = (1...3).flatMap { [viewing("chess#\($0)", Double($0)), viewing("whale#\($0)", Double($0) + 0.01)] }
+                let dozing = (1...3).flatMap { day in
+                    [TasteSignals.Sign(act: .asleep, videoId: "chess#\(day)", text: "t", at: tasteNow.addingTimeInterval(-Double(day) * 86_400)),
+                     TasteSignals.Sign(act: .leftAt, videoId: "chess#\(day)", text: "t", at: tasteNow.addingTimeInterval(-Double(day) * 86_400), seconds: 200, length: 600)]
+                }
+                let slept = TasteProfile.build(from: evenly, signs: dozing, now: tasteNow, note: { tasteNotes[$0.split(separator: "#").first.map(String.init) ?? ""] })
+                expect("taste: half asleep counts for less, and leaving then is no sign", [slept.topics.first?.name ?? "", "\(slept.avoid.count)"], ["whale", "0"])
                 #if !os(tvOS)
                 expect("notes: the decade a song came out", [VideoNotes.decade(in: "℗ 1984 EMI\nReleased on: 1975-10-31"), VideoNotes.decade(in: "© 2011 XL"), VideoNotes.decade(in: "Filmed in 1999")], [1970, 2010, nil])
                 expect("notes: the language", ["Comment préparer une bonne soupe à la maison", "夜に駆ける 歌ってみた"].compactMap { VideoNotes.language(of: $0) }, ["fr", "ja"])

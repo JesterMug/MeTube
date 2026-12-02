@@ -93,6 +93,7 @@ final class SleepTimer {
         EmbeddedPlayback.current?.pause()
         #endif
         guard let session = NowPlaying.shared.model?.playback ?? PlaybackSession.current else { return }
+        session.noteAsleep()
         let start = session.player.volume
         for step in stride(from: 1, through: 20, by: 1) {
             session.player.volume = start * Float(20 - step) / 20

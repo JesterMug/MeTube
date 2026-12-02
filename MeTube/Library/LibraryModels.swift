@@ -485,7 +485,9 @@ actor LibraryMaintenance {
         // more than 94%: so "watched" asked of this map alone (`Watched.isFinished(progress:length: nil)`,
         // which without a length means 95%) agrees with History and Continue Watching.
         return Dictionary(records.compactMap { record in
-            record.progress.map { (record.videoId, record.isFinished ? 1 : min($0, 0.94)) }
+            // In steps of a fiftieth: the place saved every few seconds while a video plays then seldom changes
+            // this, and what's drawn from it (every bar, all of Home) isn't drawn again for nothing.
+            record.progress.map { (record.videoId, record.isFinished ? 1 : min(max(0.02, ($0 * 50).rounded() / 50), 0.94)) }
         }, uniquingKeysWith: max)
     }
 }

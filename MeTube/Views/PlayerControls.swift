@@ -212,7 +212,9 @@ struct UpNextOverlay: View {
             .padding()
         }
         .transition(.opacity.combined(with: .scale(scale: 1.04)))
-        .task {
+        // (Counted again for whichever video the card now shows: never the one it showed before.)
+        .task(id: video.id) {
+            progress = 0
             withAnimation(.linear(duration: seconds)) { progress = 1 }
             try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled else { return }

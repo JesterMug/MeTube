@@ -81,6 +81,25 @@ final class CloudSync {
 }
 
 extension NotificationCenter {
+    /// The library changed in more than where a video was left: something was added or removed, or
+    /// something other than History and the watch log was edited, or iCloud brought something in. What only
+    /// counts, lists and names depend on follows this, and so does no work for the place saved every few
+    /// seconds while a video plays.
+    static var libraryShapeChanged: AnyPublisher<Void, Never> {
+        let quiet: Set<String> = ["SealedWatchRecord", "SealedWatchSession"]
+        let saves = NotificationCenter.default.publisher(for: ModelContext.didSave).filter { note in
+            func ids(_ key: ModelContext.NotificationKey) -> [PersistentIdentifier] { note.userInfo?[key.rawValue] as? [PersistentIdentifier] ?? [] }
+            if !ids(.insertedIdentifiers).isEmpty || !ids(.deletedIdentifiers).isEmpty { return true }
+            let updated = ids(.updatedIdentifiers)
+            // (Said nothing of what changed: taken to be anything.)
+            return note.userInfo == nil || updated.contains { !quiet.contains($0.entityName) }
+        }
+        return Publishers.Merge(saves.map { _ in () }, NotificationCenter.default.publisher(for: CloudSync.didImport).map { _ in () })
+            .receive(on: DispatchQueue.main)
+            .eraseToAnyPublisher()
+    }
+
+
     /// The library changed: saved on this device, or brought in from another one by iCloud. What's
     /// worked out from the library (progress bars, counts, the sidebar's dots) follows both; views
     /// showing it through a query follow both by themselves.

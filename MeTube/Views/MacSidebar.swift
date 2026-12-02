@@ -79,7 +79,7 @@ struct MacSplitView: View {
         // Saves (adding to a playlist, watching something, iCloud merges) can change both.
         // Several saves in the same instant (an iCloud merge) share one recount, on the next turn of the
         // main loop: no waiting, just no repeats.
-        .onReceive(NotificationCenter.libraryChanged) {
+        .onReceive(NotificationCenter.libraryShapeChanged) {
             guard !recountQueued else { return }
             recountQueued = true
             Task { @MainActor in

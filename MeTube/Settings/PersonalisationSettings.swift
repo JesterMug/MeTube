@@ -87,7 +87,7 @@ struct PersonalisationSection: View {
             Text("Personalisation")
                 .task(id: know.rebuilt) { await know.refreshStatus() }
                 // As another device reads, and iCloud brings what it read.
-                .onReceive(NotificationCenter.libraryChanged) { Task { await know.refreshStatus() } }
+                .onReceive(NotificationCenter.libraryShapeChanged.debounce(for: .seconds(3), scheduler: RunLoop.main)) { Task { await know.refreshStatus() } }
         } footer: {
             Text("Learned on your devices from what you watch, and end-to-end encrypted in iCloud.")
         }

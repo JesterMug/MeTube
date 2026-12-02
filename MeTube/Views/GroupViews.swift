@@ -338,6 +338,7 @@ private struct GroupEditor: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @Query(filter: Subscription.inProfile, sort: \Subscription.name) private var subscriptions: [Subscription]
+    @State private var confirmDelete = false
 
     var body: some View {
         Form {
@@ -357,11 +358,22 @@ private struct GroupEditor: View {
                 }
             }
             Section {
-                Button("Delete Group", role: .destructive) {
-                    context.delete(group)
-                    try? context.save()
-                    dismiss()
-                }
+                Button("Delete Group", role: .destructive) { confirmDelete = true }
+                    .confirmationDialog("Delete “\(group.name)”?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                        Button("Delete Group", role: .destructive) {
+                            // Closed first: the page mustn't be drawn again from a group that's gone.
+                            let doomed = group
+                            dismiss()
+                            Task {
+                                try? await Task.sleep(for: .milliseconds(500))
+                                guard !doomed.isDeleted, doomed.modelContext != nil else { return }
+                                context.delete(doomed)
+                                try? context.save()
+                            }
+                        }
+                    } message: {
+                        Text("Its channels stay subscribed. It's deleted on all your devices.")
+                    }
             }
         }
         .formStyle(.grouped)
@@ -447,9 +459,14 @@ private struct TVGroupForm: View {
                 Button("Cancel", role: .cancel) { editing == nil ? onCancel() : dismiss() }
                 if let editing {
                     Button("Delete Group", role: .destructive) {
-                        context.delete(editing)
-                        try? context.save()
+                        let doomed = editing
                         dismiss()
+                        Task {
+                            try? await Task.sleep(for: .milliseconds(500))
+                            guard !doomed.isDeleted, doomed.modelContext != nil else { return }
+                            context.delete(doomed)
+                            try? context.save()
+                        }
                     }
                 }
             }

@@ -92,8 +92,9 @@ struct RootView: View {
         .overlay(alignment: .bottom) { DoneNotice() }
         #endif
         .firstLaunchWelcome()
-        .onReceive(NotificationCenter.libraryChanged) {
-            scheduleProgressRefresh()
+        .onReceive(NotificationCenter.libraryChanged) { scheduleProgressRefresh() }
+        .onReceive(NotificationCenter.libraryShapeChanged) {
+            shapeChanged = true
             KoTubeShortcuts.namesMayHaveChanged()
             // The playlist being played follows its own changes (a video added or removed, a rename,
             // the playlist deleted), whether or not its page is open.
@@ -607,20 +608,29 @@ struct RootView: View {
 
     /// Read on the background worker: history can be thousands of videos, and this runs after saves
     /// (every 15 s while playing).
-    private func refreshProgress() async {
+    @discardableResult
+    private func refreshProgress() async -> Bool {
         let progress = await LibraryMaintenance.background().progressByVideo(profile: Profiles.currentId)
-        if progress != progressByVideo { progressByVideo = progress }
+        guard progress != progressByVideo else { return false }
+        progressByVideo = progress
+        return true
     }
 
     /// Saves come in bursts (and every few seconds while playing): coalesce them.
+    @State private var shapeChanged = true
+
     private func scheduleProgressRefresh() {
         progressRefresh?.cancel()
         progressRefresh = Task {
             // Long enough to take a burst of saves as one, short enough that bars move at once.
             try? await Task.sleep(for: .milliseconds(200))
             guard !Task.isCancelled else { return }
-            await refreshProgress()
-            await WidgetShelfWriter.update()
+            // The widgets' lists: only when a bar moved, or something was added or removed.
+            let moved = await refreshProgress()
+            if moved || shapeChanged {
+                shapeChanged = false
+                await WidgetShelfWriter.update()
+            }
         }
     }
 

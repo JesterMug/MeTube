@@ -735,7 +735,12 @@ struct GlassPlayer: View {
         }
     }
 
+    @State private var revealedAt = Date.distantPast
+
     private func revealControls() {
+        // (The pointer moving sends this a hundred times a second: the wait to hide starts again twice a second at most.)
+        if controlsVisible, hideTask != nil, Date.now.timeIntervalSince(revealedAt) < 0.5 { return }
+        revealedAt = .now
         controlsVisible = true
         hideTask?.cancel()
         hideTask = Task {

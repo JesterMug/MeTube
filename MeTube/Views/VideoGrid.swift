@@ -49,7 +49,7 @@ struct VideoCard: View {
             NavigationLink(value: Route.video(video)) {
                 VideoThumbnail(video: video, progress: progress)
                     .zoomSource(id: video.id, in: NowPlaying.shared.model?.summary.id == video.id ? nil : transition)
-                    .shadow(color: .black.opacity(0.35), radius: 16, y: 8)
+                    .cardShadow()
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -84,7 +84,7 @@ struct VideoCard: View {
         VStack(alignment: .leading, spacing: 14) {
             NavigationLink(value: Route.video(video)) {
                 VideoThumbnail(video: video, progress: progress)
-                    .shadow(color: .black.opacity(0.35), radius: 16, y: 8)
+                    .cardShadow()
                     .hoverLift()
                     .contentShape(Rectangle())
             }

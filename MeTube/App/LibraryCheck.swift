@@ -1,4 +1,5 @@
 #if DEBUG && !os(tvOS)
+import Combine
 import Foundation
 import SwiftData
 
@@ -1182,6 +1183,31 @@ extension EngineCheck {
                 expect("history: a video taken out while still open isn't put back until more of it is watched",
                        [WatchLog.maySave("leftopen01", at: 300), WatchLog.maySave("leftopen01", at: 305), WatchLog.maySave("leftopen01", at: 330), WatchLog.maySave("leftopen01", at: 331), WatchLog.maySave("other000001", at: 5)],
                        [false, false, true, true, true])
+                // What's told of a save: where a video was left is not a change to the library's shape; anything added,
+                // removed or renamed is.
+                var shaped = 0, any = 0
+                let shapeWatch = NotificationCenter.libraryShapeChanged.sink { shaped += 1 }
+                let anyWatch = NotificationCenter.libraryChanged.sink { any += 1 }
+                func settle() async { try? await Task.sleep(for: .milliseconds(150)) }
+                let moving = WatchRecord(videoId: "shapecheck1", title: "Shape", author: nil, channelId: nil, lengthSeconds: 600, position: 10, lastWatched: .now)
+                context.insert(moving)
+                try context.save()
+                await settle()
+                let afterInsert = (shaped, any)
+                moving.position = 200
+                try context.save()
+                await settle()
+                let afterMove = (shaped, any)
+                let renamed = context.watchLater()
+                renamed.updatedAt = .now
+                try context.save()
+                await settle()
+                expect("saves: a place moved on isn't a change of shape; an insert or an edit elsewhere is",
+                       [afterInsert.0 >= 1, afterMove.0 == afterInsert.0, afterMove.1 > afterInsert.1, shaped > afterMove.0], [true, true, true, true])
+                shapeWatch.cancel(); anyWatch.cancel()
+                context.delete(moving)
+                try context.save()
+
                 // Backup and restore into an empty library, twice.
                 expect("backup covers every model", LibraryBackup.coverageProblems(), [String]())
                 let data = try await library.makeBackup()

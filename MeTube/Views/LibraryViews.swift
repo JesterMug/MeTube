@@ -215,6 +215,7 @@ struct HistoryView: View {
             }
         }
         .navigationTitle("History")
+        .onReceive(NotificationCenter.libraryShapeChanged) { listStamp += 1 }
         // The log is read off the main thread, when a video joins or leaves History.
         .task(id: "\(records.count)|\(records.first?.videoId ?? "")|\(removals)") {
             // (An import changes the count again and again: read once it's settled.)
@@ -431,7 +432,7 @@ struct HistoryView: View {
     /// Each day a video was watched, newest first: the days in the log, and the day History has for it.
     /// Worked out once for each state of the list, however often it's asked for in a pass.
     private var entries: [HistoryEntry] {
-        let stamp = "\(records.count)|\(records.first?.videoId ?? "")|\(records.first?.lastWatched.timeIntervalSince1970 ?? 0)|\(daysStamp)"
+        let stamp = "\(records.count)|\(records.first?.videoId ?? "")|\(records.first?.lastWatched.timeIntervalSince1970 ?? 0)|\(records.last?.videoId ?? "")|\(daysStamp)|\(listStamp)"
         if cache.stamp == stamp { return cache.entries }
         let calendar = Calendar.current
         var all: [HistoryEntry] = []
@@ -464,6 +465,8 @@ struct HistoryView: View {
     @State private var cache = EntryCache()
     /// Bumped whenever `days` changes.
     @State private var daysStamp = 0
+    /// Bumped when the library changes shape (a merge can swap one record for another and leave the count as it was).
+    @State private var listStamp = 0
 
     private var visibleRecords: [HistoryEntry] {
         #if os(tvOS)
@@ -510,13 +513,14 @@ struct HistoryView: View {
     private func remove(_ items: [HistoryEntry]) {
         guard !items.isEmpty else { return }
         let all = Dictionary(grouping: entries, by: \.videoId)
+        let byVideo = Dictionary(grouping: records, by: \.videoId)
         var forgotten: [(id: String, days: Set<Date>?)] = []
         withAnimation(.smooth) {
             for gone in Dictionary(grouping: items, by: \.videoId).values {
                 let id = gone[0].videoId, goneDays = Set(gone.map(\.day))
                 let left = (all[id] ?? []).filter { !goneDays.contains($0.day) }
                 // (Every copy of it: another device's may not have been made one with this yet.)
-                let copies = records.filter { $0.videoId == id }
+                let copies = byVideo[id] ?? []
                 // (Its latest day gone, or all of it: a player still holding it doesn't put it back.)
                 if left.isEmpty || gone.contains(where: \.isLatest) { WatchLog.leave([id]) }
                 if let latest = left.max(by: { $0.at < $1.at }) {
@@ -1001,7 +1005,7 @@ private struct HistoryCard: View {
                 }
             }
             .scaleEffect(isSelecting && isSelected ? 0.95 : 1)
-            .shadow(color: .black.opacity(0.35), radius: 16, y: 8)
+            .cardShadow()
             .hoverLift()
             .animation(.smooth(duration: 0.25), value: isSelected)
             .animation(.smooth(duration: 0.25), value: isSelecting)
@@ -1419,6 +1423,9 @@ struct ChannelView: View {
             videos += more.videos.filter { !known.contains($0.id) }
             next = more.next
             loaded[key] = (videos, next)
+        } else if listKey == key {
+            // Not answered (offline for a moment): there's still more to ask for.
+            next = token
         }
     }
 }

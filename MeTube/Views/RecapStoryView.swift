@@ -160,7 +160,7 @@ struct RecapStoryView: View {
             ZStack {
                 // To the very edges of the display; each card's colours cross-fade into the next. It never
                 // moves: only the card slides, so nothing behind the story can show at its edges.
-                RecapBackground(theme: card?.theme ?? RecapCard.intro.theme)
+                RecapBackground(theme: card?.theme ?? RecapCard.intro.theme, paused: paused)
                     .id(card)
                     .transition(.opacity)
                     .ignoresSafeArea()
@@ -931,12 +931,16 @@ struct RecapTheme: Hashable {
 struct RecapBackground: View {
     let theme: RecapTheme
     var animated = true
+    /// Held still: the story is paused, or something is open over it.
+    var paused = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         Group {
             if animated, !reduceMotion {
-                TimelineView(.animation(minimumInterval: 1 / 30)) { context in
+                // (Thirty full-screen frames a second, only while there's someone watching them move.)
+                TimelineView(.animation(minimumInterval: 1 / 30, paused: paused || scenePhase != .active)) { context in
                     mesh(at: context.date.timeIntervalSinceReferenceDate)
                 }
             } else {

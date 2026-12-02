@@ -1020,7 +1020,13 @@ private struct CollapsesInPlace: ViewModifier {
     func body(content: Content) -> some View {
         content
             .id(id)
-            .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView(axis: .vertical)).minY < 8 } action: { startsAbove = $0 }
+            // Watched only while it's open (there's nothing to go back to otherwise): a page of comments would
+            // have every one of them measured on each frame of a scroll.
+            .background {
+                if isOpen {
+                    Color.clear.onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView(axis: .vertical)).minY < 8 } action: { startsAbove = $0 }
+                }
+            }
             .onChange(of: isOpen) { _, open in
                 guard !open, startsAbove, let scrollBack else { return }
                 withAnimation(.smooth) { scrollBack(id) }
@@ -1037,6 +1043,18 @@ private struct ReturnsOnCollapse: ViewModifier {
 }
 
 extension View {
+    /// The shadow under a video's picture, drawn from its plain shape. (Asked of the picture itself, each
+    /// card's image is drawn a second time off screen to find its outline, on every frame of a scroll.)
+    func cardShadow(cornerRadius: CGFloat = Layout.thumbnailRadius) -> some View {
+        background {
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .fill(.black)
+                .shadow(color: .black.opacity(0.35), radius: 16, y: 8)
+                .padding(1)
+                .accessibilityHidden(true)
+        }
+    }
+
     func collapsesInPlace(isOpen: Bool) -> some View { modifier(CollapsesInPlace(isOpen: isOpen)) }
     /// On a scrolling page with things in it that collapse.
     func returnsOnCollapse() -> some View { modifier(ReturnsOnCollapse()) }

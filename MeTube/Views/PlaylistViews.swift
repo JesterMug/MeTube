@@ -118,7 +118,8 @@ struct PlaylistView: View {
 
     /// What the search leaves (everything, with nothing typed). Play and Shuffle still mean the whole list.
     private var shownItems: [PlaylistItem] {
-        items.filter { ListSearch.matches(query, title: $0.title, author: $0.author) }
+        // (With nothing typed, nothing is read of any of them.)
+        query.isEmpty ? items : items.filter { ListSearch.matches(query, title: $0.title, author: $0.author) }
     }
 
     init(playlistId: String) {
@@ -581,10 +582,14 @@ struct PlaylistView: View {
 
     private func remove(_ chosen: [PlaylistItem]) {
         guard !chosen.isEmpty else { return }
+        // All at once, saved once (each on its own was a save, a redraw of everything and an upload apiece).
+        let ids = chosen.map(\.videoId)
         withAnimation(.smooth) {
-            for item in chosen { context.remove(item.videoId, from: playlistId) }
+            for item in chosen where !item.isDeleted { context.delete(item) }
+            context.playlist(playlistId)?.updatedAt = .now
+            try? context.save()
         }
-        tableSelection.subtract(chosen.map(\.videoId))
+        tableSelection.subtract(ids)
     }
 
     /// To the top of the list (where Play All starts), in the order they were chosen.
@@ -829,7 +834,7 @@ struct LibraryView: View {
         .task { await refreshStats() }
         .task { await SharedPlaylists.shared.refresh() }
         .fillsInPlaylistLengths()
-        .onReceive(NotificationCenter.libraryChanged) { scheduleStatsRefresh() }
+        .onReceive(NotificationCenter.libraryShapeChanged) { scheduleStatsRefresh() }
         #if os(iOS)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -1103,7 +1108,8 @@ struct PlaylistDownloadButton: View {
         let mine = downloads.items.filter { ids.contains($0.id) }
         let pending = mine.filter { [.queued, .preparing, .downloading, .paused].contains($0.state) }
         let finished = mine.count { $0.state == .finished }
-        let missing = videos.filter { video in !mine.contains { $0.id == video.id && $0.state != .failed } }
+        let have = Set(mine.lazy.filter { $0.state != .failed }.map(\.id))
+        let missing = videos.filter { !have.contains($0.id) }
         // This run: the ones still to come and the ones done.
         let total = pending.count + finished
         let done = Double(finished) + pending.reduce(0) { $0 + ($1.state == .queued ? 0 : $1.progress) }

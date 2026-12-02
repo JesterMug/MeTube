@@ -31,7 +31,23 @@ struct FeedView: View {
 
     private var channels: [(id: String, name: String)] { subscriptions.map { ($0.channelId, $0.name) } }
     private var activeGroup: ChannelGroup? { groupList.first { $0.groupId == groupId } }
-    private var watchedIds: Set<String> { Set(progress.filter { Watched.isFinished(progress: $0.value, length: nil) }.keys) }
+    private var watchedIds: Set<String> {
+        if memo.progress == progress { return memo.watched }
+        memo.progress = progress
+        memo.watched = Set(progress.filter { Watched.isFinished(progress: $0.value, length: nil) }.keys)
+        memo.visibleStamp = ""
+        return memo.watched
+    }
+
+    /// What's worked out from the feed and from what's been watched, kept between passes: asked for
+    /// several times in each, and each pass follows any change at all to the page.
+    private final class Memo {
+        var progress: [String: Double] = [:]
+        var watched: Set<String> = []
+        var visibleStamp = ""
+        var visible: [VideoSummary] = []
+    }
+    @State private var memo = Memo()
 
     /// Which of the recent history is music (see `musicVideos`), for Continue Listening. Kept
     /// between visits and launches of the page (`FeedView.knownMusic`), so the rows are right on the
@@ -84,18 +100,21 @@ struct FeedView: View {
     /// The feed after the group and Hide Watched filters.
     private var visibleVideos: [VideoSummary] {
         #if os(tvOS)
-        var videos = feed.videos
+        let all = feed.videos
         #else
-        var videos = heldVideos ?? feed.videos
+        let all = heldVideos ?? feed.videos
         #endif
+        let watched = hideWatched ? watchedIds : []
+        let stamp = "\(all.count)|\(all.first?.id ?? "")|\(all.last?.id ?? "")|\(activeGroup?.groupId ?? "")|\(activeGroup?.channelIds.count ?? 0)|\(hideWatched)|\(watched.count)"
+        if memo.visibleStamp == stamp { return memo.visible }
+        var videos = all
         if let group = activeGroup {
             let ids = Set(group.channelIds)
             videos = videos.filter { $0.channelId.map(ids.contains) ?? false }
         }
-        if hideWatched {
-            let watched = watchedIds
-            videos = videos.filter { !watched.contains($0.id) }
-        }
+        if hideWatched { videos = videos.filter { !watched.contains($0.id) } }
+        memo.visibleStamp = stamp
+        memo.visible = videos
         return videos
     }
 
@@ -981,6 +1000,8 @@ struct ChannelStrip: View {
     var body: some View {
         ScrollView(.horizontal) {
             LazyHStack(alignment: .top, spacing: strideSpacing) {
+                // (Worked out once for the row, not for each picture in it.)
+                let fresh = fresh
                 ForEach(ordered) { sub in
                     NavigationLink(value: Route.channel(id: sub.channelId, name: sub.name)) {
                         VStack(spacing: 8) {

@@ -85,7 +85,7 @@ struct SearchView: View {
             .onSubmit(of: .search) { submit(query) }
             .task(id: query) { await loadSuggestions() }
             // ⌘R: the results searched again.
-            .reloadsOnRequest { if !submitted.isEmpty { submit(submitted) } }
+            .reloadsOnRequest { if !submitted.isEmpty { submit(submitted, record: false) } }
             .task {
                 if let initialQuery, submitted.isEmpty { submit(initialQuery) }
                 runPendingSearch()  // the palette may have asked before this tab first appeared
@@ -99,7 +99,7 @@ struct SearchView: View {
             .task { openField() }  // asked for before the page was built (a link, a second tap on the tab)
             #endif
             .onChange(of: filters) {
-                if !submitted.isEmpty { submit(submitted) }
+                if !submitted.isEmpty { submit(submitted, record: false) }
             }
             #if os(iOS)
             .sensoryFeedback(.selection, trigger: filters)
@@ -216,7 +216,7 @@ struct SearchView: View {
             } description: {
                 Text(errorMessage)
             } actions: {
-                Button("Try Again") { submit(submitted) }.actionButtonStyle()
+                Button("Try Again") { submit(submitted, record: false) }.actionButtonStyle()
             }
         } else if !hasResults {
             ScrollView {
@@ -546,7 +546,8 @@ struct SearchView: View {
     #endif
 
     /// Runs a search, cancelling one still in flight.
-    private func submit(_ text: String) {
+    /// `record`: a search someone made, not the same one asked again (another filter, a reload, a second try).
+    private func submit(_ text: String, record: Bool = true) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         submitted = trimmed
@@ -562,7 +563,7 @@ struct SearchView: View {
             try? await Task.sleep(for: .milliseconds(350))
             if query.isEmpty, submitted == trimmed { query = trimmed }
         }
-        recents.add(trimmed)
+        if record { recents.add(trimmed) }
         generation += 1
         let mine = generation
         let filters = filters

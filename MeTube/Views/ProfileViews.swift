@@ -295,8 +295,9 @@ struct ProfileEditor: View {
         var id: String {
             switch self {
             case .new: "new"
-            case .existing(let profile): profile.profileId
-            case .setup(let profile): "setup-" + profile.profileId
+            // (Deleted while its editor was open, here or on another device: nothing of it is read.)
+            case .existing(let profile): profile.isDeleted || profile.modelContext == nil ? "gone" : profile.profileId
+            case .setup(let profile): profile.isDeleted || profile.modelContext == nil ? "gone" : "setup-" + profile.profileId
             }
         }
     }

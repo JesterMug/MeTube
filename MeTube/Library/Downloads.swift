@@ -96,8 +96,10 @@ final class DownloadManager: NSObject {
     static let heights = [1080, 720, 480, 360]
     /// The "height" that means sound alone, at the best quality there is (for music, talks, podcasts).
     nonisolated static let audio = 0
-    /// Downloads already retried once automatically after failing at the start.
-    @ObservationIgnored private var retried: Set<String> = []
+    /// How often each download has been started again by itself after YouTube refused it.
+    @ObservationIgnored private var retried: [String: Int] = [:]
+    /// Tries after the first, each with a fresh link and a little later than the last.
+    private static let retries = 2
 
     /// Newest first.
     private(set) var items: [Item] = []
@@ -233,7 +235,7 @@ final class DownloadManager: NSObject {
             task.resume()
             await Self.saveSideFiles(for: details)
         } catch {
-            update(video.id) { $0.state = .failed; $0.error = error.localizedDescription }
+            update(video.id) { $0.state = .failed; $0.error = Self.plainMessage(error) }
             startNextQueued()
         }
     }
@@ -260,6 +262,7 @@ final class DownloadManager: NSObject {
     func remove(_ id: String) {
         tasks[id]?.cancel()
         tasks[id] = nil
+        retried[id] = nil
         if let path = item(id)?.packagePath { try? FileManager.default.removeItem(at: Self.resolve(path)) }
         try? FileManager.default.removeItem(at: Self.sideFolder(for: id))
         items.removeAll { $0.id == id }
@@ -377,6 +380,16 @@ final class DownloadManager: NSObject {
 
     // MARK: Storage
 
+    /// What went wrong, as it can be said: YouTube refusing is said so, not as the system's code.
+    nonisolated static func plainMessage(_ error: Error) -> String {
+        let error = error as NSError
+        if error.domain == NSURLErrorDomain, [NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost, NSURLErrorTimedOut].contains(error.code) {
+            return "Connection lost. Try again."
+        }
+        if error.domain == "CoreMediaErrorDomain" || error.domain == NSURLErrorDomain { return "YouTube stopped it. Try again." }
+        return (error as? LocalizedError)?.errorDescription ?? "Couldn’t download it. Try again."
+    }
+
     private enum DownloadError: LocalizedError {
         case noStream, live
         var errorDescription: String? {
@@ -401,7 +414,12 @@ final class DownloadManager: NSObject {
     private func load() {
         guard let data = try? Data(contentsOf: Self.indexURL),
               let saved = try? JSONDecoder().decode([Item].self, from: data) else { return }
-        items = saved
+        // (Failed under an earlier version, with the system's wording: said plainly.)
+        items = saved.map { item in
+            var item = item
+            if item.state == .failed, item.error?.contains("couldn’t be completed") == true { item.error = "YouTube stopped it. Try again." }
+            return item
+        }
     }
 
     @ObservationIgnored private var lastSaved = Date.distantPast
@@ -516,23 +534,30 @@ extension DownloadManager: AVAssetDownloadDelegate {
     nonisolated func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         let id = task.taskDescription
         let cancelled = (error as? URLError)?.code == .cancelled
-        let message = error?.localizedDescription
+        let message = error.map(Self.plainMessage)
         MainActor.assumeIsolated {
             guard let id else { return }
             tasks[id] = nil
             guard !cancelled else { return }  // removed by the user
             if let message {
-                // YouTube sometimes refuses a fresh manifest's first request (HTTP 401): a new one works.
-                if let item = item(id), item.progress == 0, !retried.contains(id) {
-                    retried.insert(id)
-                    // Back in line where it was (first, as it was the one running).
-                    update(id) { $0.state = .queued; $0.packagePath = nil }
-                    startNextQueued()
+                // YouTube refuses a link now and then (HTTP 401 or 403), at the start or partway through:
+                // a fresh one, a little later, usually works. What was fetched is let go (a new link is a new
+                // package), and it goes back in line where it was.
+                let tries = retried[id, default: 0]
+                if item(id) != nil, tries < Self.retries {
+                    retried[id] = tries + 1
+                    if let path = item(id)?.packagePath { try? FileManager.default.removeItem(at: Self.resolve(path)) }
+                    update(id) { $0.state = .queued; $0.packagePath = nil; $0.progress = 0 }
+                    Task { [weak self] in
+                        try? await Task.sleep(for: .seconds(10 * (tries + 1)))
+                        self?.startNextQueued()
+                    }
                     return
                 }
+                retried[id] = nil
                 update(id) { $0.state = .failed; $0.error = message }
             } else {
-                retried.remove(id)
+                retried[id] = nil
                 update(id) { $0.state = .finished; $0.progress = 1 }
                 // Its size is counted file by file: off the main thread, and filled in when known.
                 if let package = item(id)?.packagePath.map(Self.resolve) {

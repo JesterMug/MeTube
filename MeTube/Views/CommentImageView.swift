@@ -174,14 +174,40 @@ final class AnimatedImagePlayer {
 
     func pause() {
         wanted = false
+        stop()
+        // (Its turn goes to the latest still on screen that's meant to move.)
+        if Self.moving === self {
+            Self.moving = nil
+            Self.waiting.removeAll { $0.player == nil || $0.player === self }
+            while let next = Self.waiting.popLast() {
+                if let player = next.player, player.wanted, let data = player.data { player.play(data); break }
+            }
+        }
+    }
+
+    /// Stops the frames, whether or not it's still meant to move.
+    private func stop() {
         running?.stop()
         running = nil
         if isPlaying { isPlaying = false }
     }
 
+    /// Only one moves at a time, however many are on screen: the one that came or was pressed last.
+    /// The others show their first frame until their turn.
+    private static weak var moving: AnimatedImagePlayer?
+    private static var waiting: [Weak] = []
+    private struct Weak { weak var player: AnimatedImagePlayer? }
+
     private func play(_ data: Data) {
         wanted = true
         guard running == nil else { return }
+        if let other = Self.moving, other !== self {
+            other.stop()
+            Self.waiting.removeAll { $0.player == nil || $0.player === other }
+            Self.waiting.append(Weak(player: other))
+        }
+        Self.waiting.removeAll { $0.player == nil || $0.player === self }
+        Self.moving = self
         let token = Running()
         running = token
         isPlaying = true
@@ -198,6 +224,7 @@ final class AnimatedImagePlayer {
         if status != noErr {
             running = nil
             isPlaying = false
+            if Self.moving === self { Self.moving = nil }
         }
     }
 

@@ -212,10 +212,18 @@ struct DownloadsView: View {
                                         withAnimation(.smooth) { downloads.remove(item.id) }
                                     }
                                 }
+                                .swipeActions(edge: .leading) {
+                                    if item.state == .failed {
+                                        Button("Try Again", systemImage: "arrow.clockwise") { downloads.resume(item.id) }
+                                            .tint(.blue)
+                                    }
+                                }
                                 .contextMenu {
                                     if item.state == .downloading { Button("Pause", systemImage: "pause") { downloads.pause(item.id) } }
-                                    if item.state == .paused || item.state == .failed {
+                                    if item.state == .paused {
                                         Button("Resume", systemImage: "arrow.down") { downloads.resume(item.id) }
+                                    } else if item.state == .failed {
+                                        Button("Try Again", systemImage: "arrow.clockwise") { downloads.resume(item.id) }
                                     }
                                     Button(item.state == .finished ? "Delete Download" : "Cancel Download",
                                            systemImage: "trash", role: .destructive) {

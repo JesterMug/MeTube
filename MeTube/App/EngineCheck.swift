@@ -269,6 +269,7 @@ enum EngineCheck {
             do {
                 let details = try await YouTubeEngine.shared.video(id)
                 guard let master = details.hlsManifestUrl.flatMap(URL.init(string:)) else { print("no HLS"); finished = true; return }
+                print("=== URL \(master.absoluteString)")
                 let text = String(decoding: try await PrivateNetwork.session.data(from: master).0, as: UTF8.self)
                 print("=== MASTER\n" + text.split(separator: "\n").map { String($0.prefix(220)) }.joined(separator: "\n"))
                 for prefix in ["#EXT-X-MEDIA", "https://"] {

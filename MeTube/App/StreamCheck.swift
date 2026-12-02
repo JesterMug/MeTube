@@ -50,10 +50,10 @@ extension EngineCheck {
             watch.follow(first)
             player.play()
             var last = ""
-            for _ in 0..<45 {
+            for _ in 0..<(Int(ProcessInfo.processInfo.environment["STREAM_SECONDS"] ?? "") ?? 45) {
                 try? await Task.sleep(for: .seconds(1))
                 let item = player.currentItem
-                let state = "control \(player.timeControlStatus.rawValue) rate \(player.rate) reason \(player.reasonForWaitingToPlay?.rawValue ?? "-") empty \(item?.isPlaybackBufferEmpty ?? true) length \(Int(item?.duration.seconds ?? 0)) status \(item?.status.rawValue ?? -1)"
+                let state = "control \(player.timeControlStatus.rawValue) rate \(player.rate) reason \(player.reasonForWaitingToPlay?.rawValue ?? "-") empty \(item?.isPlaybackBufferEmpty ?? true) length \(item?.duration.seconds.isFinite == true ? Int(item!.duration.seconds) : 0) status \(item?.status.rawValue ?? -1)"
                 if state != last { last = state; say(state) }
             }
             say("end: \(player.timeControlStatus == .playing ? "playing" : "not playing")")

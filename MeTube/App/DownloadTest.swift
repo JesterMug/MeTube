@@ -34,8 +34,8 @@ final class DownloadTest: NSObject, AVAssetDownloadDelegate {
 
     func start(id: String, height: Int) async {
         do {
-            let details = try await YouTubeEngine.shared.video(id)
-            guard let master = details.hlsManifestUrl.flatMap(URL.init(string:)) else { print("no HLS"); done = true; return }
+            let details = try await YouTubeEngine.shared.video(id, fresh: true)  // (as the app does)
+            guard let master = details.hlsManifestUrl.flatMap(URL.init(string:)) else { print("no HLS (route \(details.route ?? "none"))"); done = true; return }
             let config = URLSessionConfiguration.background(withIdentifier: "dev.metube.downloadtest.\(UUID().uuidString)")
             session = AVAssetDownloadURLSession(configuration: config, assetDownloadDelegate: self, delegateQueue: .main)
             let configuration: AVAssetDownloadConfiguration

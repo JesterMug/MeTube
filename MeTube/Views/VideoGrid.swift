@@ -345,7 +345,9 @@ struct VideoPreviewCard: View {
     /// How far in it's been watched (0...1), for one that's been started.
     var progress: Double?
 
-    private static let width: CGFloat = UIDevice.current.userInterfaceIdiom == .pad ? 400 : 340
+    /// (No wider on iPad: there the system holds a lifted card to about this width, and a wider one
+    /// loses its edges, the start of its title with them.)
+    private static let width: CGFloat = 340
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {

@@ -6,10 +6,21 @@ struct BouncyPressStyle: ButtonStyle {
     var squash: CGFloat = 0.88
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed ? squash : 1)
-            .brightness(configuration.isPressed ? 0.08 : 0)
-            .animation(.spring(response: 0.26, dampingFraction: 0.5), value: configuration.isPressed)
+        Pressed(configuration: configuration, squash: squash)
+    }
+
+    /// (A view of its own, to know whether motion is to be reduced: then it only brightens.)
+    private struct Pressed: View {
+        let configuration: Configuration
+        let squash: CGFloat
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+        var body: some View {
+            configuration.label
+                .scaleEffect(configuration.isPressed && !reduceMotion ? squash : 1)
+                .brightness(configuration.isPressed ? 0.08 : 0)
+                .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.26, dampingFraction: 0.5), value: configuration.isPressed)
+        }
     }
 }
 
@@ -21,7 +32,15 @@ extension ButtonStyle where Self == BouncyPressStyle {
 extension Animation {
     /// The spring used when a control changes state (subscribe, download, captions on…): it overshoots a
     /// little and settles, which is what makes glass look like it's flowing into its new shape.
-    static var morph: Animation { .bouncy(duration: 0.5, extraBounce: 0.12) }
+    /// With Reduce Motion on, a short plain ease with no overshoot.
+    static var morph: Animation {
+        #if os(macOS)
+        let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        #else
+        let reduce = UIAccessibility.isReduceMotionEnabled
+        #endif
+        return reduce ? .easeInOut(duration: 0.2) : .bouncy(duration: 0.5, extraBounce: 0.12)
+    }
 }
 
 extension View {

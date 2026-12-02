@@ -1216,8 +1216,8 @@ struct PlaylistStack: View {
                 }
         }
         .padding(.top, 8)
-        // (In the width a wide one takes, so the names beside the stacks stay in line.)
-        .frame(width: width, alignment: .leading)
+        // (In the width a wide one takes, centred, so the names beside the stacks stay in line.)
+        .frame(width: width)
         .animation(.smooth(duration: 0.25), value: shape)
         .task(id: videos.first?.id) {
             guard let first = videos.first, let url = URL(string: thumbnailURL(for: first.id)),

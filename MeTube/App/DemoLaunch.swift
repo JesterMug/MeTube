@@ -189,6 +189,22 @@ enum DemoLaunch {
         try? context.save()
     }
 
+    /// `--demo-playlist id,id,…`: a playlist of those videos, newest first, to check how its row looks
+    /// (a song's square cover, say). Only when there's no playlist yet.
+    @MainActor
+    static func seedPlaylist(_ context: ModelContext) {
+        guard let ids = value("--demo-playlist")?.split(separator: ",").map(String.init), !ids.isEmpty,
+              ((try? context.fetch(FetchDescriptor<Playlist>())) ?? []).allSatisfy(\.isBuiltIn) else { return }
+        let list = Playlist(name: "Seeded Playlist")
+        context.insert(list)
+        for (i, id) in ids.enumerated() {
+            let video = VideoSummary(id: id, title: "Seeded song \(i)", author: "Seed Channel", channelId: nil, duration: "3:00",
+                                     thumbnail: "https://i.ytimg.com/vi/\(id)/hqdefault.jpg", views: "", published: "")
+            context.insert(PlaylistItem(playlistId: list.playlistId, video: video, lengthSeconds: 180, addedAt: Date.now.addingTimeInterval(-Double(i))))
+        }
+        try? context.save()
+    }
+
     /// `--demo-recap-seed`: a year of sample viewings (real video IDs, so thumbnails load) spread across
     /// months, weekdays and hours, so every recap card has something to show. Only when the log is empty.
     @MainActor
@@ -349,6 +365,7 @@ enum DemoLaunch {
     static func seedIfNeeded(_ context: ModelContext) {
         seedContinue(context)
         seedWatchLater(context)
+        seedPlaylist(context)
         seedWatchLog(context)
         seedStarted(context)
         guard wantsSeed, ((try? context.fetchCount(FetchDescriptor<Subscription>())) ?? 0) == 0 else { return }

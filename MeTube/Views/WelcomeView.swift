@@ -214,6 +214,9 @@ struct WelcomeView: View {
         let mixes = "Your mixes are in Continue Listening, with a second in another mood. Remove any song you don't want."
         #endif
         var newest = [
+            Feature(symbol: "arrow.triangle.2.circlepath.icloud.fill", color: .teal, title: "Your devices, in step",
+                    detail: "Where you left a video reaches your other devices in seconds. History, settings and what KoTube has learned match on all of them.",
+                    since: "0.43.0"),
             Feature(symbol: "checkmark.circle.fill", color: .green, title: "Mark as Watched",
                     detail: "Hold a video in Continue Watching to mark it watched.", since: "0.42.0"),
             Feature(symbol: "square.stack.fill", color: .pink, title: "Two mixes for the moment", detail: mixes, since: "0.42.0"),
@@ -228,6 +231,11 @@ struct WelcomeView: View {
                     detail: "Songs for the time of day and your mood.", since: "0.41.0"),
         ]
         #if !os(tvOS)
+        newest.insert(Feature(symbol: "externaldrive.fill.badge.checkmark", color: .green, title: "Your library, kept safe",
+                              detail: "A backup is made every day, and anything iCloud is missing is sent again. Repair iCloud Sync is in Settings.",
+                              since: "0.43.0"), at: 1)
+        newest.insert(Feature(symbol: "moon.zzz.fill", color: .indigo, title: "Sleep timer at a glance",
+                              detail: "A countdown in the player shows the time left, from one video to the next.", since: "0.43.0"), at: 2)
         newest.insert(Feature(symbol: "text.bubble.fill", color: .orange, title: "Comments offline",
                               detail: "Downloads keep the top comments and replies, to read without a connection.", since: "0.42.1"), at: 0)
         newest.insert(Feature(symbol: "plus.forwardslash.minus", color: .purple, title: "More or less, your call",
@@ -565,7 +573,7 @@ extension View {
 enum WhatsNew {
     static let seenKey = "whatsNew.seenVersion"
     /// The last version with something to tell (the newest `since` in the list).
-    static let introducedIn = "0.42.1"
+    static let introducedIn = "0.43.0"
     static var current: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? introducedIn }
 
     /// Not seen yet: an earlier version's (or no) record of it.

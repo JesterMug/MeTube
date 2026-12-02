@@ -405,16 +405,23 @@ final class DownloadManager: NSObject {
     }
 
     @ObservationIgnored private var lastSaved = Date.distantPast
+    private static let writing = DispatchQueue(label: "dev.metube.downloads-index", qos: .utility)
 
     private func save() {
         lastSaved = .now
-        if let data = try? JSONEncoder().encode(items) { try? data.write(to: Self.indexURL, options: .atomic) }
+        // (Written off the main thread, one at a time and in order.)
+        if let data = try? JSONEncoder().encode(items) {
+            let url = Self.indexURL
+            Self.writing.async { try? data.write(to: url, options: .atomic) }
+        }
         #if os(iOS)
         DownloadActivity.shared.update(items)
         #endif
     }
 
     private func index(_ id: String) -> Int? { items.firstIndex { $0.id == id } }
+
+    private func setSize(_ size: Int64, of id: String) { update(id) { $0.bytes = size } }
 
     private func update(_ id: String, _ change: (inout Item) -> Void) {
         guard let i = index(id) else { return }
@@ -445,7 +452,7 @@ final class DownloadManager: NSObject {
         path.hasPrefix("~/") ? URL(fileURLWithPath: NSHomeDirectory() + path.dropFirst()) : URL(fileURLWithPath: path)
     }
 
-    private static func size(of url: URL) -> Int64 {
+    nonisolated private static func size(of url: URL) -> Int64 {
         guard let walker = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.totalFileAllocatedSizeKey]) else { return 0 }
         var total: Int64 = 0
         for case let file as URL in walker {
@@ -526,8 +533,14 @@ extension DownloadManager: AVAssetDownloadDelegate {
                 update(id) { $0.state = .failed; $0.error = message }
             } else {
                 retried.remove(id)
-                let size = item(id)?.packagePath.map { Self.size(of: Self.resolve($0)) } ?? 0
-                update(id) { $0.state = .finished; $0.progress = 1; $0.bytes = size }
+                update(id) { $0.state = .finished; $0.progress = 1 }
+                // Its size is counted file by file: off the main thread, and filled in when known.
+                if let package = item(id)?.packagePath.map(Self.resolve) {
+                    Task.detached(priority: .utility) { [weak self] in
+                        let size = Self.size(of: package)
+                        await self?.setSize(size, of: id)
+                    }
+                }
                 if let group = item(id)?.group { groupMayHaveFinished(group) }
                 if !items.contains(where: { $0.state == .downloading || $0.state == .preparing || $0.state == .queued }) { DownloadShrinker.shared.start() }
             }

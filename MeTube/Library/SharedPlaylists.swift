@@ -112,7 +112,7 @@ final class SharedPlaylists {
         if refreshing == task { refreshing = nil }
     }
 
-    private func load() async {
+    private func load(again: Bool = false) async {
         let startedAt = edits
         var found: [SharedPlaylist] = []
         do {
@@ -138,7 +138,11 @@ final class SharedPlaylists {
             return
         }
         // Something was changed here while this was being read: what was read is already out of date.
-        guard startedAt == edits else { return }
+        // (Read once more, so the change made elsewhere meanwhile isn't missed until the next visit.)
+        guard startedAt == edits else {
+            if !again { await load(again: true) }
+            return
+        }
         found.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         set(found)
         problem = nil

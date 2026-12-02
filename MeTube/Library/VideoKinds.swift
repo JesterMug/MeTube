@@ -95,7 +95,8 @@ enum VideoKinds {
             ask()
             for await (id, tag, length) in group {
                 if let tag { tags[id] = tag } else { silent.append(id) }
-                if let length { lengths[id] = length }
+                // (Answered, with no length given: 0, "asked", so it isn't asked about again for ever.)
+                if let length { lengths[id] = length } else if tag != nil { lengths[id] = 0 }
                 if Task.isCancelled { group.cancelAll() } else { ask() }
             }
         }

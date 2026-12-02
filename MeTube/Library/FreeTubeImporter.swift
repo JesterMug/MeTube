@@ -40,11 +40,39 @@ enum FreeTubeImporter {
         let lists = (try? documents(in: directory.appending(path: "playlists.db"))) ?? []
         guard !(profiles.isEmpty && history.isEmpty && lists.isEmpty) else { throw ImportError.notFound }
         var result = Result()
+        // All of it or none: a failure part-way leaves the library as it was.
+        do {
+            try bring(profiles: profiles, history: history, lists: lists, into: context, historyOnly: historyOnly, result: &result)
+            try context.save()
+        } catch {
+            context.rollback()
+            throw error
+        }
+        result.historyOnly = historyOnly
+        return result
+    }
+
+    @MainActor
+    private static func bring(profiles: [[String: Any]], history: [[String: Any]], lists: [[String: Any]], into context: ModelContext,
+                              historyOnly: Bool, result: inout Result) throws {
+        let profile = Profiles.currentId
+        // What's here already, read once: not asked of the library again for every channel and every viewing.
+        var subscribed = Set(try context.fetch(FetchDescriptor<Subscription>(predicate: #Predicate { $0.profileId == profile })).map(\.channelId))
+        var records: [String: WatchRecord] = [:]
+        for record in try context.fetch(FetchDescriptor<WatchRecord>(predicate: #Predicate { $0.profileId == profile }, sortBy: [SortDescriptor(\.lastWatched)])) {
+            records[record.videoId] = record  // (the latest of any copies, as `watchRecord(for:)` gives)
+        }
+        var logged = Set<String>()
+        if WatchLog.isEnabled {
+            var sessions = FetchDescriptor<WatchSession>(predicate: #Predicate { $0.profileId == profile && $0.source == "freetube" })
+            sessions.propertiesToFetch = [\.sessionId]
+            logged = Set(try context.fetch(sessions).map(\.sessionId))
+        }
 
         // "allChannels" is FreeTube's main profile; it holds every subscription.
         let allChannels = profiles.first { $0["_id"] as? String == "allChannels" }
         for channel in historyOnly ? [] : allChannels?["subscriptions"] as? [[String: Any]] ?? [] {
-            guard let id = channel["id"] as? String, context.subscription(for: id) == nil else { continue }
+            guard let id = channel["id"] as? String, subscribed.insert(id).inserted else { continue }
             let subscription = Subscription(channelId: id, name: channel["name"] as? String ?? id,
                                             avatarURL: channel["thumbnail"] as? String)
             subscription.origin = ImportOrigin.freeTube
@@ -58,10 +86,8 @@ enum FreeTubeImporter {
             let position = entry["watchProgress"] as? Double ?? 0
             // The watch log (for the yearly recap): FreeTube keeps one viewing per video.
             if WatchLog.isEnabled, entry["timeWatched"] != nil {
-                let sessionId = WatchLog.importedId("freetube", videoId: id, at: watched, profile: Profiles.currentId)
-                var existing = FetchDescriptor<WatchSession>(predicate: #Predicate { $0.sessionId == sessionId })
-                existing.fetchLimit = 1
-                if ((try? context.fetchCount(existing)) ?? 0) == 0 {
+                let sessionId = WatchLog.importedId("freetube", videoId: id, at: watched, profile: profile)
+                if logged.insert(sessionId).inserted {
                     context.insert(WatchSession(sessionId: sessionId, videoId: id, title: entry["title"] as? String ?? "",
                                                 channelId: entry["authorId"] as? String, channelName: entry["author"] as? String,
                                                 startedAt: watched, seconds: position,
@@ -69,7 +95,7 @@ enum FreeTubeImporter {
                                                 source: "freetube"))
                 }
             }
-            if let existing = context.watchRecord(for: id) {
+            if let existing = records[id] {
                 if watched > existing.lastWatched {
                     existing.lastWatched = watched
                     existing.position = position
@@ -77,7 +103,7 @@ enum FreeTubeImporter {
                 }
                 continue
             }
-            context.insert(WatchRecord(
+            let record = WatchRecord(
                 videoId: id,
                 title: entry["title"] as? String ?? "",
                 author: entry["author"] as? String,
@@ -85,13 +111,12 @@ enum FreeTubeImporter {
                 lengthSeconds: (entry["lengthSeconds"] as? Double).map(Int.init) ?? entry["lengthSeconds"] as? Int,
                 position: position,
                 lastWatched: watched
-            ))
+            )
+            context.insert(record)
+            records[id] = record
             result.historyAdded += 1
         }
         if !historyOnly { importPlaylists(from: lists, into: context, result: &result) }
-        try context.save()
-        result.historyOnly = historyOnly
-        return result
     }
 
     /// FreeTube's "Watch Later" and "Favorites" become Watch Later and Liked Videos; other non-empty
@@ -117,9 +142,10 @@ enum FreeTubeImporter {
                 context.insert(playlist)
                 result.playlistsAdded += 1
             }
-            let existing = Set(context.items(in: playlist.playlistId).map(\.videoId))
+            var existing = Set(context.items(in: playlist.playlistId).map(\.videoId))
             for video in videos {
-                guard let id = video["videoId"] as? String, !existing.contains(id) else { continue }
+                // (Once each: FreeTube lets a playlist hold the same video twice.)
+                guard let id = video["videoId"] as? String, existing.insert(id).inserted else { continue }
                 let summary = VideoSummary(id: id, title: video["title"] as? String ?? "", author: video["author"] as? String,
                                            channelId: video["authorId"] as? String, duration: nil, thumbnail: nil, views: nil, published: nil)
                 let length = (video["lengthSeconds"] as? Double).map(Int.init) ?? video["lengthSeconds"] as? Int

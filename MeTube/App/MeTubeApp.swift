@@ -85,6 +85,10 @@ struct MeTubeApp: App {
                     EnginePack.refreshInBackground()
                 }
                 .task { HLSSource.prepare(); VideoNotes.prepare() }
+                #if !os(tvOS)
+                // Others' changes to shared playlists arrive as they're made.
+                .task { SharedPlaylists.shared.listenForChanges() }
+                #endif
         }
         .modelContainer(container)
         #if os(iOS)

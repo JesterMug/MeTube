@@ -1,6 +1,11 @@
 import CloudKit
 import Foundation
 import Observation
+#if canImport(UIKit)
+import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
 
 /// A playlist several people keep together, like a shared note: the person who made it invites the
 /// others with a link, each can be allowed to add and remove videos or only to watch, and everyone
@@ -112,29 +117,53 @@ final class SharedPlaylists {
         if refreshing == task { refreshing = nil }
     }
 
+    /// Where each database was last read up to: the next look asks only what changed since.
+    @ObservationIgnored private var tokens: [CKDatabase.Scope: CKServerChangeToken] = [:]
+
     private func load(again: Bool = false) async {
         let startedAt = edits
         var found: [SharedPlaylist] = []
+        var newTokens = tokens
         do {
             for (database, mine) in [(container.privateCloudDatabase, true), (container.sharedCloudDatabase, false)] {
-                let zones = try await database.allRecordZones().filter { $0.zoneID.zoneName.hasPrefix(Self.zonePrefix) }
-                for zone in zones {
+                let scope = database.databaseScope
+                let (changed, gone, token) = try await changes(in: database, since: tokens[scope])
+                newTokens[scope] = token
+                // (Not changed since the last look: as it was.)
+                let kept = lists.filter { $0.isOwner == mine && !changed.contains($0.zoneID) && !gone.contains($0.zoneID) }
+                found += tokens[scope] == nil ? [] : kept
+                for zoneID in changed where zoneID.zoneName.hasPrefix(Self.zonePrefix) {
                     do {
-                        if let list = try await read(zone.zoneID, in: database, mine: mine) { found.append(list) }
+                        if let list = try await read(zoneID, in: database, mine: mine) {
+                            found.append(list)
+                            if mine { listen(to: zoneID) }
+                        }
                     } catch let error as CKError where [.zoneNotFound, .unknownItem, .userDeletedZone].contains(error.code) {
                         // Gone between being listed and being read (the owner deleted it, or removed me).
                     } catch {
-                        // One playlist that can't be read just now doesn't stop the others: it stays as it was.
-                        if let kept = lists.first(where: { $0.zoneName == zone.zoneID.zoneName && $0.ownerName == zone.zoneID.ownerName }) { found.append(kept) }
+                        // One playlist that can't be read just now doesn't stop the others: it stays as it was,
+                        // and is asked for again next time.
+                        newTokens[scope] = nil
+                        if let kept = lists.first(where: { $0.zoneID == zoneID }) { found.append(kept) }
                     }
                 }
             }
+        } catch let error as CKError where error.code == .changeTokenExpired {
+            // Too long since the last look: everything is read afresh.
+            tokens = [:]
+            if !again { await load(again: true) }
+            return
         } catch {
             // Offline: what was last seen stays on screen. Signed out of iCloud: nothing of the last
             // account's stays (its playlists, and the people on them, aren't this person's to see).
             Log.library.info("shared playlists: refresh failed: \(error.localizedDescription, privacy: .public)")
             problem = Self.words(for: error)
-            if (error as? CKError)?.code == .notAuthenticated { set([]) }
+            if (error as? CKError)?.code == .notAuthenticated {
+                tokens = [:]
+                set([])
+                // (Another account's next: it asks for its own notices.)
+                for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix("sharedPlaylists.subscribed.") { UserDefaults.standard.removeObject(forKey: key) }
+            }
             return
         }
         // Something was changed here while this was being read: what was read is already out of date.
@@ -143,9 +172,69 @@ final class SharedPlaylists {
             if !again { await load(again: true) }
             return
         }
+        tokens = newTokens
         found.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         set(found)
         problem = nil
+    }
+
+    /// The zones changed (or new) and deleted in a database since `token`; every zone, with none.
+    private func changes(in database: CKDatabase, since token: CKServerChangeToken?) async throws
+        -> (changed: Set<CKRecordZone.ID>, gone: Set<CKRecordZone.ID>, token: CKServerChangeToken?) {
+        var changed = Set<CKRecordZone.ID>(), gone = Set<CKRecordZone.ID>()
+        var token = token, more = true
+        while more {
+            let page = try await database.databaseChanges(since: token)
+            for change in page.modifications { changed.insert(change.zoneID) }
+            for deletion in page.deletions { gone.insert(deletion.zoneID); changed.remove(deletion.zoneID) }
+            token = page.changeToken
+            more = page.moreComing
+        }
+        return (changed, gone, token)
+    }
+
+    // MARK: Told of changes
+
+    nonisolated private static let subscriptionID = "shared-playlists"
+
+    /// Asks iCloud to say when any shared playlist changes (a silent notice), in both databases, once.
+    func listenForChanges() {
+        guard isAvailable else { return }
+        #if os(iOS)
+        UIApplication.shared.registerForRemoteNotifications()
+        #elseif os(macOS)
+        NSApplication.shared.registerForRemoteNotifications()
+        #endif
+        // Those shared with me: the whole shared database (it holds nothing else of KoTube's).
+        subscribe(CKDatabaseSubscription(subscriptionID: Self.subscriptionID), in: container.sharedCloudDatabase)
+    }
+
+    /// Mine: each one's own zone, not the whole private database, where the library's own syncing would
+    /// wake the app for nothing.
+    private func listen(to zoneID: CKRecordZone.ID) {
+        subscribe(CKRecordZoneSubscription(zoneID: zoneID, subscriptionID: "\(Self.subscriptionID).\(zoneID.zoneName)"), in: container.privateCloudDatabase)
+    }
+
+    /// Saved once (remembered by name), silent.
+    private func subscribe(_ subscription: CKSubscription, in database: CKDatabase) {
+        let key = "sharedPlaylists.subscribed.\(database.databaseScope.rawValue).\(subscription.subscriptionID)"
+        guard !UserDefaults.standard.bool(forKey: key) else { return }
+        let info = CKSubscription.NotificationInfo()
+        info.shouldSendContentAvailable = true
+        subscription.notificationInfo = info
+        Task {
+            do {
+                _ = try await database.modifySubscriptions(saving: [subscription], deleting: [])
+                UserDefaults.standard.set(true, forKey: key)
+            } catch {
+                Log.library.info("shared playlists: couldn't ask to be told of changes: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+
+    /// Whether a silent notice from iCloud is about shared playlists (read where it arrives).
+    nonisolated static func isAboutChanges(_ notification: [AnyHashable: Any]) -> Bool {
+        CKNotification(fromRemoteNotificationDictionary: notification)?.subscriptionID?.hasPrefix(subscriptionID) == true
     }
 
     /// One zone as a playlist (nil: the zone has no playlist record, so it isn't one).

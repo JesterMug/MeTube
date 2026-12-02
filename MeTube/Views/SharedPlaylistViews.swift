@@ -39,6 +39,12 @@ final class InvitationAppDelegate: NSObject, NSApplicationDelegate {
     func application(_ application: NSApplication, userDidAcceptCloudKitShareWith metadata: CKShare.Metadata) {
         ShareInvitations.accept(metadata)
     }
+
+    /// iCloud saying a shared playlist changed: read again.
+    func application(_ application: NSApplication, didReceiveRemoteNotification userInfo: [String: Any]) {
+        guard SharedPlaylists.isAboutChanges(userInfo) else { return }
+        Task { @MainActor in await SharedPlaylists.shared.refresh(fresh: true) }
+    }
 }
 #endif
 
@@ -156,9 +162,11 @@ struct SharedPlaylistView: View {
             guard scenePhase == .active else { return }
             var wait = 15.0
             while !Task.isCancelled {
-                // Each look reads every shared list from iCloud: not while a video is playing over this page.
-                if PlaybackSession.current?.isPlaying != true { await store.refresh() }
-                wait = store.problem == nil ? 15 : min(wait * 2, 120)
+                // (Each look asks only what changed: a small question, so it goes on beside a video, less often.
+                // iCloud's own notices usually bring a change sooner.)
+                await store.refresh()
+                let playing = PlaybackSession.current?.isPlaying == true
+                wait = store.problem == nil ? (playing ? 30 : 15) : min(wait * 2, 120)
                 try? await Task.sleep(for: .seconds(wait))
             }
         }

@@ -43,6 +43,16 @@ final class OrientationDelegate: NSObject, UIApplicationDelegate {
         return configuration
     }
 
+    /// iCloud saying a shared playlist changed: read again, here or in the background.
+    func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+                     fetchCompletionHandler completionHandler: @escaping @Sendable (UIBackgroundFetchResult) -> Void) {
+        guard SharedPlaylists.isAboutChanges(userInfo) else { return completionHandler(.noData) }
+        Task { @MainActor in
+            await SharedPlaylists.shared.refresh(fresh: true)
+            completionHandler(.newData)
+        }
+    }
+
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
         MainActor.assumeIsolated { Orientation.mask }
     }

@@ -324,6 +324,8 @@ struct HistoryView: View {
         }
         .listStyle(.plain)
         .navigationLinkIndicatorVisibility(.hidden)
+        // Pulled down: what your other devices watched, at once rather than on iCloud's schedule.
+        .refreshable { await NowWatching.shared.refresh() }
         .environment(\.editMode, .constant(isSelecting ? .active : .inactive))
         // The tab's pages are tinted neutral (white here), which drew Select's checkmark white on a
         // white circle: picked rows get the app's red, like the Remove button.
@@ -561,6 +563,8 @@ struct HistoryView: View {
                     copies.forEach(context.delete)
                 }
                 forgotten.append((id, left.isEmpty ? nil : goneDays))
+                // Its quick note to the other devices goes too, and a late one can't put it back.
+                if left.isEmpty || gone.contains(where: \.isLatest) { NowWatching.shared.removed([id], profile: Profiles.currentId) }
             }
             daysStamp += 1
             context.saveOrLog()
@@ -580,6 +584,7 @@ struct HistoryView: View {
     private func clearAll() {
         withAnimation(.smooth) {
             WatchLog.leave(records.prefix(200).map(\.videoId))
+            NowWatching.shared.removedAll(profile: Profiles.currentId)
             try? context.delete(model: WatchRecord.self, where: WatchRecord.inProfile)
             WatchLog.forget(videoIds: nil, in: context)
             Task {

@@ -985,6 +985,32 @@ extension EngineCheck {
                 expect("groups: moved from a list, adds on two devices both kept, a removal stays removed",
                        [groupsMoved, groupsAdded, groupsRemoved],
                        [["a,b", "a,b,·"], ["a,b,c,d", "a,b,c,d,·"], ["a,c,d", "a,c,d,·"]])
+                // Quick notes from another device (NowWatching): newer moves History on, older is ignored, a
+                // video not here yet is added, and one taken out here isn't brought back by a late note.
+                let noteBox = try ModelContainer(for: LibraryStore.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+                let nc = noteBox.mainContext
+                let base = Date(timeIntervalSince1970: 1_800_000_000)
+                let here = WatchRecord(videoId: "notevideo01", title: "Here", author: nil, channelId: nil, lengthSeconds: 600, position: 100, lastWatched: base)
+                here.profileId = "p"
+                nc.insert(here)
+                try nc.save()
+                func notePlace(_ id: String, _ position: Double, _ minutes: Double, profile: String = "p") -> NowWatching.Place {
+                    .init(videoId: id, profile: profile, title: id, author: "A", channelId: nil, length: 600, position: position, watchedAt: base.addingTimeInterval(minutes * 60))
+                }
+                func notedState() throws -> [String] {
+                    try nc.fetch(FetchDescriptor<WatchRecord>(sortBy: [SortDescriptor(\.videoId)])).map { "\($0.videoId)@\(Int($0.position))/\($0.profileId)" }
+                }
+                let newer = NowWatching.apply([notePlace("notevideo01", 400, 10)], removed: [:], in: nc)
+                let older = NowWatching.apply([notePlace("notevideo01", 50, -10)], removed: [:], in: nc)
+                let added = NowWatching.apply([notePlace("notevideo02", 200, 5)], removed: [:], in: nc)
+                let takenOut = NowWatching.apply([notePlace("notevideo03", 300, 5)], removed: [NowWatching.key("p", "notevideo03"): base.addingTimeInterval(600).timeIntervalSince1970], in: nc)
+                let cleared = NowWatching.apply([notePlace("notevideo04", 300, 5)], removed: [NowWatching.key("p", "*"): base.addingTimeInterval(600).timeIntervalSince1970], in: nc)
+                let afterClear = NowWatching.apply([notePlace("notevideo05", 300, 20)], removed: [NowWatching.key("p", "*"): base.addingTimeInterval(600).timeIntervalSince1970], in: nc)
+                try nc.save()
+                expect("quick notes: newer applies, older ignored, new added, removed stays removed",
+                       ["\(newer) \(older) \(added) \(takenOut) \(cleared) \(afterClear)"] + (try notedState()),
+                       ["true false true false false true", "notevideo01@400/p", "notevideo02@200/p", "notevideo05@300/p"])
+                expect("quick notes: a note's name never shows the video", ["\(NowWatching.name("p", "notevideo01").contains("notevideo01"))", "\(NowWatching.name("p", "notevideo01").count)"], ["false", "34"])
                 // Two copies that say exactly the same thing (two devices moved the same records into
                 // the encrypted types at once): every device keeps the same one, by its own ID, so
                 // they don't each delete the other's.

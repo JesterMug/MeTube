@@ -383,7 +383,12 @@ struct FeedView: View {
         .sensoryFeedback(.impact(weight: .light), trigger: pull.triggers)
         .modifier(SystemRefresh(enabled: !showsHero) { await feed.refresh(channels: channels) })
         #else
-        .refreshable { await feed.refresh(channels: channels) }
+        .refreshable {
+            // Where you were on your other devices too, at once rather than on iCloud's schedule.
+            async let places: Bool = NowWatching.shared.refresh()
+            await feed.refresh(channels: channels)
+            _ = await places
+        }
         #endif
     }
 

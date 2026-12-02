@@ -394,16 +394,24 @@ struct GlassPlayer: View {
     /// Mac, iPad and full screen: chapter title, scrubber, and one glass bar.
     private var regularControls: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if isFullScreen, !title.isEmpty {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.title3.weight(.semibold)).lineLimit(1)
-                    if !channelName.isEmpty {
-                        Text(channelName).font(.callout).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
+            HStack(alignment: .top) {
+                if isFullScreen, !title.isEmpty {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title).font(.title3.weight(.semibold)).lineLimit(1)
+                        if !channelName.isEmpty {
+                            Text(channelName).font(.callout).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
+                        }
                     }
+                    .padding(.top, 8)
+                    .accessibilityAddTraits(.isHeader)
                 }
-                .padding(.top, 8)
-                .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 12)
+                // The sleep timer counting down, at the top (only while one is set).
+                SleepTimerRing(session: session, size: 32) { showingSettings = true; revealControls() }
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .padding(.top, 6)
             }
+            .animation(.smooth, value: SleepTimer.shared.isActive)
             Spacer()
             chapterLine
             PlayerScrubber(session: session, active: showControls, onScrub: revealControls)
@@ -516,6 +524,8 @@ struct GlassPlayer: View {
                         .glassEffect(.regular.interactive(), in: .circle)
                         .accessibilityLabel(session.selectedCaption == nil ? "Turn captions on" : "Turn captions off")
                     }
+                    SleepTimerRing(session: session, size: 26) { showingSettings = true; revealControls() }
+                        .glassEffect(.regular.interactive(), in: .circle)
                     settingsButton
                         .padding(.horizontal, 2)
                         .frame(height: 40)
@@ -589,11 +599,6 @@ struct GlassPlayer: View {
             HStack(spacing: 6) {
                 Image(systemName: "gearshape.fill")
                 Text(session.qualityLabel).monospacedDigit()
-                if SleepTimer.shared.isActive {
-                    Image(systemName: "moon.zzz.fill")
-                        .font(.caption)
-                        .accessibilityLabel("Sleep timer on")
-                }
                 if session.isHD {
                     Text("HD").font(.caption2.weight(.heavy))
                         .padding(.horizontal, 4).padding(.vertical, 1)

@@ -46,7 +46,14 @@ final class OrientationDelegate: NSObject, UIApplicationDelegate {
     /// iCloud saying a shared playlist changed: read again, here or in the background.
     func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any],
                      fetchCompletionHandler completionHandler: @escaping @Sendable (UIBackgroundFetchResult) -> Void) {
-        guard SharedPlaylists.isAboutChanges(userInfo) else { return completionHandler(.noData) }
+        if NowWatching.isAboutChanges(userInfo) {
+            Task { @MainActor in completionHandler(await NowWatching.shared.refresh() ? .newData : .noData) }
+            return
+        }
+        guard SharedPlaylists.isAboutChanges(userInfo) else {
+            // The library's own syncing reads what it's told of by itself: said to bring something in.
+            return completionHandler(NowWatching.isLibraryNotice(userInfo) ? .newData : .noData)
+        }
         Task { @MainActor in
             await SharedPlaylists.shared.refresh(fresh: true)
             completionHandler(.newData)

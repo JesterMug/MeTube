@@ -42,6 +42,10 @@ final class InvitationAppDelegate: NSObject, NSApplicationDelegate {
 
     /// iCloud saying a shared playlist changed: read again.
     func application(_ application: NSApplication, didReceiveRemoteNotification userInfo: [String: Any]) {
+        if NowWatching.isAboutChanges(userInfo) {
+            Task { @MainActor in await NowWatching.shared.refresh() }
+            return
+        }
         guard SharedPlaylists.isAboutChanges(userInfo) else { return }
         Task { @MainActor in await SharedPlaylists.shared.refresh(fresh: true) }
     }

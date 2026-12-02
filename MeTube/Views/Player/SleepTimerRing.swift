@@ -1,0 +1,69 @@
+import SwiftUI
+
+/// The sleep timer at a glance in the player's controls: a ring that empties as the time runs out,
+/// with the minutes left inside (seconds in the last minute). Set to the end of the video, the ring
+/// follows the video instead, with a moon inside. Only drawn while a timer is set, and it only ticks
+/// while it's on screen.
+struct SleepTimerRing: View {
+    let session: PlaybackSession
+    var size: CGFloat = 30
+    let action: () -> Void
+
+    var body: some View {
+        let timer = SleepTimer.shared
+        if timer.isActive {
+            Button(action: action) {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    ring(at: context.date)
+                }
+                .frame(width: size, height: size)
+                .padding(5)
+                .contentShape(Circle())
+            }
+            .buttonStyle(.bouncy)
+            .transition(.scale.combined(with: .opacity))
+        }
+    }
+
+    private func ring(at now: Date) -> some View {
+        let timer = SleepTimer.shared
+        let state = Self.state(timer: timer, session: session, at: now)
+        return ZStack {
+            Circle().stroke(.white.opacity(0.25), lineWidth: 2.5)
+            Circle()
+                .trim(from: 0, to: state.fraction)
+                .stroke(.white, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .animation(.linear(duration: 1), value: state.fraction)
+            if let digits = state.digits {
+                Text(digits)
+                    .font(.system(size: size * 0.38, weight: .bold, design: .rounded).monospacedDigit())
+                    .minimumScaleFactor(0.6)
+                    .contentTransition(.numericText(countsDown: true))
+                    .animation(.smooth, value: digits)
+            } else {
+                Image(systemName: "moon.fill").font(.system(size: size * 0.36, weight: .semibold))
+            }
+        }
+        .foregroundStyle(.white)
+        .accessibilityElement()
+        .accessibilityLabel("Sleep Timer")
+        .accessibilityValue(state.spoken)
+        .accessibilityHint("Shows the sleep timer settings")
+    }
+
+    /// What the ring shows: how full it is, the number inside (nil for the moon) and what VoiceOver says.
+    static func state(timer: SleepTimer, session: PlaybackSession, at now: Date) -> (fraction: Double, digits: String?, spoken: String) {
+        if let left = timer.left(at: now) {
+            let seconds = Int(left.seconds.rounded(.up))
+            let minutes = Int((left.seconds / 60).rounded(.up))
+            let digits = seconds < 60 ? "\(seconds)" : "\(minutes)"
+            let spoken = seconds < 60 ? "\(seconds) seconds left" : "\(minutes) minutes left"
+            return (left.fraction, digits, spoken)
+        }
+        // End of video: what's left of this one.
+        let length = session.duration ?? 0
+        let fraction = length > 0 ? max(0, min(1, 1 - session.time / length)) : 1
+        return (fraction, nil, "Stops at the end of this video")
+    }
+}

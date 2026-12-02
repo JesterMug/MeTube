@@ -240,7 +240,8 @@ final class PlaybackSession {
             // Whatever was playing (the page this one was opened from, say) stops first: one video at a time.
             PlaybackSession.current?.pause()
             PlaybackSession.current = self
-            if !followsGroup { player.play() }
+            // (Not if the sleep timer has just stopped what was playing: this one was on its way in.)
+            if !followsGroup, !SleepTimer.shared.holdsPlayback { player.play() }
         }
         // Watched further on another device while this one sat paused: it moves to there, so playing on
         // here carries on from the furthest point rather than going back.
@@ -724,6 +725,9 @@ final class PlaybackSession {
             heldBack = false
             watchTime.startNewSitting()
         }
+        // A moment worth telling the other devices of at once (see `NowWatching`): starting to count
+        // as watched, a pause, a close, the background, the end. Not every half minute of playing.
+        let tellsOthers = force || (lastSaved < Watched.startedSeconds && seconds >= Watched.startedSeconds)
         lastSaved = seconds
         // History can be cleared (or CloudKit can merge this record away) while the video plays.
         if record.isDeleted || record.modelContext == nil {
@@ -740,6 +744,10 @@ final class PlaybackSession {
         movedSinceSave = false
         watchTime.write(into: context)
         context.saveOrLog()
+        if tellsOthers {
+            NowWatching.shared.note(.init(videoId: record.videoId, profile: record.profileId, title: record.title, author: record.author,
+                                          channelId: record.channelId, length: record.lengthSeconds, position: seconds, watchedAt: record.lastWatched))
+        }
     }
 
     /// iCloud brought in another device's watching of this video while it sat paused here: the player

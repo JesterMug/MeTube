@@ -138,6 +138,9 @@ enum WatchLog {
             }
         }
         context.saveOrLog()
+        // Out of Continue Watching on the other devices at once too.
+        NowWatching.shared.note(.init(videoId: record.videoId, profile: record.profileId, title: record.title, author: record.author,
+                                      channelId: record.channelId, length: record.lengthSeconds, position: record.position, watchedAt: record.lastWatched))
     }
 
     /// One video's watching on the days given.

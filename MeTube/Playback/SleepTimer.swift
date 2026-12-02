@@ -17,6 +17,21 @@ final class SleepTimer {
     private(set) var mode: Mode = .off
     /// When a timed stop happens.
     private(set) var endsAt: Date?
+    /// How long the timer was set for (the countdown ring's whole circle).
+    private(set) var length: TimeInterval = 0
+    /// When it last stopped playback: a video that was already on its way in (the next one, from
+    /// Up Next or Autoplay) doesn't start playing just after.
+    @ObservationIgnored private var firedAt: Date?
+
+    /// It has just stopped playback: nothing should start playing by itself for a moment.
+    var holdsPlayback: Bool { firedAt.map { Date.now.timeIntervalSince($0) < 20 } ?? false }
+
+    /// What's left of a timed stop, 0…1, and in seconds (nil when not timed).
+    func left(at now: Date = .now) -> (fraction: Double, seconds: TimeInterval)? {
+        guard case .minutes = mode, let endsAt, length > 0 else { return nil }
+        let seconds = max(0, endsAt.timeIntervalSince(now))
+        return (min(1, seconds / length), seconds)
+    }
     @ObservationIgnored private var task: Task<Void, Never>?
 
     static let choices = [15, 30, 45, 60, 90]
@@ -28,9 +43,12 @@ final class SleepTimer {
         task = nil
         self.mode = mode
         endsAt = nil
+        length = 0
+        firedAt = nil
         guard case .minutes(let minutes) = mode else { return }
         let end = Date.now.addingTimeInterval(TimeInterval(minutes * 60))
         endsAt = end
+        length = TimeInterval(minutes * 60)
         task = Task { [weak self] in
             try? await Task.sleep(for: .seconds(end.timeIntervalSinceNow))
             guard !Task.isCancelled else { return }
@@ -43,6 +61,7 @@ final class SleepTimer {
     func stopsAtEndOfVideo() -> Bool {
         guard mode == .endOfVideo else { return false }
         mode = .off
+        firedAt = .now
         return true
     }
 
@@ -66,7 +85,9 @@ final class SleepTimer {
     private func fire() async {
         mode = .off
         endsAt = nil
+        length = 0
         task = nil
+        firedAt = .now
         // (A video playing in YouTube's own player has no sound of ours to fade: it's paused.)
         #if !os(tvOS)
         EmbeddedPlayback.current?.pause()

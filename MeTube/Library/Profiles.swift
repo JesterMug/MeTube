@@ -228,6 +228,7 @@ extension ModelContext {
     private func eraseLibrary(ofProfile id: String, alsoDeleting profile: Profile?) {
         // (What's waiting to be saved goes first: undoing a refused erase mustn't take it too.)
         saveOrLog()
+        Task { @MainActor in NowWatching.shared.removedAll(profile: id) }
         do {
             try delete(model: Subscription.self, where: #Predicate { $0.profileId == id })
             try delete(model: WatchRecord.self, where: #Predicate { $0.profileId == id })

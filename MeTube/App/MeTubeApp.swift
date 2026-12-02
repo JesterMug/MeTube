@@ -11,6 +11,9 @@ struct MeTubeApp: App {
     #elseif os(macOS)
     /// Hears about invitations to shared playlists.
     @NSApplicationDelegateAdaptor(InvitationAppDelegate.self) private var invitationDelegate
+    #elseif os(tvOS)
+    /// Hears iCloud say where a video was left on another device.
+    @UIApplicationDelegateAdaptor(TVAppDelegate.self) private var tvDelegate
     #endif
     private let container = LibraryStore.shared
     @State private var feed = FeedModel()
@@ -89,6 +92,14 @@ struct MeTubeApp: App {
                 // Others' changes to shared playlists arrive as they're made.
                 .task { SharedPlaylists.shared.listenForChanges() }
                 #endif
+                // Where videos were left on the other devices, in seconds (see `NowWatching`).
+                .task {
+                    NowWatching.shared.listenForChanges()
+                    await NowWatching.shared.refresh()
+                }
+                .onChange(of: scenePhase) { _, phase in
+                    if phase == .active { Task { await NowWatching.shared.refresh() } }
+                }
         }
         .modelContainer(container)
         #if os(iOS)

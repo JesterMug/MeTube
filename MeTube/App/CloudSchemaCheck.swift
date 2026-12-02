@@ -39,6 +39,18 @@ extension EngineCheck {
             }
             try container.initializeCloudKitSchema(options: dryRun ? [.dryRun, .printSchema] : [])
             try? FileManager.default.removeItem(at: folder)
+            // The quick notes between devices live outside the library (see `NowWatching`).
+            print("WatchingPlace (zone \"watching\"): videoId, profile, title, author, channelId, position (encrypted); length, watchedAt")
+            if !dryRun {
+                let done = DispatchSemaphore(value: 0)
+                nonisolated(unsafe) var failure: Error?
+                Task.detached {
+                    do { try await NowWatching.teachSchema() } catch { failure = error }
+                    done.signal()
+                }
+                done.wait()
+                if let failure { throw failure }
+            }
             print(dryRun ? "\n✓ Dry run: nothing was sent."
                          : "\n✓ The development schema now has every model and field. Deploy it to production in CloudKit Console.")
             exit(0)

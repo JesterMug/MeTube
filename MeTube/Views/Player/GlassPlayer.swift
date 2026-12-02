@@ -204,6 +204,7 @@ struct GlassPlayer: View {
                 .padding(.bottom, showControls ? controlsHeight : 0)
                 .padding(safeInsets)
                 .animation(.smooth, value: session.lastSkip)
+                .animation(.smooth, value: session.jumpedFrom)
             TastePrompt(session: session, compact: isCompact && !isFullScreen)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                 .padding(.bottom, showControls ? controlsHeight : 0)
@@ -958,6 +959,10 @@ struct PlayerScrubber: View {
     @State private var hoverX: CGFloat?
     #if os(iOS)
     @State private var ticks = ScrubTicks()
+    /// Where the video was when the finger started moving it, and whether the finger's way is sideways
+    /// (a scrub) or not (a drag of the player, or a slip): decided once, at the start.
+    @State private var dragFrom: Double?
+    @State private var dragSideways: Bool?
     #endif
 
     var body: some View {
@@ -1004,6 +1009,33 @@ struct PlayerScrubber: View {
             }
             .frame(maxHeight: .infinity)
             .contentShape(Rectangle())
+            #if os(iOS)
+            // A finger moves the video from where it is, only when it moves sideways: a touch, a tap or the
+            // start of dragging the player down never jumps it to wherever the finger happened to land.
+            .gesture(DragGesture(minimumDistance: 8)
+                .onChanged { value in
+                    if dragSideways == nil { dragSideways = abs(value.translation.width) > abs(value.translation.height) }
+                    guard dragSideways == true else { return }
+                    let from = dragFrom ?? session.currentPosition
+                    dragFrom = from
+                    let time = min(max(from + Double(value.translation.width / width) * duration, 0), duration)
+                    dragTime = time
+                    session.beginScrub()
+                    session.scrub(to: time)  // the picture follows the drag
+                    onScrub()
+                    ticks.update(time: time, duration: duration, chapters: session.chapters)
+                }
+                .onEnded { value in
+                    defer {
+                        dragSideways = nil
+                        dragFrom = nil
+                        dragTime = nil
+                        ticks.reset()
+                    }
+                    guard dragSideways == true, let from = dragFrom else { return }
+                    session.endScrub(at: min(max(from + Double(value.translation.width / width) * duration, 0), duration))
+                })
+            #else
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { value in
                     let time = min(max(value.location.x / width, 0), 1) * duration
@@ -1011,17 +1043,12 @@ struct PlayerScrubber: View {
                     session.beginScrub()
                     session.scrub(to: time)  // the picture follows the drag
                     onScrub()
-                    #if os(iOS)
-                    ticks.update(time: time, duration: duration, chapters: session.chapters)
-                    #endif
                 }
                 .onEnded { value in
                     session.endScrub(at: min(max(value.location.x / width, 0), 1) * duration)
                     dragTime = nil
-                    #if os(iOS)
-                    ticks.reset()
-                    #endif
                 })
+            #endif
             #if os(macOS)
             .onContinuousHover { phase in
                 if case .active(let point) = phase { hoverX = point.x } else { hoverX = nil }

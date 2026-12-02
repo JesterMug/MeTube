@@ -242,6 +242,7 @@ final class PlaybackSession {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.savePosition(self.currentPosition, force: true)
+                self.isAppInBackground = true
                 self.setBehindScreen(true)
             }
         }
@@ -252,8 +253,13 @@ final class PlaybackSession {
                                                                     object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, !self.isStopped else { return }
+                self.isAppInBackground = false
+                // (Straight away, rather than at the next quarter-second tick: the page is drawn with the right time.)
+                self.time = self.currentPosition
                 self.setBehindScreen(false)
-                guard self.player.currentItem?.status == .readyToPlay else { return }
+                // Paused, the picture can be blank until a frame is asked for. Playing, the next frame comes by
+                // itself: asking for one then would stop the sound for a moment.
+                guard self.player.currentItem?.status == .readyToPlay, self.player.rate == 0 else { return }
                 self.player.seek(to: self.player.currentTime(), toleranceBefore: .zero, toleranceAfter: .zero)
             }
         }
@@ -560,7 +566,7 @@ final class PlaybackSession {
         // Nothing of it on screen (sound alone, behind a locked screen or another app): only what keeps
         // its place, counts the watching and skips sponsors, once a second. Nothing is redrawn four times
         // a second for nobody.
-        if isBehindScreen {
+        if isBehindScreen || isAppInBackground {
             guard seconds - lastQuietTick >= 1 || seconds < lastQuietTick else { return }
             lastQuietTick = seconds
             let playing = player.rate != 0
@@ -775,6 +781,8 @@ final class PlaybackSession {
     /// Picture, or on a TV through AirPlay): the smallest picture is fetched with the same sound, and
     /// the picture is back at its own quality on return. The stream itself never stops.
     @ObservationIgnored private var isBehindScreen = false
+    /// The app is in the background, with or without Picture in Picture: nothing of the page is on screen.
+    @ObservationIgnored private var isAppInBackground = false
 
     private func setBehindScreen(_ behind: Bool) {
         #if os(iOS)
@@ -787,10 +795,12 @@ final class PlaybackSession {
                 guard let self, !self.isInPictureInPicture, UIApplication.shared.applicationState == .background else { return }
                 self.isBehindScreen = true
                 self.applyAutoCap()
+                self.applyBuffer()
             }
         } else {
             isBehindScreen = false
             applyAutoCap()
+            applyBuffer()
         }
         #endif
     }
@@ -852,8 +862,10 @@ final class PlaybackSession {
     }
 
     /// How far ahead is fetched: less while saving data, and what's fetched is what's watched.
+    /// How far ahead is fetched. Behind the screen, less: what's buffered there is the smallest picture,
+    /// and on return it would play out before the picture is sharp again.
     private func applyBuffer() {
-        player.currentItem?.preferredForwardBufferDuration = DataSaver.isActive ? 10 : 30
+        player.currentItem?.preferredForwardBufferDuration = DataSaver.isActive ? 10 : isBehindScreen ? 12 : 30
     }
     @ObservationIgnored private var heatTasks: [Task<Void, Never>] = []
 
@@ -1191,9 +1203,18 @@ final class PlaybackSession {
     /// Dragging the bar: the picture follows your finger (while paused, so it doesn't run on under it),
     /// and playback resumes where you let go. In SharePlay nothing is paused or moved until you let go,
     /// so the group isn't pushed around by every step of the drag.
+    /// Where it was before a scrub took it far away: for a few seconds it can be put back ("Back to 3:21"),
+    /// so a slip of the finger costs nothing.
+    private(set) var jumpedFrom: Double?
+    @ObservationIgnored private var scrubStart = 0.0
+    @ObservationIgnored private var clearJumpTask: Task<Void, Never>?
+    /// How far a scrub must go before it can be taken back.
+    static let jumpWorthUndoing = 15.0
+
     func beginScrub() {
         guard !isScrubbing else { return }
         isScrubbing = true
+        scrubStart = currentPosition
         resumeAfterScrub = player.rate != 0
         if resumeAfterScrub && !followsGroup { player.pause() }
     }
@@ -1210,6 +1231,7 @@ final class PlaybackSession {
         guard isScrubbing else { return }
         isScrubbing = false
         seek(to: seconds)
+        if abs(seconds - scrubStart) >= Self.jumpWorthUndoing { offerJumpBack(to: scrubStart) }
         if resumeAfterScrub && !followsGroup { player.play() }
         resumeAfterScrub = false
     }
@@ -1353,6 +1375,24 @@ final class PlaybackSession {
             self?.lastSkip = nil
             self?.refreshTVControls()
         }
+    }
+
+    private func offerJumpBack(to seconds: Double) {
+        jumpedFrom = seconds
+        clearJumpTask?.cancel()
+        clearJumpTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(6))
+            guard !Task.isCancelled else { return }
+            self?.jumpedFrom = nil
+        }
+    }
+
+    /// Back to where it was before the last scrub.
+    func undoJump() {
+        guard let from = jumpedFrom else { return }
+        jumpedFrom = nil
+        clearJumpTask?.cancel()
+        seek(to: from)
     }
 
     /// Go back to the start of the segment just skipped; it won't be skipped again.

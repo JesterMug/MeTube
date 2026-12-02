@@ -8,7 +8,20 @@ struct SkipNotice: View {
     let session: PlaybackSession
 
     var body: some View {
-        if let skip = session.lastSkip {
+        if session.lastSkip == nil, let from = session.jumpedFrom {
+            // A scrub that went far: one tap puts it back.
+            Button { session.undoJump() } label: {
+                Label("Back to \(formatDuration(Int(from)))", systemImage: "arrow.uturn.backward")
+                    .font(.callout.weight(.semibold))
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 44)
+                    .contentShape(.capsule)
+            }
+            .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: .capsule)
+            .padding(14)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+        } else if let skip = session.lastSkip {
             HStack(spacing: 10) {
                 Image(systemName: "forward.end.fill").foregroundStyle(.muted)
                 Text("Skipped \(skip.category.label)").font(.callout.weight(.semibold))

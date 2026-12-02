@@ -147,7 +147,12 @@ struct ShelfProvider: TimelineProvider {
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<ShelfEntry>) -> Void) {
         // The app reloads the widget whenever the list changes; nothing here changes with time.
-        Task { completion(Timeline(entries: [await entry(for: context.family)], policy: .never)) }
+        // (But a picture that couldn't be fetched, offline say, is asked for again in a while.)
+        Task {
+            let entry = await entry(for: context.family)
+            let missing = context.family.showsThumbnails && entry.content.videos.first.map { entry.content.thumbnails[$0.id] == nil } == true
+            completion(Timeline(entries: [entry], policy: missing ? .after(.now.addingTimeInterval(15 * 60)) : .never))
+        }
     }
 
     private func entry(for family: WidgetFamily) async -> ShelfEntry {

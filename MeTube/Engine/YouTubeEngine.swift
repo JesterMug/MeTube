@@ -124,6 +124,12 @@ final class YouTubeEngine: @unchecked Sendable {
             return try makeContext(with: preferred)
         } catch where fallbackAllowed && !packFailed && EnginePack.current != nil {
             // The engine pack's files wouldn't load: set aside for good, and the built-in engine runs.
+            // (A downloaded library may be what's at fault, not the pack: the pack is tried with the
+            // library the app came with first, and only the library set aside if that works.)
+            if let preferred, !preferred.isBuiltIn, !preferred.isPack, let builtIn = EngineLibrary.builtIn, let context = try? makeContext(with: builtIn) {
+                EngineUpdater.State.reject(preferred.version, reason: error.localizedDescription)
+                return context
+            }
             packFailed = true
             if let revision = EnginePack.current?.revision { EnginePack.reject(revision, reason: error.localizedDescription) }
             guard let builtIn = EngineLibrary.builtIn else { throw error }

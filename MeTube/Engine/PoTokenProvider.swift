@@ -31,17 +31,60 @@ final class PoTokenProvider: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
     private var pageLoaded: CheckedContinuation<Void, Never>?
     private var cache: [String: (token: String, at: Date)] = [:]
     /// One mint at a time; others wait for it.
-    private var inFlight: Task<String, Error>?
+    private var inFlight: (visitor: String, task: Task<String, Error>)?
 
     func token(for challenge: Challenge) async throws -> String {
+        // (Another visitor's being minted: this one's after it, not that one's token.)
+        while let running = inFlight, running.visitor != challenge.visitorData { _ = try? await running.task.value }
         if let cached = cache[challenge.visitorData], Date.now.timeIntervalSince(cached.at) < 6 * 3600 { return cached.token }
-        if let inFlight { return try await inFlight.value }
+        if let inFlight { return try await inFlight.task.value }
         let task = Task { try await self.mint(challenge) }
-        inFlight = task
+        inFlight = (challenge.visitorData, task)
         defer { inFlight = nil }
         let token = try await task.value
         cache[challenge.visitorData] = (token, .now)
+        if cache.count > 8 { cache = cache.filter { Date.now.timeIntervalSince($0.value.at) < 6 * 3600 } }
         return token
+    }
+
+    /// Answered once: by the page, or by the clock.
+    private final class Once {
+        var done = false
+    }
+
+    /// The page's answer, or a failure after half a minute: a page that never answers holds nothing up.
+    private func answer(of view: WKWebView, _ arguments: [String: Any]) async throws -> String {
+        let once = Once()
+        return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<String, Error>) in
+            Task { @MainActor in
+                do {
+                    let result = try await view.callAsyncJavaScript("return await window.__kotubeMint(args)", arguments: ["args": arguments], contentWorld: .page)
+                    guard !once.done else { return }
+                    once.done = true
+                    if let token = result as? String, !token.isEmpty { continuation.resume(returning: token) } else { continuation.resume(throwing: TokenError.failed("no token")) }
+                } catch {
+                    guard !once.done else { return }
+                    once.done = true
+                    continuation.resume(throwing: TokenError.failed(error.localizedDescription))
+                }
+            }
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(30))
+                guard !once.done else { return }
+                once.done = true
+                continuation.resume(throwing: TokenError.failed("no answer"))
+            }
+        }
+    }
+
+    /// A page that failed is taken out of the window and let go; another is made next time.
+    private func discard() {
+        guard let view = webView else { return }
+        webView = nil
+        view.navigationDelegate = nil
+        view.stopLoading()
+        view.configuration.userContentController.removeScriptMessageHandler(forName: "kotubeFetch", contentWorld: .page)
+        view.removeFromSuperview()
     }
 
     private func mint(_ challenge: Challenge) async throws -> String {
@@ -49,24 +92,20 @@ final class PoTokenProvider: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
         let arguments: [String: Any] = ["visitorData": challenge.visitorData, "program": challenge.program,
                                         "globalName": challenge.globalName, "interpreterUrl": challenge.interpreterUrl]
         do {
-            let result = try await view.callAsyncJavaScript("return await window.__kotubeMint(args)",
-                                                            arguments: ["args": arguments], contentWorld: .page)
-            guard let token = result as? String, !token.isEmpty else { throw TokenError.failed("no token") }
-            return token
-        } catch let error as TokenError {
-            throw error
+            return try await answer(of: view, arguments)
         } catch {
             // A broken page is rebuilt next time.
-            webView = nil
-            throw TokenError.failed(error.localizedDescription)
+            discard()
+            throw error
         }
     }
 
     /// A blank page on youtube.com's origin with potoken.js loaded.
     private func preparedWebView() async throws -> WKWebView {
         if let webView { return webView }
-        guard let url = EnginePack.current?.potoken ?? Bundle.main.url(forResource: "potoken", withExtension: "js"),
-              let script = try? String(contentsOf: url, encoding: .utf8) else { throw TokenError.noScript }
+        // (The downloaded one, or where that can't be read, the one the app came with.)
+        let scripts = [EnginePack.current?.potoken, Bundle.main.url(forResource: "potoken", withExtension: "js")].compactMap(\.self)
+        guard let script = scripts.lazy.compactMap({ try? String(contentsOf: $0, encoding: .utf8) }).first(where: { !$0.isEmpty }) else { throw TokenError.noScript }
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "kotubeFetch")
@@ -98,15 +137,19 @@ final class PoTokenProvider: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
         return view
     }
 
-    nonisolated func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { loaded() }
-    nonisolated func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { loaded() }
-    nonisolated func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { loaded() }
-    nonisolated func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { loaded() }
+    nonisolated func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { loaded(webView) }
+    nonisolated func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { loaded(webView) }
+    nonisolated func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { loaded(webView, gone: true) }
+    nonisolated func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { loaded(webView) }
 
-    private nonisolated func loaded() {
+    private nonisolated func loaded(_ view: WKWebView, gone: Bool = false) {
         MainActor.assumeIsolated {
+            // (Only the page in use: one let go earlier has no say.)
+            guard view === webView else { return }
             pageLoaded?.resume()
             pageLoaded = nil
+            // Its process ended: nothing more comes of it.
+            if gone { discard() }
         }
     }
 
@@ -114,7 +157,7 @@ final class PoTokenProvider: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
     nonisolated func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
                                            replyHandler: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
         let body = MainActor.assumeIsolated { message.body as? [String: Any] }
-        guard let body, let urlString = body["url"] as? String, let url = URL(string: urlString),
+        guard let body, let urlString = body["url"] as? String, let url = URL(string: urlString), url.scheme == "https",
               ["www.google.com", "jnn-pa.googleapis.com", "www.youtube.com"].contains(url.host ?? "") else {
             Task { @MainActor in replyHandler(nil, "Request not allowed") }
             return

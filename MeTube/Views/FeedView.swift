@@ -523,6 +523,39 @@ struct FeedView: View {
 
 // MARK: - Continue Watching
 
+/// What can be done with a video that's been started, from where it's shown as one: finished with by
+/// hand, or put back to its start.
+struct ContinueMenuItems: View {
+    let record: WatchRecord
+    /// After either, for the row or pager it was in.
+    var after: () -> Void = {}
+    @Environment(\.modelContext) private var context
+    @Environment(AppState.self) private var appState
+
+    var body: some View {
+        // To its end: in History as watched, counted in what you watch and what you like.
+        Button("Mark as Watched", systemImage: "checkmark.circle") {
+            let profile = record.profileId
+            withAnimation(.smooth(duration: 0.3)) {
+                WatchLog.markWatched(record, in: context)
+                after()
+            }
+            appState.announce("Marked as Watched")
+            if TasteProfile.isEnabled { Task { await GetToKnow.shared.rebuild(profile) } }
+        }
+        // Back to the start: it stays in History, and no longer counts as started.
+        Button("Remove from Continue Watching", systemImage: "minus.circle") {
+            withAnimation(.smooth(duration: 0.3)) {
+                WatchLog.leave([record.videoId])
+                record.position = 0
+                try? context.save()
+                after()
+            }
+            appState.announce("Removed from Continue Watching")
+        }
+    }
+}
+
 #if !os(tvOS)
 /// The music played lately, as small square covers in a row (the way a music app shows albums):
 /// tap one to play it again or pick it up where it stopped.
@@ -543,7 +576,10 @@ struct ContinueListeningRow: View {
                     ForEach(records) { record in
                         NavigationLink(value: Route.video(record.summary)) { cover(record) }
                             .buttonStyle(.plain)
-                            .videoMenu(record.summary)
+                            .videoMenu(record.summary) {
+                                ContinueMenuItems(record: record)
+                                Divider()
+                            }
                     }
                 }
                 .scrollTargetLayout()
@@ -682,18 +718,12 @@ private struct HeroPage: View {
             }
         .environment(\.colorScheme, .dark)  // white words on the darkened picture, in either appearance
         .contextMenu {
-            // Back to the start: it stays in History, and no longer counts as started.
-            Button("Remove from Continue Watching", systemImage: "minus.circle") {
-                withAnimation(.smooth(duration: 0.3)) {
-                    WatchLog.leave([record.videoId])
-                    record.position = 0
-                    try? context.save()
-                }
-            }
+            ContinueMenuItems(record: record)
+            Divider()
+            VideoContextMenu(video: record.summary)
         } preview: {
-            // The video itself (the page's picture and words are layers a preview can't lift).
-            VideoThumbnail(video: record.summary, progress: record.progress, cornerRadius: 0, maxPixels: 900)
-                .frame(width: 360)
+            // The same card any video lifts as (the page's picture and words are layers a preview can't lift).
+            VideoPreviewCard(video: record.summary, note: nil, progress: record.progress)
         }
     }
 
@@ -932,16 +962,14 @@ struct MacContinueHero: View {
         }
         .clipShape(.rect(cornerRadius: 26, style: .continuous))
         .overlay { RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(.primary.opacity(0.08)) }
+        // (Lifted with its own corners, on iPad.)
+        #if os(iOS)
+        .contentShape(.contextMenuPreview, .rect(cornerRadius: 26, style: .continuous))
+        #endif
         .contextMenu {
-            // Back to the start: it stays in History, and no longer counts as started.
-            Button("Remove from Continue Watching", systemImage: "minus.circle") {
-                withAnimation(.smooth(duration: 0.3)) {
-                    WatchLog.leave([record.videoId])
-                    record.position = 0
-                    try? context.save()
-                    index = 0
-                }
-            }
+            ContinueMenuItems(record: record) { index = 0 }
+            Divider()
+            VideoContextMenu(video: record.summary)
         }
         .onChange(of: records.count) { if index >= records.count { index = 0 } }
         .accessibilityElement(children: .contain)
@@ -1120,6 +1148,7 @@ struct TVHomeHero: View {
                     }
                     .buttonStyle(TVActionButtonStyle(fill: .metubeRed))
                     .focused($focus, equals: .resume)
+                    .contextMenu { ContinueMenuItems(record: record) { index = 0 } }
                     WatchLaterButton(video: record.summary)
                         .buttonStyle(TVActionButtonStyle(fill: nil, round: true))
                         .focused($focus, equals: .watchLater)

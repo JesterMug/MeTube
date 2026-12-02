@@ -339,9 +339,11 @@ extension View {
 
 #if os(iOS)
 /// What lifts off the page when a video is held down: its picture, and everything about it in full.
-private struct VideoPreviewCard: View {
+struct VideoPreviewCard: View {
     let video: VideoSummary
     let note: String?
+    /// How far in it's been watched (0...1), for one that's been started.
+    var progress: Double?
 
     private static let width: CGFloat = UIDevice.current.userInterfaceIdiom == .pad ? 400 : 340
 
@@ -354,6 +356,12 @@ private struct VideoPreviewCard: View {
                                 fallback: URL(string: thumbnailURL(for: video.id))) { Color.black }
                 }
                 .clipped()
+                .overlay(alignment: .bottom) {
+                    if let progress, progress > 0 {
+                        Rectangle().fill(.white.opacity(0.3)).frame(height: 4)
+                            .overlay(alignment: .leading) { Rectangle().fill(Color.metubeRed).frame(width: Self.width * min(progress, 1)) }
+                    }
+                }
             VStack(alignment: .leading, spacing: 6) {
                 if let note, !note.isEmpty {
                     Label(note, systemImage: "sparkles")

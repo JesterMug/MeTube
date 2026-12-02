@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Keeps youtubei.js current from inside the app, on every device, with no rebuild:
 /// at launch and every 12 hours it asks npm for the latest release. A newer one is downloaded,
@@ -37,19 +38,19 @@ final class EngineUpdater {
     }
 
     /// Check now (Settings › Check for Update). With `version`, try that exact release (debug/testing).
-    func check(version: String? = nil) async {
+    /// `asked`: by hand, so a release that was turned down (Use Built-In Version) may be taken again.
+    func check(version: String? = nil, asked: Bool = false) async {
         guard !isChecking else { return }
         isChecking = true
         defer { isChecking = false }
         running = await YouTubeEngine.shared.library()
-        var state = State.load()
+        if asked { State.change { $0.declined = nil } }
 
         do {
             let release = try await EngineLibrary.release(version ?? "latest")
             // Answered: checked. (Unanswered, offline say, it's asked again in an hour, not in twelve.)
-            state.lastChecked = .now
+            let state = State.change { $0.lastChecked = .now }
             lastChecked = state.lastChecked
-            state.save()
             // (It names files, and goes into the script: nothing but a version.)
             guard release.version.range(of: #"^\d+\.\d+\.\d+$"#, options: .regularExpression) != nil else {
                 message = "The update couldn't be read."
@@ -59,6 +60,11 @@ final class EngineUpdater {
             guard version != nil || EngineLibrary.isNewer(release.version, than: current) else {
                 message = "Up to date."
                 log("up to date (\(current))")
+                return
+            }
+            // Turned down here: not put back by itself.
+            if version == nil, state.declined?.contains(release.version) == true {
+                message = "Using the built-in youtubei.js."
                 return
             }
             if version == nil, let rejectedAt = state.rejected[release.version], Date.now.timeIntervalSince(rejectedAt) < 24 * 3600 {
@@ -95,10 +101,11 @@ final class EngineUpdater {
             let finalURL = EngineLibrary.downloadedURL(for: release.version)
             try? FileManager.default.removeItem(at: finalURL)
             try FileManager.default.copyItem(at: candidateURL, to: finalURL)
-            var updated = State.load()
-            updated.activeVersion = release.version
-            updated.rejected[release.version] = nil
-            updated.save()
+            State.change { updated in
+                updated.activeVersion = release.version
+                updated.rejected[release.version] = nil
+                updated.declined?.remove(release.version)
+            }
             removeOldDownloads(keeping: release.version)
 
             let library = EngineLibrary(version: release.version, url: finalURL, isBuiltIn: false)
@@ -114,7 +121,7 @@ final class EngineUpdater {
 
     /// Settings › Check for Update: youtubei.js releases, then the engine pack from Apple.
     func checkEverything() async {
-        await check()
+        await check(asked: true)
         if let arrived = await EnginePack.checkNow() { message = arrived }
     }
 
@@ -123,10 +130,10 @@ final class EngineUpdater {
     /// Go back to the built-in youtubei.js (Settings › Use Built-In Version).
     func useBuiltIn() {
         guard let builtIn = EngineLibrary.builtIn else { return }
-        var state = State.load()
-        if let active = state.activeVersion { state.rejected[active] = .now }
-        state.activeVersion = nil
-        state.save()
+        State.change { state in
+            if let active = state.activeVersion { state.declined = (state.declined ?? []).union([active]) }
+            state.activeVersion = nil
+        }
         YouTubeEngine.shared.reload(with: builtIn)
         running = builtIn
         message = "Using the built-in youtubei.js \(builtIn.version)."
@@ -149,6 +156,8 @@ final class EngineUpdater {
         var lastChecked: Date?
         /// Releases that failed their checks, with when; retried after a day.
         var rejected: [String: Date] = [:]
+        /// Releases turned down by hand (Use Built-In Version): not taken again until an update is asked for.
+        var declined: Set<String>?
 
         private static var file: URL { EngineLibrary.directory.appending(path: "state.json") }
 
@@ -157,16 +166,28 @@ final class EngineUpdater {
             return state
         }
 
-        func save() {
+        private func save() {
             try? FileManager.default.createDirectory(at: EngineLibrary.directory, withIntermediateDirectories: true)
             try? JSONEncoder().encode(self).write(to: Self.file, options: .atomic)
         }
 
+        /// One change at a time: these come from the main thread and the engine's own.
+        private static let lock = OSAllocatedUnfairLock()
+        @discardableResult
+        static func change(_ body: (inout State) -> Void) -> State {
+            lock.withLock {
+                var state = load()
+                body(&state)
+                state.save()
+                return state
+            }
+        }
+
         static func reject(_ version: String, reason: String) {
-            var state = load()
-            state.rejected[version] = .now
-            if state.activeVersion == version { state.activeVersion = nil }
-            state.save()
+            change { state in
+                state.rejected[version] = .now
+                if state.activeVersion == version { state.activeVersion = nil }
+            }
         }
     }
 }

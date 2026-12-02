@@ -276,6 +276,7 @@ enum SiriWatchListContent {
 struct SiriAddToWatchLaterIntent {
     static let title: LocalizedStringResource = "Add Video to Watch Later"
     static let description = IntentDescription("Saves a video to Watch Later in KoTube.")
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
     /// Video content to add to WatchList.
     var content: SiriWatchListContent
@@ -301,6 +302,7 @@ struct SiriAddToWatchLaterIntent {
 struct SiriRemoveFromWatchLaterIntent {
     static let title: LocalizedStringResource = "Remove Video from Watch Later"
     static let description = IntentDescription("Takes a video out of Watch Later in KoTube.")
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
     /// Video content to remove from WatchList.
     var content: SiriWatchListContent

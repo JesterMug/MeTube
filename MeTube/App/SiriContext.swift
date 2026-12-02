@@ -284,14 +284,18 @@ enum LibraryIndex {
         }
     }
 
-    private static func empty() async {
+    /// Whether it's empty now (not marked filled until it has been).
+    @discardableResult
+    private static func empty() async -> Bool {
         UserDefaults.standard.removeObject(forKey: stampKey)
         do {
             try await index.deleteAppEntities(ofType: VideoEntity.self)
             try await index.deleteAppEntities(ofType: PlaylistEntity.self)
             try await index.deleteAppEntities(ofType: ChannelEntity.self)
+            return true
         } catch {
             Log.intelligence.error("spotlight: \(String(describing: error), privacy: .public)")
+            return false
         }
     }
 
@@ -305,8 +309,8 @@ enum LibraryIndex {
         /// Still wanted, and still the same profile's: checked before every step that adds anything.
         func current() -> Bool { !Task.isCancelled && profile == Profiles.currentId }
         do {
-            await empty()
-            guard current() else { return }
+            // (What couldn't be cleared isn't added to and called done: tried again next time.)
+            guard await empty(), current() else { return }
             try await index.indexAppEntities(playlists)
             guard current() else { return }
             try await index.indexAppEntities(channels)

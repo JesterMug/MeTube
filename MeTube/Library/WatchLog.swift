@@ -117,6 +117,29 @@ enum WatchLog {
         return true
     }
 
+    /// Marked as watched by hand: counted as seen to its end. The rest of it joins the time watched (with
+    /// Record Watch Time on), so History, Recap and what's known of your taste all have it as watched.
+    /// Marked twice in a day, it's counted once.
+    @MainActor static func markWatched(_ record: WatchRecord, in context: ModelContext, now: Date = .now) {
+        leave([record.videoId])
+        let length = Double(record.lengthSeconds ?? 0), rest = max(0, length - record.position)
+        if length > 0 { record.position = length }
+        record.lastWatched = now
+        if isEnabled, rest >= minimumSeconds {
+            let id = importedId("marked", videoId: record.videoId, at: Calendar.current.startOfDay(for: now), profile: record.profileId)
+            var same = FetchDescriptor<WatchSession>(predicate: #Predicate { $0.sessionId == id })
+            same.fetchLimit = 1
+            if ((try? context.fetchCount(same)) ?? 0) == 0 {
+                let session = WatchSession(sessionId: id, videoId: record.videoId, title: record.title, channelId: record.channelId, channelName: record.author,
+                                           startedAt: now, seconds: rest.rounded(), lengthSeconds: record.lengthSeconds)
+                session.profileId = record.profileId
+                session.kind = VideoKinds.tag(for: record.videoId)
+                context.insert(session)
+            }
+        }
+        try? context.save()
+    }
+
     /// One video's watching on the days given.
     @MainActor
     static func forget(videoId: String, days: Set<Date>, in context: ModelContext) {

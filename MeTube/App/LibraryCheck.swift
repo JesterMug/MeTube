@@ -1219,6 +1219,19 @@ extension EngineCheck {
                 context.delete(moving)
                 try context.save()
 
+                // Marked as watched by hand: at its end, the rest of it counted once, and no longer started.
+                let marked = WatchRecord(videoId: "markcheck01", title: "Marked", author: "Someone", channelId: "UCmark", lengthSeconds: 600, position: 150, lastWatched: .now.addingTimeInterval(-86_400))
+                context.insert(marked)
+                WatchLog.markWatched(marked, in: context)
+                WatchLog.markWatched(marked, in: context)
+                let markedSessions = try context.fetch(FetchDescriptor<WatchSession>(predicate: #Predicate { $0.videoId == "markcheck01" }))
+                expect("marked as watched: finished, the rest counted once, and held against an open player",
+                       ["\(marked.isFinished)", "\(marked.isInProgress)", "\(markedSessions.map(\.seconds))", "\(markedSessions.first?.watchedInKoTube == true)", "\(WatchLog.maySave("markcheck01", at: 150))"],
+                       ["true", "false", "[450.0]", "true", "false"])
+                markedSessions.forEach(context.delete)
+                context.delete(marked)
+                try context.save()
+
                 // Backup and restore into an empty library, twice.
                 expect("backup covers every model", LibraryBackup.coverageProblems(), [String]())
                 let data = try await library.makeBackup()

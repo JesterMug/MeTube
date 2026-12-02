@@ -30,6 +30,8 @@ struct MusicMix: Codable, Sendable, Equatable {
     var songWhy: [String: String]?
     /// Nil for the mix for now; what sets the other apart ("mood", "rested", "seasonal").
     var angle: String?
+    /// The other's: when the first it was made beside was made (so a device takes the pair together).
+    var beside: Date?
     var playlistId: String { angle == nil ? Self.id : Self.otherId }
 
     /// "Queen and more"
@@ -467,6 +469,20 @@ final class MusicMixModel {
         return (fresh.filter { seen.insert($0.id).inserted && matcher.fit($0) > -0.2 }, radio)
     }
 
+    /// The other beside a first from another device: the one made with it, else one made here (and sent on).
+    private func takeOther(beside first: MusicMix, profile current: String) async {
+        let library = await LibraryMaintenance.background()
+        if let synced = await library.syncedOtherMix(beside: first, profile: current) {
+            guard current == Profiles.currentId, !isOpen, !isPlaying else { return }
+            return setOther(synced)
+        }
+        // (Its device found none worth making, or hasn't sent it yet: one made here, once.)
+        if other?.beside == first.built { return }
+        let choice = await library.musicChoice(profile: current, place: ListeningPlace.current)
+        guard current == Profiles.currentId else { return }
+        await makeOther(from: choice, beside: first, profile: current)
+    }
+
     /// The second mix, made after the first from what the first left: a different mood, or favourites
     /// left a while, or this time of year's. None when there's nothing of the kind.
     private func makeOther(from choice: MusicMix.Choice, beside first: MusicMix, profile current: String) async {
@@ -477,8 +493,13 @@ final class MusicMixModel {
         let taken = Set(first.tracks.map(\.id)).union(gone)
         guard current == Profiles.currentId, var made = MusicMix.made(second, fresh: found.tracks.filter { !taken.contains($0.id) }, radio: found.radio) else { return setOther(nil) }
         made.title = await MixNames.name(for: .init(mood: second.mood, genre: nil, place: ListeningPlace.current, angle: second.angle), tracks: made.tracks, profile: current)
+        made.beside = first.built
         guard current == Profiles.currentId, !isOpen, !isPlaying else { return }
+        // Another device may have sent one for the same first meanwhile: that one, so they match.
+        let library = await LibraryMaintenance.background()
+        if let synced = await library.syncedOtherMix(beside: first, profile: current) { return setOther(synced) }
         setOther(made)
+        await library.publishOtherMix(made, profile: current)
     }
 
     private func setOther(_ new: MusicMix?) {
@@ -508,22 +529,27 @@ final class MusicMixModel {
         guard !working, !isOpen, !isPlaying else { return }
         working = true
         defer { working = false }
+        let library = await LibraryMaintenance.background()
+        // Songs taken out of mixes on the other devices are left out here too.
+        MusicMixModel.restoreRemoved(await library.syncMixRemoved(Self.removed(current), profile: current), profile: current)
         // Made already on another device: that one, and the first made where two were.
-        let theirs = await LibraryMaintenance.background().syncedMix(profile: current).flatMap { Self.isForNow($0) ? $0 : nil }
+        let theirs = await library.syncedMix(profile: current).flatMap { Self.isForNow($0) ? $0 : nil }
         guard current == Profiles.currentId else { return }
         let mine = mix.flatMap { Self.isForNow($0) ? $0 : nil }
         if let theirs, mine.map({ theirs.built < $0.built || (theirs.built == $0.built && theirs.savedAs != $0.savedAs) }) ?? true {
             show(theirs)
             keep(theirs)
-            // (The other is this device's own, made beside whichever first there is.)
-            if other.map({ !Self.isForNow($0) || !Set($0.tracks.map(\.id)).isDisjoint(with: theirs.tracks.map(\.id)) }) ?? true {
-                let choice = await LibraryMaintenance.background().musicChoice(profile: current, place: ListeningPlace.current)
-                guard current == Profiles.currentId else { return }
-                await makeOther(from: choice, beside: theirs, profile: current)
-            }
+            await takeOther(beside: theirs, profile: current)
             return
         }
         if let mine {
+            // The other made beside it on another device, or as changed there (a song taken out).
+            // (Not this device's own change on its way out: only another mix, fewer songs or newly kept.)
+            if let synced = await library.syncedOtherMix(beside: mine, profile: current),
+               other.map({ synced.built != $0.built || synced.tracks.count < $0.tracks.count || (synced.savedAs != nil && $0.savedAs == nil) }) ?? true {
+                guard current == Profiles.currentId, !isOpen, !isPlaying else { return }
+                return setOther(synced)
+            }
             if other == nil, !triedOther {
                 triedOther = true
                 let choice = await LibraryMaintenance.background().musicChoice(profile: current, place: ListeningPlace.current)
@@ -561,6 +587,8 @@ final class MusicMixModel {
             guard var other else { return }
             other.savedAs = playlistId
             setOther(other)
+            let profile = profile
+            Task { await LibraryMaintenance.background().publishOtherMix(other, profile: profile) }
             return
         }
         guard var mix else { return }
@@ -586,6 +614,7 @@ final class MusicMixModel {
             guard var other, other.tracks.contains(where: { $0.id == videoId }) else { return }
             other.tracks.removeAll { $0.id == videoId }
             setOther(other.tracks.isEmpty ? nil : other)
+            if !other.tracks.isEmpty { Task { await LibraryMaintenance.background().publishOtherMix(other, profile: profile) } }
         } else {
             guard var mix, mix.tracks.contains(where: { $0.id == videoId }) else { return }
             mix.tracks.removeAll { $0.id == videoId }
@@ -596,6 +625,7 @@ final class MusicMixModel {
         var removed = Self.removed(profile).filter { Date.now.timeIntervalSince($0.value) < Self.leftOut }
         removed[videoId] = .now
         UserDefaults.standard.set(removed.mapValues(\.timeIntervalSince1970), forKey: Self.removedKey(profile))
+        Task { _ = await LibraryMaintenance.background().syncMixRemoved(removed, profile: profile) }
         if let changed = self.mix(for: mixId) {
             PlayQueue.shared.follow(playlistId: mixId, name: changed.title, videos: changed.tracks)
             PlayQueue.shared.browsedPlaylistChanged(playlistId: mixId, name: changed.title, videos: changed.tracks)

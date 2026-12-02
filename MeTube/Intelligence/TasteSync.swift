@@ -9,12 +9,14 @@ import SwiftData
 /// left to read is the same everywhere, and what's behind the record can be seen on any of them.
 enum TasteSync {
     static let recordPeriod = "taste", signalsPeriod = "taste.signals", mixPeriod = "taste.mix"
+    /// The second mix, made beside the first; and the songs taken out of mixes by hand.
+    static let otherMixPeriod = "taste.mix.other", mixRemovedPeriod = "taste.mix.removed"
     /// The videos' notes, spread over a few rows so that reading a few more sends little.
     static let notePeriods = (0..<shards).map { "taste.notes.\($0)" }
-    static let periods: Set<String> = Set([recordPeriod, signalsPeriod, mixPeriod] + notePeriods)
+    static let periods: Set<String> = Set([recordPeriod, signalsPeriod, mixPeriod, otherMixPeriod, mixRemovedPeriod] + notePeriods)
 
     /// Kept as a file on each device, and only passed between them here.
-    static func isShared(_ period: String) -> Bool { period == signalsPeriod || notePeriods.contains(period) }
+    static func isShared(_ period: String) -> Bool { period == signalsPeriod || period == mixRemovedPeriod || notePeriods.contains(period) }
 
     private static let shards = 12
     /// The same on every device (Swift's own hashes aren't).
@@ -140,6 +142,30 @@ extension LibraryMaintenance {
 
     func publishMix(_ mix: MusicMix, profile: String) {
         if let data = try? JSONEncoder().encode(mix) { put(data, TasteSync.mixPeriod, profile) }
+    }
+
+    /// The second mix made beside `first` (whichever device made it), so each shows the same pair.
+    func syncedOtherMix(beside first: MusicMix, profile: String) -> MusicMix? {
+        guard let other = tasteNote(TasteSync.otherMixPeriod, profile).flatMap({ try? JSONDecoder().decode(MusicMix.self, from: $0.payload) }),
+              other.beside == first.built, other.angle != nil else { return nil }
+        if let erased = TasteSignals.load(profile).erased, other.built < erased { return nil }
+        return other
+    }
+
+    func publishOtherMix(_ mix: MusicMix, profile: String) {
+        if let data = try? JSONEncoder().encode(mix) { put(data, TasteSync.otherMixPeriod, profile) }
+    }
+
+    /// The songs taken out of mixes on any device, and when: this device's and the others', the later of
+    /// each song's dates, kept here and sent on. Nothing from before what's known was erased.
+    func syncMixRemoved(_ mine: [String: Date], profile: String) -> [String: Date] {
+        let erased = TasteSignals.load(profile).erased ?? .distantPast
+        let row = tasteNote(TasteSync.mixRemovedPeriod, profile)
+        let theirs = row.flatMap { try? JSONDecoder().decode([String: Date].self, from: $0.payload) } ?? [:]
+        // (Left out for a month: older ones are let go, so the list stays small.)
+        let all = mine.merging(theirs) { max($0, $1) }.filter { $0.value > erased && Date.now.timeIntervalSince($0.value) < 30 * 86_400 }
+        if all != theirs, let data = try? JSONEncoder().encode(all) { put(data, TasteSync.mixRemovedPeriod, profile) }
+        return all
     }
 
     /// Erased: from iCloud too, so no device puts it back.

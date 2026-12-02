@@ -1358,6 +1358,25 @@ extension EngineCheck {
                 TasteSignals.erase(learner)
                 learned.restore()
                 expect("learned: what's erased stays erased", TasteSignals.load(learner).said.count, 0)
+                // Both mixes on every device: the second taken only with the first it was made beside.
+                let mixer = "mix-sync-check-\(UUID().uuidString)"
+                let syncSong = VideoSummary(id: "mixsong0001", title: "A syncSong", author: "Ann", channelId: nil, duration: nil, thumbnail: nil, views: nil, published: nil)
+                let syncedFirst = MusicMix(title: "Calm Evening", reason: "", artists: "Ann", tracks: [syncSong], part: "evening", built: Date(timeIntervalSinceReferenceDate: 820_000_000.123456))
+                var syncedSecond = MusicMix(title: "Lively Evening", reason: "", artists: "Ann", tracks: [syncSong], part: "evening", angle: "mood")
+                syncedSecond.beside = syncedFirst.built
+                await library.publishOtherMix(syncedSecond, profile: mixer)
+                var laterFirst = syncedFirst
+                laterFirst.built = syncedFirst.built.addingTimeInterval(60)
+                let pairedOther = await library.syncedOtherMix(beside: syncedFirst, profile: mixer)
+                let strayOther = await library.syncedOtherMix(beside: laterFirst, profile: mixer)
+                expect("mix sync: the second comes with its own first, not another", [pairedOther?.title ?? "-", strayOther?.title ?? "-"], ["Lively Evening", "-"])
+                // Songs taken out on one device and another: the later date of each, and old ones let go.
+                let earlier = Date.now.addingTimeInterval(-3600), later = Date.now.addingTimeInterval(-60)
+                _ = await library.syncMixRemoved(["gone1": earlier, "old1": .now.addingTimeInterval(-40 * 86_400)], profile: mixer)
+                let mergedRemoved = await library.syncMixRemoved(["gone1": later, "gone2": later], profile: mixer)
+                expect("mix sync: songs taken out anywhere are left out everywhere", mergedRemoved.keys.sorted(), ["gone1", "gone2"])
+                expect("mix sync: the later of two dates", mergedRemoved["gone1"] == later, true)
+                await library.eraseTaste(profile: mixer)
                 for name in ["signals-\(learner).json", "passed-\(learner).json"] { try? FileManager.default.removeItem(at: TasteProfile.folder.appending(path: name)) }
                 TasteSignals.reread(learner)
                 MixNames.forget(learner)

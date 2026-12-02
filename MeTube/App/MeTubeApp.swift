@@ -260,6 +260,9 @@ final class AppState {
     #endif
     /// Mac: the window is full screen showing only the player.
     var playerFullScreen = false
+    /// Mac: the window went full screen for the player (it wasn't already), so leaving the player's
+    /// full screen leaves the window's too. A window made full screen with its green button stays so.
+    var windowFullScreenForPlayer = false
     /// Mac: the player has the window to itself (full screen, or theatre while a video is showing).
     var hidesSidebar: Bool { playerFullScreen || (theatreMode && immersiveScreens > 0) }
     /// A page to open (from a menu, where links don't work): pushed on Home, or the Mac's stack.

@@ -845,13 +845,10 @@ struct WatchView: View {
         // The title is large right under the video; the toolbar keeps just its buttons.
         .toolbar(removing: .title)
         .toolbar(appState.playerFullScreen && isOnScreen ? .hidden : .automatic, for: .windowToolbar)
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { note in
-            // The green button or ⌃⌘F while a video is on screen also means "watch full screen".
-            // (This window's: not another of the app's, a settings or picture window say.)
-            guard isOnScreen, model.playback != nil, (note.object as? NSWindow)?.isKeyWindow != false else { return }
-            withAnimation(.smooth(duration: 0.3)) { appState.playerFullScreen = true }
-        }
+        // (The green button or ⌃⌘F makes just the window full screen, page and all; only the player's
+        // own button fills it with the video.)
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { _ in
+            appState.windowFullScreenForPlayer = false
             guard appState.playerFullScreen else { return }
             withAnimation(.smooth(duration: 0.3)) { appState.playerFullScreen = false }
         }
@@ -1120,10 +1117,15 @@ struct WatchView: View {
     private func setFullScreen(_ on: Bool) {
         if on {
             withAnimation(.smooth(duration: 0.3)) { appState.playerFullScreen = true }
-            WindowControl.setFullScreen(true)
-        } else if WindowControl.isFullScreen {
+            if !WindowControl.isFullScreen {
+                appState.windowFullScreenForPlayer = true
+                WindowControl.setFullScreen(true)
+            }
+        } else if appState.windowFullScreenForPlayer, WindowControl.isFullScreen {
             WindowControl.setFullScreen(false)  // the exit notification restores the page
         } else {
+            // Already full screen before the player was: the window stays so, showing the page.
+            appState.windowFullScreenForPlayer = false
             withAnimation(.smooth(duration: 0.3)) { appState.playerFullScreen = false }
         }
     }

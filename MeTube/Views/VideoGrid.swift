@@ -602,7 +602,10 @@ struct SubscribeButton: View {
             }
             .actionButtonStyle(prominent: isSubscribed ? nil : .metubeRed)
             #else
-            if isSubscribed { subscribedMenu } else { subscribeButton }
+            // (One piece of glass changing, not one swapped for another.)
+            GlassEffectContainer {
+                if isSubscribed { subscribedMenu } else { subscribeButton }
+            }
             #endif
         }
         .animation(.morph, value: isSubscribed)
@@ -616,6 +619,7 @@ struct SubscribeButton: View {
     }
 
     #if !os(tvOS)
+    @Namespace private var glassSpace
     @State private var urgent = false
     private var notifies: Bool { allChannels || settings.first?.notifies == true }
 
@@ -627,6 +631,7 @@ struct SubscribeButton: View {
             }
             .foregroundStyle(.white)
             .glassCapsule(tint: Color.metubeRed)
+            .glassEffectID("subscribe", in: glassSpace)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Subscribe to \(name)")
@@ -661,6 +666,7 @@ struct SubscribeButton: View {
             }
             .foregroundStyle(.primary)
             .glassCapsule(tint: nil)
+            .glassEffectID("subscribe", in: glassSpace)
         }
         .menuStyle(.button)
         .buttonStyle(.plain)

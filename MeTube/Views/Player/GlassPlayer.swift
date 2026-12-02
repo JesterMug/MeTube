@@ -123,7 +123,8 @@ struct GlassPlayer: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 7)
-                    .glassEffect(.regular, in: .capsule)
+                    // (A word to read, not a control: no glass.)
+                    .background(.black.opacity(0.6), in: .capsule)
                     .transition(.opacity.combined(with: .scale(scale: 0.9)))
                     .allowsHitTesting(false)
             }
@@ -142,7 +143,7 @@ struct GlassPlayer: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 7)
-                    .glassEffect(.regular, in: .capsule)
+                    .background(.black.opacity(0.6), in: .capsule)
                     .environment(\.colorScheme, .dark)
                     .offset(y: 46)
                     .transition(.opacity)
@@ -191,7 +192,7 @@ struct GlassPlayer: View {
                     .font(.callout.weight(.semibold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 14).frame(height: 34)
-                    .glassEffect(.regular, in: .capsule)
+                    .background(.black.opacity(0.6), in: .capsule)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .padding(.top, safeInsets.top + 16)
                     .transition(.opacity.combined(with: .scale(scale: 0.9)))
@@ -373,12 +374,14 @@ struct GlassPlayer: View {
             #if os(iOS)
             if isFullScreen, Self.isPhone, !session.isBuffering {
                 // As in YouTube's full screen: big back, play/pause and forward in the middle, within thumb reach.
+                GlassEffectContainer(spacing: 2) {
                 HStack(spacing: 56) {
                     circleButton("gobackward.10", "Back 10 seconds", size: 60, pulse: skipPulses.back) { session.skip(by: -10); skipPulses.back += 1 }
                     circleButton(session.playSymbol, session.playLabel, size: 80) {
                         session.togglePlayPause()
                     }
                     circleButton("goforward.10", "Forward 10 seconds", size: 60, pulse: skipPulses.forward) { session.skip(by: 10); skipPulses.forward += 1 }
+                }
                 }
                 .padding(safeInsets)
             }
@@ -477,6 +480,7 @@ struct GlassPlayer: View {
         ZStack {
             // While loading, the spinner has the middle to itself.
             if !session.isBuffering {
+            GlassEffectContainer(spacing: 2) {
             HStack(spacing: 34) {
                 circleButton("gobackward.10", "Back 10 seconds", size: 54, pulse: skipPulses.back) { session.skip(by: -10); skipPulses.back += 1 }
                 circleButton(session.playSymbol, session.playLabel, size: 72) {
@@ -484,9 +488,12 @@ struct GlassPlayer: View {
                 }
                 circleButton("goforward.10", "Forward 10 seconds", size: 54, pulse: skipPulses.forward) { session.skip(by: 10); skipPulses.forward += 1 }
             }
+            }
             .transition(.opacity)
             }
             VStack {
+                // (Glass beside glass: one container, so they're drawn as one surface.)
+                GlassEffectContainer(spacing: 2) {
                 HStack(spacing: 8) {
                     VideoStepBar(onClose: onClose, onBack: onBack, onForward: onForward, onUse: revealControls)
                     Spacer()
@@ -502,7 +509,7 @@ struct GlassPlayer: View {
                                 .font(.system(size: 16, weight: .semibold))
                                 .foregroundStyle(session.selectedCaption == nil ? Color.white : Color.metubeRed)
                                 .frame(width: 40, height: 40)
-                                .contentShape(Rectangle())
+                                .contentShape(Rectangle().inset(by: -2))
                         }
                         .buttonStyle(.bouncy)
                         .glassEffect(.regular.interactive(), in: .circle)
@@ -512,6 +519,7 @@ struct GlassPlayer: View {
                         .padding(.horizontal, 2)
                         .frame(height: 40)
                         .glassEffect(.regular, in: .capsule)
+                }
                 }
                 Spacer()
                 VStack(spacing: 6) {
@@ -723,7 +731,7 @@ struct GlassPlayer: View {
             .foregroundStyle(.white)
             .modifier(SkipTurn(symbol: forward ? "goforward.10" : "gobackward.10", pulse: forward ? skipPulses.forward : skipPulses.back))
             .frame(width: place.size, height: place.size)
-            .glassEffect(.regular, in: .circle)
+            .background(.black.opacity(0.45), in: .circle)
             .offset(x: forward ? place.offset : -place.offset)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .accessibilityHidden(true)
@@ -810,7 +818,8 @@ private struct FlashBadge: View {
             .font(.system(size: 28, weight: .semibold))
             .foregroundStyle(.white)
             .frame(width: 72, height: 72)
-            .glassEffect(.regular, in: .circle)
+            // (It fades as it grows: glass doesn't fade, a plain dark disc does.)
+            .background(.black.opacity(0.45), in: .circle)
             .scaleEffect(shown ? 1.15 : 0.7)
             .opacity(shown ? 0 : 1)
             .onAppear { withAnimation(.easeOut(duration: 0.55)) { shown = true } }
@@ -1293,6 +1302,8 @@ struct VideoStepBar: View {
                     Image(systemName: "chevron.down")
                         .font(.system(size: 14.4, weight: .semibold))
                         .frame(width: 36, height: 36)
+                        // (Drawn at 36, pressed anywhere in 44.)
+                        .contentShape(Rectangle().inset(by: -4))
                 }
                 .buttonStyle(.bouncy)
                 .glassEffect(.regular.interactive(), in: .circle)
@@ -1318,7 +1329,7 @@ struct VideoStepBar: View {
             Image(systemName: symbol)
                 .font(.system(size: 14, weight: .semibold))
                 .frame(width: 36, height: 36)
-                .contentShape(Rectangle())
+                .contentShape(Rectangle().inset(by: -4))
         }
         .buttonStyle(.bouncy)
         .disabled(action == nil)

@@ -406,7 +406,7 @@ struct MusicMixPage: View {
         for (index, track) in mix.tracks.enumerated() {
             context.insert(PlaylistItem(playlistId: list.playlistId, video: track, addedAt: start.addingTimeInterval(-Double(index))))
         }
-        try? context.save()
+        context.saveOrLog()
         withAnimation(.smooth) { model.saved(mix.playlistId, as: list.playlistId) }
         saves += 1
     }

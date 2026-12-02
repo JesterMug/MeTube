@@ -192,7 +192,7 @@ extension ModelContext {
         let profile = Profile(profileId: main, name: Profiles.mainDefaultName, colorIndex: 0)
         profile.createdAt = .distantPast
         insert(profile)
-        try? save()
+        saveOrLog()
         return profile
     }
 
@@ -208,7 +208,7 @@ extension ModelContext {
         mainProfile()
         let profile = Profile(name: name, colorIndex: colorIndex ?? unusedProfileColor())
         insert(profile)
-        try? save()
+        saveOrLog()
         return profile
     }
 
@@ -226,6 +226,8 @@ extension ModelContext {
     }
 
     private func eraseLibrary(ofProfile id: String, alsoDeleting profile: Profile?) {
+        // (What's waiting to be saved goes first: undoing a refused erase mustn't take it too.)
+        saveOrLog()
         do {
             try delete(model: Subscription.self, where: #Predicate { $0.profileId == id })
             try delete(model: WatchRecord.self, where: #Predicate { $0.profileId == id })

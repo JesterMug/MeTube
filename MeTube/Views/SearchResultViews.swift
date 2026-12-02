@@ -272,7 +272,7 @@ struct YouTubePlaylistView: View {
                     return
                 }
                 _ = context.importYouTubePlaylist(playlistId, whole)
-                try? context.save()
+                context.saveOrLog()
                 added += 1
             } catch {
                 addFailed = error.localizedDescription

@@ -114,7 +114,7 @@ enum DemoLaunch {
                                        lengthSeconds: length, position: index % 5 == 0 ? Double(length) * 0.4 : Double(length),
                                        lastWatched: Date.now.addingTimeInterval(-Double(day) * 86_400 - Double(index % 50) * 600)))
         }
-        try? context.save()
+        context.saveOrLog()
     }
 
     static func value(_ key: String) -> String? {
@@ -188,7 +188,7 @@ enum DemoLaunch {
             context.insert(PlaylistItem(playlistId: list.playlistId, video: video, lengthSeconds: 180 + i * 7,
                                         addedAt: Date.now.addingTimeInterval(-Double(i))))
         }
-        try? context.save()
+        context.saveOrLog()
     }
 
     /// `--demo-playlist id,id,…`: a playlist of those videos, newest first, to check how its row looks
@@ -204,7 +204,7 @@ enum DemoLaunch {
                                      thumbnail: "https://i.ytimg.com/vi/\(id)/hqdefault.jpg", views: "", published: "")
             context.insert(PlaylistItem(playlistId: list.playlistId, video: video, lengthSeconds: 180, addedAt: Date.now.addingTimeInterval(-Double(i))))
         }
-        try? context.save()
+        context.saveOrLog()
     }
 
     /// `--demo-recap-seed`: a year of sample viewings (real video IDs, so thumbnails load) spread across
@@ -315,7 +315,7 @@ enum DemoLaunch {
                                             seconds: 1_200, lengthSeconds: 1_320))
             }
         }
-        try? context.save()
+        context.saveOrLog()
     }
 
     /// `--demo-started <n>`: the n newest Watch Later videos, started a moment ago and left part way
@@ -341,7 +341,7 @@ enum DemoLaunch {
                                            lengthSeconds: length, position: position, lastWatched: watchedAt))
             }
         }
-        try? context.save()
+        context.saveOrLog()
     }
 
     /// `--demo-continue`: four real videos started part way, for Continue Watching and the Apple TV hero.
@@ -360,7 +360,7 @@ enum DemoLaunch {
                                        lengthSeconds: video.length, position: Double(video.length) * (0.25 + 0.15 * Double(index)),
                                        lastWatched: Date.now.addingTimeInterval(-Double(index) * 3_600)))
         }
-        try? context.save()
+        context.saveOrLog()
     }
 
     @MainActor
@@ -380,7 +380,7 @@ enum DemoLaunch {
             ("UCsXVk37bltHxD1rDPwtNM8Q", "Kurzgesagt – In a Nutshell"),
         ]
         for (id, name) in samples { context.insert(Subscription(channelId: id, name: name)) }
-        try? context.save()
+        context.saveOrLog()
     }
 }
 #endif

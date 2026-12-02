@@ -320,7 +320,7 @@ struct PlaylistView: View {
                 .confirmationDialog("Clear Watch Later?", isPresented: $confirmClear, titleVisibility: .visible) {
                     Button("Remove All \(items.count) Videos", role: .destructive) {
                         withAnimation(.smooth) { for item in items { context.delete(item) } }
-                        try? context.save()
+                        context.saveOrLog()
                     }
                 } message: {
                     Text("This removes them on all your devices.")
@@ -329,7 +329,7 @@ struct PlaylistView: View {
                     Button("Remove Watched Videos", role: .destructive) {
                         let watched = items.filter { watchedIds.contains($0.videoId) }
                         withAnimation(.smooth) { for item in watched { context.delete(item) } }
-                        try? context.save()
+                        context.saveOrLog()
                         appState.announce(watched.isEmpty ? "Nothing Watched to Remove"
                                           : watched.count == 1 ? "1 Watched Video Removed" : "\(watched.count) Watched Videos Removed")
                     }
@@ -344,7 +344,7 @@ struct PlaylistView: View {
                 guard let playlist, !name.isEmpty else { return }
                 playlist.name = name
                 playlist.updatedAt = .now
-                try? context.save()
+                context.saveOrLog()
             }
         }
     }
@@ -569,7 +569,7 @@ struct PlaylistView: View {
         withAnimation(.smooth) {
             PlaylistOrder.place(moving, at: at, among: order)
             playlist?.updatedAt = .now
-            try? context.save()
+            context.saveOrLog()
             // Moved by hand: the list shows in its own order again.
             sortOrder = []
         }
@@ -587,7 +587,7 @@ struct PlaylistView: View {
         withAnimation(.smooth) {
             for item in chosen where !item.isDeleted { context.delete(item) }
             context.playlist(playlistId)?.updatedAt = .now
-            try? context.save()
+            context.saveOrLog()
         }
         tableSelection.subtract(ids)
     }
@@ -598,7 +598,7 @@ struct PlaylistView: View {
         withAnimation(.smooth) {
             for (offset, item) in chosen.enumerated() { item.addedAt = now.addingTimeInterval(-Double(offset) * 0.01) }
             playlist?.updatedAt = .now
-            try? context.save()
+            context.saveOrLog()
         }
         sortOrder = []
     }
@@ -736,7 +736,7 @@ struct PlaylistView: View {
         withAnimation(.smooth) {
             item.addedAt = .now
             playlist?.updatedAt = .now
-            try? context.save()
+            context.saveOrLog()
         }
         swiped += 1
     }
@@ -747,7 +747,7 @@ struct PlaylistView: View {
         let rest = items.enumerated().filter { !source.contains($0.offset) }.map(\.element)
         PlaylistOrder.place(moving, at: destination - source.count(where: { $0 < destination }), among: rest)
         playlist?.updatedAt = .now
-        try? context.save()
+        context.saveOrLog()
         swiped += 1
     }
     #endif

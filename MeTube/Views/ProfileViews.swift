@@ -623,7 +623,7 @@ struct ProfileEditor: View {
         if profile.name != trimmedName { profile.name = trimmedName }
         if profile.colorIndex != colorIndex { profile.colorIndex = colorIndex }
         if profile.photo != photo { profile.photo = photo }
-        if context.hasChanges { try? context.save() }
+        if context.hasChanges { context.saveOrLog() }
         if isSetup { Profiles.markSetUp() }
         Profiles.editingSetup = false
         dismiss()

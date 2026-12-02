@@ -709,7 +709,7 @@ struct SubscribeButton: View {
                 context.insert(new)
             }
             for record in settings { record.notifies = on }
-            try? context.save()
+            context.saveOrLog()
             if on {
                 UploadNotifier.shared.startWatching(channelId)
                 #if os(iOS)

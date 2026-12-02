@@ -528,7 +528,9 @@ struct PlayerView: UIViewControllerRepresentable {
         /// The countdown ran out, or Play Now: the next video, in this same player.
         func playerViewController(_ playerViewController: AVPlayerViewController, didAccept proposal: AVContentProposal) {
             session?.proposalShowing = false
-            guard let upNext = session?.upNext else { return }
+            guard let session, let upNext = session.upNext else { return }
+            // Stopped where it is, so it can't start over from the beginning while the next one loads.
+            session.handOverToNext()
             upNext.play(upNext.video)
         }
 

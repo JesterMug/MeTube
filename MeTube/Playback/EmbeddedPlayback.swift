@@ -59,7 +59,7 @@ final class EmbeddedPlayback {
         record.author = author ?? record.author
         record.channelId = channelId ?? record.channelId
         self.record = record
-        try? context.save()
+        context.saveOrLog()
         // Picks up where you left off, as KoTube's player does, unless it was nearly finished.
         if let chosen = PlaybackSession.start(for: videoId) {
             start = chosen
@@ -131,7 +131,7 @@ final class EmbeddedPlayback {
         record.position = position
         record.lastWatched = .now
         watchTime.write(into: context)
-        try? context.save()
+        context.saveOrLog()
     }
 }
 

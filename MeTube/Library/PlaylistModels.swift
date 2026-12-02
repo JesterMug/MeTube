@@ -260,7 +260,7 @@ extension ModelContext {
             if have.insert(item.videoId).inserted { item.playlistId = list.playlistId } else { delete(item) }
         }
         delete(imported)
-        try? save()
+        saveOrLog()
     }
 
     /// A playlist as it plays: its name and its videos in its own order (newest added first).
@@ -299,7 +299,7 @@ extension ModelContext {
         guard !contains(video.id, in: playlist.playlistId) else { return }
         insert(PlaylistItem(playlistId: playlist.playlistId, video: video, lengthSeconds: watchRecord(for: video.id)?.lengthSeconds))
         playlist.updatedAt = .now
-        try? save()
+        saveOrLog()
     }
 
     func remove(_ videoId: String, from playlistId: String) {
@@ -309,7 +309,7 @@ extension ModelContext {
         }))) ?? []
         matches.forEach(delete)
         playlist(playlistId)?.updatedAt = .now
-        try? save()
+        saveOrLog()
     }
 
     func toggleWatchLater(_ video: VideoSummary) {
@@ -338,7 +338,7 @@ extension ModelContext {
             added += 1
         }
         list.updatedAt = .now
-        try? save()
+        saveOrLog()
         return (list, added)
     }
 
@@ -347,7 +347,7 @@ extension ModelContext {
         let profile = playlist.profileId
         try? delete(model: PlaylistItem.self, where: #Predicate { $0.playlistId == id && $0.profileId == profile })
         delete(playlist)
-        try? save()
+        saveOrLog()
     }
 }
 

@@ -217,7 +217,8 @@ struct HistoryView: View {
         .navigationTitle("History")
         .onReceive(NotificationCenter.libraryShapeChanged) { listStamp += 1 }
         // The log is read off the main thread, when a video joins or leaves History.
-        .task(id: "\(records.count)|\(records.first?.videoId ?? "")|\(removals)") {
+        // (And when iCloud brings anything in: another device's sittings come with it.)
+        .task(id: "\(records.count)|\(records.first?.videoId ?? "")|\(removals)|\(listStamp)") {
             // (An import changes the count again and again: read once it's settled.)
             if !days.isEmpty { try? await Task.sleep(for: .milliseconds(400)) }
             guard !Task.isCancelled else { return }
@@ -432,7 +433,14 @@ struct HistoryView: View {
     /// Each day a video was watched, newest first: the days in the log, and the day History has for it.
     /// Worked out once for each state of the list, however often it's asked for in a pass.
     private var entries: [HistoryEntry] {
-        let stamp = "\(records.count)|\(records.first?.videoId ?? "")|\(records.first?.lastWatched.timeIntervalSince1970 ?? 0)|\(records.last?.videoId ?? "")|\(daysStamp)|\(listStamp)"
+        // Every video and when it was last watched: one watched again on another device moves up from
+        // the middle of the list, which the first and last alone never showed (it stayed under its old day).
+        var hasher = Hasher()
+        for record in records {
+            hasher.combine(record.videoId)
+            hasher.combine(record.lastWatched)
+        }
+        let stamp = "\(records.count)|\(hasher.finalize())|\(daysStamp)|\(listStamp)"
         if cache.stamp == stamp { return cache.entries }
         let calendar = Calendar.current
         var all: [HistoryEntry] = []
@@ -441,12 +449,15 @@ struct HistoryView: View {
         // (One row a video and day, even while two devices' copies of it haven't been made one.)
         var seen = Set<String>()
         for record in records where seen.insert(record.videoId).inserted {
-            let latest = calendar.startOfDay(for: record.lastWatched)
             let logged = days[record.videoId] ?? []
+            // The later of History's time and the log's newest sitting: from another device the sitting can
+            // arrive before History's own copy is brought up to date, and that day mustn't go missing.
+            let at = max(record.lastWatched, logged.first?.at ?? .distantPast)
+            let latest = calendar.startOfDay(for: at)
             let today = logged.first { $0.day == latest }
             // (The list itself can be a little out of order until its next save.)
-            if let last = all.last, last.at < record.lastWatched { sorted = false }
-            all.append(HistoryEntry(record: record, day: latest, at: record.lastWatched, seconds: today?.seconds ?? 0, isLatest: true))
+            if let last = all.last, last.at < at { sorted = false }
+            all.append(HistoryEntry(record: record, day: latest, at: at, seconds: today?.seconds ?? 0, isLatest: true))
             for earlier in logged where earlier.day < latest {
                 all.append(HistoryEntry(record: record, day: earlier.day, at: earlier.at, seconds: earlier.seconds, isLatest: false))
                 sorted = false
@@ -552,7 +563,7 @@ struct HistoryView: View {
                 forgotten.append((id, left.isEmpty ? nil : goneDays))
             }
             daysStamp += 1
-            try? context.save()
+            context.saveOrLog()
         }
         let profile = Profiles.currentId
         Task {
@@ -580,7 +591,7 @@ struct HistoryView: View {
                 await GetToKnow.shared.erase(Profiles.currentId)
                 TasteChanges.shared.changed()
             }
-            try? context.save()
+            context.saveOrLog()
         }
         #if !os(tvOS)
         LibraryIndex.rebuild()  // nothing cleared stays findable in Spotlight
@@ -1357,7 +1368,7 @@ struct ChannelView: View {
         descriptor.fetchLimit = 1
         guard let sub = try? context.fetch(descriptor).first, sub.avatarURL?.isEmpty ?? true else { return }
         sub.avatarURL = avatar
-        try? context.save()
+        context.saveOrLog()
     }
 
     private var listKey: String { "\(showingShorts)|\(sort.rawValue)" }

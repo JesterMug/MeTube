@@ -137,7 +137,7 @@ enum WatchLog {
                 context.insert(session)
             }
         }
-        try? context.save()
+        context.saveOrLog()
     }
 
     /// One video's watching on the days given.

@@ -40,7 +40,9 @@ enum FreeTubeImporter {
         let lists = (try? documents(in: directory.appending(path: "playlists.db"))) ?? []
         guard !(profiles.isEmpty && history.isEmpty && lists.isEmpty) else { throw ImportError.notFound }
         var result = Result()
-        // All of it or none: a failure part-way leaves the library as it was.
+        // All of it or none: a failure part-way leaves the library as it was. Anything else waiting to be
+        // saved goes first, so undoing a failed import can't take a place in History with it.
+        context.saveOrLog()
         do {
             try bring(profiles: profiles, history: history, lists: lists, into: context, historyOnly: historyOnly, result: &result)
             try context.save()

@@ -216,7 +216,7 @@ final class PlaybackSession {
                 if item.channelId == nil { item.channelId = details.channelId }
             }
         }
-        try? context.save()
+        context.saveOrLog()
 
         // Resume automatically, without asking (HIG: Playing video), unless it was nearly finished.
         if !followsGroup, let start = Self.start(for: details.id) {
@@ -378,6 +378,9 @@ final class PlaybackSession {
     }
 
     func resume() {
+        #if os(tvOS)
+        if handingOver { return }
+        #endif
         // At its end, "play" (the lock screen, headphones, a keyboard) means play it again.
         if hasEnded { replay(); return }
         activate()
@@ -736,7 +739,7 @@ final class PlaybackSession {
         wroteAt = record.lastWatched
         movedSinceSave = false
         watchTime.write(into: context)
-        try? context.save()
+        context.saveOrLog()
     }
 
     /// iCloud brought in another device's watching of this video while it sat paused here: the player
@@ -1213,6 +1216,10 @@ final class PlaybackSession {
     }
 
     private func rateChanged(_ rate: Double) {
+        #if os(tvOS)
+        // Handing over to the next video: nothing plays this one again from the start meanwhile.
+        if handingOver, rate != 0 { player.pause(); return }
+        #endif
         isPlaying = rate != 0
         updateStayAwake()
         #if os(tvOS)
@@ -1508,10 +1515,22 @@ final class PlaybackSession {
     /// The Up Next screen is up (set by the player as it shows and closes it).
     @ObservationIgnored var proposalShowing = false
 
+    /// The next video has been chosen and is loading in this player's place. This one stays stopped
+    /// at its end: the system player starts a finished video again from the beginning when it's
+    /// played, and closing the Up Next screen plays it.
+    @ObservationIgnored private(set) var handingOver = false
+
+    func handOverToNext() {
+        handingOver = true
+        hasEnded = true
+        player.pause()
+    }
+
     /// The video ended with the Up Next screen still counting down: the next one now, as Play Now
     /// would (one way on, and the screen closes with it). False when the screen isn't up.
     func acceptShowingProposal() -> Bool {
         guard proposalShowing, let proposal = controller?.contentProposalViewController else { return false }
+        handOverToNext()
         proposal.dismissContentProposal(for: .accept, animated: true)
         return true
     }

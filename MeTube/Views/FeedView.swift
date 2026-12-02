@@ -105,7 +105,7 @@ struct FeedView: View {
         let all = heldVideos ?? feed.videos
         #endif
         let watched = hideWatched ? watchedIds : []
-        let stamp = "\(all.count)|\(all.first?.id ?? "")|\(all.last?.id ?? "")|\(activeGroup?.groupId ?? "")|\(activeGroup?.channelIds.count ?? 0)|\(hideWatched)|\(watched.count)"
+        let stamp = "\(all.count)|\(all.first?.id ?? "")|\(all.last?.id ?? "")|\(activeGroup?.groupId ?? "")|\(activeGroup?.channelIds.hashValue ?? 0)|\(hideWatched)|\(watched.hashValue)"
         if memo.visibleStamp == stamp { return memo.visible }
         var videos = all
         if let group = activeGroup {
@@ -563,7 +563,7 @@ struct ContinueMenuItems: View {
             withAnimation(.smooth(duration: 0.3)) {
                 WatchLog.leave([record.videoId])
                 record.position = 0
-                try? context.save()
+                context.saveOrLog()
                 after()
             }
             appState.announce("Removed from Continue Watching")

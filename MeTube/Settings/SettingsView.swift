@@ -233,7 +233,7 @@ struct SettingsView: View {
                     if !channelSettings.isEmpty {
                         Button("Reset") {
                             channelSettings.forEach(context.delete)
-                            try? context.save()
+                            context.saveOrLog()
                         }
                     }
                 }

@@ -664,11 +664,11 @@ enum TakeoutBackfill {
                 filled += batch.count
                 unsaved += batch.count
                 if unsaved >= 60 {
-                    try? context.save()
+                    context.saveOrLog()
                     unsaved = 0
                 }
             }
-            try? context.save()
+            context.saveOrLog()
             // The titles are in: said now, not after the channel pictures below (which can take minutes).
             progress(untitled.count, untitled.count)
 
@@ -682,7 +682,7 @@ enum TakeoutBackfill {
                     if sub.name.isEmpty { sub.name = page.name }
                 }
             }
-            try? context.save()
+            context.saveOrLog()
         }
     }
 

@@ -285,7 +285,7 @@ struct RootView: View {
             }()
             record.position = position
             record.lastWatched = .now
-            try? context.save()
+            context.saveOrLog()
         }
         DeepLinkRouter.shared.open(.video(id: id, title: title))
     }
@@ -814,7 +814,7 @@ struct RootView: View {
         let list = Playlist(name: name)
         context.insert(list)
         if let video = appState.newPlaylistVideo { context.add(video, to: list) }
-        try? context.save()
+        context.saveOrLog()
     }
 
     /// A pasted YouTube playlist link: fetch it, add it to the library, and open it.

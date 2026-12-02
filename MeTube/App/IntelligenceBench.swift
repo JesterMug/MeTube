@@ -161,7 +161,7 @@ extension EngineCheck {
             context.insert(record)
             watched += 1
         }
-        try? context.save()
+        context.saveOrLog()
         print("Built: \(watched) in history, \(later) in Watch Later")
     }
 }

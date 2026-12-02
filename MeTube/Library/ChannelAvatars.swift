@@ -42,7 +42,7 @@ final class ChannelAvatars {
             if record.channelId == nil, let channel = found.channelId { record.channelId = channel }
             if record.title.isEmpty, let title = found.title { record.title = title }
             if record.lengthSeconds == nil, let length = found.lengthSeconds, length > 0 { record.lengthSeconds = length }
-            if context.hasChanges { try? context.save() }
+            if context.hasChanges { context.saveOrLog() }
             learned(record.channelId, avatar: found.channelAvatar)
         }
     }

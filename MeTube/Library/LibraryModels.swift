@@ -111,6 +111,23 @@ final class SealedChannelSettings: LibraryCopy {
     }
 }
 
+extension ModelContext {
+    /// Saves, and says so in the sync log when the save is refused (nothing is lost: what's unsaved
+    /// stays in the context and goes with the next save). Where `saveOrLog()` was used, a refusal
+    /// left no trace at all.
+    @discardableResult
+    func saveOrLog(file: StaticString = #fileID, line: UInt = #line) -> Bool {
+        guard hasChanges else { return true }
+        do {
+            try save()
+            return true
+        } catch {
+            Log.sync.error("save refused at \(file, privacy: .public):\(line, privacy: .public): \(String(describing: error), privacy: .public)")
+            return false
+        }
+    }
+}
+
 enum LibraryStore {
     /// Everything the library stores. Each one is `Backupable`, so a backup always holds all of it:
     /// a model added here without saying how it's backed up doesn't build.
@@ -572,7 +589,7 @@ extension ModelContext {
             guard copies.contains(where: { $0.speed != speed }) else { return }
             for copy in copies where copy.speed != speed { copy.speed = speed }
         }
-        try? save()
+        saveOrLog()
     }
 
     func toggleSubscription(channelId: String, name: String, avatarURL: String?) {
@@ -584,7 +601,7 @@ extension ModelContext {
             // Remove every copy, so a duplicate synced from another device can't keep it subscribed.
             existing.forEach(delete)
         }
-        try? save()
+        saveOrLog()
     }
 }
 

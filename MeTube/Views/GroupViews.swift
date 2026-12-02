@@ -223,7 +223,7 @@ struct GroupsEditor: View {
                         TVGroupForm(editing: group, onCancel: { creating = false }) { name, channels in
                             group.name = name
                             context.setChannels(channels, in: group, before: group.channelIds)
-                            try? context.save()
+                            context.saveOrLog()
                         }
                     } label: {
                         LabeledContent(group.name) { Text(RecapFormat.count(group.channelIds.count, "channel")) }
@@ -257,7 +257,7 @@ struct GroupsEditor: View {
             }
             .onDelete { offsets in
                 offsets.map { groups[$0] }.forEach(context.deleteGroup)
-                try? context.save()
+                context.saveOrLog()
             }
             Button("New Group", systemImage: "plus") { creating = true }
         }
@@ -275,7 +275,7 @@ struct GroupsEditor: View {
 
     private func insertGroup(_ name: String, _ channelIds: [String]) {
         context.makeGroup(name: name, channelIds: channelIds)
-        try? context.save()
+        context.saveOrLog()
     }
 }
 
@@ -358,7 +358,7 @@ private struct GroupEditor: View {
                         get: { group.channelIds.contains(sub.channelId) },
                         set: { on in
                             context.setChannel(sub.channelId, in: group, to: on)
-                            try? context.save()
+                            context.saveOrLog()
                         })) {
                         Label { Text(sub.name) } icon: { AvatarView(url: sub.avatarURL, name: sub.name, size: Self.avatarSize) }
                     }
@@ -375,7 +375,7 @@ private struct GroupEditor: View {
                                 try? await Task.sleep(for: .milliseconds(500))
                                 guard !doomed.isDeleted, doomed.modelContext != nil else { return }
                                 context.deleteGroup(doomed)
-                                try? context.save()
+                                context.saveOrLog()
                             }
                         }
                     } message: {
@@ -385,7 +385,7 @@ private struct GroupEditor: View {
         }
         .formStyle(.grouped)
         .navigationTitle(group.name)
-        .onDisappear { try? context.save() }
+        .onDisappear { context.saveOrLog() }
     }
 }
 
@@ -403,13 +403,13 @@ struct ChannelGroupsMenu: View {
                     get: { group.channelIds.contains(channelId) },
                     set: { on in
                         context.setChannel(channelId, in: group, to: on)
-                        try? context.save()
+                        context.saveOrLog()
                     }))
             }
             if !groups.isEmpty { Divider() }
             Button("New Group…", systemImage: "plus") {
                 context.makeGroup(name: "New Group", channelIds: [channelId])
-                try? context.save()
+                context.saveOrLog()
                 editing = true
             }
         } label: {
@@ -471,7 +471,7 @@ private struct TVGroupForm: View {
                             try? await Task.sleep(for: .milliseconds(500))
                             guard !doomed.isDeleted, doomed.modelContext != nil else { return }
                             context.deleteGroup(doomed)
-                            try? context.save()
+                            context.saveOrLog()
                         }
                     }
                 }

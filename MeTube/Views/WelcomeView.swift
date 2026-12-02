@@ -11,6 +11,9 @@ struct WelcomeView: View {
     @Environment(\.modelContext) private var context
     @Environment(AppState.self) private var appState
     @State private var appeared = false
+    /// When What's New opened (or was last asked to be read), and whether it's being asked now.
+    @State private var openedAt = Date.now
+    @State private var tooFast = false
     #if os(tvOS)
     @FocusState private var continueFocused: Bool
     #endif
@@ -290,11 +293,24 @@ struct WelcomeView: View {
     }
 
     var body: some View {
-        #if os(tvOS)
-        tvBody
-        #else
-        standardBody
-        #endif
+        Group {
+            #if os(tvOS)
+            tvBody
+            #else
+            standardBody
+            #endif
+        }
+        .alert("Are you stupid?", isPresented: $tooFast) {
+            Button("I will read", role: .destructive) { openedAt = .now }
+        } message: {
+            Text("Read properly before continuing to see the changes.")
+        }
+    }
+
+    /// Long enough to read what's listed: about four words a second, from 3 to 15 seconds.
+    private var readingTime: TimeInterval {
+        let words = features.reduce(0) { $0 + "\($1.title) \($1.detail)".split(separator: " ").count }
+        return min(max(Double(words) / 4, 3), 15)
     }
 
     #if os(tvOS)
@@ -466,6 +482,11 @@ struct WelcomeView: View {
 
     /// Done with this screen: neither it nor (after a welcome) this version's What's New shows again.
     private func finish() {
+        // What's New closed before it could have been read: asked to read it first.
+        if kind == .whatsNew, Date.now.timeIntervalSince(openedAt) < readingTime {
+            tooFast = true
+            return
+        }
         UserDefaults.standard.set(true, forKey: "welcome.seen")
         UserDefaults.standard.set(WhatsNew.current, forKey: WhatsNew.seenKey)
         dismiss()

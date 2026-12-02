@@ -73,6 +73,7 @@ struct RootView: View {
     /// zoom transition) and back into the mini player when closed, instead of a page in a tab's stack.
     @State private var coverOpen = false
     @State private var coverVideo: VideoSummary?
+    @State private var coverSwap: Task<Void, Never>?
     @State private var coverPath: [Route] = []
     /// Where the page zooms from (the tapped thumbnail), then back to (the mini player, once its
     /// video is the one playing).
@@ -741,11 +742,15 @@ struct RootView: View {
             // (a channel), go back first and swap once that has settled: swapping mid-pop makes the
             // old page briefly reappear and take playback back.
             if coverPath.isEmpty {
+                coverSwap?.cancel()
                 coverVideo = video
             } else {
                 coverPath = []
-                Task { @MainActor in
+                // (Only the last one chosen: an earlier wait mustn't land after a later choice.)
+                coverSwap?.cancel()
+                coverSwap = Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(450))
+                    guard !Task.isCancelled else { return }
                     coverVideo = video
                 }
             }

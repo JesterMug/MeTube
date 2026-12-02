@@ -1289,7 +1289,9 @@ final class PlaybackSession {
     #endif
 
     func setChapters(_ chapters: [Chapter]) {
-        self.chapters = chapters
+        // (Each known by where it starts: two at the same moment would be one row drawn twice.)
+        var starts = Set<Double>()
+        self.chapters = chapters.filter { starts.insert($0.start).inserted }
         updateCurrentChapter()
         refreshTVControls()
     }

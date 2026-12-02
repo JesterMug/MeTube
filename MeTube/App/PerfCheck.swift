@@ -63,6 +63,7 @@ extension EngineCheck {
         timed("a pick shown, noted", 5) { TastePassedOver.note("v\(Int.random(in: 0..<9999))", profile: perf, now: now) }
         TasteProfile.erase(perf)
         try? FileManager.default.removeItem(at: TasteProfile.folder.appending(path: "signals-\(perf).json"))
+        TasteSignals.reread(perf)
         exit(0)
     }
 }

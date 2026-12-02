@@ -78,7 +78,9 @@ struct CommandPalette: View {
         for record in recentVideos {
             result.append(Item(id: "v-\(record.videoId)", title: record.title, subtitle: record.author, symbol: "play.rectangle", action: .route(.video(record.summary))))
         }
-        return Array(result.prefix(40))
+        // (Each once: a row's place in the list is known by what it is.)
+        var seen = Set<String>()
+        return Array(result.filter { seen.insert($0.id).inserted }.prefix(40))
     }
 
     var body: some View {
@@ -117,7 +119,12 @@ struct CommandPalette: View {
             #endif
         }
         .onChange(of: query) { selection = 0 }
-        .task(id: query) { recentVideos = fetchRecent() }
+        .task(id: query) {
+            // (Typing: asked of the library once it pauses, not for every letter.)
+            if !query.isEmpty { try? await Task.sleep(for: .milliseconds(120)) }
+            guard !Task.isCancelled else { return }
+            recentVideos = fetchRecent()
+        }
         .onKeyPress(.downArrow) { selection = min(selection + 1, max(list.count - 1, 0)); return .handled }
         .onKeyPress(.upArrow) { selection = max(selection - 1, 0); return .handled }
         .onKeyPress(.escape) { dismiss(); return .handled }

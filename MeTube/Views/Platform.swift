@@ -100,11 +100,14 @@ private struct PlayAllView: View {
     let shuffled: Bool
     @Environment(\.modelContext) private var context
     @State private var first: VideoSummary?
+    @State private var isEmpty = false
 
     var body: some View {
         Group {
             if let first {
                 WatchView(summary: first)
+            } else if isEmpty {
+                ContentUnavailableView("Nothing to Play", systemImage: "list.and.film", description: Text("This playlist has no videos."))
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -113,6 +116,7 @@ private struct PlayAllView: View {
             guard first == nil else { return }
             let playlist = context.playable(playlistId)
             first = PlayQueue.shared.play(list: playlistId, name: playlist.name, videos: playlist.videos, shuffled: shuffled)
+            isEmpty = first == nil
         }
     }
 }

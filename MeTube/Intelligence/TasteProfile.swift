@@ -437,8 +437,18 @@ enum TasteSignals {
 
     private static func file(_ profile: String) -> URL { TasteProfile.folder.appending(path: "signals-\(profile.isEmpty ? "main" : profile).json") }
 
+    /// As last read or written (only ever touched inside `lock`): asked for by every video's buttons,
+    /// which shouldn't each open and decode a file on the main thread.
+    nonisolated(unsafe) private static var known: [String: Store] = [:]
+
+    /// Its file was changed or removed from outside (a check does): read again next time.
+    static func reread(_ profile: String) { lock.withLock { known[profile] = nil } }
+
     private static func read(_ profile: String) -> Store {
-        (try? Data(contentsOf: file(profile))).flatMap { try? JSONDecoder().decode(Store.self, from: $0) } ?? Store()
+        if let store = known[profile] { return store }
+        let store = (try? Data(contentsOf: file(profile))).flatMap { try? JSONDecoder().decode(Store.self, from: $0) } ?? Store()
+        known[profile] = store
+        return store
     }
 
     static func load(_ profile: String) -> Store { lock.withLock { read(profile) } }
@@ -458,6 +468,7 @@ enum TasteSignals {
             }
             store.settle()
             store.dropForgotten()
+            known[profile] = store
             if let data = try? JSONEncoder().encode(store) { TasteProfile.write(data, to: file(profile)) }
         }
     }
@@ -590,6 +601,7 @@ enum TasteSignals {
         lock.withLock {
             var store = Store()
             store.erased = .now
+            known[profile] = store
             if let data = try? JSONEncoder().encode(store) { TasteProfile.write(data, to: file(profile)) }
         }
     }

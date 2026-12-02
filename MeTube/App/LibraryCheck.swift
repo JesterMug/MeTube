@@ -679,6 +679,7 @@ extension EngineCheck {
                 expect("taste: erased on one device is erased on both", [afterErase.said.count, afterErase.removed.count], [0, 0])
                 TasteProfile.erase(checkProfile)
                 try? FileManager.default.removeItem(at: TasteProfile.folder.appending(path: "signals-\(checkProfile).json"))
+                TasteSignals.reread(checkProfile)
 
                 // The same song in another script, or another store's name for it.
                 expect("music: a song's name from a title in Japanese quotation marks", AppleMusic.songName(inTitle: "YOASOBI「アイドル」 Official Music Video", artists: ["YOASOBI"]), "アイドル")
@@ -1276,6 +1277,7 @@ extension EngineCheck {
                 // (As on a new device, where nothing was ever erased.)
                 let fresh = TasteProfile.folder.appending(path: "signals-\(learner).json")
                 try? FileManager.default.removeItem(at: fresh)
+                TasteSignals.reread(learner)
                 expect("learned: gone before it's restored", [TasteSignals.load(learner).said.count, TastePassedOver.everything(learner).count, VideoNotes.count], [0, 0, 0])
                 let learned = try LibraryBackup.decoder().decode(LibraryBackup.Learned.self, from: packed)
                 learned.restore()
@@ -1289,6 +1291,7 @@ extension EngineCheck {
                 learned.restore()
                 expect("learned: what's erased stays erased", TasteSignals.load(learner).said.count, 0)
                 for name in ["signals-\(learner).json", "passed-\(learner).json"] { try? FileManager.default.removeItem(at: TasteProfile.folder.appending(path: name)) }
+                TasteSignals.reread(learner)
                 MixNames.forget(learner)
                 let old = String(decoding: data, as: UTF8.self).replacingOccurrences(of: "\"learned\"", with: "\"unknownLater\"")
                 expect("a backup from before any of that still restores", (try? LibraryBackup.decoder().decode(LibraryBackup.self, from: Data(old.utf8)))?.learned == nil, true)

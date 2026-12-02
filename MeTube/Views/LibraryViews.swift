@@ -468,12 +468,25 @@ struct HistoryView: View {
     /// Bumped when the library changes shape (a merge can swap one record for another and leave the count as it was).
     @State private var listStamp = 0
 
+    /// The last search's results, for as long as the search and the list stay the same.
+    private final class SearchMemo {
+        var key = ""
+        var found: [HistoryEntry] = []
+        func value(for key: String, _ make: () -> [HistoryEntry]) -> [HistoryEntry] {
+            if key != self.key { found = make(); self.key = key }
+            return found
+        }
+    }
+    @State private var searchMemo = SearchMemo()
+
     private var visibleRecords: [HistoryEntry] {
         #if os(tvOS)
         return entries
         #else
         let entries = entries
-        return query.isEmpty ? entries : entries.filter { ListSearch.matches(query, title: $0.title, author: $0.record.author) }
+        guard !query.isEmpty else { return entries }
+        // (Kept: the page is drawn many times for one search, and History can be thousands long.)
+        return searchMemo.value(for: "\(query)|\(listStamp)|\(entries.count)") { entries.filter { ListSearch.matches(query, title: $0.title, author: $0.record.author) } }
         #endif
     }
 

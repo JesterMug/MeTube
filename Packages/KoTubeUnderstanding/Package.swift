@@ -8,9 +8,12 @@ let package = Package(
     platforms: [.iOS(.v26), .macOS(.v26), .tvOS(.v26)],
     products: [
         .library(name: "KoTubeUnderstanding", targets: ["KoTubeUnderstanding"]),
+        // `swift run understanding-bench <cases.json> <KoTube backup.json>`, on a Mac.
+        .executable(name: "understanding-bench", targets: ["UnderstandingBenchTool"]),
     ],
     targets: [
         .target(name: "KoTubeUnderstanding"),
+        .executableTarget(name: "UnderstandingBenchTool", dependencies: ["KoTubeUnderstanding"]),
         .testTarget(name: "KoTubeUnderstandingTests", dependencies: ["KoTubeUnderstanding"]),
     ],
     swiftLanguageModes: [.v6]

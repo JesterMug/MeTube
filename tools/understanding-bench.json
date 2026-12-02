@@ -1,0 +1,9 @@
+[
+ {"id": "aqz-KE-bpKQ", "channel": "Blender", "title": "Big Buck Bunny 60fps 4K - Official Blender Foundation Short Film", "kinds": ["animation"], "fields": ["filmAndTV"], "work": "big buck bunny", "core": [["big buck bunny"]], "notCore": ["4k", "60fps"], "why": "The resolution and frame rate describe the upload, not what it's about."},
+ {"id": "eRsGyueVLvQ", "channel": "Blender", "title": "Sintel - Open Movie by Blender Foundation", "kinds": ["animation"], "fields": ["filmAndTV"], "work": "sintel", "core": [["sintel"]], "notCore": ["blender"], "why": "Blender made it; the film is Sintel."},
+ {"id": "WxfZkMm3wcg", "channel": "Blender", "title": "Tears of Steel - Blender VFX Open Movie", "kinds": ["film"], "fields": ["filmAndTV"], "work": "tears of steel", "core": [["tears of steel"]], "notCore": ["blender"]},
+ {"id": "jNQXAC9IVRw", "channel": "jawed", "title": "Me at the zoo", "kinds": ["vlog"], "fields": ["animals"], "core": [["zoo"], ["elephant"]], "notCore": ["youtube"]},
+ {"id": "dQw4w9WgXcQ", "channel": "Rick Astley", "title": "Rick Astley - Never Gonna Give You Up (Official Video)", "kinds": ["music"], "fields": ["music"], "work": "never gonna give you up", "core": [["never gonna give you up"]], "notCore": ["4k"]},
+ {"id": "kJQP7kiw5Fk", "channel": "Luis Fonsi", "title": "Luis Fonsi - Despacito ft. Daddy Yankee", "kinds": ["music"], "fields": ["music"], "work": "despacito", "core": [["despacito"]], "notCore": ["daddy yankee"], "why": "A featured artist isn't the song."},
+ {"id": "9bZkp7q19f0", "channel": "officialpsy", "title": "PSY - GANGNAM STYLE(강남스타일) M/V", "kinds": ["music"], "fields": ["music"], "work": "gangnam style", "core": [["gangnam style"]], "notCore": ["seoul"]}
+]

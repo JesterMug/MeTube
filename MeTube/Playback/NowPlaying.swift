@@ -107,6 +107,7 @@ final class NowPlaying {
     /// `new` is replacing `old` (Up Next, the queue, Autoplay, Next): `old` is where Back goes.
     func played(from old: VideoSummary, to new: VideoSummary) {
         guard old.id != new.id else { return }
+        PlaybackSession.comesInTurn(new.id)
         remember(old, onBack: true, leaving: new)
         forwardVideos = []
     }

@@ -183,7 +183,8 @@ struct MacMiniPlayerBar: View {
                 Button(action: onOpen) {
                     Label("Open", systemImage: "arrow.up.left.and.arrow.down.right")
                 }
-                .buttonStyle(.glass)
+                // (Plain on the bar's glass: glass isn't laid on glass.)
+                .buttonStyle(.bordered)
                 .help("Back to the video")
                 barButton("xmark", "Stop") { nowPlaying.stop() }
             }

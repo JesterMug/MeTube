@@ -46,6 +46,8 @@ struct GlassPlayer: View {
     @State private var flash: Flash?
     @FocusState private var focused: Bool
     @Environment(\.horizontalSizeClass) private var sizeClass
+    /// The text size chosen in Settings, before the controls' cap: captions follow it.
+    @Environment(\.dynamicTypeSize) private var chosenTypeSize
     /// Full screen, pinched out: the picture fills the screen (cropped).
     @State private var fillsScreen = false
     #if os(iOS)
@@ -160,6 +162,8 @@ struct GlassPlayer: View {
                     .padding(safeInsets)
                     .animation(.easeInOut(duration: 0.25), value: showControls)
                     .allowsHitTesting(false)
+                    // (Words to be read, not a control: as large as text is set to be, short of filling the picture.)
+                    .environment(\.dynamicTypeSize, min(chosenTypeSize, isCompact ? .accessibility1 : .accessibility3))
             }
             if let flash {
                 FlashBadge(flash: flash)

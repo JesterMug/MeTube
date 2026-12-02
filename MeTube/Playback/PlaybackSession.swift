@@ -51,6 +51,19 @@ final class PlaybackSession {
         guard let nextStart, nextStart.videoId == videoId, Date.now.timeIntervalSince(nextStart.at) < 25 else { return nil }
         return nextStart.seconds
     }
+    /// The video come to as the next of several (a mix or playlist, the queue, Up Next, Autoplay), and when.
+    @ObservationIgnored private static var nextInTurn: (videoId: String, at: Date)?
+    static func comesInTurn(_ videoId: String) { nextInTurn = (videoId, .now) }
+    /// A song come to in turn starts at its beginning, as in any music player, not where it was once
+    /// left. (One opened by itself, from Continue Listening or History, is taken up where it stopped.)
+    static func startsOver(_ details: VideoDetails) -> Bool {
+        startsOver(id: details.id, title: details.title, channelId: details.channelId, author: details.author, length: details.lengthSeconds)
+    }
+    static func startsOver(id: String, title: String, channelId: String?, author: String?, length: Int?) -> Bool {
+        guard let nextInTurn, nextInTurn.videoId == id, Date.now.timeIntervalSince(nextInTurn.at) < 300 else { return false }
+        return VideoKinds.tag(for: id) == WatchKind.music
+            || WatchKind.looksLikeSong(WatchKind.Viewing(videoId: id, title: title, channelId: channelId, channelName: author, length: length, tagged: nil))
+    }
     /// Holds the session (and its PiP layer) while PiP runs after its page has closed.
     @ObservationIgnored private(set) static var pictureInPicture: (PlaybackSession, AnyObject)?
     private(set) var audioOptions: [AVMediaSelectionOption] = []
@@ -202,7 +215,7 @@ final class PlaybackSession {
         if !followsGroup, let start = Self.start(for: details.id) {
             player.seek(to: CMTime(seconds: start, preferredTimescale: 600))
             time = start
-        } else if !followsGroup, let length = details.lengthSeconds, record.position > 5,
+        } else if !followsGroup, !Self.startsOver(details), let length = details.lengthSeconds, record.position > 5,
            !Watched.isFinished(position: record.position, length: Double(length)) {
             player.seek(to: CMTime(seconds: record.position, preferredTimescale: 600))
             time = record.position

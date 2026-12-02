@@ -113,6 +113,12 @@ struct LikeButton: View {
             .padding(.horizontal, 6)
             .contentShape(Rectangle())
             .padding(.horizontal, -6)
+            #elseif os(iOS)
+            // (In its pill: a finger's height and a little either side, not just the words.)
+            .frame(minHeight: style == .pill ? 44 : nil)
+            .padding(.horizontal, style == .pill ? 10 : 0)
+            .contentShape(Rectangle())
+            .padding(.horizontal, style == .pill ? -10 : 0)
             #endif
         }
         .accessibilityLabel(isLiked ? "Liked" : "Like")

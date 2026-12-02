@@ -112,7 +112,9 @@ final class PlayQueue {
         #if !os(tvOS)
         SiriLearning.playedPlaylist(id: playlistId, name: name, count: videos.count)
         #endif
-        return order.first { $0.id == first } ?? order.first
+        let start = order.first { $0.id == first } ?? order.first
+        if let start { PlaybackSession.comesInTurn(start.id) }
+        return start
     }
 
     /// A playlist's page has come on screen: a video of it opened now plays the playlist from there.

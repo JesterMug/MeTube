@@ -1232,6 +1232,14 @@ extension EngineCheck {
                 expect("more like this: taken back stays taken back; said again later, it stands", ["\(afterUnsay)", "\(saidAgain)"], ["[]", "[false]"])
                 TasteSignals.erase(sayProfile)
 
+                // A song come to in turn (a mix, the queue, Autoplay) starts over; opened by itself, or not a song, it doesn't.
+                @MainActor func over(_ id: String, _ title: String, _ author: String) -> Bool { PlaybackSession.startsOver(id: id, title: title, channelId: nil, author: author, length: 215) }
+                let before = over("turncheck01", "Hotel California", "Eagles - Topic")
+                PlaybackSession.comesInTurn("turncheck01")
+                let songInTurn = over("turncheck01", "Hotel California", "Eagles - Topic")
+                PlaybackSession.comesInTurn("turncheck02")
+                expect("in turn: a song starts over, one opened by itself or a talk doesn't", [before, songInTurn, over("turncheck02", "How I built a shed", "Shed Talk")], [false, true, false])
+
                 // Marked as watched by hand: at its end, the rest of it counted once, and no longer started.
                 let marked = WatchRecord(videoId: "markcheck01", title: "Marked", author: "Someone", channelId: "UCmark", lengthSeconds: 600, position: 150, lastWatched: .now.addingTimeInterval(-86_400))
                 context.insert(marked)

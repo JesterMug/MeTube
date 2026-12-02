@@ -29,6 +29,9 @@ struct VideoCard: View {
     @Environment(\.showsVideoChannel) private var showsChannel
     #if os(iOS)
     @Environment(\.videoTransition) private var transition
+    /// The card's words follow the text size chosen in Settings (to a point: the cards sit in rows).
+    @ScaledMetric(relativeTo: .subheadline) private var textScale: CGFloat = 1
+    private var wordScale: CGFloat { min(textScale, 1.45) }
     #endif
     #if os(tvOS)
     @FocusState private var focused: Bool
@@ -124,7 +127,7 @@ struct VideoCard: View {
             #else
             Text(video.displayTitle)
                 #if os(iOS)
-                .font(.system(size: 15.5, weight: .semibold))
+                .font(.system(size: 15.5 * wordScale, weight: .semibold))
                 .lineSpacing(2.5)
                 #else
                 .font(.headline)
@@ -140,7 +143,7 @@ struct VideoCard: View {
                 if !stats.isEmpty { Text(stats).lineLimit(1) }
             }
             #if os(iOS)
-            .font(.system(size: 13))
+            .font(.system(size: 13 * wordScale))
             #else
             .font(.subheadline)
             #endif
@@ -487,8 +490,16 @@ struct TastePill: View {
         Button { said = TasteFeedback.toggle(more: more, video, was: said, appState: appState) } label: {
             Image(systemName: said == more ? (more ? "plus.circle.fill" : "minus.circle.fill") : (more ? "plus.circle" : "minus.circle"))
                 .contentTransition(.symbolEffect(.replace))
+                #if os(iOS)
+                // (A finger's width and height to press, wider than the symbol drawn.)
+                .frame(minWidth: 22, minHeight: 44)
+                .padding(.horizontal, 9)
+                .contentShape(Rectangle())
+                .padding(.horizontal, -9)
+                #else
                 .frame(minWidth: 22, minHeight: 36)
                 .contentShape(Rectangle())
+                #endif
         }
         .buttonStyle(.plain)
         .accessibilityLabel(more ? "More Like This" : "Less Like This")

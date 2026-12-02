@@ -370,7 +370,7 @@ private struct CommentsList: View {
                 Label("Comments Couldn't Be Loaded", systemImage: "bubble.left.and.exclamationmark.bubble.right")
             } actions: {
                 Button("Try Again") { Task { await feed.loadMore(retry: true) } }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.bordered)
             }
         } else if feed.comments.isEmpty {
             Text("No comments yet.").foregroundStyle(.muted)
@@ -382,7 +382,7 @@ private struct CommentsList: View {
                     .onAppear { Task { await feed.loadMore() } }
             } else {
                 Button("Show More Comments") { Task { await feed.loadMore() } }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.bordered)
             }
         }
     }

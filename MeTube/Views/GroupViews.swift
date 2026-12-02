@@ -87,7 +87,12 @@ struct ChipLabel: View {
     /// Between chips: room for a focused chip to grow without touching its neighbours.
     static let spacing: CGFloat = 28
     #else
-    private let height: CGFloat = 34, fontSize: CGFloat = 13.5, inset: CGFloat = 14
+    /// (Larger with the text size chosen in Settings, to a point: chips sit in one row.)
+    @ScaledMetric(relativeTo: .footnote) private var textScale: CGFloat = 1
+    private var scale: CGFloat { min(textScale, 1.4) }
+    private var height: CGFloat { 34 * scale }
+    private var fontSize: CGFloat { 13.5 * scale }
+    private let inset: CGFloat = 14
     static let spacing: CGFloat = 10
     #endif
 

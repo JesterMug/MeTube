@@ -112,6 +112,8 @@ final class RecapSoundtrack {
     /// Most recently wanted last: the oldest is let go when there are too many.
     private var order: [String] = []
     private var loading: [String: Task<Void, Never>] = [:]
+    private var loadIds: [String: Int] = [:]
+    private var loadCount = 0
     private var fades: [String: Task<Void, Never>] = [:]
     /// The pick the story is on now (it may still be loading, with the last one playing meanwhile).
     private var wanted: Pick?
@@ -211,16 +213,25 @@ final class RecapSoundtrack {
             // Already on its way (fetched ahead): when it lands it's brought in if it's still wanted.
             return
         }
+        loadCount += 1
+        let load = loadCount
+        loadIds[pick.videoId] = load
         loading[pick.videoId] = Task { [weak self] in
-            defer { self?.loading[pick.videoId] = nil }
+            // (Its own entry only: one stopped and asked for again has a newer load's by now.)
+            defer {
+                if let self, self.loadIds[pick.videoId] == load {
+                    self.loading[pick.videoId] = nil
+                    self.loadIds[pick.videoId] = nil
+                }
+            }
             do {
                 let details = try await YouTubeEngine.shared.video(pick.videoId)
                 // A picture starts at the size it's shown at, not blurry and sharpening as it plays.
                 let source = try HLSSource(details: details, maxHeight: 360, startHeight: pick.showsPicture ? 360 : 144)
-                guard !Task.isCancelled, let self, self.active else { return }
+                guard !Task.isCancelled, let self, self.active, self.tracks[pick.videoId] == nil else { return }
                 let player = self.add(pick, source: source)
                 let start = details.lengthSeconds.flatMap { $0 > 60 ? CMTime(seconds: Double($0) * pick.startFraction, preferredTimescale: 600) : nil }
-                await Self.cue(player, at: start)
+                let cued = await Self.cue(player, at: start)
                 guard !Task.isCancelled, self.active, self.tracks[pick.videoId] != nil else { return }
                 self.tracks[pick.videoId]?.ready = true
                 if self.wanted == pick {
@@ -229,7 +240,8 @@ final class RecapSoundtrack {
                 } else {
                     // Fetched ahead: its first seconds are filled while this card plays, so it starts
                     // at once and in step when its own comes up.
-                    _ = await player.preroll(atRate: 1)
+                    // (Only one that's ready: asked of any other, the player raises an exception.)
+                    if cued, player.status == .readyToPlay, player.currentItem?.status == .readyToPlay { _ = await player.preroll(atRate: 1) }
                 }
             } catch {
                 Log.playback.info("recap soundtrack: a stream wasn't available: \(String(describing: error), privacy: .public)")
@@ -277,9 +289,11 @@ final class RecapSoundtrack {
 
     /// Waits for the stream to be ready and puts it at its starting point. Gives up waiting after a
     /// few seconds: then it starts as it is, and catches up as any stream does.
-    private static func cue(_ player: AVPlayer, at start: CMTime?) async {
-        guard let item = player.currentItem, await becomesReady(item, within: .seconds(8)), !Task.isCancelled else { return }
+    @discardableResult
+    private static func cue(_ player: AVPlayer, at start: CMTime?) async -> Bool {
+        guard let item = player.currentItem, await becomesReady(item, within: .seconds(8)), !Task.isCancelled else { return false }
         if let start { _ = await player.seek(to: start) }
+        return true
     }
 
     /// Whether an item gets ready to play within the time given (false if it fails, or the wait is
@@ -358,6 +372,7 @@ final class RecapSoundtrack {
         wanted = nil
         loading.values.forEach { $0.cancel() }
         loading = [:]
+        loadIds = [:]
         for id in Array(tracks.keys) where id != kept { release(id) }
         order = order.filter { $0 == kept }
     }

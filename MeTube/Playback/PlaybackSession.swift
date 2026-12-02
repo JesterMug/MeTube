@@ -436,6 +436,30 @@ final class PlaybackSession {
 
     /// The watch page went away (or was covered by another): pause and remember the position. The
     /// player stays ready in case you come back. In SharePlay, detach instead so the group keeps going.
+    /// The page is off screen (Apple TV): what it gave this to call is let go, so that the two don't hold
+    /// each other for good once the page is closed. `WatchView` gives them again when it's back.
+    func detachPage() {
+        #if os(tvOS)
+        stepBack = nil
+        stepForward = nil
+        upNext = nil
+        autoplayChanged = nil
+        #endif
+    }
+
+    isolated deinit {
+        // (Never stopped: closed with its page.)
+        heatTasks.forEach { $0.cancel() }
+        if let timeObserver { player.removeTimeObserver(timeObserver) }
+        for observer in [endObserver, backgroundObserver].compactMap(\.self) { NotificationCenter.default.removeObserver(observer) }
+        #if !os(macOS)
+        if let foregroundObserver { NotificationCenter.default.removeObserver(foregroundObserver) }
+        #endif
+        rateObservation?.invalidate()
+        itemStatusObservation?.invalidate()
+        streamWatch?.stop()
+    }
+
     func leave() {
         if SharePlayModel.shared.isWatching(details.id) { stop(); return }
         pause()
@@ -516,8 +540,28 @@ final class PlaybackSession {
         if PlaybackSession.current === self { PlaybackSession.current = nil }
     }
 
+    @ObservationIgnored private var lastQuietTick = 0.0
+
     private func tick(_ seconds: Double) {
         guard seconds.isFinite else { return }
+        // Nothing of it on screen (sound alone, behind a locked screen or another app): only what keeps
+        // its place, counts the watching and skips sponsors, once a second. Nothing is redrawn four times
+        // a second for nobody.
+        if isBehindScreen {
+            guard seconds - lastQuietTick >= 1 || seconds < lastQuietTick else { return }
+            lastQuietTick = seconds
+            let playing = player.rate != 0
+            if isPlaying != playing { isPlaying = playing; updateStayAwake() }
+            if !nearEndTold, playing, !isLive, let length = duration, length > 60, length - seconds < 30 {
+                nearEndTold = true
+                onNearEnd?()
+            }
+            watchTime.tick(playing: playing && player.timeControlStatus != .waitingToPlayAtSpecifiedRate)
+            countData()
+            savePosition(seconds, force: false)
+            skipSponsorSegmentIfNeeded(at: seconds)
+            return
+        }
         time = seconds
         updateCurrentChapter()
         updateCaption(at: seconds)
@@ -852,7 +896,8 @@ final class PlaybackSession {
     }
 
     private func reloadItem(playing: Bool? = nil) {
-        let position = currentPosition
+        // (An item that failed before it was ready is at nought, not where the video was to be taken up.)
+        let position = player.currentItem?.status == .readyToPlay ? currentPosition : max(currentPosition, time)
         let wasPlaying = playing ?? (player.rate != 0)
         let item = source.makePlayerItem(audioOnly: isAudioOnly)
         item.preferredMaximumResolution = resolution(forCap: qualityCap)
@@ -1007,6 +1052,8 @@ final class PlaybackSession {
     private func followDeviceCaptions(to seconds: Double) {
         guard let selected = selectedCaption, DeviceCaptions.isDeviceTrack(selected), !deviceCaptionsDone else { return }
         if deviceCaptions != nil, captionCues.isEmpty { return }
+        // Stopped when the page was left: taken up again from here.
+        if deviceCaptions == nil { makeDeviceCaptions(from: seconds); return }
         let ms = Int(seconds * 1000)
         if captionCues.contains(where: { $0.start >= ms - 5_000 && $0.start <= ms + 30_000 }) { return }
         let madeThrough = captionCues.filter { $0.start >= Int(deviceCaptionsFrom * 1000) }.last?.end ?? Int(deviceCaptionsFrom * 1000)
@@ -1105,7 +1152,8 @@ final class PlaybackSession {
         if !isStopped { TVHandover.shared.changed(self) }
         #endif
         onStateChange?()
-        guard rate > 0, abs(rate - speed) > 0.01 else { return }
+        // (A speed from the list: Apple TV's remote scanning forward at 8× isn't one someone chose.)
+        guard rate > 0, abs(rate - speed) > 0.01, PlaybackPreferences.speeds.contains(where: { abs($0 - rate) < 0.01 }) else { return }
         speed = rate
         player.defaultRate = Float(rate)
         // A speed someone else chose for the group isn't this device's preference for the channel.
@@ -1349,7 +1397,7 @@ final class PlaybackSession {
     /// offer, or once Cancel has been chosen.
     func refreshProposal() {
         guard let item = player.currentItem else { return }
-        guard let next = upNext, !declinedUpNext, !isLive, let length = duration, length > Self.proposalLead * 3 else {
+        guard let next = upNext, !declinedUpNext, !isLive, !SleepTimer.shared.waitsForEndOfVideo, let length = duration, length > Self.proposalLead * 3 else {
             if item.nextContentProposal != nil { item.nextContentProposal = nil }
             return
         }

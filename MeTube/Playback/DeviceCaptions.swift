@@ -126,8 +126,11 @@ enum DeviceCaptions {
         let (input, feed) = AsyncStream<AnalyzerInput>.makeStream()
         let analyzer = SpeechAnalyzer(modules: [transcriber])
         try await analyzer.start(inputSequence: input)
+        let finished = OSAllocatedUnfairLock(initialState: -Double.infinity)
         let reading = Task {
             for try await result in transcriber.results {
+                let end = result.range.end.seconds
+                if end.isFinite { finished.withLock { $0 = max($0, end) } }
                 let lines = Self.lines(in: result)
                 let all = progress.withLock { progress in
                     progress.add(lines)
@@ -142,9 +145,25 @@ enum DeviceCaptions {
         // (Paced by what it has heard, not by finished lines: it holds a line open until it hears how it
         // ends, so waiting for lines before feeding more would wait for ever.)
         var fedThrough: Double?
+        var gaveUpAt: Double?
         for chunk in stride(from: 0, to: run.count, by: 4).map({ Array(run[$0..<min($0 + 4, run.count)]) }) {
             try Task.checkCancellation()
-            while let fed = fedThrough, let heard = await analyzer.volatileRange?.end.seconds, heard.isFinite, fed - heard > 120 {
+            // (Where the model doesn't say how far it has heard, its last finished line stands in, for half
+            // a minute at most: sound is never fetched and decoded far faster than it's being heard.)
+            var waited = 0.0
+            while let fed = fedThrough {
+                let said = await analyzer.volatileRange?.end.seconds
+                let heard = said.flatMap { $0.isFinite ? $0 : nil }
+                if let heard {
+                    guard fed - heard > 120 else { break }
+                } else {
+                    // (Nothing said yet, or nothing more since the last wait ran out: a stretch without
+                    // speech isn't held up.)
+                    let last = finished.withLock { $0 }
+                    guard last.isFinite, last != gaveUpAt, fed - last > 120 else { break }
+                    guard waited < 30 else { gaveUpAt = last; break }
+                    waited += 0.3
+                }
                 try await Task.sleep(for: .milliseconds(300))
             }
             var adts = Data()

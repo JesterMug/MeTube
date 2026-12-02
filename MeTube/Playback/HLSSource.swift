@@ -36,7 +36,31 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
     private let adaptsStart: Bool
 
     /// Called on the main actor once the stream's qualities are known (from the master playlist).
-    var onQualitiesLoaded: (@MainActor ([QualityOption]) -> Void)?
+    /// (Set on the main actor and read by the loader, wherever that runs: kept behind a lock. One set after
+    /// the qualities were found is told them at once.)
+    var onQualitiesLoaded: (@MainActor ([QualityOption]) -> Void)? {
+        get { qualities.withLock { $0.handler } }
+        set {
+            let known = qualities.withLock { state -> [QualityOption]? in
+                state.handler = newValue
+                return state.options
+            }
+            if let newValue, let known { Task { @MainActor in newValue(known) } }
+        }
+    }
+    private struct Qualities: @unchecked Sendable {
+        var handler: (@MainActor ([QualityOption]) -> Void)?
+        var options: [QualityOption]?
+    }
+    private let qualities = OSAllocatedUnfairLock(initialState: Qualities())
+
+    private func tell(_ options: [QualityOption]) async {
+        let handler = qualities.withLock { state -> (@MainActor ([QualityOption]) -> Void)? in
+            state.options = options
+            return state.handler
+        }
+        await handler?(options)
+    }
 
     private let queue = DispatchQueue(label: "metube.hls")
     private let locked = OSAllocatedUnfairLock<Int?>(initialState: nil)
@@ -117,7 +141,7 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
             // The direct streams, as a master of our own: its qualities are offered too, and a
             // picked one is all the player gets.
             let master = try fallbackMasterPlaylist()
-            if let onQualitiesLoaded { await onQualitiesLoaded(Self.qualityOptions(in: master)) }
+            await tell(Self.qualityOptions(in: master))
             return Data((lockedHeight.map { Self.onlyVariants(nearest: $0, in: master) } ?? master).utf8)
         }
         let (data, response) = try await PrivateNetwork.session.data(from: manifestURL)
@@ -140,7 +164,7 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
         if let lockedHeight { master = Self.onlyVariants(nearest: lockedHeight, in: master) }
         let firstVariant = master.split(separator: "\n").first { $0.hasPrefix("http") }.flatMap { URL(string: String($0)) }
         queue.sync { firstVariantURL = firstVariant }
-        if let onQualitiesLoaded { await onQualitiesLoaded(options) }
+        await tell(options)
         return Data(master.utf8)
     }
 

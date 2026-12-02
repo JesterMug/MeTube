@@ -672,7 +672,17 @@ struct WatchView: View {
         // Back and Forward in the player's bar, for the video playing and as the lists change.
         .onChange(of: stepsKey, initial: true) { attachSteps() }
         // Presenting the player covers this page (which fires onDisappear): only leave for real.
-        .onDisappear { if !showPlayer, model.playback?.isInPictureInPicture != true { model.playback?.leave() } }
+        .onDisappear {
+            if !showPlayer, model.playback?.isInPictureInPicture != true {
+                model.playback?.leave()
+                model.playback?.detachPage()
+            }
+        }
+        // (Let go while the page was away: given again now it's back.)
+        .onAppear {
+            offerUpNext()
+            attachSteps()
+        }
     }
 
     @State private var autoplayRevision = 0

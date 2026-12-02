@@ -46,6 +46,9 @@ final class SleepTimer {
         return true
     }
 
+    /// Set to stop when this video ends: nothing is offered to play after it.
+    var waitsForEndOfVideo: Bool { mode == .endOfVideo }
+
     /// "23 min", or "Under a minute"; nil when not timed.
     func remaining(at now: Date = .now) -> String? {
         switch mode {
@@ -64,6 +67,10 @@ final class SleepTimer {
         mode = .off
         endsAt = nil
         task = nil
+        // (A video playing in YouTube's own player has no sound of ours to fade: it's paused.)
+        #if !os(tvOS)
+        EmbeddedPlayback.current?.pause()
+        #endif
         guard let session = NowPlaying.shared.model?.playback ?? PlaybackSession.current else { return }
         let start = session.player.volume
         for step in stride(from: 1, through: 20, by: 1) {

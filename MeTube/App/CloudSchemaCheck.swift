@@ -40,7 +40,7 @@ extension EngineCheck {
             try container.initializeCloudKitSchema(options: dryRun ? [.dryRun, .printSchema] : [])
             try? FileManager.default.removeItem(at: folder)
             // The quick notes between devices live outside the library (see `NowWatching`).
-            print("WatchingPlace (zone \"watching\"): videoId, profile, title, author, channelId, position (encrypted); length, watchedAt")
+            print("WatchingPlace (zone \"watching\"): videoId, profile, title, author, channelId, position (encrypted); length, watchedAt, removed")
             if !dryRun {
                 let done = DispatchSemaphore(value: 0)
                 nonisolated(unsafe) var failure: Error?

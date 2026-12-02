@@ -22,18 +22,20 @@ freed_before=$(df -k . | awk 'NR==2 { print $4 }')
   [[ "$app" == /Applications/* ]] || "$lsregister" -u "$app" >/dev/null 2>&1
 done
 
-# Archives from scripts/testflight.sh: keep the newest one's symbols, remove the rest.
-newest=$(ls -d build/testflight/*(N/) 2>/dev/null | sort | tail -1)
-archives=()
-[[ -n "$newest" ]] && archives=("$newest"/MeTube-*.xcarchive(N))
-# (Nothing to keep when there's no upload folder: a second run, or a run with nothing uploaded.)
-if (( ${#archives} )) && [[ -d "${archives[1]}/dSYMs" ]]; then
+# Archives from scripts/testflight.sh: keep the symbols of every upload folder still here (a platform
+# uploaded again on its own makes a folder of its own, and the first one's symbols matter as much),
+# then remove the archives. Older zips go: they were kept by the uploads before.
+cleared=false
+for folder in $(ls -d build/testflight/*(N/) 2>/dev/null | sort); do
+  archives=("$folder"/MeTube-*.xcarchive(N))
+  # (Nothing to keep in a folder whose archive failed.)
+  (( ${#archives} )) && [[ -d "${archives[1]}/dSYMs" ]] || continue
   version=$(/usr/libexec/PlistBuddy -c "Print :ApplicationProperties:CFBundleShortVersionString" "${archives[1]}/Info.plist" 2>/dev/null || echo unknown)
   mkdir -p build/symbols
-  rm -f build/symbols/*.zip(N)
-  (cd "$newest" && zip -qry "../../symbols/KoTube-$version-${newest:t}.zip" MeTube-*.xcarchive/dSYMs)
-  echo "✓ kept crash symbols for $version (${newest:t}) in build/symbols"
-fi
+  if ! $cleared; then rm -f build/symbols/*.zip(N); cleared=true; fi
+  (cd "$folder" && zip -qry "../../symbols/KoTube-$version-${folder:t}.zip" MeTube-*.xcarchive/dSYMs)
+  echo "✓ kept crash symbols for $version (${folder:t}) in build/symbols"
+done
 rm -rf build/testflight
 
 # Archives made in Xcode itself (Product › Archive): to the Trash, not deleted outright.

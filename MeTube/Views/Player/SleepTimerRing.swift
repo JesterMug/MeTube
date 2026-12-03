@@ -7,32 +7,43 @@ import SwiftUI
 struct SleepTimerRing: View {
     let session: PlaybackSession
     var size: CGFloat = 30
-    let action: () -> Void
+    /// Nil: only shown, not a button (on Apple TV, where the timer is set in the player's own bar).
+    var action: (() -> Void)?
 
     var body: some View {
         let timer = SleepTimer.shared
         if timer.isActive {
-            Button(action: action) {
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    ring(at: context.date)
-                }
-                .frame(width: size, height: size)
-                .padding(5)
-                .contentShape(Circle())
+            if let action {
+                Button(action: action) { face }
+                    .buttonStyle(.bouncy)
+                    .transition(.scale.combined(with: .opacity))
+            } else {
+                face
+                    .background(.black.opacity(0.45), in: .circle)
+                    .transition(.scale.combined(with: .opacity))
             }
-            .buttonStyle(.bouncy)
-            .transition(.scale.combined(with: .opacity))
         }
     }
+
+    private var face: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            ring(at: context.date)
+        }
+        .frame(width: size, height: size)
+        .padding(size * 0.17)
+        .contentShape(Circle())
+    }
+
+    private var line: CGFloat { max(2.5, size * 0.07) }
 
     private func ring(at now: Date) -> some View {
         let timer = SleepTimer.shared
         let state = Self.state(timer: timer, session: session, at: now)
         return ZStack {
-            Circle().stroke(.white.opacity(0.25), lineWidth: 2.5)
+            Circle().stroke(.white.opacity(0.25), lineWidth: line)
             Circle()
                 .trim(from: 0, to: state.fraction)
-                .stroke(.white, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                .stroke(.white, style: StrokeStyle(lineWidth: line, lineCap: .round))
                 .rotationEffect(.degrees(-90))
                 .animation(.linear(duration: 1), value: state.fraction)
             if let digits = state.digits {
@@ -49,7 +60,7 @@ struct SleepTimerRing: View {
         .accessibilityElement()
         .accessibilityLabel("Sleep Timer")
         .accessibilityValue(state.spoken)
-        .accessibilityHint("Shows the sleep timer settings")
+        .accessibilityHint(action == nil ? "" : "Shows the sleep timer settings")
     }
 
     /// What the ring shows: how full it is, the number inside (nil for the moon) and what VoiceOver says.

@@ -1651,12 +1651,14 @@ final class PlaybackSession {
             items.append(UIMenu(title: "Chapters", image: UIImage(systemName: "list.bullet"), children: chapterActions))
         }
         let timer = SleepTimer.shared
-        let sleepActions = [UIAction(title: "Off", state: timer.mode == .off ? .on : .off) { [weak self] _ in timer.set(.off); self?.refreshTVControls() }]
+        // (The menu ticks its own choice: the bar isn't rebuilt under the open menu, which closed it and
+        // left Back to leave the video. The time left is the ring in the corner.)
+        let sleepActions = [UIAction(title: "Off", state: timer.mode == .off ? .on : .off) { _ in timer.set(.off) }]
             + SleepTimer.choices.map { minutes in
-                UIAction(title: "\(minutes) Minutes", state: timer.mode == .minutes(minutes) ? .on : .off) { [weak self] _ in timer.set(.minutes(minutes)); self?.refreshTVControls() }
+                UIAction(title: "\(minutes) Minutes", state: timer.mode == .minutes(minutes) ? .on : .off) { _ in timer.set(.minutes(minutes)) }
             }
-            + [UIAction(title: "End of Video", state: timer.mode == .endOfVideo ? .on : .off) { [weak self] _ in timer.set(.endOfVideo); self?.refreshTVControls() }]
-        items.append(UIMenu(title: "Sleep Timer", subtitle: timer.remaining(), image: UIImage(systemName: "moon.zzz"),
+            + [UIAction(title: "End of Video", state: timer.mode == .endOfVideo ? .on : .off) { _ in timer.set(.endOfVideo) }]
+        items.append(UIMenu(title: "Sleep Timer", image: UIImage(systemName: "moon.zzz"),
                             options: .singleSelection, children: sleepActions))
         // On: the next video is offered near the end and plays after a countdown. Off: it stops at the end.
         let autoplay = PlayQueue.shared.autoplay

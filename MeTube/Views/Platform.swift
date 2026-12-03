@@ -378,6 +378,19 @@ final class TVInfoPanelHost<Content: View>: UIHostingController<Content> {
     }
 }
 
+#if os(tvOS)
+/// The sleep timer's ring in the top right corner of the video, inside the screen's safe margins.
+struct SleepTimerCorner: View {
+    let session: PlaybackSession
+
+    var body: some View {
+        SleepTimerRing(session: session, size: 52)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+            .animation(.smooth, value: SleepTimer.shared.isActive)
+    }
+}
+#endif
+
 struct PlayerView: UIViewControllerRepresentable {
     let session: PlaybackSession
     #if os(tvOS)
@@ -413,6 +426,22 @@ struct PlayerView: UIViewControllerRepresentable {
             comments.view.backgroundColor = .clear
             controller.customInfoViewControllers = [comments]
         }
+        // The sleep timer, while one is set: a small ring at the top right, under the player's own
+        // controls and panels.
+        if let overlay = controller.contentOverlayView {
+            let ring = UIHostingController(rootView: SleepTimerCorner(session: session))
+            ring.view.backgroundColor = .clear
+            ring.view.isUserInteractionEnabled = false
+            ring.view.translatesAutoresizingMaskIntoConstraints = false
+            overlay.addSubview(ring.view)
+            NSLayoutConstraint.activate([
+                ring.view.topAnchor.constraint(equalTo: overlay.topAnchor),
+                ring.view.bottomAnchor.constraint(equalTo: overlay.bottomAnchor),
+                ring.view.leadingAnchor.constraint(equalTo: overlay.leadingAnchor),
+                ring.view.trailingAnchor.constraint(equalTo: overlay.trailingAnchor),
+            ])
+            context.coordinator.sleepRing = ring
+        }
         context.coordinator.session = session
         context.coordinator.onFirstFrame = onFirstFrame
         context.coordinator.readiness = controller.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak coordinator = context.coordinator] controller, _ in
@@ -430,6 +459,7 @@ struct PlayerView: UIViewControllerRepresentable {
             #if os(tvOS)
             // Another video in the same player (the next one, Back, Forward): its menus take over the bar.
             context.coordinator.session = session
+            context.coordinator.sleepRing?.rootView = SleepTimerCorner(session: session)
             session.attach(controller)
             #endif
         }
@@ -456,6 +486,7 @@ struct PlayerView: UIViewControllerRepresentable {
 
         var onFirstFrame: (() -> Void)?
         var readiness: NSKeyValueObservation?
+        var sleepRing: UIHostingController<SleepTimerCorner>?
 
         /// The player isn't watched past its first frame, nor once it's gone: one let go while still
         /// being observed brings the app down.

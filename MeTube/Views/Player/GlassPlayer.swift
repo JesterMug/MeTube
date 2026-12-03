@@ -269,13 +269,16 @@ struct GlassPlayer: View {
             if result == .handled, press.phase == .down { revealControls() }
             return result
         }
-        // The bar stays up while an arrow key is held.
-        .onChange(of: session.isKeyScrubbing || session.isKeyingVolume) { _, held in
-            revealControls()
-            if held { hideTask?.cancel() }
-        }
+        // The bar stays up while an arrow key is held (the wait to hide checks), and for a moment after.
+        .onChange(of: session.isKeyScrubbing || session.isKeyingVolume) { _, _ in revealControls(again: true) }
         #if os(macOS)
-        .onContinuousHover { phase in if case .active = phase { revealControls() } }
+        .onContinuousHover { phase in
+            switch phase {
+            case .active: revealControls()
+            // The pointer has gone elsewhere: the controls go soon after, as they do on their own.
+            case .ended: hideSoon()
+            }
+        }
         #endif
         .onAppear {
             focused = true
@@ -414,7 +417,7 @@ struct GlassPlayer: View {
             .animation(.smooth, value: SleepTimer.shared.isActive)
             Spacer()
             chapterLine
-            PlayerScrubber(session: session, active: showControls, onScrub: revealControls)
+            PlayerScrubber(session: session, active: showControls, onScrub: { revealControls() })
             GlassEffectContainer {
                 HStack(spacing: 2) {
                     // iPhone full screen has them big in the middle instead.
@@ -439,7 +442,7 @@ struct GlassPlayer: View {
                             .opacity(onForward == nil ? 0.35 : 1)
                             .accessibilityHint("Plays the video you went back from")
                     }
-                    VolumeControl(session: session, onChange: revealControls, onOpen: { volumeOpen = $0 })
+                    VolumeControl(session: session, onChange: { revealControls() }, onOpen: { volumeOpen = $0 })
                     // The volume's slider takes the time's place where there isn't room for both: the bar
                     // (and the page with it) never grows for it.
                     if !volumeOpen || barWidth > 820 {
@@ -504,7 +507,7 @@ struct GlassPlayer: View {
                 // (Glass beside glass: one container, so they're drawn as one surface.)
                 GlassEffectContainer(spacing: 2) {
                 HStack(spacing: 8) {
-                    VideoStepBar(onClose: onClose, onBack: onBack, onForward: onForward, onUse: revealControls)
+                    VideoStepBar(onClose: onClose, onBack: onBack, onForward: onForward, onUse: { revealControls() })
                     Spacer()
                     if showsAirPlay {
                         AirPlayButton(player: session.player)
@@ -534,7 +537,7 @@ struct GlassPlayer: View {
                 }
                 Spacer()
                 VStack(spacing: 6) {
-                    PlayerScrubber(session: session, compact: true, active: showControls, onScrub: revealControls)
+                    PlayerScrubber(session: session, compact: true, active: showControls, onScrub: { revealControls() })
                     HStack {
                         if session.isLive {
                             liveBadge
@@ -755,18 +758,38 @@ struct GlassPlayer: View {
 
     @State private var revealedAt = Date.distantPast
 
-    private func revealControls() {
+    /// Shows the controls, and hides them again 3 seconds after the last use. `again`: the wait
+    /// starts over even if it only just did.
+    private func revealControls(again: Bool = false) {
         // (The pointer moving sends this a hundred times a second: the wait to hide starts again twice a second at most.)
-        if controlsVisible, hideTask != nil, Date.now.timeIntervalSince(revealedAt) < 0.5 { return }
+        if !again, controlsVisible, let hideTask, !hideTask.isCancelled, Date.now.timeIntervalSince(revealedAt) < 0.5 { return }
         revealedAt = .now
         controlsVisible = true
+        hide(after: .seconds(3))
+    }
+
+    /// Hides the controls after `wait`, or later if an arrow key is still being held then. Every
+    /// way of showing them comes through here, so none can leave them up for good.
+    private func hide(after wait: Duration) {
         hideTask?.cancel()
         hideTask = Task {
-            try? await Task.sleep(for: .seconds(3))
+            try? await Task.sleep(for: wait)
+            while !Task.isCancelled, session.isKeyScrubbing || session.isKeyingVolume {
+                try? await Task.sleep(for: .seconds(1))
+            }
             guard !Task.isCancelled else { return }
             controlsVisible = false
         }
     }
+
+    #if os(macOS)
+    /// The pointer has left the player: hidden in a moment rather than after the full wait.
+    private func hideSoon() {
+        guard controlsVisible else { return }
+        revealedAt = .distantPast  // coming back in shows them again for the full wait at once
+        hide(after: .seconds(1))
+    }
+    #endif
 
     private func hideNow() {
         hideTask?.cancel()

@@ -236,6 +236,9 @@ struct WelcomeView: View {
                               since: "0.43.0"), at: 1)
         newest.insert(Feature(symbol: "moon.zzz.fill", color: .indigo, title: "Sleep timer at a glance",
                               detail: "A countdown in the player shows the time left, from one video to the next.", since: "0.43.0"), at: 2)
+        newest.insert(Feature(symbol: "music.note.house.fill", color: .pink, title: "Your Apple Music in mixes",
+                              detail: "With your Apple Music library on, mixes bring in songs you love there, and what you play most counts.",
+                              since: "0.43.0"), at: 3)
         newest.insert(Feature(symbol: "text.bubble.fill", color: .orange, title: "Comments offline",
                               detail: "Downloads keep the top comments and replies, to read without a connection.", since: "0.42.1"), at: 0)
         newest.insert(Feature(symbol: "plus.forwardslash.minus", color: .purple, title: "More or less, your call",

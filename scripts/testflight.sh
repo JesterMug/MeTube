@@ -33,9 +33,17 @@ for platform in $platforms; do
   xcodebuild archive -project MeTube.xcodeproj -scheme MeTube -configuration Release \
     -destination "generic/platform=$platform" -archivePath "$out/MeTube-$platform.xcarchive" \
     CURRENT_PROJECT_VERSION="$build" -allowProvisioningUpdates "${auth[@]}" -quiet
-  xcodebuild -exportArchive -archivePath "$out/MeTube-$platform.xcarchive" \
+  if ! xcodebuild -exportArchive -archivePath "$out/MeTube-$platform.xcarchive" \
     -exportOptionsPlist scripts/ExportOptions-TestFlight.plist -exportPath "$out/export-$platform" \
-    -allowProvisioningUpdates "${auth[@]}" -quiet
+    -allowProvisioningUpdates "${auth[@]}" -quiet; then
+    # The key can't sign (it needs the Admin role for cloud signing): Xcode's account, once.
+    (( ${#auth} )) || exit 70
+    echo "The API key couldn't sign this upload (an Admin key is needed for cloud signing): using Xcode's account"
+    auth=()
+    xcodebuild -exportArchive -archivePath "$out/MeTube-$platform.xcarchive" \
+      -exportOptionsPlist scripts/ExportOptions-TestFlight.plist -exportPath "$out/export-$platform" \
+      -allowProvisioningUpdates -quiet
+  fi
   echo "✓ $platform uploaded"
 done
 echo "Done. Builds appear in App Store Connect › TestFlight after Apple finishes processing them (usually 5–30 minutes)."

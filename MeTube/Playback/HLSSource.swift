@@ -119,6 +119,12 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
     /// - Parameter audioOnly: only the sound (no video is fetched): saves data, and suits listening.
     func makePlayerItem(audioOnly: Bool = false) -> AVPlayerItem {
         if let localPackage { return AVPlayerItem(asset: AVURLAsset(url: localPackage)) }
+        #if DEBUG
+        // `--demo-stream <url>`: any HLS stream in the player instead, to try the player itself while
+        // YouTube turns this machine away.
+        if let at = CommandLine.arguments.firstIndex(of: "--demo-stream"), at + 1 < CommandLine.arguments.count,
+           let url = URL(string: CommandLine.arguments[at + 1]) { return AVPlayerItem(url: url) }
+        #endif
         let playlist = audioOnly ? "audio.m3u8" : "master.m3u8"
         // Built from parts, so an unusual video ID can't produce an invalid address.
         var address = URLComponents()

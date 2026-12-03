@@ -1623,6 +1623,11 @@ final class PlaybackSession {
         refreshProposal()
     }
 
+    /// When something was last chosen in a menu of the player's bar: choosing closes the menu and the
+    /// bar with it, and a Back pressed just after (to close the menu, as it seems) stays on the video.
+    @ObservationIgnored private(set) var choseInBarAt = Date.distantPast
+    private func chose() { choseInBarAt = .now }
+
     private func refreshTVControls() {
         guard let controller else { return }
         var items: [UIMenuElement] = []
@@ -1633,11 +1638,12 @@ final class PlaybackSession {
                                   attributes: stepForward == nil ? .disabled : []) { [weak self] _ in self?.stepForward?() })
         }
         let auto = UIAction(title: "Auto", subtitle: autoNote.map { $0.prefix(1).uppercased() + $0.dropFirst() },
-                            state: !isAudioOnly && qualityCap == 0 ? .on : .off) { [weak self] _ in self?.setQualityCap(0) }
+                            state: !isAudioOnly && qualityCap == 0 ? .on : .off) { [weak self] _ in self?.chose(); self?.setQualityCap(0) }
         let audioOnly = UIAction(title: "Audio Only", image: UIImage(systemName: "headphones"),
-                                 state: isAudioOnly ? .on : .off) { [weak self] _ in self?.setAudioOnly(true) }
+                                 state: isAudioOnly ? .on : .off) { [weak self] _ in self?.chose(); self?.setAudioOnly(true) }
         let qualityActions = [auto] + qualityOptions.map { option in
             UIAction(title: option.label, state: !isAudioOnly && option.height == qualityCap ? .on : .off) { [weak self] _ in
+                self?.chose()
                 self?.setQualityCap(option.height)
             }
         } + [audioOnly]
@@ -1646,18 +1652,24 @@ final class PlaybackSession {
             let current = currentChapter
             let chapterActions = chapters.map { chapter in
                 UIAction(title: chapter.title, subtitle: formatDuration(Int(chapter.start)),
-                         state: chapter == current ? .on : .off) { [weak self] _ in self?.jump(to: chapter) }
+                         state: chapter == current ? .on : .off) { [weak self] _ in self?.chose(); self?.jump(to: chapter) }
             }
             items.append(UIMenu(title: "Chapters", image: UIImage(systemName: "list.bullet"), children: chapterActions))
         }
         let timer = SleepTimer.shared
         // (The menu ticks its own choice: the bar isn't rebuilt under the open menu, which closed it and
         // left Back to leave the video. The time left is the ring in the corner.)
-        let sleepActions = [UIAction(title: "Off", state: timer.mode == .off ? .on : .off) { _ in timer.set(.off) }]
+        let sleepActions = [UIAction(title: "Off", state: timer.mode == .off ? .on : .off) { [weak self] _ in self?.chose(); timer.set(.off) }]
             + SleepTimer.choices.map { minutes in
-                UIAction(title: "\(minutes) Minutes", state: timer.mode == .minutes(minutes) ? .on : .off) { _ in timer.set(.minutes(minutes)) }
+                UIAction(title: "\(minutes) Minutes", state: timer.mode == .minutes(minutes) ? .on : .off) { [weak self] _ in
+                    self?.chose()
+                    timer.set(.minutes(minutes))
+                }
             }
-            + [UIAction(title: "End of Video", state: timer.mode == .endOfVideo ? .on : .off) { _ in timer.set(.endOfVideo) }]
+            + [UIAction(title: "End of Video", state: timer.mode == .endOfVideo ? .on : .off) { [weak self] _ in
+                self?.chose()
+                timer.set(.endOfVideo)
+            }]
         items.append(UIMenu(title: "Sleep Timer", image: UIImage(systemName: "moon.zzz"),
                             options: .singleSelection, children: sleepActions))
         // On: the next video is offered near the end and plays after a countdown. Off: it stops at the end.

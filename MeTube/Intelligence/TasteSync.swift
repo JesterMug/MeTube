@@ -128,6 +128,21 @@ extension LibraryMaintenance {
         return rows.map(\.writtenAt).max()
     }
 
+    /// When what's been read, or heard and waiting to be read, last changed on any device.
+    func notesRowsChanged(profile: String) -> Date? {
+        let ids = (TasteSync.notePeriods + [TasteSync.heardPeriod]).map { "\(profile)/\($0)" }
+        let rows = (try? modelContext.fetch(FetchDescriptor<RecapNote>(predicate: #Predicate { ids.contains($0.noteId) }))) ?? []
+        return rows.map(\.writtenAt).max()
+    }
+
+    /// What's been heard here, told to the other devices (and theirs learned): a small row, cheap
+    /// enough to send while a video plays.
+    func shareHeard(profile: String) {
+        #if !os(tvOS)
+        syncHeard(profile: profile)
+        #endif
+    }
+
     func publishTaste(_ record: TasteProfile, profile: String) {
         guard let data = try? JSONEncoder().encode(record) else { return }
         put(data, TasteSync.recordPeriod, profile)

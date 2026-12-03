@@ -42,6 +42,7 @@ enum VideoInside {
                let said = said(HLSSource.cues(fromJSON3: data).map { (at: Double($0.start) / 1000, text: $0.text) }, length: Double(length), replayed: nil) {
                 VideoNotes.hear(said, for: details.id, since: era)
                 VideoNotes.save()
+                await GetToKnow.shared.heardSomething()
                 return
             }
             // (A little while in, so nothing's spent on a video that's left at once.)
@@ -55,6 +56,7 @@ enum VideoInside {
             Log.intelligence.notice("heard \(heard.count, privacy: .public) lines of a video by ear")
             VideoNotes.hear(said, for: details.id, since: era)
             VideoNotes.save()
+            await GetToKnow.shared.heardSomething()
         }
     }
 
@@ -68,6 +70,7 @@ enum VideoInside {
             guard let said = said(lines, length: Double(length), replayed: nil) else { return }
             VideoNotes.hear(said, for: details.id, since: era)
             VideoNotes.save()
+            await GetToKnow.shared.heardSomething()
         }
     }
 
@@ -79,7 +82,7 @@ enum VideoInside {
 
         @MainActor static var mayListenNow: Bool {
             let process = ProcessInfo.processInfo
-            return DeviceCaptions.track != nil && !process.isLowPowerModeEnabled && [.nominal, .fair].contains(process.thermalState)
+            return DeviceCaptions.track != nil && !process.isLowPowerModeEnabled && AppleIntelligence.isCoolEnough
         }
 
         /// One of today's, if any are left.

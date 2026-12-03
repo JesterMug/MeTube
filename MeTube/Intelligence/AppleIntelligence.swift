@@ -86,12 +86,22 @@ enum AppleIntelligence {
         return mayWorkNow && !Task.isCancelled
     }
 
-    /// Whether this is a moment for model work nobody asked for: no video playing, the device not
-    /// hot, and not in Low Power Mode.
+    /// Whether this is a moment for model work nobody asked for: no video playing, the device cool
+    /// enough (`isCoolEnough`), and not in Low Power Mode.
     @MainActor static var mayWorkNow: Bool {
         let process = ProcessInfo.processInfo
-        return PlaybackSession.current?.isPlaying != true && !process.isLowPowerModeEnabled
-            && process.thermalState != .serious && process.thermalState != .critical
+        return PlaybackSession.current?.isPlaying != true && !process.isLowPowerModeEnabled && isCoolEnough
+    }
+
+    /// Cool enough for the model's work. A phone or iPad only while it's cool: going on once it's
+    /// warmed ("fair") is what makes it feel warm in the hand. A Mac has the room until it's hot.
+    nonisolated static var isCoolEnough: Bool {
+        let state = ProcessInfo.processInfo.thermalState
+        #if os(macOS)
+        return state != .serious && state != .critical
+        #else
+        return state == .nominal
+        #endif
     }
 
     /// The language to write in: the device's own.

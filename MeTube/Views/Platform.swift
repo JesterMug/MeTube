@@ -391,6 +391,43 @@ struct SleepTimerCorner: View {
 }
 #endif
 
+#if os(tvOS)
+/// The player, answering Back itself. A Back it leaves alone carries on to the full screen page around
+/// it, which closes (and the video with it) even with the bar up or a menu of it just chosen from.
+final class TVPlayerController: AVPlayerViewController {
+    /// Back that the player's own controls didn't take: true when it was answered here.
+    var onBack: (() -> Bool)?
+    private var answered: Set<UIPress> = []
+
+    private func isBack(_ press: UIPress) -> Bool {
+        press.type == .menu || press.key?.keyCode == .keyboardEscape
+    }
+
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        let back = presses.filter(isBack)
+        if !back.isEmpty, onBack?() == true {
+            answered.formUnion(back)
+            let rest = presses.subtracting(back)
+            if !rest.isEmpty { super.pressesBegan(rest, with: event) }
+            return
+        }
+        super.pressesBegan(presses, with: event)
+    }
+
+    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        let rest = presses.subtracting(answered)
+        answered.subtract(presses)
+        if !rest.isEmpty { super.pressesEnded(rest, with: event) }
+    }
+
+    override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        let rest = presses.subtracting(answered)
+        answered.subtract(presses)
+        if !rest.isEmpty { super.pressesCancelled(rest, with: event) }
+    }
+}
+#endif
+
 struct PlayerView: UIViewControllerRepresentable {
     let session: PlaybackSession
     #if os(tvOS)
@@ -404,7 +441,11 @@ struct PlayerView: UIViewControllerRepresentable {
     #endif
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
+        #if os(tvOS)
+        let controller = TVPlayerController()
+        #else
         let controller = AVPlayerViewController()
+        #endif
         controller.player = session.player
         #if os(tvOS)
         controller.delegate = context.coordinator
@@ -444,6 +485,11 @@ struct PlayerView: UIViewControllerRepresentable {
         }
         context.coordinator.session = session
         context.coordinator.onFirstFrame = onFirstFrame
+        controller.onBack = { [weak coordinator = context.coordinator, weak controller] in
+            guard let coordinator, let controller else { return false }
+            coordinator.back(in: controller)
+            return true
+        }
         context.coordinator.readiness = controller.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak coordinator = context.coordinator] controller, _ in
             guard controller.isReadyForDisplay else { return }
             Task { @MainActor in coordinator?.firstFrameShown() }
@@ -511,7 +557,49 @@ struct PlayerView: UIViewControllerRepresentable {
             next.attach(kept)
         }
 
+        /// The player's bar (and any of its menus) is up, or was until a moment ago.
+        private var barShowing = false
+        private var barHiddenAt = Date.distantPast
+
+        func playerViewController(_ playerViewController: AVPlayerViewController, willTransitionToVisibilityOfTransportBar visible: Bool,
+                                  with coordinator: any AVPlayerViewControllerAnimationCoordinator) {
+            barShowing = visible
+            if !visible { barHiddenAt = .now }
+        }
+
+        /// When Back was last kept from leaving: a second press straight after leaves all the same.
+        private var heldBackAt = Date.distantPast
+
+        /// Back that reached the player: the bar comes down if it's up, otherwise the video closes.
+        func back(in player: AVPlayerViewController) {
+            if closesBar(in: player) { return }
+            // Just chosen in one of the bar's menus, which took the bar down: the menu is what Back was for.
+            if let chose = session?.choseInBarAt, Date.now.timeIntervalSince(chose) < 4, Date.now.timeIntervalSince(heldBackAt) > 1 {
+                heldBackAt = .now
+                return
+            }
+            onClose?()
+        }
+
+        /// With the bar up (or a menu of it, or just after one took it down: choosing a sleep time does),
+        /// Back takes the bar down. True when it did.
+        private func closesBar(in player: AVPlayerViewController) -> Bool {
+            let now = Date.now
+            guard barShowing || now.timeIntervalSince(barHiddenAt) < 1.5, now.timeIntervalSince(heldBackAt) > 1 else { return false }
+            heldBackAt = now
+            if barShowing {
+                // (No call to take the bar down: the controls are turned off, and on again just after. The
+                // player doesn't say the bar has gone then, so it's noted here, with no moment's grace.)
+                player.showsPlaybackControls = false
+                DispatchQueue.main.async { player.showsPlaybackControls = true }
+                barShowing = false
+                barHiddenAt = .distantPast
+            }
+            return true
+        }
+
         func playerViewControllerShouldDismiss(_ playerViewController: AVPlayerViewController) -> Bool {
+            if closesBar(in: playerViewController) { return false }
             guard let onClose else { return true }
             onClose()
             return false

@@ -306,6 +306,13 @@ final class GetToKnow {
         #endif
         switch process.thermalState {
         case .nominal: try? await Task.sleep(for: .seconds(breath))
+        #if os(iOS)
+        // Warmed, on battery: it waits to be cool again, rather than keeping a phone warm in the hand.
+        // (Charging, overnight, it carries on gently.)
+        case .fair where ![.charging, .full].contains(UIDevice.current.batteryState):
+            isResting = true
+            while !Task.isCancelled, process.thermalState != .nominal { try? await Task.sleep(for: .seconds(10)) }
+        #endif
         case .fair: try? await Task.sleep(for: .seconds(warm))
         default:
             isResting = true
@@ -354,12 +361,40 @@ final class GetToKnow {
         guard TasteProfile.isEnabled, !PlaybackSession.anythingPlaying, Date.now.timeIntervalSince(lastFollow) > 60 else { return }
         let profile = Profiles.currentId
         let library = await LibraryMaintenance.background()
+        await followNotes(profile: profile, library: library)
         guard let changed = await library.tasteRowsChanged(profile: profile) else { return }
         defer { lastFollow = .now }
         guard let seen = followedRows else { followedRows = changed; return }
         guard changed > seen else { return }
         await rebuild(profile)
         followedRows = await library.tasteRowsChanged(profile: profile)
+    }
+
+    private var followedNotes: Date?
+
+    /// What another device read, or heard and has waiting: taken in here, so how much is left to read
+    /// is the same on every device (it was only taken in when this screen opened or a run began).
+    private func followNotes(profile: String, library: LibraryMaintenance) async {
+        guard let changed = await library.notesRowsChanged(profile: profile) else { return }
+        guard let seen = followedNotes else { followedNotes = changed; return }
+        guard changed > seen else { return }
+        await library.syncNotes(profile: profile, ids: await library.readableIds(profile: profile))
+        followedNotes = await library.notesRowsChanged(profile: profile)
+        if status != nil { await refreshStatus() }
+    }
+
+    @ObservationIgnored private var sharingHeard: Task<Void, Never>?
+
+    /// What's said in a video was kept here: told to the other devices in half a minute (several at
+    /// once, when a few come together), so they count it as waiting to be read too.
+    func heardSomething() {
+        guard sharingHeard == nil else { return }
+        sharingHeard = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(30))
+            await LibraryMaintenance.background().shareHeard(profile: Profiles.currentId)
+            self?.sharingHeard = nil
+            if self?.status != nil { await self?.refreshStatus() }
+        }
     }
 
     /// `themes`: also gathered under a few names, by Apple Intelligence (a daily job, not after every word).

@@ -316,10 +316,10 @@ struct WelcomeView: View {
         }
     }
 
-    /// Long enough to read what's listed: about four words a second, from 3 to 15 seconds.
+    /// Long enough to read what's listed: about ten words a second, from 2 to 8 seconds.
     private var readingTime: TimeInterval {
         let words = features.reduce(0) { $0 + "\($1.title) \($1.detail)".split(separator: " ").count }
-        return min(max(Double(words) / 4, 3), 15)
+        return min(max(Double(words) / 10, 2), 8)
     }
 
     #if os(tvOS)

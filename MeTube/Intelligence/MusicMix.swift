@@ -351,9 +351,12 @@ struct MusicMix: Codable, Sendable, Equatable {
     }
 
     /// Why the whole of it, each with how many of its songs.
-    static func why(_ tracks: [VideoSummary], _ choice: Choice, radio: [String: String], now: Date) -> (all: [WhyThis.Reason], songs: [String: String]) {
+    static func why(_ tracks: [VideoSummary], _ choice: Choice, radio: [String: String], library: Set<String> = [], now: Date) -> (all: [WhyThis.Reason], songs: [String: String]) {
         let mine = Dictionary(choice.songs.map { ($0.video.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let chosen = tracks.compactMap { mine[$0.id] }, new = tracks.filter { mine[$0.id] == nil }
+        let chosen = tracks.compactMap { mine[$0.id] }
+        // New here: from your Apple Music library, or from a radio.
+        let fromLibrary = tracks.filter { mine[$0.id] == nil && library.contains($0.id) }
+        let new = tracks.filter { mine[$0.id] == nil && !library.contains($0.id) }
         let when = part(now).lowercased(), at = when == "night" ? "at night" : "in the \(when)"
         var all: [WhyThis.Reason] = []
         func add(_ symbol: String, _ count: Int, _ one: String, _ many: String) {
@@ -374,6 +377,10 @@ struct MusicMix: Codable, Sendable, Equatable {
         add("plus.circle", chosen.count(where: \.isWanted), "you asked for more like", "you asked for more like")
         if let place = choice.place { add("headphones", chosen.count(where: \.isPlayedHere), "you play \(placeName(place))", "you play \(placeName(place))") }
         add("music.note.house", chosen.count(where: \.isLibraryArtist), "by an artist in your Apple Music library", "by artists in your Apple Music library")
+        if !fromLibrary.isEmpty {
+            all.append(.init(symbol: "music.note.list", text: fromLibrary.count == 1 ? "1 song from your Apple Music library, new here"
+                                                                                     : "\(fromLibrary.count) songs from your Apple Music library, new here"))
+        }
         if !new.isEmpty {
             var seen = Set<String>()
             let from = new.compactMap { radio[$0.id] }.filter { seen.insert($0).inserted }
@@ -383,13 +390,14 @@ struct MusicMix: Codable, Sendable, Equatable {
         if choice.songs.count > chosen.count, !choice.unwanted.isEmpty { all.append(.init(symbol: "minus.circle", text: "Nothing you asked for less of")) }
         var songs = Dictionary(uniqueKeysWithValues: chosen.map { ($0.video.id, why($0, choice, now: now)) })
         for track in new { songs[track.id] = radio[track.id].map { "New, from \($0)'s radio" } ?? "New to you" }
+        for track in fromLibrary { songs[track.id] = "From your Apple Music library" }
         return (all, songs)
     }
 
-    static func made(_ choice: Choice, fresh: [VideoSummary], radio: [String: String] = [:], title: String? = nil, now: Date = .now) -> MusicMix? {
+    static func made(_ choice: Choice, fresh: [VideoSummary], radio: [String: String] = [:], library: Set<String> = [], title: String? = nil, now: Date = .now) -> MusicMix? {
         let tracks = blend(choice, fresh: fresh)
         guard tracks.count >= least else { return nil }
-        let reasons = why(tracks, choice, radio: radio, now: now)
+        let reasons = why(tracks, choice, radio: radio, library: library, now: now)
         var seen = Set<String>()
         let artists = tracks.map { credit($0).artist }.filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
         let names = artists.count > 2 ? "\(artists[0]), \(artists[1]) and more" : artists.joined(separator: " and ")
@@ -560,10 +568,17 @@ final class MusicMixModel {
         }
         let choice = Self.leaving(Self.leftOutIds(current), out: await LibraryMaintenance.background().musicChoice(profile: current, place: ListeningPlace.current))
         let (fresh, radio) = await fresh(for: choice, seeds: 2)
+        // Songs from the Apple Music library not played here yet, taking turns with the radio's.
+        let fromLibrary = await LibraryFinds.songs(for: choice, profile: current)
+        var mixed: [VideoSummary] = []
+        for index in 0..<max(fromLibrary.count, fresh.count) {
+            if fromLibrary.indices.contains(index) { mixed.append(fromLibrary[index]) }
+            if fresh.indices.contains(index) { mixed.append(fresh[index]) }
+        }
         guard current == Profiles.currentId else { return }
         // Offline, say: what there was stays.
         let gone = Self.leftOutIds(current)
-        guard var made = MusicMix.made(choice, fresh: fresh.filter { !gone.contains($0.id) }, radio: radio) else { return }
+        guard var made = MusicMix.made(choice, fresh: mixed.filter { !gone.contains($0.id) }, radio: radio, library: Set(fromLibrary.map(\.id))) else { return }
         made.title = await MixNames.name(for: .init(mood: choice.mood, genre: choice.genre, place: ListeningPlace.current), tracks: made.tracks, profile: current)
         guard current == Profiles.currentId else { return }
         // (Opened, or started, while it was being made.)
@@ -666,4 +681,92 @@ final class MusicMixModel {
         guard new != mix else { return }
         withAnimation(.smooth(duration: 0.35)) { mix = new }
     }
+}
+
+/// Songs from the Apple Music library that haven't been played in KoTube yet, found on YouTube for
+/// mixes. A song is looked for once (by artist and title) and kept only when the result is the same
+/// song: same artist, same title, same version and about the same length (`AppleMusic.agrees`). At
+/// most three new songs are looked for each time a mix is made, and what was found (or not) is
+/// remembered on the device, so YouTube is asked little.
+enum LibraryFinds {
+    struct Found: Codable, Sendable {
+        var video: VideoSummary?
+        var at: Date
+    }
+
+    static let lookupsPerMix = 3
+    static let mostPerMix = 6
+
+    private static func file(_ profile: String) -> URL { TasteProfile.folder.appending(path: "library-finds-\(profile.isEmpty ? "main" : profile).json") }
+
+    static func key(artist: String, title: String) -> String { AppleMusic.plain(artist) + "|" + AppleMusic.core(title) }
+
+    private static func load(_ profile: String) -> [String: Found] {
+        (try? Data(contentsOf: file(profile))).flatMap { try? JSONDecoder().decode([String: Found].self, from: $0) } ?? [:]
+    }
+
+    /// The order favourites are tried in: by how loved, shuffled a little by day, so mixes don't
+    /// always bring the same few.
+    static func ordered(_ favourites: [AppleMusicLibrary.Favourite], day: Int) -> [AppleMusicLibrary.Favourite] {
+        func jitter(_ favourite: AppleMusicLibrary.Favourite) -> Double {
+            let seed = "\(day)|\(favourite.artist)|\(favourite.title)".utf8.reduce(UInt64(1469598103934665603)) { ($0 ^ UInt64($1)) &* 1099511628211 }
+            return 0.6 + Double(seed % 1000) / 2500
+        }
+        return favourites.sorted { ($0.score * jitter($0), $1.title) > ($1.score * jitter($1), $0.title) }
+    }
+
+    /// Up to `mostPerMix` of the library's favourites not played here yet, as videos.
+    @MainActor static func songs(for choice: MusicMix.Choice, profile: String, now: Date = .now) async -> [VideoSummary] {
+        let favourites = AppleMusicLibrary.favourites(profile)
+        guard !favourites.isEmpty, TasteProfile.isEnabled, !Connection.shared.isLowData else { return [] }
+        let played = Set(choice.songs.map { key(artist: $0.artist, title: MusicMix.credit($0.video).name) })
+        var known = load(profile)
+        var found: [VideoSummary] = [], lookups = 0, changed = false
+        let day = Int(now.timeIntervalSince1970 / 86_400)
+        for favourite in ordered(Array(favourites.prefix(80)), day: day) where found.count < mostPerMix {
+            let key = key(artist: favourite.artist, title: favourite.title)
+            guard !played.contains(key) else { continue }
+            if let seen = known[key] {
+                if let video = seen.video {
+                    if !choice.heard.contains(video.id) { found.append(video) }
+                    continue
+                }
+                // Not found: looked for again after a month.
+                if now.timeIntervalSince(seen.at) < 30 * 86_400 { continue }
+            }
+            guard lookups < lookupsPerMix else { continue }
+            lookups += 1
+            let video = await look(for: favourite)
+            known[key] = Found(video: video, at: now)
+            changed = true
+            if let video, !choice.heard.contains(video.id) { found.append(video) }
+        }
+        if changed, let data = try? JSONEncoder().encode(known) { TasteProfile.write(data, to: file(profile)) }
+        return found
+    }
+
+    /// The song on YouTube, when a search's first few results have it. The artist's own upload (their
+    /// channel, or YouTube's "Topic" one) comes first, even at another length (a radio edit of an album
+    /// track is still theirs); anyone else's only when it's the same length too. Looked for once more,
+    /// by the artist's "Topic" channel, when the first search had only others'.
+    static func look(for favourite: AppleMusicLibrary.Favourite) async -> VideoSummary? {
+        func matching(_ query: String) async -> (own: VideoSummary?, other: VideoSummary?) {
+            guard let results = try? await YouTubeEngine.shared.search(query) else { return (nil, nil) }
+            var own: VideoSummary?, other: VideoSummary?
+            for video in results.videos.prefix(8) {
+                let credit = MusicMix.credit(video), length = video.duration.flatMap(parseDuration)
+                let theirs = AppleMusic.sameArtist(WatchKind.artistName(fromChannel: video.author ?? ""), favourite.artist)
+                if own == nil, theirs, AppleMusic.agrees(track: favourite.title, by: favourite.artist, seconds: nil,
+                                                         song: credit.name, artist: credit.artist, length: length) { own = video }
+                if other == nil, AppleMusic.agrees(track: favourite.title, by: favourite.artist, seconds: favourite.seconds,
+                                                   song: credit.name, artist: credit.artist, length: length) { other = video }
+            }
+            return (own, other)
+        }
+        let first = await matching("\(favourite.artist) \(favourite.title)")
+        if let own = first.own { return own }
+        return await matching("\(favourite.artist) - Topic \(favourite.title)").own ?? first.other
+    }
+
+    static func forget(_ profile: String) { try? FileManager.default.removeItem(at: file(profile)) }
 }

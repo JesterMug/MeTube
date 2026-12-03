@@ -6,13 +6,34 @@ import SwiftData
 /// HLS index, related, comments, channel) and exits. Used after engine updates and in CI-style runs.
 enum EngineCheck {
     static var isRequested: Bool {
-        ["--engine-check", "--feed-check", "--engine-update", "--takeout-check", "--library-check", "--hls-dump", "--download-test", "--find-in-info", "--license-check", "--recap-write-check", "--search-check", "--autoplay-check", "--widget-render", "--cloud-schema", "--shared-playlist-check", "--intelligence-bench", "--mood-bench", "--thumbnail-check", "--subtitle-check", "--dns-check", "--route-check", "--music-check", "--framing-check", "--notes-check", "--notes-bench", "--shazam-check", "--themes-check", "--slow-check", "--stream-check", "--perf-check", "--sync-report"].contains { CommandLine.arguments.contains($0) }
+        ["--engine-check", "--feed-check", "--engine-update", "--takeout-check", "--library-check", "--hls-dump", "--download-test", "--find-in-info", "--license-check", "--recap-write-check", "--search-check", "--autoplay-check", "--widget-render", "--cloud-schema", "--shared-playlist-check", "--intelligence-bench", "--mood-bench", "--thumbnail-check", "--subtitle-check", "--dns-check", "--route-check", "--music-check", "--framing-check", "--notes-check", "--notes-bench", "--shazam-check", "--themes-check", "--slow-check", "--stream-check", "--perf-check", "--sync-report", "--library-find"].contains { CommandLine.arguments.contains($0) }
     }
 
     static func runAndExit() -> Never {
         if CommandLine.arguments.contains("--feed-check") { feedCheckAndExit() }
         #if DEBUG
         if CommandLine.arguments.contains("--sync-report") { MainActor.assumeIsolated { syncReportAndExit() } }
+        // `--library-find "Artist|Title|seconds"`: an Apple Music library song looked for on YouTube, as mixes do.
+        if let spec = DemoLaunch.value("--library-find") {
+            let parts = spec.split(separator: "|").map(String.init)
+            let favourite = AppleMusicLibrary.Favourite(title: parts.count > 1 ? parts[1] : "", artist: parts[0], seconds: parts.count > 2 ? Int(parts[2]) : nil, score: 1)
+            Task {
+                // `--raw`: what the searches gave, and how each result reads.
+                if CommandLine.arguments.contains("--raw") {
+                    for query in ["\(favourite.artist) \(favourite.title)", "\(favourite.artist) - Topic \(favourite.title)"] {
+                        print("» \(query)")
+                        for video in (try? await YouTubeEngine.shared.search(query))?.videos.prefix(8) ?? [] {
+                            let credit = MusicMix.credit(video)
+                            print("  \(video.duration ?? "-") · \(video.author ?? "") · \(credit.artist) — \(credit.name)")
+                        }
+                    }
+                }
+                let found = await LibraryFinds.look(for: favourite)
+                print(found.map { "✓ \($0.title) · \($0.author ?? "") · \($0.duration ?? "") · \($0.id)" } ?? "✗ not found")
+                exit(0)
+            }
+            RunLoop.main.run()
+        }
         if CommandLine.arguments.contains("--dns-check") { dnsCheckAndExit() }
         if CommandLine.arguments.contains("--route-check") { routeCheckAndExit() }
         if CommandLine.arguments.contains("--music-check") { musicCheckAndExit() }

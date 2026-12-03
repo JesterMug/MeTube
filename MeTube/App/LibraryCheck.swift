@@ -1045,6 +1045,16 @@ extension EngineCheck {
                 let olderTookBell = olderRang.merge(.init(channelId: "UCmerge", speed: 1.5, notifies: true, profileId: ""))
                 expect("older devices' edits: newer name kept, bell and speed kept",
                        ["\(olderTookName) \(olderKeptName) \(olderRenamed.name)", "\(olderTookBell) \(olderRang.notifies) \(olderRang.speed)"], ["true false New", "true true 1.5"])
+                // Apple Music library: played often and lately counts most; a song only kept counts a little.
+                let musicNow = Date(timeIntervalSince1970: 1_800_000_000)
+                let keptOnly = AppleMusicLibrary.love(plays: 0, lastPlayed: nil, added: musicNow.addingTimeInterval(-400 * 86_400), now: musicNow)
+                let playedLately = AppleMusicLibrary.love(plays: 49, lastPlayed: musicNow.addingTimeInterval(-86_400), added: nil, now: musicNow)
+                let playedLongAgo = AppleMusicLibrary.love(plays: 49, lastPlayed: musicNow.addingTimeInterval(-480 * 86_400), added: nil, now: musicNow)
+                expect("apple music: plays and how lately count, not only what's kept",
+                       [keptOnly < playedLongAgo, playedLongAgo < playedLately, AppleMusicLibrary.weight(of: 10_000) == 2],
+                       [true, true, true])
+                let favs = [AppleMusicLibrary.Favourite(title: "A", artist: "X", seconds: 200, score: 5), AppleMusicLibrary.Favourite(title: "B", artist: "Y", seconds: 200, score: 4.9)]
+                expect("apple music: the same order all day", LibraryFinds.ordered(favs, day: 1).map(\.title) == LibraryFinds.ordered(favs, day: 1).map(\.title), true)
                 // Automatic backups are named so their day and time read back for the list in Settings.
                 let backupName = URL(filePath: "/tmp/Library 2026-12-03 025732.json.lzfse")
                 expect("automatic backup: its time reads back from its name",

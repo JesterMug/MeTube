@@ -571,14 +571,7 @@ private struct AppleIntelligenceSection: View {
     private let status = AppleIntelligence.status
 
     /// What it gives you, said under the switch.
-    private static let uses = [
-        "Top Picks and Browse that know what a video is about, not just its title",
-        "Picks that reach into subjects next to the ones you love",
-        "Pick for Me that takes a mood or a subject",
-        "Search your library in your own words, like “the long chess video I didn’t finish”",
-        "What KoTube Knows, with your interests in plain words",
-        "Recaps written about your year, and music mixes with fitting names",
-    ]
+    private static let uses = "Better picks from what videos are about, Pick for Me by mood, and searching your library in your own words. It also writes your Recap and names your mixes."
 
     var body: some View {
         Section {
@@ -592,15 +585,7 @@ private struct AppleIntelligenceSection: View {
             VStack(alignment: .leading, spacing: 8) {
                 // Why it can't be used here, when it can't.
                 if status != .ready { Text(AppleIntelligence.statusDescription) }
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(Self.uses, id: \.self) { use in
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Text("•")
-                            Text(use)
-                        }
-                    }
-                }
-                .accessibilityElement(children: .combine)
+                Text(Self.uses)
             }
         }
         PersonalisationSection()

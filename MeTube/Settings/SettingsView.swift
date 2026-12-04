@@ -570,6 +570,16 @@ private struct AppleIntelligenceSection: View {
     @AppStorage(AppleIntelligence.enabledKey) private var enabled = true
     private let status = AppleIntelligence.status
 
+    /// What it gives you, said under the switch.
+    private static let uses = [
+        "Top Picks and Browse that know what a video is about, not just its title",
+        "Picks that reach into subjects next to the ones you love",
+        "Pick for Me that takes a mood or a subject",
+        "Search your library in your own words, like “the long chess video I didn’t finish”",
+        "What KoTube Knows, with your interests in plain words",
+        "Recaps written about your year, and music mixes with fitting names",
+    ]
+
     var body: some View {
         Section {
             Toggle(isOn: $enabled) {
@@ -579,8 +589,19 @@ private struct AppleIntelligenceSection: View {
         } header: {
             SettingsHeading("Apple Intelligence")
         } footer: {
-            // Only when there's something to say: why it can't be used here.
-            if status != .ready { Text(AppleIntelligence.statusDescription) }
+            VStack(alignment: .leading, spacing: 8) {
+                // Why it can't be used here, when it can't.
+                if status != .ready { Text(AppleIntelligence.statusDescription) }
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(Self.uses, id: \.self) { use in
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text("•")
+                            Text(use)
+                        }
+                    }
+                }
+                .accessibilityElement(children: .combine)
+            }
         }
         PersonalisationSection()
     }

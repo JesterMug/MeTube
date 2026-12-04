@@ -231,6 +231,9 @@ struct WelcomeView: View {
         newest.insert(Feature(symbol: "music.note.house.fill", color: .pink, title: "Your Apple Music in mixes",
                               detail: "With your Apple Music library on, mixes bring in songs you love there, and what you play most counts.",
                               since: "0.43.0"), at: 0)
+        newest.insert(Feature(symbol: "arrow.down.circle.fill", color: .blue, title: "Downloads, sorted",
+                              detail: "Videos and music each have their own section. Swipe left on one to delete it.",
+                              since: "0.43.0"), at: 1)
         newest.insert(Feature(symbol: "text.bubble.fill", color: .orange, title: "Comments offline",
                               detail: "Downloads keep the top comments and replies, to read without a connection.", since: "0.42.1"), at: 0)
         newest.insert(Feature(symbol: "plus.forwardslash.minus", color: .purple, title: "More or less, your call",

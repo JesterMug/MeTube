@@ -871,6 +871,17 @@ struct RootView: View {
         if let folder = DemoLaunch.value("--demo-takeout") { appState.importFromTakeout(at: URL(fileURLWithPath: folder), into: context) }
         #endif
         if DemoLaunch.value("--demo-palette") != nil { appState.showPalette = true }
+        #if !os(tvOS)
+        if CommandLine.arguments.contains("--demo-downloads") {
+            DownloadManager.shared.showDemo()
+            #if os(macOS)
+            selection = .downloads
+            #else
+            selection = .library
+            libraryPath = [.downloads]
+            #endif
+        }
+        #endif
         switch DemoLaunch.value("--demo-tab") {
         #if os(macOS)
         case "browse": selection = .browse

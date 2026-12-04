@@ -382,6 +382,7 @@ struct SearchView: View {
                     Button("Delete", systemImage: "trash", role: .destructive) {
                         withAnimation(.smooth) { recents.remove(text) }
                     }
+                    .tint(.red)
                 }
                 #endif
                 .contextMenu {

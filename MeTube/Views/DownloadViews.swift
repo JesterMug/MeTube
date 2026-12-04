@@ -203,46 +203,20 @@ struct DownloadsView: View {
             } else if shownItems.isEmpty {
                 ContentUnavailableView.search(text: query)
             } else {
+                let music = shownItems.filter(\.isMusic), videos = shownItems.filter { !$0.isMusic }
                 List {
-                    Section {
-                        ForEach(shownItems) { item in
-                            row(item)
-                                .swipeActions {
-                                    Button(item.state == .finished ? "Delete" : "Cancel", role: .destructive) {
-                                        withAnimation(.smooth) { downloads.remove(item.id) }
-                                    }
-                                }
-                                .swipeActions(edge: .leading) {
-                                    if item.state == .failed {
-                                        Button("Try Again", systemImage: "arrow.clockwise") { downloads.resume(item.id) }
-                                            .tint(.blue)
-                                    }
-                                }
-                                .contextMenu {
-                                    if item.state == .downloading { Button("Pause", systemImage: "pause") { downloads.pause(item.id) } }
-                                    if item.state == .paused {
-                                        Button("Resume", systemImage: "arrow.down") { downloads.resume(item.id) }
-                                    } else if item.state == .failed {
-                                        Button("Try Again", systemImage: "arrow.clockwise") { downloads.resume(item.id) }
-                                    }
-                                    Button(item.state == .finished ? "Delete Download" : "Cancel Download",
-                                           systemImage: "trash", role: .destructive) {
-                                        withAnimation(.smooth) { downloads.remove(item.id) }
-                                    }
-                                }
-                        }
-                    } footer: {
-                        Text("\(downloads.items.count) video\(downloads.items.count == 1 ? "" : "s") · \(formatBytes(downloads.totalBytes))"
-                             + (downloads.savedBytes > 0 ? " · \(formatBytes(downloads.savedBytes)) saved" : "")
-                             + (downloads.autoTidy ? " · Watched videos are removed automatically." : ""))
-                    }
+                    section("Videos", videos, isLast: music.isEmpty)
+                    section("Music", music, isLast: true)
                 }
                 #if os(macOS)
                 .listStyle(.inset)
+                #else
+                .listStyle(.plain)
                 #endif
             }
         }
         .navigationTitle("Downloads")
+        .navigationSubtitle(downloads.items.isEmpty ? "" : summaryLine)
         .listSearch($query, prompt: "Search Downloads")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -263,6 +237,58 @@ struct DownloadsView: View {
                 }
             }
         }
+    }
+
+    /// Videos, or Music (songs, and anything kept as sound alone): left out when it has none.
+    @ViewBuilder private func section(_ title: String, _ items: [DownloadManager.Item], isLast: Bool) -> some View {
+        if !items.isEmpty {
+            Section {
+                ForEach(items) { item in
+                    row(item)
+                        .swipeActions {
+                            Button(item.state == .finished ? "Delete" : "Cancel",
+                                   systemImage: item.state == .finished ? "trash" : "xmark") {
+                                downloads.remove(item.id)
+                            }
+                            .tint(.red)
+                        }
+                        .swipeActions(edge: .leading) {
+                            if item.state == .failed {
+                                Button("Try Again", systemImage: "arrow.clockwise") { downloads.resume(item.id) }
+                                    .tint(.blue)
+                            }
+                        }
+                        .contextMenu {
+                            if item.state == .downloading { Button("Pause", systemImage: "pause") { downloads.pause(item.id) } }
+                            if item.state == .paused {
+                                Button("Resume", systemImage: "arrow.down") { downloads.resume(item.id) }
+                            } else if item.state == .failed {
+                                Button("Try Again", systemImage: "arrow.clockwise") { downloads.resume(item.id) }
+                            }
+                            Button(item.state == .finished ? "Delete Download" : "Cancel Download",
+                                   systemImage: "trash", role: .destructive) {
+                                downloads.remove(item.id)
+                            }
+                        }
+                }
+            } header: {
+                Text(title)
+            } footer: {
+                // (Only words that stay put: the counts are under the title, so a delete changes no footer.)
+                if isLast, downloads.autoTidy { Text("Watched videos are removed automatically.") }
+            }
+        }
+    }
+
+    /// "3 videos · 2 songs · 1.2 GB": what's here and the room it takes, under the title.
+    private var summaryLine: String {
+        let songs = downloads.items.filter(\.isMusic).count, videos = downloads.items.count - songs
+        var parts: [String] = []
+        if videos > 0 { parts.append("\(videos) video\(videos == 1 ? "" : "s")") }
+        if songs > 0 { parts.append("\(songs) song\(songs == 1 ? "" : "s")") }
+        parts.append(formatBytes(downloads.totalBytes))
+        if downloads.savedBytes > 0 { parts.append("\(formatBytes(downloads.savedBytes)) saved") }
+        return parts.joined(separator: " · ")
     }
 
     private func row(_ item: DownloadManager.Item) -> some View {
@@ -316,4 +342,5 @@ struct DownloadsView: View {
         return channel.isEmpty ? state : "\(channel) · \(state)"
     }
 }
+
 #endif

@@ -91,6 +91,14 @@ final class DownloadManager: NSObject {
         var isAudio: Bool { height == DownloadManager.audio }
         /// "1080p", or "Audio".
         var qualityLabel: String { isAudio ? "Audio" : "\(height)p" }
+        /// A song: only its sound was kept, YouTube files it under Music, or its title and channel say so.
+        var isMusic: Bool {
+            if isAudio { return true }
+            if let category = extras?.category { return category == "Music" }
+            let length = details?.lengthSeconds ?? summary.duration.flatMap(parseDuration)
+            return WatchKind.looksLikeSong(WatchKind.Viewing(videoId: id, title: summary.title, channelId: summary.channelId,
+                                                              channelName: summary.author ?? details?.author, length: length, tagged: nil))
+        }
     }
 
     /// The choices offered when downloading, best first.
@@ -425,6 +433,25 @@ final class DownloadManager: NSObject {
     private static var indexURL: URL { folder.appending(path: "index.json") }
 
     nonisolated static func sideFolder(for id: String) -> URL { folder.appending(path: id, directoryHint: .isDirectory) }
+
+    #if DEBUG
+    /// `--demo-downloads`: finished sample videos and songs to look at, in memory only (nothing is
+    /// fetched or saved, and the real list comes back at the next launch).
+    func showDemo() {
+        func item(_ id: String, _ title: String, _ author: String, _ duration: String, height: Int, mb: Int64) -> Item {
+            Item(summary: VideoSummary(id: id, title: title, author: author, channelId: nil, duration: duration,
+                                       thumbnail: "https://i.ytimg.com/vi/\(id)/mqdefault.jpg", views: nil, published: nil),
+                 height: height, state: .finished, progress: 1, bytes: mb * 1_000_000)
+        }
+        items = [
+            item("aqz-KE-bpKQ", "Big Buck Bunny 60fps 4K - Official Blender Foundation Short Film", "Blender", "10:35", height: 1080, mb: 412),
+            item("eRsGyueVLvQ", "Sintel - Open Movie by Blender Foundation", "Blender", "14:48", height: 720, mb: 236),
+            item("dQw4w9WgXcQ", "Rick Astley - Never Gonna Give You Up (Official Video)", "Rick Astley", "3:33", height: DownloadManager.audio, mb: 4),
+            item("kJQP7kiw5Fk", "Luis Fonsi - Despacito ft. Daddy Yankee", "Luis Fonsi", "4:42", height: DownloadManager.audio, mb: 6),
+            item("WxfZkMm3wcg", "Tears of Steel - Blender VFX Open Movie", "Blender", "12:14", height: 480, mb: 118),
+        ]
+    }
+    #endif
 
     private func load() {
         guard let data = try? Data(contentsOf: Self.indexURL),

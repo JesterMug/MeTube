@@ -13,6 +13,7 @@ import SwiftData
 ///   --demo-video <id>      open the watch page for a video
 ///   --demo-audio-only      that video as sound alone
 ///   --demo-download <id>   download a video at 360p (its comments are saved when it finishes)
+///   --demo-downloads       sample finished downloads (videos and songs) on the Downloads page, nothing saved
 ///   --demo-offline         act as if there were no connection (saved comments shown at once)
 ///   --demo-playlist <id>   open a playlist's page (music-mix: the mix)
 ///   --demo-channel <id>    open a channel's page

@@ -295,10 +295,35 @@ final class WatchModel {
     /// it stops there, and says so (Mac, iPhone and iPad try YouTube's own player first).
     private func stoppedPartWay() {
         Log.playback.notice("stream keeps stopping at \(Int(self.stall?.time ?? 0)) for \(self.summary.id); not reloading it again")
+        let route = details?.route
         playback?.stop(leaving: false)
         playback = nil
         details = nil
-        #if !os(tvOS)
+        #if os(tvOS)
+        // Only the HLS route plays in full here, with no YouTube player to hand over to. Turned down a
+        // moment ago, it may not be now: asked for once more, after a pause, before giving up.
+        if route != "hls", !askedForFullRoute, Self.forcedRoute == nil, let context = loadContext {
+            askedForFullRoute = true
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(3))
+                guard let self, self.problem == nil, self.playback == nil, self.details == nil else { return }
+                do {
+                    let fresh = try await YouTubeEngine.shared.video(self.summary.id, route: "hls", fresh: true)
+                    guard self.problem == nil, self.playback == nil, self.details == nil else { return }
+                    Log.playback.notice("HLS route came back for \(self.summary.id)")
+                    // A new start on it: its own hiccups get fetched again, as any stream's do.
+                    self.stall = nil
+                    self.refreshes = []
+                    try self.startSession(fresh, context: context, autoplay: true)
+                } catch {
+                    Log.playback.notice("HLS route still refused: \(error.localizedDescription, privacy: .public)")
+                    guard self.playback == nil, self.details == nil else { return }
+                    self.fail(.stoppedPartWay)
+                }
+            }
+            return
+        }
+        #else
         if let loadContext {
             startEmbedded(context: loadContext, autoplay: true)
             return
@@ -306,6 +331,10 @@ final class WatchModel {
         #endif
         fail(.stoppedPartWay)
     }
+    #if os(tvOS)
+    /// The HLS route was asked for again after the others stopped part way (once a viewing).
+    @ObservationIgnored private var askedForFullRoute = false
+    #endif
 
     /// Try Again after it couldn't play: from the start, on every route.
     func prepareRetry() {
@@ -313,6 +342,9 @@ final class WatchModel {
         failedRoutes = []
         refreshes = []
         stall = nil
+        #if os(tvOS)
+        askedForFullRoute = false
+        #endif
         details = nil
         // Tried again from the start: nothing held from before.
         for kind in ["video", "extras"] { RequestCache.shared.forget("\(kind)|\(summary.id)") }
@@ -421,7 +453,11 @@ final class WatchModel {
 
     private func fetchDetails() async throws -> VideoDetails {
         if failedRoutes.isEmpty, Self.forcedRoute == nil, Self.avoidedRoutes.isEmpty, let ready = await NextVideo.shared.take(summary.id) { return ready }
-        return try await YouTubeEngine.shared.video(summary.id, avoid: failedRoutes + Self.avoidedRoutes, route: Self.forcedRoute)
+        let details = try await YouTubeEngine.shared.video(summary.id, avoid: failedRoutes + Self.avoidedRoutes, route: Self.forcedRoute)
+        if !details.skippedRoutes.isEmpty {
+            Log.playback.notice("route \(details.route ?? "-", privacy: .public) for \(self.summary.id), passed over \(details.skippedRoutes.joined(separator: "; "), privacy: .public)")
+        }
+        return details
     }
 
     private func loadNow(context: ModelContext, autoplay: Bool) async {
@@ -736,9 +772,11 @@ struct WatchView: View {
     private func offerUpNext() {
         guard let session = model.playback else { return }
         session.autoplayChanged = { autoplayRevision += 1 }
-        guard let next = model.upNext else { session.upNext = nil; return }
+        // Autoplay off and nothing queued: Up Next's first video is still suggested, at the end.
+        let autoplays = model.upNext != nil
+        guard let next = model.upNext ?? model.upNextList.first(where: { $0.id != model.summary.id }) else { session.upNext = nil; return }
         let others = model.upNextList.filter { $0.id != next.id && $0.id != model.summary.id }
-        session.upNext = PlaybackSession.UpNext(video: next, others: Array(others.prefix(4)), play: { video in playNext(video) },
+        session.upNext = PlaybackSession.UpNext(video: next, others: Array(others.prefix(4)), autoplays: autoplays, play: { video in playNext(video) },
                                                 closed: { [weak session] in session?.proposalShowing = false })
     }
 

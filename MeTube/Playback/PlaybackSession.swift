@@ -1550,10 +1550,13 @@ final class PlaybackSession {
 
     /// What plays after this one (set by the video's page): near the end the player offers it, the
     /// video shrinking into a corner beside it, with a countdown and other choices (`TVUpNextProposal`),
-    /// as the TV app does. Nil with Autoplay off and nothing queued.
+    /// as the TV app does. With Autoplay off and nothing queued, it's only a suggestion: offered as the
+    /// video ends, with no countdown.
     struct UpNext {
         let video: VideoSummary
         let others: [VideoSummary]
+        /// Plays by itself when the countdown runs out (false: only if chosen).
+        var autoplays = true
         let play: (VideoSummary) -> Void
         /// The screen closed without the countdown's video (Cancel, or another chosen).
         var closed: () -> Void = {}
@@ -1574,10 +1577,14 @@ final class PlaybackSession {
             if item.nextContentProposal != nil { item.nextContentProposal = nil }
             return
         }
-        if item.nextContentProposal?.title == next.video.displayTitle { return }
-        let proposal = AVContentProposal(contentTimeForTransition: CMTime(seconds: length - Self.proposalLead, preferredTimescale: 600),
+        if let offered = item.nextContentProposal, offered.title == next.video.displayTitle,
+           offered.automaticAcceptanceInterval.isNaN != next.autoplays { return }
+        // Only a suggestion: at the end, as YouTube's end screen is, rather than ahead of it.
+        let lead = next.autoplays ? Self.proposalLead : 1
+        let proposal = AVContentProposal(contentTimeForTransition: CMTime(seconds: length - lead, preferredTimescale: 600),
                                          title: next.video.displayTitle, previewImage: nil)
-        proposal.automaticAcceptanceInterval = Self.proposalLead
+        // (Left as it is, NaN: never accepted by itself.)
+        if next.autoplays { proposal.automaticAcceptanceInterval = Self.proposalLead }
         item.nextContentProposal = proposal
     }
 
@@ -1603,7 +1610,7 @@ final class PlaybackSession {
     /// The video ended with the Up Next screen still counting down: the next one now, as Play Now
     /// would (one way on, and the screen closes with it). False when the screen isn't up.
     func acceptShowingProposal() -> Bool {
-        guard proposalShowing, let proposal = controller?.contentProposalViewController else { return false }
+        guard proposalShowing, upNext?.autoplays == true, let proposal = controller?.contentProposalViewController else { return false }
         handOverToNext()
         proposal.dismissContentProposal(for: .accept, animated: true)
         return true

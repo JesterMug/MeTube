@@ -804,7 +804,8 @@ private struct TVUpNextScreen: View {
                             Button(action: playNow) { Label("Play Now", systemImage: "play.fill") }
                                 .actionButtonStyle(prominent: .metubeRed)
                                 .focused($onPlayNow)
-                            Button(action: cancel) { Text("Cancel") }
+                            // (Nothing's counting down when it's only a suggestion: there's nothing to cancel.)
+                            Button(action: cancel) { Text(upNext.autoplays ? "Cancel" : "Close") }
                                 .actionButtonStyle()
                         }
                         .padding(.top, 8)

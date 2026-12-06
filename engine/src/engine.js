@@ -417,6 +417,8 @@ const DEFINITIVE = /\bprivate\b|\bunavailable\b|been removed|no longer available
 async function video({ id, avoid = [], route: only }) {
   const routes = only ? [only] : ROUTES.filter((r) => !avoid.includes(r));
   let info, route, lastError;
+  // Why each route passed over was, for the app's log ("hls: no HLS manifest").
+  const skipped = [];
   for (const r of routes) {
     try {
       const candidate = await infoFor(id, r);
@@ -424,11 +426,13 @@ async function video({ id, avoid = [], route: only }) {
       if (status?.status && status.status !== 'OK') {
         lastError = new Error(status.reason || `Video is not playable (${status.status})`);
         if (DEFINITIVE.test(lastError.message)) throw lastError;
+        skipped.push(`${r}: ${lastError.message}`);
         continue;
       }
       const sd = candidate.streaming_data;
       if (!sd?.hls_manifest_url && ![...(sd?.formats || []), ...(sd?.adaptive_formats || [])].some((f) => f.url)) {
         lastError = new Error('No playable streams');
+        skipped.push(`${r}: ${lastError.message}`);
         continue;
       }
       info = candidate; route = r;
@@ -436,6 +440,7 @@ async function video({ id, avoid = [], route: only }) {
     } catch (e) {
       lastError = e;
       if (DEFINITIVE.test(e?.message ?? '')) break;
+      skipped.push(`${r}: ${e?.message ?? e}`);
     }
   }
   if (!info) throw lastError ?? new Error('This video can\'t be played right now.');
@@ -444,6 +449,7 @@ async function video({ id, avoid = [], route: only }) {
   return {
     id,
     route,
+    skipped,
     title: b.title || '',
     author: b.author ?? null,
     channelId: b.channel_id ?? null,

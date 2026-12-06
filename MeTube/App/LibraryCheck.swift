@@ -332,6 +332,19 @@ extension EngineCheck {
                 let audioOnly = HLSSource.audioOnlyMaster(from: twoAudio, relativeTo: URL(string: "https://a/")!) ?? ""
                 expect("audio only: the full-quality sound", [audioOnly.contains("https://a/full\n"), audioOnly.contains("GROUP-ID=\"233\""), audioOnly.contains("mp4a.40.2")],
                        [true, false, true])
+                // Streams that become encrypted part way (no source details in the link) go, with the variants using them.
+                let locking = ["#EXTM3U",
+                               "#EXT-X-MEDIA:URI=\"https://a/234/sgoap/x\",TYPE=AUDIO,GROUP-ID=\"234\",NAME=\"Default\",DEFAULT=YES",
+                               "#EXT-X-MEDIA:URI=\"https://a/295/playlist_type/DVR\",TYPE=AUDIO,GROUP-ID=\"295\",NAME=\"Default\",DEFAULT=YES",
+                               "#EXT-X-STREAM-INF:BANDWIDTH=2,CODECS=\"avc1.4D401F,mp4a.40.2\",RESOLUTION=1280x720,AUDIO=\"234\"", "https://a/232/sgovp/x",
+                               "#EXT-X-STREAM-INF:BANDWIDTH=3,CODECS=\"avc1.4D401F,mp4a.40.2\",RESOLUTION=1280x720,AUDIO=\"234\"", "https://a/288/playlist_type/DVR",
+                               "#EXT-X-STREAM-INF:BANDWIDTH=4,CODECS=\"vp09.00.31.08,mp4a.40.2\",RESOLUTION=1280x720,AUDIO=\"295\"", "https://a/609/sgovp/y"].joined(separator: "\n")
+                let unlocked = HLSSource.withoutLockedStreams(locking)
+                expect("streams: ones that lock part way are left out",
+                       [unlocked.contains("a/232/"), unlocked.contains("a/288/"), unlocked.contains("a/609/"), unlocked.contains("GROUP-ID=\"295\""),
+                        HLSSource.audioOnlyMaster(from: HLSSource.preferOriginalAudio(locking), relativeTo: URL(string: "https://a/")!)?.contains("https://a/234/sgoap/x\n") ?? false,
+                        HLSSource.withoutLockedStreams(twoAudio) == twoAudio],
+                       [true, false, false, false, true, true])
                 #if os(iOS)
                 let ladder = ["#EXTM3U", "#EXT-X-STREAM-INF:BANDWIDTH=1,CODECS=\"avc1.64002A\",RESOLUTION=1920x1080", "https://a/1080h264",
                               "#EXT-X-STREAM-INF:BANDWIDTH=2,CODECS=\"vp09.02.41.10\",RESOLUTION=1920x1080", "https://a/1080hdr",

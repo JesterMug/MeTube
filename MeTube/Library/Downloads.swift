@@ -222,7 +222,8 @@ final class DownloadManager: NSObject {
             } else {
                 let asset = AVURLAsset(url: master)
                 configuration = AVAssetDownloadConfiguration(asset: asset, title: details.title)
-                let text = (try? await PrivateNetwork.session.data(from: master)).map { String(decoding: $0.0, as: UTF8.self) } ?? ""
+                // (Only streams that stay clear to the end are chosen from.)
+                let text = (try? await PrivateNetwork.session.data(from: master)).map { HLSSource.withoutLockedStreams(String(decoding: $0.0, as: UTF8.self)) } ?? ""
                 let chosen = await DownloadCodec.qualifier(of: asset, master: text, height: height)
                 guard item(video.id) != nil else { return }  // cancelled meanwhile
                 configuration.primaryContentConfiguration.variantQualifiers = [chosen ?? AVAssetVariantQualifier(

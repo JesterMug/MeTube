@@ -241,6 +241,7 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
     /// The sound to transcribe (`DeviceCaptions`): the smallest audio stream (speech needs no more,
     /// and it's a third of the data), its default rendition, and the language YouTube gives for it.
     static func speechAudio(in master: String, relativeTo base: URL) -> (url: URL, language: String?)? {
+        let master = withoutLockedStreams(master)
         let renditions = master.components(separatedBy: "\n").filter { $0.hasPrefix("#EXT-X-MEDIA:") && $0.contains("TYPE=AUDIO") && $0.contains("URI=") }
         /// The lowest-bandwidth variant using each audio group.
         var bandwidth: [String: Int] = [:]
@@ -447,9 +448,46 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
         return out
     }
 
+    /// Some videos' playlists also list streams that become encrypted part way (FairPlay, from about
+    /// the first minute: only YouTube's own apps have the key), sound and picture both. Playing one, the
+    /// video stops there with a format error. Their links lack what YouTube puts in every clear
+    /// stream's (`sgovp`, `sgoap`: the source format's details), so where some streams have that, the
+    /// rest go: audio groups, and the variants that are, or use, one of them. Nothing changes where
+    /// none has it (a live stream), or if no variant would be left.
+    static func withoutLockedStreams(_ master: String) -> String {
+        let lines = master.components(separatedBy: "\n")
+        func isClear(_ url: String) -> Bool { url.contains("/sgovp/") || url.contains("/sgoap/") }
+        let audio = lines.filter { $0.hasPrefix("#EXT-X-MEDIA:") && $0.contains("TYPE=AUDIO") }
+        var lockedGroups: Set<String> = []
+        for line in audio {
+            if let uri = attribute("URI", in: Substring(line)), !isClear(uri), let group = attribute("GROUP-ID", in: Substring(line)) { lockedGroups.insert(group) }
+        }
+        let anyClear = lines.contains { $0.hasPrefix("https://") && isClear($0) } || audio.contains { attribute("URI", in: Substring($0)).map(isClear) ?? false }
+        guard anyClear else { return master }
+        var kept: [String] = []
+        var index = 0
+        while index < lines.count {
+            let line = lines[index]
+            if line.hasPrefix("#EXT-X-MEDIA:"), line.contains("TYPE=AUDIO"), let group = attribute("GROUP-ID", in: Substring(line)), lockedGroups.contains(group) {
+                index += 1; continue
+            }
+            if line.hasPrefix("#EXT-X-STREAM-INF:"), index + 1 < lines.count {
+                let url = lines[index + 1]
+                let usesLocked = attribute("AUDIO", in: Substring(line)).map(lockedGroups.contains) ?? false
+                if (url.hasPrefix("https://") && !isClear(url)) || usesLocked { index += 2; continue }
+            }
+            kept.append(line)
+            index += 1
+        }
+        guard kept.contains(where: { $0.hasPrefix("#EXT-X-STREAM-INF:") }) else { return master }
+        return kept.joined(separator: "\n")
+    }
+
     /// YouTube lists auto-dubbed audio tracks with AUTOSELECT=YES, so AVPlayer may pick one that matches
     /// the system language. Make the original track the default; the others stay in the audio menu.
+    /// (Every use of a master goes through here first, so streams that lock part way are left out too.)
     static func preferOriginalAudio(_ master: String) -> String {
+        let master = withoutLockedStreams(master)
         let lines = master.components(separatedBy: "\n")
         func isAudio(_ line: String) -> Bool { line.hasPrefix("#EXT-X-MEDIA:") && line.contains("TYPE=AUDIO") }
         func isOriginal(_ line: String) -> Bool {

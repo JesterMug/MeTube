@@ -59,12 +59,15 @@ final class StreamWatch {
         observers = [
             NotificationCenter.default.addObserver(forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: item, queue: .main) { [weak self] note in
                 let trouble = Trouble.of(note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error)
+                let error = note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? NSError
+                Log.playback.notice("stream failed to play to its end: \(error?.domain ?? "-", privacy: .public) \(error?.code ?? 0)")
                 MainActor.assumeIsolated { self?.report(trouble == .failed ? .cutOff : trouble) }
             },
             // The rest of it missing: said to have ended, part-way.
             NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main) { [weak self] note in
                 MainActor.assumeIsolated {
                     guard let self, let item = self.player.currentItem, self.endedEarly(item) else { return }
+                    Log.playback.notice("stream ended at \(Int(item.currentTime().seconds)) of \(Int(self.length ?? 0))")
                     self.report(.cutOff)
                 }
             },

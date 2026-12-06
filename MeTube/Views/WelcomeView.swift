@@ -227,6 +227,12 @@ struct WelcomeView: View {
             Feature(symbol: "square.stack.fill", color: .pink, title: "A mix for the moment",
                     detail: "Songs for the time of day and your mood.", since: "0.41.0"),
         ]
+        newest.insert(Feature(symbol: "play.circle.fill", color: .red, title: "Plays to the end",
+                              detail: "Some videos that stopped about a minute in now play through.", since: "0.43.0"), at: 0)
+        #if os(tvOS)
+        newest.insert(Feature(symbol: "rectangle.stack.fill", color: .indigo, title: "What's next, at the end",
+                              detail: "With Autoplay off, videos to watch next show when one ends.", since: "0.43.0"), at: 1)
+        #endif
         #if !os(tvOS)
         newest.insert(Feature(symbol: "music.note.house.fill", color: .pink, title: "Your Apple Music in mixes",
                               detail: "With your Apple Music library on, mixes bring in songs you love there, and what you play most counts.",

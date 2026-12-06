@@ -109,12 +109,15 @@ struct VideoDetails: Codable {
     let formats: [StreamFormat]
     /// Which of the engine's playback routes these streams came from ("hls", "pot", "ios", "tv").
     var route: String? = nil
+    /// The routes passed over for it, and why ("hls: no HLS manifest"), for the log.
+    var skippedRoutes: [String] = []
     var captions: [CaptionTrack] = []
     /// Preview frames for scrubbing.
     var storyboard: Storyboard?
 
     private enum CodingKeys: String, CodingKey {
         case id, title, author, channelId, description, lengthSeconds, viewCount, isLive, hlsManifestUrl, formats, captions, storyboard, route
+        case skippedRoutes = "skipped"
     }
 
     init(from decoder: Decoder) throws {
@@ -132,6 +135,7 @@ struct VideoDetails: Codable {
         captions = try c.decodeIfPresent([CaptionTrack].self, forKey: .captions) ?? []
         storyboard = try c.decodeIfPresent(Storyboard.self, forKey: .storyboard)
         route = try c.decodeIfPresent(String.self, forKey: .route)
+        skippedRoutes = try c.decodeIfPresent([String].self, forKey: .skippedRoutes) ?? []
     }
 }
 

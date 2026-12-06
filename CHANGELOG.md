@@ -1,0 +1,97 @@
+# Changelog
+
+What each version of KoTube brought, as told in the app's What's New. Fixes and smaller changes are in the commit history.
+
+## 0.43.0
+
+- **Your Apple Music in mixes.** With your Apple Music library on, mixes bring in songs you love there, and what you play most counts.
+- **Downloads, sorted.** Videos and music each have their own section. Swipe left on one to delete it.
+
+## 0.42.1
+
+- **Comments offline.** Downloads keep the top comments and replies, to read without a connection.
+
+## 0.42.0
+
+- **Mark as Watched.** Hold a video in Continue Watching to mark it watched.
+- **Two mixes for the moment.** Your mixes are in Continue Listening, with a second in another mood. Remove any song you don't want.
+- **Steadier and lighter.** Many fixes for playback, syncing and Apple TV.
+- **History, day by day.** A video watched on several days is under each, with the time you spent.
+- **GIFs in comments.** GIFs and pictures posted in comments now show.
+- **More or less, your call.** See what you asked more or less of in What KoTube Knows, and remove any.
+
+## 0.41.0
+
+- **Up Next knows music.** After a song comes its radio, and Audio Only carries on.
+- **A mix for the moment.** Songs for the time of day and your mood.
+- **Made for you.** KoTube learns what you like. See what it knows, and ask for more or less.
+- **Pick for Me understands you.** Ask for a mood or a subject: picks go by what a video is.
+- **What you were into.** Recap shows the subjects of your year.
+- **Continue from Apple TV.** Carry on with what's playing on your Apple TV, from the same moment.
+- **Smaller downloads, Data Saver.** Downloads take less space at the same quality, and Data Saver cuts data away from Wi-Fi.
+- **Time Sensitive alerts.** Choose the channels whose new videos can break through a Focus.
+- **Continue on iPhone.** What's playing here can carry on on your iPhone, iPad or Mac.
+
+## 0.40.0
+
+- **Playlists you can arrange.** Swipe a video to remove it, move it to the top or play it next, or tap Edit to drag videos into order.
+- **Your week in History.** See how long you've watched this week, day by day, and swipe away anything you'd rather forget.
+- **Your year at a glance.** Recap shows your year, then each month and the channel you watched most. What you watched on YouTube before KoTube counts too.
+- **Pick up where you left off.** The video you started last is at the top of Home, with new uploads from your channels just below.
+- **Playlists as a list.** Drag videos into the order you want, or sort them by title, channel, length or date added.
+- **Your week and your year.** History shows this week's watching and what you left unfinished. Recap shows a year at a time, month by month.
+- **A new look on Apple TV.** Press left to open the sidebar: who's watching is at the top, and each part of your library is a click away.
+- **A fuller Recap.** What you watched on YouTube before KoTube now counts, timed from each video's length.
+- **Search for channels and playlists.** Choose Videos, Channels or Playlists for your results, and add a playlist you find to your library.
+- **The quality you pick stays.** Choose a quality in the player and the video plays at it all the way through.
+- **Private in iCloud.** Your library's titles, channels and names are end-to-end encrypted in iCloud. Encrypted DNS is in Settings too.
+
+## 0.30.7
+
+- **Autoplay that moves on.** What plays next is chosen by what you watch, like and have saved, and never the same song again from another channel.
+- **Your colour, your app.** The colour you pick for your profile is the app's colour too.
+- **Next, in the player.** Skip to what's coming up, whether it's queued, in a playlist or Autoplay's pick.
+
+## 0.30.6
+
+- **Top Picks tuned to you.** Your likes count now, and clickbait from outside your channels stays out.
+- **A Recap you can watch.** Videos play in a small picture as their cards go by, and each card keeps its own time.
+- **Descriptions you can tap.** Links, @channels, hashtags and timestamps in a description all work.
+- **Playlists show how long they run.** Every playlist has its total, imported ones too.
+- **A Recap personality that's really you.** Thirty personalities, from what you watch as well as how. Tap yours to see exactly why.
+- **KoTube in Spotlight and Siri.** Your playlists, channels and videos turn up in Spotlight, and Siri knows which video, channel or playlist is on screen.
+- **Pick for Me that listens.** Say what you're in the mood for and it looks through everything you've saved, and tells you when nothing fits.
+- **Cooler and smoother.** Lighter on the battery while a video plays, and steadier scrolling through History and Home.
+- **Imports you can follow.** Importing from YouTube shows how far along it is, and the app stays usable throughout.
+- **A tidier Search.** Filters float over the results and step aside as you scroll, and topics no longer mix unrelated channels in.
+- **Hold a video to see it in full.** The whole title, the channel, and why it was picked for you.
+- **Music as audio.** Download a song as sound alone at its best quality, and Audio Only now plays the best audio too.
+- **Start afresh.** Settings can write your Recap again, or empty a profile and keep its name and picture.
+
+## 0.3.5
+
+- **Playlists that play like playlists.** Start from any video and the rest follow, with the list and your place in it on the watch page. Shuffle and repeat too.
+- **Shared playlists.** Share a playlist and keep it together: invite people with a link, and everyone sees videos as they're added.
+- **Continue Listening, and Found on Apple Music.** The music you played lately has its own row on Home, and a song's page links to the same song in Apple Music.
+- **Replay, and a clearer History.** A finished video offers Replay, History says which videos you left unfinished, and every list can be searched.
+- **More to ask Siri.** Play a playlist, open a channel, save or like what's playing, or ask how much you've watched this week.
+
+## 0.3.4
+
+- **New widgets.** Top Picks, New from Your Channels and your Recap join Continue Watching and Watch Later, all redesigned around the artwork.
+- **A Recap that knows its music.** Music and podcasts have their own cards, each card plays the sound of what it's about, and there are fifteen personalities to land on.
+- **Your profile, your picture.** Give your profile a name, and move and scale its photo. It follows you to every device.
+
+## 0.3.3
+
+- **Top Picks for You.** A row of picks on Home, from your channels and beyond them.
+
+## 0.3.0
+
+- **Your Recap.** Your year and every month, told in cards: top channels, favourite videos and your viewing personality.
+- **Profiles.** Everyone at home gets their own subscriptions, history, playlists and recommendations.
+- **Browse.** Topics from what you watch, on the Search page before you search.
+- **A smarter library.** Find something you watched by describing it, and let Pick for Me choose from Watch Later.
+- **Audio Only and a sleep timer.** Listen without the picture, and let a video fade out when it's time to stop.
+- **Stay in sync with YouTube.** Import from Google Takeout again to catch up, Music Library included, and back up your whole library.
+- **New-video notifications.** Turn on the bell for a channel to hear when it posts.

@@ -1,0 +1,43 @@
+name: Bug report
+description: Something doesn't work as it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Device
+      multiple: true
+      options: [iPhone, iPad, Mac, Apple TV]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: KoTube version
+      description: Settings shows it, for example KoTube 0.43.0. Add the TestFlight build number if you know it.
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: OS version
+      placeholder: iOS 27.2
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to make it happen again
+      placeholder: |
+        1. Open …
+        2. Tap …
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots, video IDs or logs
+      description: Leave out anything personal, such as your history or account details.

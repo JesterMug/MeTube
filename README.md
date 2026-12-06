@@ -2,11 +2,36 @@
 
 A native YouTube player for iPhone, iPad, Mac and Apple TV, written in SwiftUI. You don't need a Google account. Your subscriptions, history and playlists stay in your own iCloud. On your devices the app is called **KoTube**.
 
+[![CI](https://github.com/JesterMug/MeTube-YouTube-Player/actions/workflows/ci.yml/badge.svg)](https://github.com/JesterMug/MeTube-YouTube-Player/actions/workflows/ci.yml)
+![Platforms](https://img.shields.io/badge/platforms-iOS%20%7C%20iPadOS%20%7C%20macOS%20%7C%20tvOS%2027-blue)
+![Swift](https://img.shields.io/badge/Swift-6-orange)
+![Licence](https://img.shields.io/badge/licence-GPL--3.0-green)
+
 <p align="center">
-  <img src="docs/screenshots/iphone-downloads.png" width="260" alt="Downloads on iPhone, with Videos and Music sections">
-  &nbsp;
-  <img src="docs/screenshots/ipad-downloads.png" width="420" alt="Downloads on iPad">
+  <img src="docs/screenshots/mac-home.jpg" width="820" alt="Home on Mac, with Continue Watching, Top Picks and the sidebar">
 </p>
+
+## Screenshots
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/iphone-home.jpg" width="200" alt="Home on iPhone"><br><sub>Home</sub></td>
+    <td align="center"><img src="docs/screenshots/iphone-watch.jpg" width="200" alt="Watching a video on iPhone"><br><sub>Watching</sub></td>
+    <td align="center"><img src="docs/screenshots/iphone-search.jpg" width="200" alt="Search with Browse topics"><br><sub>Search and Browse</sub></td>
+    <td align="center"><img src="docs/screenshots/iphone-recap.jpg" width="200" alt="A Recap card"><br><sub>Recap</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/iphone-history.jpg" width="200" alt="History by day, with this week's time"><br><sub>History</sub></td>
+    <td align="center"><img src="docs/screenshots/iphone-downloads.jpg" width="200" alt="Downloads in Videos and Music sections"><br><sub>Downloads</sub></td>
+    <td align="center" colspan="2"><img src="docs/screenshots/ipad-home.jpg" width="420" alt="Home on iPad"><br><sub>iPad</sub></td>
+  </tr>
+  <tr>
+    <td align="center" colspan="2"><img src="docs/screenshots/ipad-watch.jpg" width="410" alt="Watching on iPad, with chapters, comments and Up Next"><br><sub>Watching on iPad</sub></td>
+    <td align="center" colspan="2"><img src="docs/screenshots/tv-home.jpg" width="410" alt="Home on Apple TV"><br><sub>Apple TV</sub></td>
+  </tr>
+</table>
+
+<sub>Screens show sample data from the app's demo mode.</sub>
 
 ## What it does
 
@@ -113,6 +138,13 @@ cd Packages/KoTubeUnderstanding && swift test
 - Your library lives on your devices and in your own private iCloud database, with its fields encrypted. Nobody else, including the developer, can read it.
 - Apple Intelligence features run on the device.
 - Requests go to YouTube for videos and to SponsorBlock, DeArrow and Return YouTube Dislike for their features. Those services see the video IDs being looked up.
+
+## More
+
+- [CHANGELOG](CHANGELOG.md): what each version brought.
+- [CONTRIBUTING](CONTRIBUTING.md): how changes are made and checked.
+- [SECURITY](SECURITY.md): reporting a problem, and what's protected.
+- CI builds every platform and runs the tests on each push. Dependabot keeps the engine's packages current.
 
 ## Licence
 

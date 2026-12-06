@@ -349,9 +349,9 @@ enum DemoLaunch {
     @MainActor static func seedContinue(_ context: ModelContext) {
         guard CommandLine.arguments.contains("--demo-continue") else { return }
         let videos: [(id: String, title: String, channel: String, channelId: String, length: Int)] = [
-            ("WxfZkMm3wcg", "Tears of Steel - Blender VFX Open Movie", "Blender", "UCSMOQeBJ2RAnuFungnQOxLg", 734),
-            ("eRsGyueVLvQ", "Sintel - Open Movie by Blender Foundation", "Blender", "UCSMOQeBJ2RAnuFungnQOxLg", 888),
             ("aqz-KE-bpKQ", "Big Buck Bunny 60fps 4K - Official Blender Foundation Short Film", "Blender", "UCSMOQeBJ2RAnuFungnQOxLg", 635),
+            ("eRsGyueVLvQ", "Sintel - Open Movie by Blender Foundation", "Blender", "UCSMOQeBJ2RAnuFungnQOxLg", 888),
+            ("WxfZkMm3wcg", "Tears of Steel - Blender VFX Open Movie", "Blender", "UCSMOQeBJ2RAnuFungnQOxLg", 734),
             ("jNQXAC9IVRw", "Me at the zoo", "jawed", "UC4QobU6STFB0P71PMvOGN5A", 19),
         ]
         for (index, video) in videos.enumerated() {

@@ -1,0 +1,21 @@
+name: Idea
+description: Something KoTube could do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you'd like
+      description: What you want to do, and where in the app you'd look for it.
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Device
+      multiple: true
+      options: [iPhone, iPad, Mac, Apple TV, All]
+  - type: textarea
+    id: why
+    attributes:
+      label: Why it matters

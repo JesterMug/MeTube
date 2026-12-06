@@ -2,7 +2,7 @@
 
 ## Reporting a problem
 
-Please don't put the details in an issue. Message the repository owner, [@JesterMug](https://github.com/JesterMug), directly instead. Include what's affected, how to reproduce it, and which version (shown in Settings).
+Please don't open a public issue. Use [a private security report](https://github.com/JesterMug/MeTube/security/advisories/new) instead. Include what's affected, how to reproduce it, and which version (shown in Settings).
 
 You'll get a reply within a week. A fix goes out in the next TestFlight build.
 

@@ -2,7 +2,7 @@
 
 A native YouTube player for iPhone, iPad, Mac and Apple TV, written in SwiftUI. You don't need a Google account. Your subscriptions, history and playlists stay in your own iCloud. On your devices the app is called **KoTube**.
 
-[![CI](https://github.com/JesterMug/MeTube-YouTube-Player/actions/workflows/ci.yml/badge.svg)](https://github.com/JesterMug/MeTube-YouTube-Player/actions/workflows/ci.yml)
+[![CI](https://github.com/JesterMug/MeTube/actions/workflows/ci.yml/badge.svg)](https://github.com/JesterMug/MeTube/actions/workflows/ci.yml)
 ![Platforms](https://img.shields.io/badge/platforms-iOS%20%7C%20iPadOS%20%7C%20macOS%20%7C%20tvOS%2027-blue)
 ![Swift](https://img.shields.io/badge/Swift-6-orange)
 ![Licence](https://img.shields.io/badge/licence-GPL--3.0-green)

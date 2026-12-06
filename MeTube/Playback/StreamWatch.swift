@@ -33,6 +33,9 @@ final class StreamWatch {
     private var waiting: Task<Void, Never>?
     private var isRefused = false
     private var isBusy = false
+    /// When the server refused this item's requests, lately. The player asks again by itself, and can
+    /// play the few seconds it has over and over meanwhile, never waiting long enough to be noticed.
+    private var refusals: [Date] = []
 
     /// Not arriving at all for this long, with a connection: fetched again.
     static let patience: TimeInterval = 9
@@ -51,6 +54,7 @@ final class StreamWatch {
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
         isRefused = false
         isBusy = false
+        refusals = []
         stopWaiting()
         observers = [
             NotificationCenter.default.addObserver(forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: item, queue: .main) { [weak self] note in
@@ -109,7 +113,15 @@ final class StreamWatch {
     private func logged(_ code: Int, _ comment: String) {
         Log.playback.notice("stream log \(code, privacy: .public) \(comment, privacy: .public)")
         if code == -16845 || comment.contains("429") { isBusy = true }
-        if Self.isRefusal(code, comment) { isRefused = true }
+        if Self.isRefusal(code, comment) {
+            isRefused = true
+            refusals = refusals.filter { $0.timeIntervalSinceNow > -20 } + [.now]
+            // Refused again and again: its links are no good, whatever the player is doing.
+            if refusals.count >= 3 {
+                refusals = []
+                return report(isBusy ? .busy : .refused)
+            }
+        }
         if isRefused, player.timeControlStatus == .waitingToPlayAtSpecifiedRate { startWaiting() }
     }
 
@@ -149,7 +161,7 @@ final class StreamWatch {
                 guard Connection.isUp else { quiet = 0; continue }
                 let now = await self.arrived()
                 guard !Task.isCancelled else { return }
-                // Slow, but coming.
+                        // Slow, but coming.
                 if now > last + 30_000 { quiet = 0 } else { quiet += 1 }
                 last = now
                 if quiet >= (self.isRefused ? Self.refusedPatience : Self.patience) {

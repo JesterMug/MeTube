@@ -28,6 +28,7 @@ import SwiftData
 ///   --demo-started <n>     the n newest Watch Later videos, started and left part way
 ///   --hang-log             print every time the main thread stalls for over a quarter of a second
 ///   --demo-embedded        play every video in YouTube's embedded player (normally only ones KoTube can't finish)
+///   --demo-avoid <routes>  skip these stream routes (comma-separated), as when YouTube refuses them
 ///   --demo-picture-outage <s> pictures fail for that many seconds after launch (placeholders, recovery)
 ///   --window-shot <png>    Mac: after --window-shot-after seconds (default 10), save the window as a
 ///                          picture and quit (works with the display asleep, unlike screencapture)

@@ -203,6 +203,15 @@ final class WatchModel {
         #endif
     }
 
+    /// DEBUG `--demo-avoid hls`: these routes are skipped, as when YouTube refuses them.
+    private static var avoidedRoutes: [String] {
+        #if DEBUG
+        DemoLaunch.value("--demo-avoid")?.split(separator: ",").map(String.init) ?? []
+        #else
+        []
+        #endif
+    }
+
     /// DEBUG `--demo-route <name>`: play every video through that route only.
     private static var forcedRoute: String? {
         #if DEBUG
@@ -282,10 +291,28 @@ final class WatchModel {
     }
     #endif
 
+    /// YouTube keeps stopping the stream at the same place, or there's no other way of getting it left:
+    /// it stops there, and says so (Mac, iPhone and iPad try YouTube's own player first).
+    private func stoppedPartWay() {
+        Log.playback.notice("stream keeps stopping at \(Int(self.stall?.time ?? 0)) for \(self.summary.id); not reloading it again")
+        playback?.stop(leaving: false)
+        playback = nil
+        details = nil
+        #if !os(tvOS)
+        if let loadContext {
+            startEmbedded(context: loadContext, autoplay: true)
+            return
+        }
+        #endif
+        fail(.stoppedPartWay)
+    }
+
     /// Try Again after it couldn't play: from the start, on every route.
     func prepareRetry() {
         problem = nil
         failedRoutes = []
+        refreshes = []
+        stall = nil
         details = nil
         // Tried again from the start: nothing held from before.
         for kind in ["video", "extras"] { RequestCache.shared.forget("\(kind)|\(summary.id)") }
@@ -303,6 +330,11 @@ final class WatchModel {
     /// When the stream was last fetched again, and where it had got to.
     @ObservationIgnored private var refreshes: [(at: Date, time: Double)] = []
     @ObservationIgnored private var refreshing = false
+    /// Where the stream last stopped, on any route, and how many times in a row it has stopped there.
+    @ObservationIgnored private var stall: (time: Double, count: Int)?
+    /// Stopped this often at the same place: YouTube has cut it off there (its other routes too), and
+    /// reloading only replays the seconds before it.
+    private static let stallLimit = 3
 
     /// The stream went wrong while playing. Its links are fetched again first, and it carries on from
     /// the same moment; only if that doesn't help is another way of getting it tried.
@@ -310,6 +342,15 @@ final class WatchModel {
         guard !isOffline, !refreshing, let playback, let route = details?.route else { return }
         let time = playback.time
         Log.playback.notice("stream \(trouble.rawValue, privacy: .public) at \(Int(time)) on \(route, privacy: .public)")
+        // (Too many requests is about this connection, not this place in the video.)
+        if trouble != .busy {
+            if let last = stall, abs(time - last.time) < 20 {
+                stall = (max(time, last.time), last.count + 1)
+            } else {
+                stall = (time, 1)
+            }
+            if let stall, stall.count >= Self.stallLimit { return stoppedPartWay() }
+        }
         refreshes.removeAll { Date.now.timeIntervalSince($0.at) > 600 }
         // Fetched again and no further: it's the route.
         let helped = trouble == .busy || refreshes.last.map { abs(time - $0.time) > 8 } ?? true
@@ -346,7 +387,8 @@ final class WatchModel {
 
     /// Reload on the next route, carrying on from the same point.
     private func tryNextRoute() {
-        guard !isOffline, let route = details?.route, !failedRoutes.contains(route), let context = loadContext else { return }
+        guard !isOffline else { return }
+        guard let route = details?.route, !failedRoutes.contains(route), let context = loadContext else { return stoppedPartWay() }
         Log.playback.notice("route \(route, privacy: .public) failed for \(self.summary.id); trying the next one")
         failedRoutes.append(route)
         let wasPlaying = playback?.isPlaying ?? true
@@ -378,8 +420,8 @@ final class WatchModel {
     @ObservationIgnored private var loading: Task<Void, Never>?
 
     private func fetchDetails() async throws -> VideoDetails {
-        if failedRoutes.isEmpty, Self.forcedRoute == nil, let ready = await NextVideo.shared.take(summary.id) { return ready }
-        return try await YouTubeEngine.shared.video(summary.id, avoid: failedRoutes, route: Self.forcedRoute)
+        if failedRoutes.isEmpty, Self.forcedRoute == nil, Self.avoidedRoutes.isEmpty, let ready = await NextVideo.shared.take(summary.id) { return ready }
+        return try await YouTubeEngine.shared.video(summary.id, avoid: failedRoutes + Self.avoidedRoutes, route: Self.forcedRoute)
     }
 
     private func loadNow(context: ModelContext, autoplay: Bool) async {

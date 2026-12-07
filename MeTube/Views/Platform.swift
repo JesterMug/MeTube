@@ -403,7 +403,27 @@ final class TVPlayerController: AVPlayerViewController {
         press.type == .menu || press.key?.keyCode == .keyboardEscape
     }
 
+    /// The bar was taken down by turning the controls off. They stay off until the remote is used
+    /// again: turned on straight away, they can bring the bar straight back.
+    func hideBar() {
+        showsPlaybackControls = false
+        barHeld = true
+    }
+    private var barHeld = false
+
+    private func releaseBar() {
+        guard barHeld else { return }
+        barHeld = false
+        showsPlaybackControls = true
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        releaseBar()
+        super.touchesBegan(touches, with: event)
+    }
+
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        if presses.contains(where: { !isBack($0) }) { releaseBar() }
         let back = presses.filter(isBack)
         if !back.isEmpty, onBack?() == true {
             answered.formUnion(back)
@@ -588,10 +608,9 @@ struct PlayerView: UIViewControllerRepresentable {
             guard barShowing || now.timeIntervalSince(barHiddenAt) < 1.5, now.timeIntervalSince(heldBackAt) > 1 else { return false }
             heldBackAt = now
             if barShowing {
-                // (No call to take the bar down: the controls are turned off, and on again just after. The
-                // player doesn't say the bar has gone then, so it's noted here, with no moment's grace.)
-                player.showsPlaybackControls = false
-                DispatchQueue.main.async { player.showsPlaybackControls = true }
+                // (No call to take the bar down: the controls are turned off until the remote is used
+                // again. The player doesn't say the bar has gone then, so it's noted here.)
+                (player as? TVPlayerController)?.hideBar()
                 barShowing = false
                 barHiddenAt = .distantPast
             }

@@ -656,7 +656,7 @@ struct PlayerView: UIViewControllerRepresentable {
             guard let session, let upNext = session.upNext else { return false }
             playerViewController.contentProposalViewController = TVUpNextProposal(upNext: upNext, answer: session.mayAskTaste ? { [weak session] more in session?.answerTaste(more: more) } : nil, remaining: { [weak session] in
                 session.flatMap { session in session.duration.map { max(0, $0 - session.currentPosition) } }
-            }) { [weak session] in
+            }, leave: { [weak self] in self?.onClose?() }) { [weak session] in
                 session?.declineUpNext()
             }
             session.proposalShowing = true
@@ -690,9 +690,13 @@ final class TVUpNextProposal: AVContentProposalViewController {
     private let answer: ((Bool) -> Void)?
     /// Seconds left of the video playing.
     private let remaining: () -> Double?
+    /// Closes the video and its page.
+    private let leave: () -> Void
 
-    init(upNext: PlaybackSession.UpNext, answer: ((Bool) -> Void)?, remaining: @escaping () -> Double?, onCancel: @escaping () -> Void) {
+    init(upNext: PlaybackSession.UpNext, answer: ((Bool) -> Void)?, remaining: @escaping () -> Double?,
+         leave: @escaping () -> Void, onCancel: @escaping () -> Void) {
         self.upNext = upNext
+        self.leave = leave
         self.answer = answer
         self.remaining = remaining
         self.onCancel = onCancel
@@ -722,9 +726,16 @@ final class TVUpNextProposal: AVContentProposalViewController {
                                      },
                                      playNow: { [weak self] in self?.dismissContentProposal(for: .accept, animated: true) },
                                      cancel: { [weak self] in
-                                         self?.upNext.closed()
-                                         self?.onCancel()
-                                         self?.dismissContentProposal(for: .defer, animated: true)
+                                         guard let self else { return }
+                                         self.upNext.closed()
+                                         self.onCancel()
+                                         // Once the video has ended the screen can't be closed back into it:
+                                         // the video is left instead, as Back at its end does.
+                                         if (self.remaining() ?? 0) < 0.5 {
+                                             self.leave()
+                                         } else {
+                                             self.dismissContentProposal(for: .defer, animated: true)
+                                         }
                                      },
                                      pick: { [weak self] video in
                                          guard let self else { return }
@@ -857,6 +868,8 @@ private struct TVUpNextScreen: View {
         // Play Now has focus as it appears, not the first of the other videos below it.
         .onAppear { onPlayNow = true }
         .task { try? await Task.sleep(for: .milliseconds(150)); onPlayNow = true }
+        // Back does what Close does.
+        .onExitCommand(perform: cancel)
     }
 }
 #endif

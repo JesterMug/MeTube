@@ -230,7 +230,7 @@ struct WelcomeView: View {
         newest.insert(Feature(symbol: "play.circle.fill", color: .red, title: "Plays to the end",
                               detail: "Some videos that stopped about a minute in now play through.", since: "0.43.0"), at: 0)
         newest.insert(Feature(symbol: "slider.horizontal.3", color: .orange, title: "Your quality stays",
-                              detail: "Pick a quality once and the next videos play at it too. Pick Auto to go back.", since: "0.43.0"), at: 1)
+                              detail: "Pick a quality once and the next videos play at it too. Pick Auto to go back.", since: "0.43.1"), at: 1)
         #if os(tvOS)
         newest.insert(Feature(symbol: "rectangle.stack.fill", color: .indigo, title: "What's next, at the end",
                               detail: "With Autoplay off, videos to watch next show when one ends.", since: "0.43.0"), at: 1)
@@ -579,7 +579,7 @@ extension View {
 enum WhatsNew {
     static let seenKey = "whatsNew.seenVersion"
     /// The last version with something to tell (the newest `since` in the list).
-    static let introducedIn = "0.43.0"
+    static let introducedIn = "0.43.1"
     static var current: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? introducedIn }
 
     /// Not seen yet: an earlier version's (or no) record of it.

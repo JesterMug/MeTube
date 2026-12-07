@@ -2,8 +2,14 @@
 
 What each version of KoTube brought, as told in the app's What's New. Fixes and smaller changes are in the commit history.
 
+## 0.43.1
+
+- **Your quality stays.** Pick a quality once and the next videos play at it too. Pick Auto to go back.
+
 ## 0.43.0
 
+- **Plays to the end.** Some videos that stopped about a minute in now play through.
+- **What's next, at the end.** On Apple TV, with Autoplay off, videos to watch next show when one ends.
 - **Your Apple Music in mixes.** With your Apple Music library on, mixes bring in songs you love there, and what you play most counts.
 - **Downloads, sorted.** Videos and music each have their own section. Swipe left on one to delete it.
 

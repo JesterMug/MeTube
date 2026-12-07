@@ -412,9 +412,9 @@ final class WatchModel {
     }
 
     private func source(for details: VideoDetails) throws -> HLSSource {
-        let quality = PlaybackPreferences.quality
-        return try HLSSource(details: details, startHeight: quality == .auto ? (Connection.shared.isMobile && SpeedMeter.shared.estimate == nil ? 720 : 1080) : quality.rawValue,
-                             adaptsStart: quality == .auto)
+        let picked = PlaybackPreferences.qualityHeight
+        return try HLSSource(details: details, startHeight: picked == 0 ? (Connection.shared.isMobile && SpeedMeter.shared.estimate == nil ? 720 : 1080) : picked,
+                             adaptsStart: picked == 0)
     }
 
     /// Reload on the next route, carrying on from the same point.

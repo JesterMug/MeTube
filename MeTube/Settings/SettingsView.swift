@@ -223,8 +223,9 @@ struct SettingsView: View {
     /// Quality, speed, and speeds kept per channel.
     @ViewBuilder private var playbackSection: some View {
         Section {
-            Picker("Maximum Quality", selection: $quality) {
-                ForEach(VideoQuality.allCases) { Text($0.label).tag($0.rawValue) }
+            // A height picked in the player shows as the choice it matches here.
+            Picker("Quality", selection: Binding(get: { VideoQuality(nearest: quality) }, set: { quality = $0.rawValue })) {
+                ForEach(VideoQuality.allCases) { Text($0.label).tag($0) }
             }
             Picker("Default Speed", selection: $speed) {
                 ForEach(PlaybackPreferences.speeds, id: \.self) { Text(formatSpeed($0)).tag($0) }
@@ -243,6 +244,8 @@ struct SettingsView: View {
             }
         } header: {
             SettingsHeading("Playback")
+        } footer: {
+            Text("A quality picked while watching stays for the next videos. Pick Auto to let each video choose.")
         }
     }
 

@@ -1,16 +1,20 @@
 import SwiftUI
 import Foundation
 
-/// Highest resolution the player may pick. AVPlayer still adapts below it on a slow connection.
+/// The quality videos play at, as Settings lists it. A quality picked in the player is kept here too
+/// (see `PlaybackPreferences.qualityHeight`), so the next video opens at the same one. Auto lets the
+/// player choose.
 enum VideoQuality: Int, CaseIterable, Identifiable {
-    case auto = 0, p2160 = 2160, p1440 = 1440, p1080 = 1080, p720 = 720, p480 = 480
+    case auto = 0, p2160 = 2160, p1440 = 1440, p1080 = 1080, p720 = 720, p480 = 480, p360 = 360, p240 = 240, p144 = 144
 
     var id: Int { rawValue }
     var label: String { self == .auto ? "Auto" : rawValue == 2160 ? "4K (2160p)" : "\(rawValue)p" }
 
-    /// For `AVPlayerItem.preferredMaximumResolution`; `.zero` means no limit.
-    var maximumResolution: CGSize {
-        self == .auto ? .zero : CGSize(width: Double(rawValue) * 16 / 9, height: Double(rawValue))
+    /// The choice for a kept height: that one, or the nearest below it (the smallest for anything lower).
+    init(nearest height: Int) {
+        guard height > 0 else { self = .auto; return }
+        let picks = Self.allCases.filter { $0 != .auto }
+        self = picks.first { $0.rawValue <= height } ?? picks.last ?? .auto
     }
 }
 
@@ -49,7 +53,10 @@ enum SponsorCategory: String, CaseIterable, Identifiable {
 
 /// Settings stored in UserDefaults (per device). Views bind the same keys with @AppStorage.
 enum PlaybackPreferences {
-    static let qualityKey = "playback.defaultQuality"
+    static let qualityKey = "playback.quality"
+    /// Where Settings kept "Maximum Quality", a ceiling only. Not carried over: as a kept pick it would
+    /// hold every video at that one resolution, which nobody chose.
+    private static let ceilingKey = "playback.defaultQuality"
     static let speedKey = "playback.defaultSpeed"
     static let sponsorBlockKey = "sponsorBlock.enabled"
     static let speeds: [Double] = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3]
@@ -92,8 +99,14 @@ enum PlaybackPreferences {
         set { defaults.set(newValue, forKey: "playback.volume") }
     }
 
-    static var quality: VideoQuality {
-        VideoQuality(rawValue: defaults.integer(forKey: qualityKey)) ?? .auto
+    /// The quality every video opens at: the height last picked (in the player or Settings), 0 for Auto.
+    /// Kept on this device only: a 4K pick on a TV shouldn't follow to a phone.
+    static var qualityHeight: Int {
+        get {
+            if defaults.object(forKey: ceilingKey) != nil { defaults.removeObject(forKey: ceilingKey) }
+            return max(defaults.integer(forKey: qualityKey), 0)
+        }
+        set { if newValue != qualityHeight { defaults.set(max(newValue, 0), forKey: qualityKey) } }
     }
     static var defaultSpeed: Double {
         let value = defaults.double(forKey: speedKey)

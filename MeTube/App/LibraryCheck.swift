@@ -1305,6 +1305,25 @@ extension EngineCheck {
                        [["https://x/1080a.m3u8", "https://x/1080v.m3u8"], ["https://x/720.m3u8"], ["https://x/720.m3u8"], ["https://x/360.m3u8"],
                         ["https://x/1080a.m3u8", "https://x/1080v.m3u8"]])
 
+                // A picked quality means the same on a video of any shape: an upright or wide 1080p is "1080p".
+                let shapes: [(Int, Int)] = [(1920, 1080), (1080, 1920), (1920, 804), (854, 480), (1440, 1080), (3840, 1608), (256, 144), (0, 0)]
+                expect("qualities: named by their usual step", shapes.map { HLSSource.tier(width: $0.0, height: $0.1) },
+                       [1080, 1080, 1080, 480, 1080, 2160, 144, 0])
+                let uprightMaster = """
+                #EXTM3U
+                #EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=720x1280,CODECS="avc1"
+                https://x/720.m3u8
+                #EXT-X-STREAM-INF:BANDWIDTH=2,RESOLUTION=1080x1920,CODECS="avc1"
+                https://x/1080.m3u8
+                """
+                let upright1080 = HLSSource.onlyVariants(nearest: 1080, in: uprightMaster)
+                let uprightLabels = HLSSource.qualityOptions(in: uprightMaster).map(\.label)
+                expect("picked quality: an upright video keeps the same step",
+                       [upright1080.contains("https://x/1080.m3u8"), upright1080.contains("https://x/720.m3u8"), uprightLabels == ["1080p", "720p"]],
+                       [true, false, true])
+                let keptQualities: [VideoQuality] = [0, 1080, 900, 4320, 100].map(VideoQuality.init(nearest:))
+                expect("kept quality: Settings shows the step it falls in", keptQualities.map(\.rawValue), [0, 1080, 720, 2160, 144])
+
                 // Encryption: the records stored before it move into the encrypted types unchanged.
                 func encryptedFields(_ model: any PersistentModel.Type) -> [String] {
                     (Schema([model]).entities.first?.attributes ?? []).filter { $0.options.contains(.allowsCloudEncryption) }.map(\.name).sorted()

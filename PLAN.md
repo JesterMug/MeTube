@@ -497,3 +497,17 @@ proof-of-origin token. Tokens minted in the app's hidden web view are rejected (
 checked in Node). BotGuard accepts jsdom's environment but not the web view's; passing it by
 faking a browser environment is not something we build. The app plays what it can, then says why
 it stopped and offers Open in YouTube.
+
+Some videos that looked like this (stopping about a minute in) were the locked streams below,
+not a token problem. Those play now.
+
+## Streams that lock part way (7 Dec 2026)
+
+YouTube's HLS master now also lists FairPlay streams: video itags 281 to 288 and audio groups 293
+to 295. Their segments are clear at first and turn SAMPLE-AES from about segment 11 (0:55).
+AVPlayer then fails with CoreMedia 'fmt?' (1718449215) for audio or AVError -11833 for video.
+The clear streams' URLs carry `/sgovp/` (video) or `/sgoap/` (audio). The locked ones don't.
+`HLSSource.withoutLockedStreams` keeps only the marked ones. It changes nothing when no stream is
+marked (live streams) or when nothing would be left. Downloads use the same filter.
+On Apple TV a stream that still stops part way gets one more try on the hls route before the app
+gives up. `npm test` fails if the marker disappears, so a change on YouTube's side shows early.

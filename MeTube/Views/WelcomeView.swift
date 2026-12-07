@@ -229,6 +229,8 @@ struct WelcomeView: View {
         ]
         newest.insert(Feature(symbol: "play.circle.fill", color: .red, title: "Plays to the end",
                               detail: "Some videos that stopped about a minute in now play through.", since: "0.43.0"), at: 0)
+        newest.insert(Feature(symbol: "slider.horizontal.3", color: .orange, title: "Your quality stays",
+                              detail: "Pick a quality once and the next videos play at it too. Pick Auto to go back.", since: "0.43.0"), at: 1)
         #if os(tvOS)
         newest.insert(Feature(symbol: "rectangle.stack.fill", color: .indigo, title: "What's next, at the end",
                               detail: "With Autoplay off, videos to watch next show when one ends.", since: "0.43.0"), at: 1)

@@ -1181,7 +1181,7 @@ struct PlaybackSettingsPanel: View {
                            selected: !session.isAudioOnly && session.qualityCap == 0) { session.setQualityCap(0) }
                 ForEach(session.qualityOptions) { option in
                     qualityRow(option.label, note: option.height >= 1440 ? "VP9" : nil,
-                               selected: !session.isAudioOnly && session.qualityCap == option.height) {
+                               selected: !session.isAudioOnly && session.pickedHeight == option.height) {
                         session.setQualityCap(option.height)
                     }
                 }

@@ -266,15 +266,35 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
         let height: Int
         let fps: Int
         var id: Int { height }
-        var label: String { (height >= 2160 ? "2160p 4K" : "\(height)p") + (fps > 30 ? "\(fps)" : "") }
+        var label: String {
+            (height >= 4320 ? "4320p 8K" : height >= 2160 ? "2160p 4K" : "\(height)p") + (fps > 30 ? "\(fps)" : "")
+        }
+    }
+
+    /// The usual name for a picture's size, as a height: 1080 for 1920×1080, for an upright 1080×1920,
+    /// and for a wide 1920×804 alike. It's the smallest step the picture fits, short side and long, so a
+    /// quality picked on one video means the same on the next, whatever its shape.
+    static func tier(width: Int, height: Int) -> Int {
+        let short = min(width, height), long = max(width, height)
+        guard short > 0 else { return 0 }
+        let steps = [144, 240, 360, 480, 720, 1080, 1440, 2160, 4320]
+        // (854×480 is a pixel over 16:9: a little room is left for that.)
+        return steps.first { short <= $0 && long * 9 <= $0 * 16 + 18 } ?? short
+    }
+
+    /// A variant line's tier (0 when it gives no size).
+    private static func tier(of line: Substring) -> Int {
+        guard let size = attribute("RESOLUTION", in: line)?.split(separator: "x"), size.count == 2,
+              let width = Int(size[0]), let height = Int(size[1]) else { return 0 }
+        return tier(width: width, height: height)
     }
 
     /// The distinct resolutions in a master playlist, highest first.
     static func qualityOptions(in master: String) -> [QualityOption] {
         var best: [Int: Int] = [:]
         for line in master.split(separator: "\n") where line.hasPrefix("#EXT-X-STREAM-INF:") {
-            guard let height = attribute("RESOLUTION", in: line).flatMap({ $0.split(separator: "x").last }).flatMap({ Int($0) }),
-                  height >= 144 else { continue }
+            let height = tier(of: line)
+            guard height >= 144 else { continue }
             let fps = attribute("FRAME-RATE", in: line).flatMap(Double.init).map { Int($0.rounded()) } ?? 30
             best[height] = max(best[height] ?? 0, fps)
         }
@@ -545,10 +565,7 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
     static func startWithVariant(nearest target: Int, within limit: Double? = nil, in master: String) -> String {
         var lines = master.components(separatedBy: "\n")
         let variants = lines.indices.filter { lines[$0].hasPrefix("#EXT-X-STREAM-INF:") && $0 + 1 < lines.count }
-        func height(at index: Int) -> Int {
-            guard let r = lines[index].range(of: #"RESOLUTION=\d+x(\d+)"#, options: .regularExpression) else { return 0 }
-            return Int(lines[index][r].split(separator: "x").last ?? "") ?? 0
-        }
+        func height(at index: Int) -> Int { tier(of: lines[index][...]) }
         func isH264(_ index: Int) -> Bool { lines[index].contains("avc1") }
         func bits(_ index: Int) -> Double { attribute("BANDWIDTH", in: Substring(lines[index])).flatMap(Double.init) ?? 0 }
         var candidates = variants.filter { height(at: $0) <= target }
@@ -596,13 +613,10 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
     static func onlyVariants(nearest target: Int, in master: String) -> String {
         var lines = master.components(separatedBy: "\n")
         let variants = lines.indices.filter { lines[$0].hasPrefix("#EXT-X-STREAM-INF:") && $0 + 1 < lines.count }
-        func height(_ index: Int) -> Int {
-            guard let r = lines[index].range(of: #"RESOLUTION=\d+x(\d+)"#, options: .regularExpression) else { return 0 }
-            return Int(lines[index][r].split(separator: "x").last ?? "") ?? 0
-        }
-        let heights = Set(variants.map(height)).filter { $0 > 0 }
+        let tiers = Dictionary(uniqueKeysWithValues: variants.map { ($0, tier(of: lines[$0][...])) })
+        let heights = Set(tiers.values).filter { $0 > 0 }
         guard let keep = heights.filter({ $0 <= target }).max() ?? heights.min() else { return master }
-        for index in variants.reversed() where height(index) != keep { lines.removeSubrange(index...index + 1) }
+        for index in variants.reversed() where tiers[index] != keep { lines.removeSubrange(index...index + 1) }
         return lines.joined(separator: "\n")
     }
 

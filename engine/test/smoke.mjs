@@ -97,11 +97,25 @@ await check('video HLS plays past the first minute', async () => {
   const v = await engine.video({ id: videoId });
   assert(v.hlsManifestUrl, 'no HLS manifest (visionOS client)');
   const master = await (await fetch(v.hlsManifestUrl)).text();
-  const media = master.split('\n').filter((l) => l.startsWith('https://')).pop();
-  const segs = (await (await fetch(media)).text()).split('\n').filter((l) => l.startsWith('https://'));
-  const late = await fetch(segs[Math.floor(segs.length * 0.9)]);
-  assert(late.status === 200, `segment at 90% returned ${late.status}`);
-  return `${segs.length} segments, 90% segment 200`;
+  // The master also lists streams that turn encrypted about a minute in. The app leaves those out by
+  // keeping only the ones marked clear (HLSSource.withoutLockedStreams): if the marker goes, it can't.
+  const video = master.split('\n').filter((l) => l.startsWith('https://'));
+  const audio = master.split('\n').filter((l) => l.startsWith('#EXT-X-MEDIA:') && l.includes('TYPE=AUDIO'))
+    .map((l) => /URI="([^"]+)"/.exec(l)?.[1]).filter(Boolean);
+  const clear = video.filter((u) => u.includes('/sgovp/'));
+  const clearAudio = audio.filter((u) => u.includes('/sgoap/'));
+  // (Sound in its own streams is checked the same way when the master has any.)
+  assert(clear.length && (clearAudio.length || !audio.length),
+    `no streams marked clear (sgovp ${clear.length}/${video.length}, sgoap ${clearAudio.length}/${audio.length}): check HLSSource.withoutLockedStreams`);
+  const late = async (playlist) => {
+    const segs = (await (await fetch(playlist)).text()).split('\n').filter((l) => l.startsWith('https://'));
+    const r = await fetch(segs[Math.floor(segs.length * 0.9)]);
+    assert(r.status === 200, `segment at 90% returned ${r.status}`);
+    return segs.length;
+  };
+  const segments = await late(clear.at(-1));
+  if (clearAudio.length) await late(clearAudio.at(-1));
+  return `${segments} segments, 90% 200, clear: ${clear.length}/${video.length} video, ${clearAudio.length}/${audio.length} audio`;
 });
 // The backup routes, for information (not counted as failures): YouTube now asks most videos' direct
 // streams for a proof-of-origin token, so these only play past the first minute for a few exempt

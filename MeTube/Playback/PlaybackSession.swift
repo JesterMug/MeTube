@@ -24,6 +24,12 @@ final class PlaybackSession {
     private(set) var qualityCap: Int
     /// The resolutions this video offers, highest first (filled once the stream loads).
     private(set) var qualityOptions: [HLSSource.QualityOption] = []
+    /// The quality the menus show as picked (0 = Auto): the kept one, or what this video has nearest
+    /// below it, which is what plays (see `HLSSource.onlyVariants`).
+    var pickedHeight: Int {
+        guard qualityCap != 0 else { return 0 }
+        return qualityOptions.first { $0.height <= qualityCap }?.height ?? qualityOptions.last?.height ?? qualityCap
+    }
     /// The height actually playing right now.
     private(set) var playingHeight: Int = 0
     /// Width ÷ height of the picture: from the stream's formats at first, then from the playing video.
@@ -160,9 +166,11 @@ final class PlaybackSession {
         videoId = details.id
         channelId = details.channelId
         watchTime = WatchTimeTracker(details: details)
+        var upright = false
         if let format = details.formats.first(where: { $0.hasVideo && ($0.width ?? 0) > 0 && ($0.height ?? 0) > 0 }),
            let width = format.width, let height = format.height {
             aspectRatio = Double(width) / Double(height)
+            upright = width < height
         }
         WatchLog.opened(details.id)
         #if os(tvOS)
@@ -170,7 +178,7 @@ final class PlaybackSession {
         #else
         captionTracks = details.captions + (details.isLive ? [] : DeviceCaptions.track.map { [$0] } ?? [])
         #endif
-        let cap = PlaybackPreferences.quality.rawValue
+        let cap = PlaybackPreferences.qualityHeight
         // In a SharePlay session for this video the group decides position, play state and speed.
         let followsGroup = SharePlayModel.shared.isWatching(details.id)
         // Everyone starts at normal speed: a remembered per-channel speed on one device would otherwise
@@ -182,10 +190,12 @@ final class PlaybackSession {
         let startsAsSound = audioOnly && source.localPackage == nil && !followsGroup
         isAudioOnly = startsAsSound
         isCarriedSound = startsAsSound
+        // The quality last picked plays as if picked here: only that resolution is offered, from the
+        // first segment (Auto's limit is set below, once the session exists to ask). A download, or a
+        // SharePlay group, takes it as a ceiling instead.
+        if cap != 0, source.localPackage == nil, !followsGroup { source.lockedHeight = cap }
         let item = source.makePlayerItem(audioOnly: startsAsSound)
-        // A quality chosen by hand applies from the first segment (Auto's is set below, once the
-        // session exists to ask).
-        if cap != 0 { item.preferredMaximumResolution = Self.size(height: cap, portrait: false) }
+        if cap != 0 { item.preferredMaximumResolution = Self.size(height: cap, portrait: upright) }
         let player = AVPlayer(playerItem: item)
         player.defaultRate = Float(speed)
         player.volume = PlaybackPreferences.volume
@@ -689,9 +699,10 @@ final class PlaybackSession {
         watchTime.tick(playing: playing && !buffering)
         if isMuted != player.isMuted { isMuted = player.isMuted }
         if let item = player.currentItem {
-            let height = Int(item.presentationSize.height.rounded())
-            if playingHeight != height { playingHeight = height }
             let size = item.presentationSize
+            // Named as the quality menu names it (an upright 1080×1920 is "1080p").
+            let height = HLSSource.tier(width: Int(size.width.rounded()), height: Int(size.height.rounded()))
+            if playingHeight != height { playingHeight = height }
             if size.width > 0, size.height > 0 {
                 let ratio = (Double(size.width) / Double(size.height) * 100).rounded() / 100
                 if abs(ratio - aspectRatio) > 0.01 {
@@ -831,14 +842,18 @@ final class PlaybackSession {
     // MARK: Quality and speed
 
     /// A quality picked in the player: `height` plays as that (0 = Auto, the player choosing within
-    /// what Auto allows). Picking one while audio only brings the video back. In a SharePlay group, or
-    /// for a download, it's a ceiling instead (reloading would pull this device out of step).
+    /// what Auto allows), and the videos after it open at the same one until another is picked.
+    /// Picking one while audio only brings the video back. In a SharePlay group, or for a download,
+    /// it's a ceiling instead (reloading would pull this device out of step).
     func setQualityCap(_ height: Int) {
+        PlaybackPreferences.qualityHeight = height
         let lock = height == 0 ? nil : height
         AudioOnlyCarry.shared.ended(videoId)
         isCarriedSound = false
         let canLock = source.localPackage == nil && !followsGroup
-        let reload = isAudioOnly || (canLock && source.lockedHeight != lock)
+        // (A kept 1080p on a video that tops out at 720p is already playing 720p: picking that is no change.)
+        let samePicture = height != 0 && source.lockedHeight != nil && pickedHeight == height
+        let reload = isAudioOnly || (canLock && source.lockedHeight != lock && !samePicture)
         qualityCap = height
         if canLock { source.lockedHeight = lock }
         if reload {
@@ -862,7 +877,8 @@ final class PlaybackSession {
     /// The largest picture a quality allows. "1080p" is the short side: for an upright video that is
     /// the width, and the limit has to be turned to match or it would stop at 480 across.
     private static func size(height: Int, portrait: Bool) -> CGSize {
-        let short = Double(height), long = short * 16 / 9
+        // (Rounded up, with the same room `HLSSource.tier` leaves: YouTube's 480p is 854 across.)
+        let short = Double(height), long = (short * 16 / 9).rounded(.up) + 2
         return portrait ? CGSize(width: short, height: long) : CGSize(width: long, height: short)
     }
 
@@ -1649,7 +1665,7 @@ final class PlaybackSession {
         let audioOnly = UIAction(title: "Audio Only", image: UIImage(systemName: "headphones"),
                                  state: isAudioOnly ? .on : .off) { [weak self] _ in self?.chose(); self?.setAudioOnly(true) }
         let qualityActions = [auto] + qualityOptions.map { option in
-            UIAction(title: option.label, state: !isAudioOnly && option.height == qualityCap ? .on : .off) { [weak self] _ in
+            UIAction(title: option.label, state: !isAudioOnly && option.height == pickedHeight ? .on : .off) { [weak self] _ in
                 self?.chose()
                 self?.setQualityCap(option.height)
             }

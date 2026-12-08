@@ -280,6 +280,8 @@ struct GlassPlayer: View {
         }
         // The bar stays up while an arrow key is held (the wait to hide checks), and for a moment after.
         .onChange(of: session.isKeyScrubbing || session.isKeyingVolume) { _, _ in revealControls(again: true) }
+        // Pausing brings the controls up. They stay while paused, but a tap still hides them.
+        .onChange(of: session.isPlaying) { _, playing in if !playing { revealControls(again: true) } }
         #if os(macOS)
         .onContinuousHover { phase in
             switch phase {
@@ -340,7 +342,7 @@ struct GlassPlayer: View {
         #if DEBUG
         if CommandLine.arguments.contains("--demo-scrub") { return true }
         #endif
-        return controlsVisible || !session.isPlaying || showingSettings
+        return controlsVisible || showingSettings
     }
 
     private var isCompact: Bool {
@@ -466,9 +468,12 @@ struct GlassPlayer: View {
                     }
                     Spacer(minLength: 4)
                     if !session.captionTracks.isEmpty {
-                        iconButton(session.selectedCaption == nil ? "captions.bubble" : "captions.bubble.fill",
-                                   session.selectedCaption == nil ? "Captions On (C)" : "Captions Off (C)") {
-                            session.toggleCaptions()
+                        captionsButton {
+                            Image(systemName: session.selectedCaption == nil ? "captions.bubble" : "captions.bubble.fill")
+                                .contentTransition(.symbolEffect(.replace))
+                                .font(.system(size: 19, weight: .semibold))
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
                         }
                         .foregroundStyle(session.selectedCaption == nil ? Color.white : Color.metubeRed)
                     }
@@ -525,16 +530,14 @@ struct GlassPlayer: View {
                     }
                     if !session.captionTracks.isEmpty {
                         // On/off at a glance: filled and red when captions are showing.
-                        Button { session.toggleCaptions(); revealControls() } label: {
+                        captionsButton {
                             Image(systemName: session.selectedCaption == nil ? "captions.bubble" : "captions.bubble.fill")
                                 .font(.system(size: 16, weight: .semibold))
                                 .foregroundStyle(session.selectedCaption == nil ? Color.white : Color.metubeRed)
                                 .frame(width: 40, height: 40)
                                 .contentShape(Rectangle().inset(by: -2))
+                                .glassEffect(.regular, in: .circle)
                         }
-                        .buttonStyle(.bouncy)
-                        .glassEffect(.regular.interactive(), in: .circle)
-                        .accessibilityLabel(session.selectedCaption == nil ? "Turn captions on" : "Turn captions off")
                     }
                     SleepTimerRing(session: session, size: 26) { showingSettings = true; revealControls() }
                         .glassEffect(.regular.interactive(), in: .circle)
@@ -607,29 +610,87 @@ struct GlassPlayer: View {
     }
 
     private var settingsButton: some View {
-        Button { showingSettings.toggle() } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "gearshape.fill")
-                Text(session.qualityLabel).monospacedDigit()
-                if session.isHD {
-                    Text("HD").font(.caption2.weight(.heavy))
-                        .padding(.horizontal, 4).padding(.vertical, 1)
-                        .background(Color.metubeRed, in: .rect(cornerRadius: 4))
-                }
+        // A tap opens the settings; held (iPhone, iPad) or right-clicked (Mac), just the qualities, to
+        // switch in one go.
+        #if os(iOS)
+        Menu { qualityChoices } label: { settingsLabel } primaryAction: { showingSettings.toggle() }
+            .menuOrder(.fixed)
+            .buttonStyle(.bouncy)
+            .accessibilityLabel("Playback settings, \(session.qualityLabel)")
+            .accessibilityHint("Hold for qualities")
+        #else
+        Button { showingSettings.toggle() } label: { settingsLabel }
+            .buttonStyle(.bouncy)
+            .accessibilityLabel("Playback settings, \(session.qualityLabel)")
+            .contextMenu { qualityChoices }
+            .popover(isPresented: $showingSettings, arrowEdge: .bottom) {
+                PlaybackSettingsPanel(session: session, channelName: channelName).frame(width: 320)
             }
-            .lineLimit(1)
-            .fixedSize()
-            .font(.callout.weight(.semibold))
-            .padding(.horizontal, 10)
-            .frame(height: 40)
-            .contentShape(Rectangle())
+        #endif
+    }
+
+    private var settingsLabel: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "gearshape.fill")
+            Text(session.qualityLabel).monospacedDigit()
+            if session.isHD {
+                Text("HD").font(.caption2.weight(.heavy))
+                    .padding(.horizontal, 4).padding(.vertical, 1)
+                    .background(Color.metubeRed, in: .rect(cornerRadius: 4))
+            }
         }
-        .buttonStyle(.bouncy)
-        .accessibilityLabel("Playback settings, \(session.qualityLabel)")
-        #if os(macOS)
-        .popover(isPresented: $showingSettings, arrowEdge: .bottom) {
-            PlaybackSettingsPanel(session: session, channelName: channelName).frame(width: 320)
+        .lineLimit(1)
+        .fixedSize()
+        .font(.callout.weight(.semibold))
+        .padding(.horizontal, 10)
+        .frame(height: 40)
+        .contentShape(Rectangle())
+    }
+
+    /// The same choices as the settings' Quality, with the one playing ticked.
+    @ViewBuilder private var qualityChoices: some View {
+        Picker("Quality", selection: Binding(get: { session.isAudioOnly ? -1 : session.qualityCap == 0 ? 0 : session.pickedHeight },
+                                             set: { height in
+                                                 if height < 0 { session.setAudioOnly(true) } else { session.setQualityCap(height) }
+                                                 revealControls()
+                                             })) {
+            Text("Auto").tag(0)
+            ForEach(session.qualityOptions) { option in Text(option.label).tag(option.height) }
+            Text("Audio Only").tag(-1)
         }
+        .pickerStyle(.inline)
+    }
+
+    /// Captions off, or a language, with the one showing ticked.
+    @ViewBuilder private var captionChoices: some View {
+        Picker("Captions", selection: Binding(get: { session.selectedCaption },
+                                              set: { track in
+                                                  if track != nil { session.noteCaptions() }
+                                                  session.selectCaption(track)
+                                                  revealControls()
+                                              })) {
+            Text("Off").tag(CaptionTrack?.none)
+            ForEach(session.captionTracks, id: \.self) { track in
+                Text(track.name).tag(Optional(track))
+            }
+        }
+        .pickerStyle(.inline)
+    }
+
+    /// Captions on and off with a tap; held (iPhone, iPad) or right-clicked (Mac), the languages.
+    @ViewBuilder private func captionsButton<Label: View>(@ViewBuilder label: () -> Label) -> some View {
+        #if os(iOS)
+        Menu(content: { captionChoices }, label: label, primaryAction: { session.toggleCaptions(); revealControls() })
+            .menuOrder(.fixed)
+            .buttonStyle(.bouncy)
+            .accessibilityLabel(session.selectedCaption == nil ? "Turn captions on" : "Turn captions off")
+            .accessibilityHint("Hold for languages")
+        #else
+        Button(action: { session.toggleCaptions(); revealControls() }, label: label)
+            .buttonStyle(.bouncy)
+            .accessibilityLabel(session.selectedCaption == nil ? "Captions On (C)" : "Captions Off (C)")
+            .help(session.selectedCaption == nil ? "Captions On (C)" : "Captions Off (C)")
+            .contextMenu { captionChoices }
         #endif
     }
 
@@ -777,13 +838,13 @@ struct GlassPlayer: View {
         hide(after: .seconds(3))
     }
 
-    /// Hides the controls after `wait`, or later if an arrow key is still being held then. Every
+    /// Hides the controls after `wait`, or later if an arrow key is still being held or the video is paused then. Every
     /// way of showing them comes through here, so none can leave them up for good.
     private func hide(after wait: Duration) {
         hideTask?.cancel()
         hideTask = Task {
             try? await Task.sleep(for: wait)
-            while !Task.isCancelled, session.isKeyScrubbing || session.isKeyingVolume {
+            while !Task.isCancelled, session.isKeyScrubbing || session.isKeyingVolume || !session.isPlaying {
                 try? await Task.sleep(for: .seconds(1))
             }
             guard !Task.isCancelled else { return }

@@ -44,6 +44,9 @@ final class PlaybackSession {
     /// The video played to its end and nothing followed it: play/pause is a Replay button until it's
     /// played again or moved back.
     private(set) var hasEnded = false
+    /// Where it began: it has played once it's some way past here.
+    @ObservationIgnored private(set) var startedFrom: Double = 0
+    var hasPlayedSome: Bool { time - startedFrom >= 5 }
     /// Play this video again from the start when it ends.
     var loops = false
     /// `stop()` detached the player for good (SharePlay hand-off): a page coming back needs a new session.
@@ -244,6 +247,7 @@ final class PlaybackSession {
             player.seek(to: CMTime(seconds: record.position, preferredTimescale: 600))
             time = record.position
         }
+        startedFrom = time
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [weak self] t in
             MainActor.assumeIsolated { self?.tick(t.seconds) }
         }

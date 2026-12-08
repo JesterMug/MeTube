@@ -383,8 +383,11 @@ final class WatchModel {
         guard !isOffline, !refreshing, let playback, let route = details?.route else { return }
         let time = playback.time
         Log.playback.notice("stream \(trouble.rawValue, privacy: .public) at \(Int(time)) on \(route, privacy: .public)")
-        // (Too many requests is about this connection, not this place in the video.)
-        if trouble != .busy {
+        // (Too many requests is about this connection, not this place in the video. Nor is a stream
+        // that never got going: failing where it starts (or resumes) on one route after another is no
+        // sign of a cut-off there, and counted, it sent videos to YouTube's player before the next
+        // route was tried.)
+        if trouble != .busy, playback.hasPlayedSome {
             if let last = stall, abs(time - last.time) < 20 {
                 stall = (max(time, last.time), last.count + 1)
             } else {

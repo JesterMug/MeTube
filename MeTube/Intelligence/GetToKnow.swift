@@ -460,6 +460,13 @@ final class GetToKnow {
     func overnight() async {
         let profile = Profiles.currentId
         #if os(iOS)
+        // Anything waiting to be read is all read while it charges, the same way as a run asked for (a
+        // few at a time, it stopped at the first warmth that charging brings, and fell behind). Left
+        // unfinished, it goes on at the next charge.
+        if TasteProfile.isEnabled, AppleIntelligence.isReady, !Self.isUnfinished,
+           await !LibraryMaintenance.background().unread(profile: profile).isEmpty {
+            UserDefaults.standard.set(profile, forKey: Self.unfinishedKey)
+        }
         // A run left unfinished goes on, for as long as there's time.
         if TasteProfile.isEnabled, AppleIntelligence.isReady, UserDefaults.standard.string(forKey: Self.unfinishedKey) == profile {
             ReadingTrail.add("reading while charging")

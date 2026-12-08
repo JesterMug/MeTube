@@ -76,6 +76,9 @@ struct GlassPlayer: View {
         return EdgeInsets(top: safeInsets.top, leading: 0, bottom: 0, trailing: 0)
     }
 
+    /// The video's own picture is on screen: drawn, and neither Audio Only nor ended. Otherwise its artwork.
+    private var showsPicture: Bool { host.hasPicture && !session.isAudioOnly && !session.hasEnded }
+
     var body: some View {
         ZStack {
             Color.black
@@ -86,36 +89,42 @@ struct GlassPlayer: View {
                 // Looks for AirPlay devices only while a player is up.
                 .onPageShowing { $0 ? AirPlayRoutes.shared.playerAppeared() : AirPlayRoutes.shared.playerDisappeared() }
             // Until the first frame, while audio only, and once the video has ended (with Replay over
-            // it): the video's thumbnail (what a page zooms out of), not a black box.
-            if !host.hasPicture || session.isAudioOnly || session.hasEnded {
-                // Laid out exactly where the picture is (the video's own shape, clear of the notch in
-                // full screen), and as an overlay so it can never be bigger than the player: left to
-                // size itself, a thumbnail filling a wide screen grew taller than the screen, took
-                // the whole player with it and left the controls off-centre.
-                let fitted = isFullScreen && !fillsScreen
-                Color.clear
-                    // The picture's own shape when it's fitted; otherwise the whole player (no ratio
-                    // at all: `nil` would mean square).
-                    .modifier(PictureShape(ratio: fitted ? CGFloat(session.aspectRatio) : nil))
-                    .overlay {
-                        // YouTube's 16:9 picture first: the smaller sizes are 4:3 with black bars.
-                        RemoteImage(url: URL(string: "https://i.ytimg.com/vi/\(session.videoId)/hq720.jpg"), maxPixels: isFullScreen ? 1280 : 720,
-                                    fallback: video?.thumbnail.flatMap(URL.init(string:)),
-                                    lastResort: URL(string: "https://i.ytimg.com/vi/\(session.videoId)/hqdefault.jpg")) { Color.black }
-                    }
-                    .clipped()
-                    .padding(fitted ? pictureInsets : EdgeInsets())
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .transition(.opacity)
+            // it): the video's thumbnail (what a page zooms out of), not a black box. The two trade
+            // places softly: the artwork comes into focus as the picture goes, and leaves once the
+            // first frame is drawn.
+            ZStack {
+                if !showsPicture {
+                    // Laid out exactly where the picture is (the video's own shape, clear of the notch in
+                    // full screen), and as an overlay so it can never be bigger than the player: left to
+                    // size itself, a thumbnail filling a wide screen grew taller than the screen, took
+                    // the whole player with it and left the controls off-centre.
+                    let fitted = isFullScreen && !fillsScreen
+                    Color.clear
+                        // The picture's own shape when it's fitted; otherwise the whole player (no ratio
+                        // at all: `nil` would mean square).
+                        .modifier(PictureShape(ratio: fitted ? CGFloat(session.aspectRatio) : nil))
+                        .overlay {
+                            // YouTube's 16:9 picture first: the smaller sizes are 4:3 with black bars.
+                            RemoteImage(url: URL(string: "https://i.ytimg.com/vi/\(session.videoId)/hq720.jpg"), maxPixels: isFullScreen ? 1280 : 720,
+                                        fallback: video?.thumbnail.flatMap(URL.init(string:)),
+                                        lastResort: URL(string: "https://i.ytimg.com/vi/\(session.videoId)/hqdefault.jpg")) { Color.black }
+                        }
+                        .clipped()
+                        .padding(fitted ? pictureInsets : EdgeInsets())
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .transition(.softFocus)
+                }
+                VideoSurface(host: host, player: session.player)
+                    // Fades in on its first frame (not the instant Audio Only is turned off, over nothing).
+                    .opacity(showsPicture ? 1 : 0)
+                    .scaleEffect(session.isAudioOnly ? 0.97 : 1)
+                    // Full screen: the whole picture clear of the notch or Dynamic Island, unless pinched out to
+                    // fill the screen. Only that edge: the home indicator sits over the picture rather than
+                    // leaving a black band below it.
+                    .padding(isFullScreen && !fillsScreen ? pictureInsets : EdgeInsets())
+                    .animation(.smooth(duration: 0.3), value: fillsScreen)
             }
-            VideoSurface(host: host, player: session.player)
-                .opacity(session.hasEnded ? 0 : 1)
-                // Full screen: the whole picture clear of the notch or Dynamic Island, unless pinched out to
-                // fill the screen. Only that edge: the home indicator sits over the picture rather than
-                // leaving a black band below it.
-                .padding(isFullScreen && !fillsScreen ? pictureInsets : EdgeInsets())
-                .animation(.smooth(duration: 0.3), value: fillsScreen)
-                .opacity(session.isAudioOnly ? 0 : 1)
+            .animation(.smooth(duration: 0.5), value: showsPicture)
             // The badge steps aside for the controls (the quality button says "Audio" then).
             if session.isAudioOnly && !controlsVisible {
                 Label("Audio Only", systemImage: "headphones")
@@ -1394,3 +1403,4 @@ struct VideoStepBar: View {
     }
 }
 #endif
+

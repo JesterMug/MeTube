@@ -1218,3 +1218,16 @@ extension View {
     /// On a scrolling page with things in it that collapse.
     func returnsOnCollapse() -> some View { modifier(ReturnsOnCollapse()) }
 }
+
+/// In: out of a blur, settling to its size. Out: the reverse. Softer than a plain fade when one whole
+/// picture takes the place of another (a video's artwork and its picture).
+struct SoftFocus: ViewModifier {
+    let away: Bool
+    func body(content: Content) -> some View {
+        content.blur(radius: away ? 16 : 0).scaleEffect(away ? 0.97 : 1).opacity(away ? 0 : 1)
+    }
+}
+
+extension AnyTransition {
+    static var softFocus: AnyTransition { .modifier(active: SoftFocus(away: true), identity: SoftFocus(away: false)) }
+}

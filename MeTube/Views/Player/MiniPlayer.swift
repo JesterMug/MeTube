@@ -66,6 +66,8 @@ struct MiniPlayer: View {
     static let videoSize = CGSize(width: 139, height: 78)
     /// Space between the bar and the floating tab bar below it.
     static let bottomGap: CGFloat = 12
+    /// The tab bar collapsing or opening out, and the mini player going into it or out of it.
+    static let barChange = Animation.smooth(duration: 0.4)
     static let cornerRadius: CGFloat = 26
     /// Rounded on the right, straight on the left where the video sits flush.
     static let shape = UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: 0,
@@ -251,19 +253,25 @@ struct MiniVideo: View {
     let session: PlaybackSession
     @State private var host = PlayerLayerHost(fill: true)
 
+    private var showsPicture: Bool { host.hasPicture && !session.isAudioOnly && !session.hasEnded }
+
     var body: some View {
         VideoSurface(host: host, player: session.player)
-            .opacity(session.isAudioOnly || session.hasEnded ? 0 : 1)
+            .opacity(showsPicture ? 1 : 0)
             .background {
-                // Audio only, or ended (a player at its end has no picture to show): the artwork.
-                if session.isAudioOnly || session.hasEnded {
-                    RemoteImage(url: URL(string: thumbnailURL(for: session.videoId)), maxPixels: 320, trimsBars: true) { Color.black }
-                        .scaledToFill()
-                } else {
+                // Audio only, ended (a player at its end has no picture to show), or not drawn yet: the
+                // artwork, coming into focus as the picture goes and leaving as its first frame shows.
+                ZStack {
                     Color.black
+                    if !showsPicture {
+                        RemoteImage(url: URL(string: thumbnailURL(for: session.videoId)), maxPixels: 320, trimsBars: true) { Color.black }
+                            .scaledToFill()
+                            .transition(.softFocus)
+                    }
                 }
             }
             .clipped()
+            .animation(.smooth(duration: 0.5), value: showsPicture)
             .onDisappear { PictureInPictureOwner.disappeared(host) }
             .onAppear {
                 PictureInPictureOwner.appeared(host)
@@ -296,6 +304,17 @@ struct MiniPlayerAccessory: View {
     private let nowPlaying = NowPlaying.shared
 
     var body: some View {
+        content
+            // The bar opened out from collapsed (its tab button tapped, not a scroll to the top): the
+            // full-size mini player comes back above it, rather than squeezed into the bar's slot.
+            .onChange(of: placement) { old, new in
+                if old == .inline, new == .expanded, nowPlaying.tabBarCollapsed {
+                    withAnimation(MiniPlayer.barChange) { nowPlaying.tabBarCollapsed = false }
+                }
+            }
+    }
+
+    @ViewBuilder private var content: some View {
         if placement == .inline, let model = nowPlaying.model, let session = model.playback {
             // The collapsed bar is slim: just what's playing and play/pause (the video is in the full-size one).
             HStack(spacing: 10) {
@@ -334,9 +353,9 @@ struct TabBarCollapseTracker: ViewModifier {
         content.onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { old, new in
             let now = NowPlaying.shared
             if new <= 4 {
-                if now.tabBarCollapsed { now.tabBarCollapsed = false }
+                if now.tabBarCollapsed { withAnimation(MiniPlayer.barChange) { now.tabBarCollapsed = false } }
             } else if new - old > 8, !now.tabBarCollapsed {
-                now.tabBarCollapsed = true
+                withAnimation(MiniPlayer.barChange) { now.tabBarCollapsed = true }
             }
         }
     }
@@ -358,12 +377,14 @@ extension View {
                 MiniPlayer(onOpen: open)
                     .padding(.horizontal, 16)
                     .padding(.bottom, MiniPlayer.bottomGap)
-                    // Slides in when a video starts minimised; under a watch page it's simply there.
+                    // Rises out of the tab bar as the bar opens out (and as a video starts minimised), and
+                    // sinks back into it as the bar collapses; under a watch page it's simply there.
                     .transition(NowPlaying.shared.playerCoverShown || NowPlaying.shared.visiblePages > 0
-                                ? .identity : .move(edge: .bottom).combined(with: .opacity))
+                                ? .identity : .scale(scale: 0.6, anchor: .bottom).combined(with: .offset(y: 30)).combined(with: .opacity))
             }
         }
         .animation(.smooth(duration: 0.3), value: NowPlaying.shared.showsMiniPlayer)
+        .animation(MiniPlayer.barChange, value: NowPlaying.shared.tabBarCollapsed)
     }
 }
 #endif

@@ -252,6 +252,15 @@ final class WatchModel {
         } }
         #if DEBUG
         if CommandLine.arguments.contains("--demo-audio-only"), DemoLaunch.value("--demo-video") == summary.id { playback?.setAudioOnly(true) }
+        // `--demo-audio-flip <seconds>`: Audio Only on and off every so often, to watch the change.
+        if let every = DemoLaunch.value("--demo-audio-flip").flatMap(Double.init), let session = playback {
+            Task { @MainActor [weak session] in
+                while let session, !session.isStopped {
+                    try? await Task.sleep(for: .seconds(every))
+                    session.setAudioOnly(!session.isAudioOnly)
+                }
+            }
+        }
         NSLog("[audio] %@ %@", summary.id, playback?.isAudioOnly == true ? "sound alone" : "picture")
         NSLog("[playback] %@ via route %@", summary.id, details.route ?? "?")
         NSLog("[speed] %@", SpeedMeter.shared.estimate.map { "\(Int($0 / 1000)) kbps" } ?? "unknown")
@@ -714,13 +723,14 @@ struct WatchView: View {
                 // The video's artwork until its first frame is drawn (the player's own background is
                 // clear), rather than a black screen while the stream starts.
                 // Gone once the first frame is drawn: a picture that doesn't fill the screen then has
-                // black around it, as in Apple's own player, not the blurred artwork.
-                if !firstFrameShown {
+                // black around it, as in Apple's own player, not the blurred artwork. Back while Audio
+                // Only plays, coming into focus as the picture goes.
+                if !firstFrameShown || model.playback?.isAudioOnly == true {
                     TVArtwork(videoId: model.summary.id)
                         .overlay(Color.black.opacity(0.35))
                         .blur(radius: 18)
                         .ignoresSafeArea()
-                        .transition(.opacity)
+                        .transition(.softFocus)
                 }
                 if let playback = model.playback {
                     PlayerView(session: playback, onClose: {

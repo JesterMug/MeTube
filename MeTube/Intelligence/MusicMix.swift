@@ -407,7 +407,7 @@ struct MusicMix: Codable, Sendable, Equatable {
         case "seasonal": "From this time of year"
         default: "Your \(part(now).lowercased()) mix"
         }
-        return MusicMix(title: title ?? MixNames.composed(.init(mood: choice.mood, genre: choice.genre, angle: choice.angle, now: now), seed: 0), reason: reason,
+        return MusicMix(title: title ?? MixNames.composed(MixNames.Moment(mood: choice.mood, genre: choice.genre, angle: choice.angle, now: now).of(tracks), seed: 0), reason: reason,
                         artists: names, tracks: tracks, part: TasteProfile.part(of: now), built: now, why: reasons.all, songWhy: reasons.songs, angle: choice.angle)
     }
 }

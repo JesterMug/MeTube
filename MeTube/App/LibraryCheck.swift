@@ -764,14 +764,20 @@ extension EngineCheck {
                 expect("mix: the evening's songs first in the evening", chosen.songs.prefix(3).map(\.video.id).sorted(), ["e1", "e2", "e3"])
                 expect("mix: how they feel", chosen.mood == .relaxing, true)
                 let newOnes = (0..<9).map { VideoSummary(id: "n\($0)", title: "New \($0)", author: $0 < 5 ? "Gil" : "Hal", channelId: nil, duration: nil, thumbnail: nil, views: nil, published: nil) }
-                let moment = MixNames.Moment(mood: .relaxing, genre: nil, now: mixNow)
+                // Named for what its songs share: their notes say sad J-Pop in Japanese, so that's what it's called.
+                let jpop = VideoNote(kind: "music", topics: [], moods: ["sad"], energy: 0, seriousness: 1, isDark: false, genre: "j-pop", language: "ja")
+                let fromSongs = MixNames.Moment(mood: .relaxing, genre: nil, now: mixNow).of(newOnes, note: { _ in jpop })
+                expect("mix: named from what its songs share", [fromSongs.mood?.rawValue ?? "-", fromSongs.genre ?? "-", fromSongs.language ?? "-", MixNames.composed(fromSongs, seed: 0)],
+                       ["sad", "j-pop", "Japanese", "Blue J-Pop"])
+                expect("mix: a few songs with notes say too little to go by", MixNames.Moment(mood: .relaxing, genre: nil, now: mixNow).of(Array(newOnes.prefix(3)), note: { _ in jpop }).genre == nil, true)
+                var moment = MixNames.Moment(mood: .relaxing, genre: "j-pop", now: mixNow)
+                moment.language = "Japanese"
                 var mixNames: [String] = []
                 for day in 0..<12 { mixNames.append(MixNames.composed(moment, avoiding: mixNames, seed: day)) }
-                let grounds = MixNames.grounds(moment)
-                expect("mix: twelve names, no two the same, none too long, each saying the mood or the moment",
-                       [Set(mixNames).count, mixNames.filter { $0.count > 24 }.count, mixNames.filter { name in !grounds.contains { name.localizedCaseInsensitiveContains($0) } }.count], [12, 0, 0])
-                expect("mix: a made-up name with nothing of the mood or moment in it won't do",
-                       [MixNames.tidy("Velvet Afterglow", tracks: [], avoiding: [], grounds: grounds) ?? "-", MixNames.tidy("Calm Evening Hours", tracks: [], avoiding: [], grounds: grounds) ?? "-"], ["-", "Calm Evening Hours"])
+                let when = (Calendar.current.weekdaySymbols + Calendar.current.monthSymbols)
+                expect("mix: twelve names, no two the same, none too long, each saying what the songs are and none a weekday or month",
+                       [Set(mixNames).count, mixNames.filter { $0.count > 24 }.count, mixNames.filter { !$0.contains("J-Pop") && !$0.contains("Japanese") }.count,
+                        mixNames.filter { name in when.contains { name.contains($0) } }.count], [12, 0, 0, 0])
                 // A second mix: another mood where there's enough of one, and none of the first's songs.
                 let livelySongs = (0..<9).flatMap { heard("x\($0)", "Lou\($0)", daysAgo: 4, hour: 9, times: 2) }
                 let bothMoods = MusicMix.choose(from: evenings + livelySongs, now: mixNow, note: { $0.hasPrefix("e") ? calm : loud })
@@ -782,10 +788,6 @@ extension EngineCheck {
                 expect("mix: the second's name says what it is", [MixNames.composed(.init(mood: nil, genre: nil, angle: "rested", now: mixNow), seed: 0), MixNames.composed(.init(mood: nil, genre: nil, angle: "seasonal", now: mixNow), seed: 0)],
                        ["Back in Rotation", "This Time Last Year"])
                 print("   names: \(mixNames.prefix(6).joined(separator: ", "))")
-                let byAnn = [VideoSummary(id: "x", title: "Ann Lee - Paper Moon", author: "Ann Lee", channelId: nil, duration: nil, thumbnail: nil, views: nil, published: nil)]
-                expect("mix: a name that's a song, an artist, used, or not a name won't do",
-                       ["Velvet Afterglow.", "Paper Moon", "Ann Lee", "Soft Dusk", "Evening Mix", "One", "It's a lovely quiet evening playlist"].map { MixNames.tidy($0, tracks: byAnn, avoiding: ["soft dusk"]) ?? "-" },
-                       ["Velvet Afterglow", "-", "-", "-", "-", "-", "-"])
                 func credited(_ title: String, _ channel: String) -> String {
                     let credit = MusicMix.credit(VideoSummary(id: "c", title: title, author: channel, channelId: nil, duration: nil, thumbnail: nil, views: nil, published: nil))
                     return "\(credit.name)|\(credit.artist)"

@@ -25,7 +25,7 @@ final class WatchModel {
         loading?.cancel()
         playback?.stop()
         #if !os(tvOS)
-        embedded?.pause()
+        embedded?.close()
         #endif
     }
 
@@ -33,8 +33,14 @@ final class WatchModel {
         isVisible = false
         #if !os(tvOS)
         if let embedded {
-            embedded.pause()
             wasPlayingWhenHidden = false
+            #if os(iOS)
+            // Handed to the floating video and the player bar, as KoTube's player is.
+            if PlaybackPreferences.keepsPlayingInMiniPlayer, NowPlaying.shared.model === self, !embedded.isClosed { return }
+            // In its Picture in Picture window, it carries on there.
+            if embedded.isInPictureInPicture { return }
+            #endif
+            embedded.pause()
             return
         }
         #endif
@@ -56,6 +62,15 @@ final class WatchModel {
     /// Returns true when the page needs loading again (its player was handed off in SharePlay).
     func show() -> Bool {
         isVisible = true
+        #if !os(tvOS)
+        // YouTube's player was closed while the page was covered (another video took over): loaded again.
+        if embedded?.isClosed == true {
+            embedded = nil
+            details = nil
+            wasPlayingWhenHidden = false
+            return true
+        }
+        #endif
         if playback?.isStopped == true {
             playback = nil
             details = nil
@@ -274,6 +289,23 @@ final class WatchModel {
         #endif
     }
 
+    /// A player of either kind (KoTube's, or YouTube's own) has the video.
+    var hasPlayer: Bool {
+        #if os(tvOS)
+        playback != nil
+        #else
+        playback != nil || embedded != nil
+        #endif
+    }
+
+    /// Pauses whichever player has it.
+    func pausePlayer() {
+        playback?.pause()
+        #if !os(tvOS)
+        embedded?.pause()
+        #endif
+    }
+
     #if !os(tvOS)
     /// YouTube's own player, for a video KoTube's can't play in full (see `EmbeddedPlayback`).
     private(set) var embedded: EmbeddedPlayback?
@@ -290,11 +322,17 @@ final class WatchModel {
                                       channelId: known?.channelId ?? summary.channelId, lengthSeconds: known?.lengthSeconds,
                                       context: context, autoplay: autoplay && isVisible)
         player.onFailed = { [weak self] code in self?.embeddedFailed(code: code) }
+        embedded?.close()
         embedded = player
+        #if os(iOS)
+        // The video playing now: the lock screen, the player bar and the floating video follow it.
+        if isVisible || NowPlaying.shared.model === self { NowPlaying.shared.adopt(self) }
+        #endif
     }
 
     /// YouTube's player refused it too, or never answered. Its code 100 means removed or private.
     private func embeddedFailed(code: Int?) {
+        embedded?.close()
         embedded = nil
         fail(code == 100 ? .unavailable : .refused)
     }
@@ -358,6 +396,7 @@ final class WatchModel {
         // Tried again from the start: nothing held from before.
         for kind in ["video", "extras"] { RequestCache.shared.forget("\(kind)|\(summary.id)") }
         #if !os(tvOS)
+        embedded?.close()
         embedded = nil
         #endif
     }
@@ -1026,6 +1065,19 @@ struct WatchView: View {
                         .overlay { upNextOverlay }
                         .opacity(fullScreenTurned ? 1 : 0)
                         .animation(.easeOut(duration: 0.18), value: fullScreenTurned)
+                } else if let embedded = model.embedded {
+                    ZStack {
+                        EmbeddedPlayerView(playback: embedded, rank: .fullScreen)
+                            .padding(.leading, geo.safeAreaInsets.leading)
+                            .padding(.trailing, geo.safeAreaInsets.trailing)
+                        EmbeddedControls(playback: embedded, isFullScreen: true, title: model.title,
+                                         onNext: skipToNext,
+                                         onToggleFullScreen: { setPhoneFullScreen(false) })
+                            .padding(geo.safeAreaInsets)
+                    }
+                    .overlay { upNextOverlay }
+                    .opacity(fullScreenTurned ? 1 : 0)
+                    .animation(.easeOut(duration: 0.18), value: fullScreenTurned)
                 } else {
                     ProgressView().controlSize(.large).tint(.white)
                 }
@@ -1082,10 +1134,10 @@ struct WatchView: View {
         appState.immersiveScreens += 1
         NowPlaying.shared.pageAppeared()
         // Come back to: the video come back from stops, rather than playing on until this one has loaded.
-        if model.playback != nil, let other = NowPlaying.shared.model, other !== model { other.playback?.pause() }
+        if model.hasPlayer, let other = NowPlaying.shared.model, other !== model { other.pausePlayer() }
         if model.show() { reloads += 1 }
         // Back on an older page: its video becomes the one playing again.
-        if model.playback != nil { NowPlaying.shared.adopt(model) }
+        if model.hasPlayer { NowPlaying.shared.adopt(model) }
     }
 
     private func pageDisappeared() {
@@ -1321,7 +1373,7 @@ struct WatchView: View {
     private var embeddedNotice: some View {
         Label {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Playing in YouTube's player: YouTube only lets its own player show this video in full. Skipping sponsors and KoTube's quality and playback controls aren't available for it.")
+                Text("Playing in YouTube's player. YouTube only lets its own player show this video in full, so skipping sponsors and choosing the quality aren't available for it.")
                 Button { retryIfNotPlayingHere() } label: {
                     Label("Try Again in KoTube's Player", systemImage: "arrow.clockwise")
                         .font(.footnote.weight(.semibold))
@@ -1435,16 +1487,21 @@ struct WatchView: View {
                             onToggleFullScreen: { setPhoneFullScreen(true) }, onNext: skipToNext, onBack: goBack, onForward: goForward)
                 #endif
             } else if let embedded = model.embedded {
+                #if os(iOS)
+                ZStack {
+                    // Shown while full screen over this page has YouTube's player.
+                    RemoteImage(url: URL(string: "https://i.ytimg.com/vi/\(model.summary.id)/hqdefault.jpg"), maxPixels: 720) { Color.black }
+                        .scaledToFill()
+                    EmbeddedPlayerView(playback: embedded)
+                    EmbeddedControls(playback: embedded,
+                                     onClose: isCompact ? { if let minimizeVideo { minimizeVideo() } else { dismiss() } } : nil,
+                                     onBack: goBack, onForward: goForward, onNext: skipToNext,
+                                     onToggleFullScreen: { setPhoneFullScreen(true) })
+                }
+                .clipped()
+                #else
                 EmbeddedPlayerView(playback: embedded)
-                    #if os(iOS)
-                    .overlay(alignment: .topLeading) {
-                        if isCompact {
-                            VideoStepBar(onClose: { if let minimizeVideo { minimizeVideo() } else { dismiss() } },
-                                         onBack: goBack, onForward: goForward)
-                                .padding(12)
-                        }
-                    }
-                    #endif
+                #endif
             } else {
                 // The artwork fills the box without shaping it: placed beside the other layers, a 4:3
                 // thumbnail made the player open too tall and then shrink once the video loaded.

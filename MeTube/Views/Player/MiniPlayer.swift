@@ -148,7 +148,7 @@ struct MiniVideo: View {
 extension WatchModel {
     /// Collapsed, the video floats over the page in its own window. Not for a song (the player bar
     /// is enough) or sound alone (there's no picture).
-    var floatsVideo: Bool { playback.map { !$0.isAudioOnly } == true && !isMusic }
+    var floatsVideo: Bool { embedded != nil || (playback.map { !$0.isAudioOnly } == true && !isMusic) }
 }
 
 /// The player bar: the tab bar's own accessory, above the tabs, and between them once the tab bar
@@ -164,7 +164,7 @@ struct MiniPlayerAccessory: View {
 
     var body: some View {
         Group {
-            if let model = nowPlaying.model, let session = model.playback {
+            if let model = nowPlaying.model, let session = model.miniTransport {
                 bar(model, session)
                     // With no floating video (a song, or sound only), the video page zooms out of the bar instead.
                     .zoomSource(id: MiniPlayer.zoomID, in: model.floatsVideo ? nil : transition)
@@ -179,7 +179,7 @@ struct MiniPlayerAccessory: View {
         }
     }
 
-    private func bar(_ model: WatchModel, _ session: PlaybackSession) -> some View {
+    private func bar(_ model: WatchModel, _ session: any MiniTransport) -> some View {
         HStack(spacing: 10) {
             if !isInline {
                 RemoteImage(url: URL(string: thumbnailURL(for: session.videoId)), maxPixels: 120, trimsBars: true) { Color.secondary.opacity(0.2) }
@@ -278,9 +278,9 @@ struct FloatingVideo: View {
     private static let topClearance: CGFloat = 60
 
     var body: some View {
-        if let model = nowPlaying.model, let session = model.playback, model.floatsVideo {
+        if let model = nowPlaying.model, model.floatsVideo {
             GeometryReader { area in
-                tile(model, session)
+                tile(model)
                     .frame(width: width, height: height)
                     .offset(drag)
                     .simultaneousGesture(move(in: area.size))
@@ -293,12 +293,19 @@ struct FloatingVideo: View {
         }
     }
 
-    private func tile(_ model: WatchModel, _ session: PlaybackSession) -> some View {
+    private func tile(_ model: WatchModel) -> some View {
         ZStack(alignment: .bottom) {
-            MiniVideo(session: session)
-            PlaybackLine(session: session)
-                .padding(.horizontal, 12)
-                .padding(.bottom, 6)
+            if let embedded = model.embedded {
+                EmbeddedTileVideo(playback: embedded)
+                EmbeddedLine(playback: embedded)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 6)
+            } else if let session = model.playback {
+                MiniVideo(session: session)
+                PlaybackLine(session: session)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 6)
+            }
         }
         .frame(width: width, height: height)
         .clipShape(.rect(cornerRadius: Self.radius, style: .continuous))

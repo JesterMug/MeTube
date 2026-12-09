@@ -35,7 +35,16 @@ final class NowPlaying {
     /// player steps aside for it, and comes back when the bar goes. Playback carries on.
     var isTuckedAway = false
 
-    var showsMiniPlayer: Bool { model?.playback != nil && (visiblePages == 0 || playerCoverShown) && !isTuckedAway }
+    var showsMiniPlayer: Bool { hasMiniPlayer && (visiblePages == 0 || playerCoverShown) && !isTuckedAway }
+
+    /// Something for the mini player to show: KoTube's player, or (iPhone and iPad) YouTube's own.
+    private var hasMiniPlayer: Bool {
+        #if os(iOS)
+        model?.hasPlayer == true
+        #else
+        model?.playback != nil
+        #endif
+    }
 
     // MARK: Pages
 
@@ -199,6 +208,9 @@ final class NowPlaying {
     /// background or hidden. What's next then starts at once, with no card to wait through.
     var goesStraightOn: Bool {
         if model?.playback?.isInPictureInPicture == true { return true }
+        #if !os(tvOS)
+        if model?.embedded?.isInPictureInPicture == true { return true }
+        #endif
         #if os(macOS)
         return NSApp.isHidden || !NSApp.windows.contains { $0.isVisible && $0.canBecomeMain && $0.occlusionState.contains(.visible) }
         #else
@@ -213,6 +225,13 @@ final class NowPlaying {
     }
 
     private func attachCallbacks() {
+        #if !os(tvOS)
+        if let embedded = model?.embedded {
+            embedded.onEnded = { [weak self] in self?.finished() }
+            embedded.onStateChange = { [weak self] in self?.refreshInfo() }
+            return
+        }
+        #endif
         guard let session = model?.playback else { return }
         session.onFinished = { [weak self] in self?.finished() }
         session.onStateChange = { [weak self] in self?.refreshInfo() }
@@ -237,6 +256,10 @@ final class NowPlaying {
     /// Title, channel, artwork, position and rate for the system's Now Playing.
     func refreshInfo() {
         installCommands()
+        if let model, let embedded = model.embedded {
+            refreshInfo(model, embedded)
+            return
+        }
         guard let model, let session = model.playback else { return }
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: model.title,
@@ -252,6 +275,31 @@ final class NowPlaying {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         MPNowPlayingInfoCenter.default().playbackState = session.isPlaying ? .playing : .paused
         loadArtwork(for: model.summary.id)
+    }
+
+    /// YouTube's own player's: what it reports (no speeds or live streams of its own).
+    private func refreshInfo(_ model: WatchModel, _ embedded: EmbeddedPlayback) {
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: model.title,
+            MPMediaItemPropertyArtist: model.author,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: embedded.time,
+            MPNowPlayingInfoPropertyPlaybackRate: embedded.isPlaying ? 1.0 : 0.0,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
+            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.video.rawValue,
+        ]
+        if let duration = embedded.duration { info[MPMediaItemPropertyPlaybackDuration] = duration }
+        if artworkFor == model.summary.id, let artwork { info[MPMediaItemPropertyArtwork] = artwork }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        MPNowPlayingInfoCenter.default().playbackState = embedded.isPlaying ? .playing : .paused
+        loadArtwork(for: model.summary.id)
+    }
+
+    /// The lock screen's and media keys' buttons, for whichever player has the video.
+    private var player: (session: PlaybackSession?, embedded: EmbeddedPlayback?)? {
+        guard let model else { return nil }
+        if let embedded = model.embedded { return (nil, embedded) }
+        if let session = model.playback { return (session, nil) }
+        return nil
     }
 
     private func loadArtwork(for id: String) {
@@ -286,9 +334,9 @@ final class NowPlaying {
                 return MainActor.assumeIsolated { guard let self else { return .commandFailed }; return action(self) ? .success : .noActionableNowPlayingItem }
             }
         }
-        handle(center.playCommand) { $0.model?.playback.map { $0.resume(); return true } ?? false }
-        handle(center.pauseCommand) { $0.model?.playback.map { $0.pause(); return true } ?? false }
-        handle(center.togglePlayPauseCommand) { $0.model?.playback.map { $0.togglePlayPause(); return true } ?? false }
+        handle(center.playCommand) { $0.player.map { $0.session?.resume(); $0.embedded?.play(); return true } ?? false }
+        handle(center.pauseCommand) { $0.player.map { $0.session?.pause(); $0.embedded?.pause(); return true } ?? false }
+        handle(center.togglePlayPauseCommand) { $0.player.map { $0.session?.togglePlayPause(); $0.embedded?.togglePlayPause(); return true } ?? false }
         handle(center.nextTrackCommand) { now in
             guard now.model?.upNext != nil else { return false }
             now.playNext()
@@ -296,19 +344,23 @@ final class NowPlaying {
         }
         center.skipForwardCommand.preferredIntervals = [10]
         center.skipBackwardCommand.preferredIntervals = [10]
-        handle(center.skipForwardCommand) { $0.model?.playback.map { $0.skip(by: 10); return true } ?? false }
-        handle(center.skipBackwardCommand) { $0.model?.playback.map { $0.skip(by: -10); return true } ?? false }
+        handle(center.skipForwardCommand) { $0.player.map { $0.session?.skip(by: 10); $0.embedded?.skip(by: 10); return true } ?? false }
+        handle(center.skipBackwardCommand) { $0.player.map { $0.session?.skip(by: -10); $0.embedded?.skip(by: -10); return true } ?? false }
         center.changePlaybackPositionCommand.isEnabled = true
         center.changePlaybackPositionCommand.addTarget { [weak self] event in
             guard let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
             let position = event.positionTime
             guard Thread.isMainThread else {
-                Task { @MainActor in self?.model?.playback?.seek(to: position) }
+                Task { @MainActor in
+                    self?.player?.session?.seek(to: position)
+                    self?.player?.embedded?.seek(to: position)
+                }
                 return .success
             }
             return MainActor.assumeIsolated {
-                guard let session = self?.model?.playback else { return .noActionableNowPlayingItem }
-                session.seek(to: position)
+                guard let player = self?.player else { return .noActionableNowPlayingItem }
+                player.session?.seek(to: position)
+                player.embedded?.seek(to: position)
                 return .success
             }
         }

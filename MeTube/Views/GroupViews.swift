@@ -59,7 +59,7 @@ struct FeedFilterBar: View {
                 }
             }
             .scrollIndicators(.hidden)
-            .scrollClipDisabled()
+            .shelfScrolling()
             #if os(tvOS)
             .focusSection()
             #endif
@@ -508,7 +508,7 @@ private struct TVGroupForm: View {
                 .padding(.vertical, 40)
                 .padding(.horizontal, 20)
             }
-            .scrollClipDisabled()
+            .shelfScrolling()
             .focusSection()
         }
         .padding(.horizontal, 80)

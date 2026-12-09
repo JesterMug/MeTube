@@ -14,6 +14,17 @@ extension View {
         #endif
     }
 
+    /// A horizontal row whose cards run on past its edges. On the Mac the row also reaches back to the
+    /// window's edge, under the sidebar's glass: a card scrolled left stays drawn there instead of being
+    /// let go at the row's own edge, which made the row look as if it ended there.
+    @ViewBuilder func shelfScrolling() -> some View {
+        #if os(macOS)
+        modifier(ShelfReach())
+        #else
+        scrollClipDisabled()
+        #endif
+    }
+
     /// Subtle lift under the pointer on macOS/iPadOS. tvOS uses focus instead (see `CardLink`).
     @ViewBuilder func hoverLift() -> some View {
         #if os(tvOS)
@@ -1231,3 +1242,21 @@ struct SoftFocus: ViewModifier {
 extension AnyTransition {
     static var softFocus: AnyTransition { .modifier(active: SoftFocus(away: true), identity: SoftFocus(away: false)) }
 }
+
+#if os(macOS)
+/// See `shelfScrolling()`. The row's scroll view is widened leftwards by its distance from the window's
+/// edge and its content moved back by as much, so nothing shifts: only what counts as on screen grows.
+/// Measured on the row's own place (outside the widening), so it settles at once and changes only when
+/// the window or the sidebar does.
+private struct ShelfReach: ViewModifier {
+    @State private var reach: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            .scrollClipDisabled()
+            .contentMargins(.leading, reach, for: .scrollContent)
+            .padding(.leading, -reach)
+            .onGeometryChange(for: CGFloat.self) { max(0, $0.frame(in: .global).minX.rounded()) } action: { reach = $0 }
+    }
+}
+#endif

@@ -70,7 +70,7 @@ struct VideoSections<Card: View, Item: Identifiable>: View {
                         }
                         .padding(.vertical, 30)  // room for the focused card to lift
                     }
-                    .scrollClipDisabled()
+                    .shelfScrolling()
                     .scrollIndicators(.hidden)
                 }
                 .focusSection()

@@ -26,51 +26,32 @@ struct MacSplitView: View {
     /// Where you've been in this window, for Back and Forward in the toolbar (`WindowHistory`).
     @State private var history = WindowHistory()
     @State private var wasFullScreen = false
+    /// The sidebar floating over theatre (see `floatingSidebar`).
+    @State private var showsFloatingSidebar = false
 
     var body: some View {
         @Bindable var appState = appState
         NavigationSplitView(columnVisibility: $appState.sidebar) {
-            List(selection: Binding<AppTab?>(get: { selection }, set: { if let new = $0 { selection = new } })) {
-                Section {
-                    row(.feed, "Home", "house")
-                    row(.browse, "Browse", "square.grid.2x2")
-                }
-                Section("Library") {
-                    row(.watchLater, "Watch Later", "clock", count: itemCounts[Playlist.watchLaterId])
-                    row(.liked, "Liked Videos", "hand.thumbsup", count: itemCounts[Playlist.likedId])
-                    row(.history, "History", "clock.arrow.circlepath")
-                    row(.downloads, "Downloads", "arrow.down.circle",
-                        count: DownloadManager.shared.finishedCount)
-                    row(.recap, "Recap", "sparkles")
-                }
-                if !userPlaylists.isEmpty {
-                    Section("Playlists") {
-                        ForEach(userPlaylists) { list in
-                            playlistRow(list)
-                        }
-                    }
-                }
-                if !SharedPlaylists.shared.lists.isEmpty {
-                    Section("Shared Playlists") {
-                        ForEach(SharedPlaylists.shared.lists) { list in
-                            row(.sharedPlaylist(list.id), list.name, "person.2", count: list.items.count)
-                        }
-                    }
-                }
-                Section("Channels", isExpanded: $channelsExpanded.value) {
-                    row(.channels, "All Channels", "person.2", count: subscriptions.count)
-                    ForEach(subscriptions) { sub in
-                        channelRow(sub)
-                    }
-                }
-            }
-            .listStyle(.sidebar)
-            .navigationSplitViewColumnWidth(min: 240, ideal: 288, max: 360)
+            sidebarList
+                .navigationSplitViewColumnWidth(min: 240, ideal: 288, max: 360)
         } detail: {
             detail
                 // One continuous page under the title bar; toolbar items float on their own glass.
                 .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         }
+        .overlay(alignment: .topLeading) { floatingSidebar }
+        // The sidebar's button (or ⌃⌘S) in theatre: it floats over the video instead, and the window's
+        // own sidebar stays away, so the video doesn't move.
+        .onChange(of: appState.sidebar) { _, shown in
+            guard shown != .detailOnly, appState.hidesSidebar, !appState.playerFullScreen else { return }
+            var instant = Transaction(animation: nil)
+            instant.disablesAnimations = true
+            withTransaction(instant) { appState.sidebar = .detailOnly }
+            withAnimation(.smooth(duration: 0.25)) { showsFloatingSidebar.toggle() }
+        }
+        .onChange(of: selection) { closeFloatingSidebar() }
+        .onChange(of: feedPath) { closeFloatingSidebar() }
+        .onChange(of: appState.hidesSidebar) { _, hide in if !hide { closeFloatingSidebar() } }
         // Full screen and theatre give the player the whole window; the sidebar returns after.
         .task { refreshCounts(); refreshFresh() }
         .task { await SharedPlaylists.shared.refresh() }
@@ -101,6 +82,73 @@ struct MacSplitView: View {
         }
     }
 
+    // MARK: Sidebar
+
+    /// The sidebar's list: in the window's sidebar, and floating over the page in theatre.
+    private var sidebarList: some View {
+        List(selection: Binding<AppTab?>(get: { selection }, set: { if let new = $0 { selection = new } })) {
+            Section {
+                row(.feed, "Home", "house")
+                row(.browse, "Browse", "square.grid.2x2")
+            }
+            Section("Library") {
+                row(.watchLater, "Watch Later", "clock", count: itemCounts[Playlist.watchLaterId])
+                row(.liked, "Liked Videos", "hand.thumbsup", count: itemCounts[Playlist.likedId])
+                row(.history, "History", "clock.arrow.circlepath")
+                row(.downloads, "Downloads", "arrow.down.circle",
+                    count: DownloadManager.shared.finishedCount)
+                row(.recap, "Recap", "sparkles")
+            }
+            if !userPlaylists.isEmpty {
+                Section("Playlists") {
+                    ForEach(userPlaylists) { list in
+                        playlistRow(list)
+                    }
+                }
+            }
+            if !SharedPlaylists.shared.lists.isEmpty {
+                Section("Shared Playlists") {
+                    ForEach(SharedPlaylists.shared.lists) { list in
+                        row(.sharedPlaylist(list.id), list.name, "person.2", count: list.items.count)
+                    }
+                }
+            }
+            Section("Channels", isExpanded: $channelsExpanded.value) {
+                row(.channels, "All Channels", "person.2", count: subscriptions.count)
+                ForEach(subscriptions) { sub in
+                    channelRow(sub)
+                }
+            }
+        }
+        .listStyle(.sidebar)
+    }
+
+    /// Theatre keeps the window for the video: the sidebar, asked for there, floats over it on glass
+    /// and goes again once something is picked, or with a click beside it or Escape.
+    @ViewBuilder private var floatingSidebar: some View {
+        if showsFloatingSidebar {
+            ZStack(alignment: .topLeading) {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture { closeFloatingSidebar() }
+                    .accessibilityHidden(true)
+                sidebarList
+                    .scrollContentBackground(.hidden)
+                    .frame(width: 270)
+                    .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .shadow(color: .black.opacity(0.3), radius: 24, y: 8)
+                    .padding(10)
+                    .onExitCommand { closeFloatingSidebar() }
+                    .transition(.move(edge: .leading).combined(with: .opacity))
+            }
+        }
+    }
+
+    private func closeFloatingSidebar() {
+        guard showsFloatingSidebar else { return }
+        withAnimation(.smooth(duration: 0.25)) { showsFloatingSidebar = false }
+    }
+
     // MARK: Rows
 
     private var userPlaylists: [Playlist] { playlists.filter { !$0.isBuiltIn } }
@@ -118,6 +166,7 @@ struct MacSplitView: View {
             SidebarSymbol(name: symbol)
                 .bounceWhenSelected(selection == tab)
         }
+        .modifier(Reselect { backToTop(of: tab) })
         .tag(tab)
     }
 
@@ -145,6 +194,7 @@ struct MacSplitView: View {
                 SidebarSymbol(name: list.isMusicLibrary ? "music.note.list" : "text.line.first.and.arrowtriangle.forward")
             }
         }
+        .modifier(Reselect { backToTop(of: AppTab.playlist(list.playlistId)) })
         .tag(AppTab.playlist(list.playlistId))
     }
 
@@ -161,6 +211,7 @@ struct MacSplitView: View {
         } icon: {
             AvatarView(url: sub.avatarURL, name: sub.name, size: 22)
         }
+        .modifier(Reselect { backToTop(of: AppTab.channel(sub.channelId)) })
         .tag(AppTab.channel(sub.channelId))
     }
 
@@ -195,6 +246,12 @@ struct MacSplitView: View {
         let watched = Set(((try? context.fetch(FetchDescriptor<WatchRecord>(predicate: #Predicate { ids.contains($0.videoId) && $0.profileId == profile }))) ?? []).map(\.videoId))
         let fresh = Set(recent.filter { !watched.contains($0.id) }.compactMap(\.channelId))
         if fresh != freshChannels { freshChannels = fresh }
+    }
+
+    /// The page already showing picked again: back to its first page, as a tab bar does.
+    private func backToTop(of tab: AppTab) {
+        guard selection == tab, !feedPath.isEmpty else { return }
+        withAnimation(.smooth(duration: 0.3)) { feedPath = [] }
     }
 
     // MARK: Detail
@@ -379,6 +436,19 @@ private struct WindowHistoryButtons: ViewModifier {
 extension View {
     /// The window's Back and Forward, on every page (a page's own toolbar would otherwise hide them).
     func windowHistoryButtons() -> some View { modifier(WindowHistoryButtons()) }
+}
+
+/// A click on a sidebar row, alongside the list's own selection (which says nothing when the row
+/// clicked is already the selected one). The whole row's width answers, not only its words.
+private struct Reselect: ViewModifier {
+    let action: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .simultaneousGesture(TapGesture().onEnded(action))
+    }
 }
 
 /// A sidebar row's symbol: the text colour rather than the accent, and white with the title on the

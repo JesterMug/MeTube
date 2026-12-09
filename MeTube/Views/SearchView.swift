@@ -362,7 +362,7 @@ struct SearchView: View {
                 }
             }
             .scrollIndicators(.hidden)
-            .scrollClipDisabled()
+            .shelfScrolling()
             .padding(.horizontal, -Layout.pagePadding)
         }
     }
@@ -452,7 +452,7 @@ struct SearchView: View {
             }
         }
         .scrollIndicators(.hidden)
-        .scrollClipDisabled()
+        .shelfScrolling()
         #if os(tvOS)
         .focusSection()
         #endif

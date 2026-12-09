@@ -689,7 +689,7 @@ struct WatchView: View {
                             }
                             .padding(.vertical, 30)
                         }
-                        .scrollClipDisabled()
+                        .shelfScrolling()
                     }
                 }
             }
@@ -1603,7 +1603,7 @@ struct WatchView: View {
             }
         }
         .scrollIndicators(.hidden)
-        .scrollClipDisabled()
+        .shelfScrolling()
         .padding(.vertical, -8)
         .padding(.horizontal, -Layout.pagePadding)
     }
@@ -1794,7 +1794,7 @@ struct DescriptionBox: View {
                         }
                     }
                     .scrollIndicators(.hidden)
-                    .scrollClipDisabled()
+                    .shelfScrolling()
                 }
                 #endif
                 // Collapsed, blank lines would waste the three-line preview. Links, @channels,

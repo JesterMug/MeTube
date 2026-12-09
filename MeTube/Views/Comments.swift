@@ -646,7 +646,7 @@ struct TVCommentsShelf: View {
                     }
                     .padding(.vertical, inPlayer ? 34 : 30)
                 }
-                .scrollClipDisabled()
+                .shelfScrolling()
             } else if feed?.turnedOff == true {
                 Text("Comments are turned off for this video.").foregroundStyle(.muted)
             } else if feed?.failed == true {

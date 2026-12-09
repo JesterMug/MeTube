@@ -231,7 +231,7 @@ struct RecapHubView: View {
                     .padding(.horizontal, Layout.pagePadding)
                 }
                 .scrollIndicators(.hidden)
-                .scrollClipDisabled()
+                .shelfScrolling()
                 .padding(.horizontal, -Layout.pagePadding)
                 #endif
             }

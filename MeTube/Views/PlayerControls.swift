@@ -112,6 +112,9 @@ struct ChaptersRow: View {
                         .scrollTargetLayout()
                     }
                     .scrollIndicators(.hidden)
+                    #if os(macOS)
+                    .shelfScrolling()
+                    #endif
                     .fixedSize(horizontal: false, vertical: true)
                     .onChange(of: session.currentChapter?.start) { _, start in
                         guard let start else { return }

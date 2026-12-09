@@ -611,7 +611,7 @@ struct ContinueListeningRow: View {
             }
             .scrollTargetBehavior(.viewAligned)
             .scrollIndicators(.hidden)
-            .scrollClipDisabled()
+            .shelfScrolling()
         }
     }
 
@@ -676,7 +676,7 @@ struct ContinueWatchingHero: View {
         }
         .scrollIndicators(.hidden)
         // The picture stretches up past the hero's top when Home is pulled down.
-        .scrollClipDisabled()
+        .shelfScrolling()
         .frame(height: height)
         .overlay(alignment: .bottom) {
             if records.count > 1 { dots.padding(.bottom, 14) }
@@ -1109,7 +1109,7 @@ struct ChannelStrip: View {
             .padding(.vertical, 4)
         }
         .scrollIndicators(.hidden)
-        .scrollClipDisabled()
+        .shelfScrolling()
     }
 
     /// Channels with an unwatched upload in the last 24 hours.

@@ -104,6 +104,21 @@ final class PlayerLayerHost: NSObject, AVPictureInPictureControllerDelegate {
         }
     }
 
+    /// A layer taken out of the window and put back (covered by full screen) can leave its controller
+    /// saying Picture in Picture isn't possible, so leaving the app plays sound only. A new one works.
+    func renewPictureInPicture() {
+        guard let old = pip, !old.isPictureInPictureActive, !old.isPictureInPicturePossible, layer.player != nil else { return }
+        // A layer takes one controller: the old one goes first.
+        old.delegate = nil
+        pip = nil
+        guard let fresh = AVPictureInPictureController(playerLayer: layer) else { return }
+        fresh.delegate = self
+        #if os(iOS)
+        fresh.canStartPictureInPictureAutomaticallyFromInline = startsPictureInPictureAutomatically
+        #endif
+        pip = fresh
+    }
+
     var canTogglePictureInPicture: Bool { pip?.isPictureInPicturePossible ?? false }
 
     func togglePictureInPicture() {
@@ -139,6 +154,19 @@ enum PictureInPictureOwner {
 
     static func disappeared(_ host: PlayerLayerHost) {
         stack.removeAll { $0.host == nil || $0.host === host }
+        // Off as it goes: a player that has left the screen (full screen closed) can outlive its view,
+        // and left on, iOS may pick it over the one showing when the app is left (sound only).
+        host.setStartsPictureInPictureAutomatically(false)
+        // The one showing again (full screen closed over it) may have lost Picture in Picture while it
+        // was covered: once it's back in the window, it gets a working one.
+        #if os(iOS)
+        if let top = stack.last?.host {
+            Task {
+                try? await Task.sleep(for: .milliseconds(600))
+                if stack.last?.host === top { top.renewPictureInPicture() }
+            }
+        }
+        #endif
         update()
     }
 

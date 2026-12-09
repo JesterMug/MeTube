@@ -493,7 +493,13 @@ final class PlaybackSession {
         seek(to: chapter.start)
     }
 
+    /// Skips back and forward so far, however they were asked for (buttons, double taps, keys, the
+    /// lock screen): the player's skip arrows turn on each.
+    private(set) var skipsBack = 0
+    private(set) var skipsAhead = 0
+
     func skip(by delta: Double) {
+        if delta < 0 { skipsBack += 1 } else { skipsAhead += 1 }
         if delta < 0 {
             rewinds += 1
             // Gone back over, again and again: something worth hearing twice.
@@ -509,7 +515,54 @@ final class PlaybackSession {
                 TasteSignals.note(.skippedThrough, videoId: videoId, text: details.title)
             }
         }
-        seek(to: currentPosition + delta)
+        let target = currentPosition + delta
+        seek(to: target)
+        if delta < 0 { showCaptionsBriefly(from: max(0, target)) }
+    }
+
+    /// Where captions put on by going back go away again (nil: none showing that way).
+    @ObservationIgnored private var briefCaptionsUntil: Double?
+
+    /// Going back, usually to catch what was said: captions for the next 20 seconds of the video, then
+    /// off again by themselves. Only when none were chosen, and not when nothing is on screen to read.
+    private func showCaptionsBriefly(from position: Double) {
+        guard !isAudioOnly, !isBehindScreen, !isAppInBackground else { return }
+        if briefCaptionsUntil == nil {
+            guard selectedCaption == nil else { return }  // chosen: left as they are
+            // A ready-made track (captions made on this device take a while and work the processor).
+            #if os(tvOS)
+            let ready = captionTracks
+            #else
+            let ready = captionTracks.filter { !DeviceCaptions.isDeviceTrack($0) }
+            #endif
+            #if DEBUG
+            // `--demo-no-english-captions`: as if a video had none in English (checks the translated ones).
+            let pool = CommandLine.arguments.contains("--demo-no-english-captions") ? ready.filter { !$0.language.hasPrefix("en") } : ready
+            #else
+            let pool = ready
+            #endif
+            guard let track = Self.englishCaptions(among: pool) else { return }
+            selectCaption(track)
+        }
+        briefCaptionsUntil = position + 20
+    }
+
+    /// English to read: English captions, else English made automatically, else another track that
+    /// YouTube translates into English.
+    static func englishCaptions(among tracks: [CaptionTrack]) -> CaptionTrack? {
+        let english = tracks.filter { $0.language.lowercased().hasPrefix("en") }
+        if let track = english.first(where: { !$0.isAuto }) ?? english.first { return track }
+        guard let source = tracks.first(where: { !$0.isAuto }) ?? tracks.first,
+              var components = URLComponents(string: source.url) else { return nil }
+        components.queryItems = (components.queryItems ?? []).filter { $0.name != "tlang" } + [URLQueryItem(name: "tlang", value: "en")]
+        guard let url = components.url?.absoluteString else { return nil }
+        return CaptionTrack(url: url, language: "en", name: "English (auto-translated)", isAuto: true)
+    }
+
+    /// Captions from going back that have had their time: off again.
+    private func endBriefCaptions(at seconds: Double) {
+        guard let until = briefCaptionsUntil, seconds > until else { return }
+        selectCaption(nil)
     }
     // MARK: How it's watched (see `TasteSignals.Act`)
 
@@ -694,6 +747,7 @@ final class PlaybackSession {
         time = seconds
         updateCurrentChapter()
         updateCaption(at: seconds)
+        endBriefCaptions(at: seconds)
         // Only touch what changed: every assignment redraws whatever reads it.
         let playing = player.rate != 0
         // Playing again by some other route (SharePlay, the system's own controls): no longer at its end.
@@ -1125,6 +1179,8 @@ final class PlaybackSession {
 
     /// `nil` turns captions off.
     func selectCaption(_ track: CaptionTrack?) {
+        // Any choice, or these going off, ends captions put on by going back.
+        briefCaptionsUntil = nil
         selectedCaption = track
         captionCues = []
         captionText = nil
@@ -1162,6 +1218,8 @@ final class PlaybackSession {
     /// thing (what's spoken, not a translation); otherwise said so.
     private func captionsUnavailable(_ track: CaptionTrack) {
         Log.playback.notice("captions: none from YouTube for \(track.language, privacy: .public)")
+        // Only there for a moment after going back: quietly off, nothing made or said instead.
+        if briefCaptionsUntil != nil { return selectCaption(nil) }
         #if !os(tvOS)
         let spoken = captionTracks.first { $0.isAuto && !DeviceCaptions.isDeviceTrack($0) }?.language
         if let device = captionTracks.first(where: DeviceCaptions.isDeviceTrack), track.isAuto || spoken == nil || spoken == track.language {

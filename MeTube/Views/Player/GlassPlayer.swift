@@ -393,11 +393,11 @@ struct GlassPlayer: View {
                 // As in YouTube's full screen: big back, play/pause and forward in the middle, within thumb reach.
                 GlassEffectContainer(spacing: 2) {
                 HStack(spacing: 56) {
-                    circleButton("gobackward.10", "Back 10 seconds", size: 60, pulse: skipPulses.back) { session.skip(by: -10); skipPulses.back += 1 }
+                    circleButton("gobackward.10", "Back 10 seconds", size: 60, pulse: session.skipsBack) { session.skip(by: -10) }
                     circleButton(session.playSymbol, session.playLabel, size: 80) {
                         session.togglePlayPause()
                     }
-                    circleButton("goforward.10", "Forward 10 seconds", size: 60, pulse: skipPulses.forward) { session.skip(by: 10); skipPulses.forward += 1 }
+                    circleButton("goforward.10", "Forward 10 seconds", size: 60, pulse: session.skipsAhead) { session.skip(by: 10) }
                 }
                 }
                 .padding(safeInsets)
@@ -438,8 +438,8 @@ struct GlassPlayer: View {
                         iconButton(session.playSymbol, session.playLabel, size: 22) {
                             session.togglePlayPause()
                         }
-                        iconButton("gobackward.10", "Back 10 seconds", pulse: skipPulses.back) { session.skip(by: -10); skipPulses.back += 1 }
-                        iconButton("goforward.10", "Forward 10 seconds", pulse: skipPulses.forward) { session.skip(by: 10); skipPulses.forward += 1 }
+                        iconButton("gobackward.10", "Back 10 seconds", pulse: session.skipsBack) { session.skip(by: -10) }
+                        iconButton("goforward.10", "Forward 10 seconds", pulse: session.skipsAhead) { session.skip(by: 10) }
                     }
                     // Next sits with the transport, where every player keeps it. (On iPhone in full
                     // screen the transport is big in the middle, so it leads the bar instead.)
@@ -510,11 +510,11 @@ struct GlassPlayer: View {
             if !session.isBuffering {
             GlassEffectContainer(spacing: 2) {
             HStack(spacing: 34) {
-                circleButton("gobackward.10", "Back 10 seconds", size: 54, pulse: skipPulses.back) { session.skip(by: -10); skipPulses.back += 1 }
+                circleButton("gobackward.10", "Back 10 seconds", size: 54, pulse: session.skipsBack) { session.skip(by: -10) }
                 circleButton(session.playSymbol, session.playLabel, size: 72) {
                     session.togglePlayPause()
                 }
-                circleButton("goforward.10", "Forward 10 seconds", size: 54, pulse: skipPulses.forward) { session.skip(by: 10); skipPulses.forward += 1 }
+                circleButton("goforward.10", "Forward 10 seconds", size: 54, pulse: session.skipsAhead) { session.skip(by: 10) }
             }
             }
             .transition(.opacity)
@@ -760,8 +760,6 @@ struct GlassPlayer: View {
     // MARK: Behaviour
 
     @State private var lastTap: (time: Date, point: CGPoint)?
-    /// Bumped by a double tap on that side: its skip button pops.
-    @State private var skipPulses = (back: 0, forward: 0)
     /// The skip button shown by itself after a double tap while the controls are hidden.
     @State private var skipEcho: (forward: Bool, id: UUID)?
     /// A single tap waits this long in case it's the first of a double tap, so the controls don't
@@ -809,12 +807,11 @@ struct GlassPlayer: View {
     #if os(iOS)
     @State private var playerWidth: CGFloat = 0
 
-    /// Skips 10 seconds, and that side's skip button pops: in place when the controls are showing
+    /// Skips 10 seconds, and that side's skip button turns: in place when the controls are showing
     /// (they stay as they are), or by itself, where it sits, when they're hidden. Nothing else comes up.
     private func doubleTap(at point: CGPoint) {
         let forward = point.x > (playerWidth > 0 ? playerWidth : 400) / 2
         session.skip(by: forward ? 10 : -10)
-        if forward { skipPulses.forward += 1 } else { skipPulses.back += 1 }
         if showControls {
             revealControls()  // keeps them up a little longer
             return
@@ -841,7 +838,7 @@ struct GlassPlayer: View {
         return Image(systemName: forward ? "goforward.10" : "gobackward.10")
             .font(.system(size: place.size * 0.4, weight: .semibold))
             .foregroundStyle(.white)
-            .modifier(SkipTurn(symbol: forward ? "goforward.10" : "gobackward.10", pulse: forward ? skipPulses.forward : skipPulses.back))
+            .modifier(SkipTurn(symbol: forward ? "goforward.10" : "gobackward.10", pulse: forward ? session.skipsAhead : session.skipsBack, onAppear: true))
             .frame(width: place.size, height: place.size)
             .background(.black.opacity(0.45), in: .circle)
             .offset(x: forward ? place.offset : -place.offset)
@@ -926,17 +923,26 @@ struct GlassPlayer: View {
 
 }
 
-/// A skip symbol's arrow turning (Apple's own rotate animation) when it's used: clockwise forward,
-/// anticlockwise back. Other symbols are left as they are.
+/// A skip symbol's arrow turning, quickly, on every skip: clockwise forward, anticlockwise back.
+/// `onAppear`: also as it appears (the lone button a double tap brings up arrives with the skip
+/// already counted). Other symbols are left as they are.
 private struct SkipTurn: ViewModifier {
     let symbol: String
     let pulse: Int
+    var onAppear = false
+    @State private var turns = 0
 
     func body(content: Content) -> some View {
+        turning(content)
+            .onChange(of: pulse) { turns += 1 }
+            .onAppear { if onAppear { turns += 1 } }
+    }
+
+    @ViewBuilder private func turning(_ content: Content) -> some View {
         if symbol.hasPrefix("goforward") {
-            content.symbolEffect(.rotate.clockwise.byLayer, options: .speed(2.5), value: pulse)
+            content.symbolEffect(.rotate.clockwise.byLayer, options: .speed(6), value: turns)
         } else if symbol.hasPrefix("gobackward") {
-            content.symbolEffect(.rotate.counterClockwise.byLayer, options: .speed(2.5), value: pulse)
+            content.symbolEffect(.rotate.counterClockwise.byLayer, options: .speed(6), value: turns)
         } else {
             content
         }

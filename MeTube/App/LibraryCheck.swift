@@ -624,6 +624,15 @@ extension EngineCheck {
                                                          inside?.outline.first?.contains("volcano") ?? true, (inside?.lines.count ?? 0) >= 6], [true, true, false, true])
                 expect("inside: the track it's spoken in, not a dub", VideoInside.track(among: ["ar", "en", "es"].map { CaptionTrack(url: $0, language: $0, name: $0, isAuto: true) },
                                                                                        title: "How the castles of England were built")?.language ?? "", "en")
+                #endif
+                // Captions for a moment after going back: English made by people, then English made automatically, then translated into English.
+                let track = { (language: String, auto: Bool) in CaptionTrack(url: "https://www.youtube.com/api/timedtext?v=x&lang=\(language)", language: language, name: language, isAuto: auto) }
+                expect("brief captions: English", [PlaybackSession.englishCaptions(among: [track("ja", false), track("en", true), track("en-GB", false)])?.language ?? "",
+                                                   PlaybackSession.englishCaptions(among: [track("ja", false), track("en", true)]).map { "\($0.language) \($0.isAuto)" } ?? "",
+                                                   PlaybackSession.englishCaptions(among: [track("ja", true), track("ko", false)]).map { "\($0.language) \($0.url.contains("lang=ko") && $0.url.contains("tlang=en"))" } ?? "",
+                                                   PlaybackSession.englishCaptions(among: []).map(\.language) ?? "none"],
+                       ["en-GB", "en true", "en true", "none"])
+                #if !os(tvOS)
                 var partNotes = tasteNotes
                 for id in ["p1", "p2"] { partNotes[id] = VideoNote(kind: "history", topics: [], moods: [], energy: 1, seriousness: 1, isDark: false, outline: [["castle"], ["volcano"]]) }
                 let parts = TasteProfile.build(from: [viewing("p1", 3), viewing("p2", 2)], signs: ["p1", "p2"].flatMap { id in

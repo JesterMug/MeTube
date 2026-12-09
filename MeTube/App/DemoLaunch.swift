@@ -27,6 +27,7 @@ import SwiftData
 ///   --demo-history <n>     mark n saved videos as watched, unevenly across days
 ///   --demo-started <n>     the n newest Watch Later videos, started and left part way
 ///   --demo-controls-wait <s> the player's controls stay that long after the last use (checks driven slowly)
+///   --demo-no-english-captions  act as if videos had no English captions (going back shows translated ones)
 ///   --hang-log             print every time the main thread stalls for over a quarter of a second
 ///   --demo-embedded        play every video in YouTube's embedded player (normally only ones KoTube can't finish)
 ///   --demo-avoid <routes>  skip these stream routes (comma-separated), as when YouTube refuses them

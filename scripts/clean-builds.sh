@@ -57,15 +57,18 @@ for folder in "$@"; do
   fi
 done
 
-# Test copies in simulators. A simulator has to be running to uninstall from it, so one that's off is
-# started, cleaned and switched off again.
+# Test copies in simulators that are running. One that's off is never started for this: every start and
+# stop makes the simulator's own system services crash, each with a "quit unexpectedly" report on the
+# Mac, and another session may be keeping it off on purpose. Its copy goes the next time it's running.
 for app in "$HOME"/Library/Developer/CoreSimulator/Devices/*/data/Containers/Bundle/Application/*/(KoTube|MeTube).app(N); do
   device=${${app#*/CoreSimulator/Devices/}%%/*}
   state=$(xcrun simctl list devices | grep "$device" | grep -oE "\((Booted|Shutdown)\)" | head -1)
-  [[ "$state" == "(Booted)" ]] || { xcrun simctl boot "$device" >/dev/null 2>&1; xcrun simctl bootstatus "$device" >/dev/null 2>&1; }
+  if [[ "$state" != "(Booted)" ]]; then
+    echo "– left in simulator $device (it's off, and isn't started just for this)"
+    continue
+  fi
   xcrun simctl terminate "$device" "$bundle" >/dev/null 2>&1
   xcrun simctl uninstall "$device" "$bundle" && echo "✓ removed the test copy from simulator $device"
-  [[ "$state" == "(Booted)" ]] || xcrun simctl shutdown "$device" >/dev/null 2>&1
 done
 
 freed_after=$(df -k . | awk 'NR==2 { print $4 }')

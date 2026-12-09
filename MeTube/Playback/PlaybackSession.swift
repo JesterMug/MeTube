@@ -647,7 +647,10 @@ final class PlaybackSession {
 
     /// PiP started or ended. While it runs the session (and the layer it draws in) is kept alive.
     func setPictureInPicture(_ active: Bool, keeping host: AnyObject) {
+        let changed = isInPictureInPicture != active
         isInPictureInPicture = active
+        // Picture in Picture is small: Auto asks for the page's quality there, and full screen's again after.
+        if changed { applyAutoCap() }
         if active {
             PlaybackSession.pictureInPicture = (self, host)
         } else if PlaybackSession.pictureInPicture?.0 === self {
@@ -986,20 +989,22 @@ final class PlaybackSession {
     /// The most Auto asks for (0 = no limit: AVPlayer then fits the stream to the size the picture is
     /// drawn at, which for the player in the page is 720p on an iPhone; naming any limit switches
     /// that fitting off, so one is only named when needed).
-    /// - Full screen on iPhone or iPad: 1080p or 1440p. The screen can't show more, while 4K at 60
-    ///   frames is several times the download and the decoding, which is heat and battery. Anything
-    ///   higher is still there to choose.
-    /// - A device that's already hot, or in Low Power Mode: 720p.
+    /// - iPhone and iPad: 720p in the page and in Picture in Picture, 1080p in full screen. More can't
+    ///   be told apart at those sizes, while it's several times the download and the decoding, which
+    ///   is heat and battery. Anything higher is still there to choose.
+    /// - Data Saver: the highest chosen for full screen and for the rest (720p and 480p unless chosen).
+    /// - A device that's already hot, or in Low Power Mode: 720p at most.
     private var autoHeight: Int {
+        let fullScreen = isShownFullScreen && !isInPictureInPicture
         #if os(iOS)
         if isBehindScreen { return 240 }
-        if DataSaver.isActive { return DataSaver.height }
+        var height = DataSaver.isActive ? (fullScreen ? DataSaver.fullScreenHeight : DataSaver.pageHeight) : (fullScreen ? 1080 : 720)
         let process = ProcessInfo.processInfo
-        if process.isLowPowerModeEnabled || process.thermalState == .serious || process.thermalState == .critical { return 720 }
-        guard isShownFullScreen else { return 0 }
-        return UIDevice.current.userInterfaceIdiom == .phone ? 1080 : 1440
+        if process.isLowPowerModeEnabled || process.thermalState == .serious || process.thermalState == .critical { height = min(height, 720) }
+        return height
         #else
-        return DataSaver.isActive ? DataSaver.height : 0
+        guard DataSaver.isActive else { return 0 }
+        return fullScreen ? DataSaver.fullScreenHeight : DataSaver.pageHeight
         #endif
     }
 
@@ -1063,7 +1068,7 @@ final class PlaybackSession {
         guard qualityCap == 0, !isAudioOnly else { return nil }
         let now = playingHeight > 0 ? "now \(qualityLabel)" : nil
         guard let autoLimit else { return now }
-        return [now ?? "720p at most", autoLimit].joined(separator: " · ")
+        return [now ?? "\(autoHeight)p at most", autoLimit].joined(separator: " · ")
     }
 
     /// Auto follows the device: when it heats up or Low Power Mode comes on, the picture steps down,

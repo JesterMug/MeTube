@@ -200,7 +200,7 @@ final class ImageCache: @unchecked Sendable {
         guard ["hq720", "maxresdefault"].contains(name) || name.hasPrefix("maxres") || name.hasPrefix("sd") else {
             return await fetch(url, session: session, cache: cache)
         }
-        if DataSaver.isActive, let small = URL(string: "https://i.ytimg.com/vi/\(parts[2])/mqdefault.jpg"),
+        if DataSaver.smallPictures, let small = URL(string: "https://i.ytimg.com/vi/\(parts[2])/mqdefault.jpg"),
            cache.cachedResponse(for: URLRequest(url: url)) == nil, ["hq720", "maxresdefault"].contains(name) {
             return await fetch(small, session: session, cache: cache)
         }

@@ -51,16 +51,40 @@ final class Connection {
 }
 
 /// Settings › Data Saver (off unless turned on): on mobile data, a hotspot or in Low Data Mode, Auto
-/// stays at 480p, less is fetched ahead, and pictures are small.
+/// keeps to the qualities chosen for it, less is fetched ahead, and (as chosen) pictures are small and
+/// comments wait until they're opened.
 enum DataSaver {
     static let key = "data.saver"
     static var isOn: Bool { UserDefaults.standard.bool(forKey: key) }
-    static let height = 480
     static let changed = Notification.Name("dev.metube.dataSaver")
+
+    /// The highest Auto plays in full screen while saving (720p unless chosen).
+    static let fullScreenKey = "data.saver.fullScreen"
+    /// The highest in the page and in Picture in Picture while saving (480p unless chosen).
+    static let pageKey = "data.saver.page"
+    /// Comments load only once they're opened (on unless turned off).
+    static let commentsKey = "data.saver.comments"
+    /// Thumbnails at a smaller size (on unless turned off).
+    static let picturesKey = "data.saver.pictures"
+
+    static var fullScreenHeight: Int { UserDefaults.standard.object(forKey: fullScreenKey) as? Int ?? 720 }
+    static var pageHeight: Int { UserDefaults.standard.object(forKey: pageKey) as? Int ?? 480 }
+    /// The qualities offered for each.
+    static let heights = [1080, 720, 480, 360, 240]
+
+    /// Saving, and comments are to wait until opened.
+    static var holdsComments: Bool { isActive && UserDefaults.standard.object(forKey: commentsKey) as? Bool ?? true }
+    /// Saving, and thumbnails are to be small: read from any thread (pictures ask as they load).
+    nonisolated static var smallPictures: Bool { isActive && UserDefaults.standard.object(forKey: picturesKey) as? Bool ?? true }
 
     /// Saving now: read from any thread (pictures ask as they load).
     nonisolated static var isActive: Bool { state.withLock { $0 } }
     private static let state = OSAllocatedUnfairLock(initialState: false)
+
+    /// Its choices changed: what's playing follows them now.
+    @MainActor static func changedSettings() {
+        if isActive { NotificationCenter.default.post(name: changed, object: nil) }
+    }
 
     @MainActor static func refresh() {
         var active = isOn && (Connection.shared.isMobile || Connection.shared.isLowData)

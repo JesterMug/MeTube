@@ -669,12 +669,27 @@ private struct EngineSection: View {
 /// Settings › Data Saver.
 private struct DataSaverSection: View {
     @AppStorage(DataSaver.key) private var saves = false
+    @AppStorage(DataSaver.fullScreenKey) private var fullScreenHeight = 720
+    @AppStorage(DataSaver.pageKey) private var pageHeight = 480
+    @AppStorage(DataSaver.commentsKey) private var holdsComments = true
+    @AppStorage(DataSaver.picturesKey) private var smallPictures = true
 
     var body: some View {
         Section {
             Toggle("Data Saver", isOn: $saves)
                 .tint(.metubeRed)
                 .onChange(of: saves) { DataSaver.refresh() }
+            // What it does: shown while it's on.
+            if saves {
+                ChoiceSetting("Highest in Full Screen", value: "\(fullScreenHeight)p", selection: $fullScreenHeight) {
+                    ForEach(DataSaver.heights, id: \.self) { Text("\($0)p").tag($0) }
+                }
+                ChoiceSetting("Highest Elsewhere", value: "\(pageHeight)p", selection: $pageHeight) {
+                    ForEach(DataSaver.heights, id: \.self) { Text("\($0)p").tag($0) }
+                }
+                Toggle("Load Comments When Opened", isOn: $holdsComments).tint(.metubeRed)
+                Toggle("Smaller Thumbnails", isOn: $smallPictures).tint(.metubeRed)
+            }
             #if os(iOS)
             LabeledContent("Mobile Data This Month", value: DataUsage.mobileThisMonth > 0 ? formatBytes(DataUsage.mobileThisMonth) : "None")
             #endif
@@ -682,11 +697,17 @@ private struct DataSaverSection: View {
             Text("Data")
         } footer: {
             #if os(iOS)
-            Text("On mobile data, a hotspot or in Low Data Mode, Auto plays up to 480p and pictures are smaller.")
+            Text(saves ? "Works on mobile data, a hotspot or in Low Data Mode. Elsewhere means the video page and Picture in Picture. A quality you pick while watching comes first."
+                       : "Uses less data on mobile data, a hotspot or in Low Data Mode.")
             #else
-            Text("On a hotspot or in Low Data Mode, Auto plays up to 480p and pictures are smaller.")
+            Text(saves ? "Works on a hotspot or in Low Data Mode. Elsewhere means the video page and Picture in Picture. A quality you pick while watching comes first."
+                       : "Uses less data on a hotspot or in Low Data Mode.")
             #endif
         }
+        .animation(.smooth, value: saves)
+        // A new highest takes effect on what's playing at once.
+        .onChange(of: fullScreenHeight) { DataSaver.changedSettings() }
+        .onChange(of: pageHeight) { DataSaver.changedSettings() }
     }
 }
 #endif

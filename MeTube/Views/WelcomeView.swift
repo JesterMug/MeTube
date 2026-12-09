@@ -229,6 +229,11 @@ struct WelcomeView: View {
         ]
         newest.insert(Feature(symbol: "slider.horizontal.3", color: .orange, title: "Your quality stays",
                               detail: "Pick a quality once and the next videos play at it too. Pick Auto to go back.", since: "0.43.1"), at: 0)
+        #if !os(tvOS)
+        newest.insert(Feature(symbol: "antenna.radiowaves.left.and.right", color: .green, title: "Data Saver your way",
+                              detail: "Choose the highest quality it plays, and whether comments wait until you open them.",
+                              since: "0.43.2"), at: 0)
+        #endif
         #if os(macOS)
         newest.insert(Feature(symbol: "sidebar.left", color: .blue, title: "A sidebar that floats",
                               detail: "Open it over theatre without leaving it. Click the tab you're on to go back to its start.",
@@ -578,7 +583,7 @@ extension View {
 enum WhatsNew {
     static let seenKey = "whatsNew.seenVersion"
     /// The last version with something to tell (the newest `since` in the list).
-    static let introducedIn = "0.43.1"
+    static let introducedIn = "0.43.2"
     static var current: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? introducedIn }
 
     /// Not seen yet: an earlier version's (or no) record of it.

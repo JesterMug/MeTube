@@ -212,6 +212,8 @@ private struct FeedLoader: ViewModifier {
     func body(content: Content) -> some View {
         content.task(id: videoId) {
             if feed?.videoId != videoId { feed = CommentsFeed.shared(videoId) }
+            // Data Saver: comments wait until they're opened.
+            guard !DataSaver.holdsComments else { return }
             await feed?.loadFirst()
         }
     }
@@ -475,11 +477,22 @@ struct CommentsSection: View {
     let videoId: String
     @State private var feed: CommentsFeed?
 
+    /// Data Saver is holding the comments until they're asked for.
+    private var waiting: Bool { DataSaver.holdsComments && feed?.loaded != true && feed?.isLoading != true }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             CommentsTitle(count: feed?.count)
                 .animation(.smooth, value: feed?.count)
-            if let feed {
+            if let feed, waiting {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Data Saver is on, so comments load when you ask for them.")
+                        .font(.subheadline).foregroundStyle(.muted)
+                    Button("Load Comments") { Task { await feed.loadFirst() } }
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
+                }
+            } else if let feed {
                 CommentsList(feed: feed)
             } else {
                 ProgressView().frame(maxWidth: .infinity)
@@ -500,12 +513,24 @@ struct CommentsPreview: View {
     @State private var showsAll = false
 
     private var first: Comment? { feed?.comments.first }
+    /// Data Saver is holding the comments until they're asked for.
+    private var waiting: Bool { DataSaver.holdsComments && feed?.loaded != true && feed?.isLoading != true }
 
     var body: some View {
         // Not `.disabled`: that would also grey out Try Again inside the card.
-        Button { if first != nil { showsAll = true } } label: { card }
+        Button {
+            if first != nil {
+                showsAll = true
+            } else if waiting {
+                // Held by Data Saver: loaded now, and opened once there's something to show.
+                Task {
+                    await feed?.loadFirst()
+                    if feed?.comments.first != nil { showsAll = true }
+                }
+            }
+        } label: { card }
             .buttonStyle(.plain)
-            .accessibilityHint("Opens all comments")
+            .accessibilityHint(waiting ? "Loads the comments" : "Opens all comments")
             .sensoryFeedback(.impact(weight: .light), trigger: showsAll) { _, isShowing in isShowing }
             .sheet(isPresented: $showsAll) {
                 if let feed { CommentsSheet(feed: feed) }
@@ -535,6 +560,8 @@ struct CommentsPreview: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .transition(.opacity)
+            } else if waiting {
+                Text("Data Saver is on. Tap to load the comments.").font(.subheadline).foregroundStyle(.muted)
             } else if feed?.turnedOff == true {
                 Text("Comments are turned off for this video.").font(.subheadline).foregroundStyle(.muted)
             } else if feed?.failed == true {

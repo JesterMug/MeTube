@@ -427,9 +427,12 @@ actor AppleMusic {
 /// The row under the player: artwork, the song and artist, and that it opens in Apple Music.
 struct AppleMusicRow: View {
     let song: AppleMusicSong
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
-        Link(destination: song.url) {
+        // A button rather than a link: every way of opening the song goes through `open`, so what's
+        // playing carries on as sound with no picture floating over Apple Music.
+        Button(action: open) {
             HStack(spacing: 12) {
                 RemoteImage(url: song.artwork, maxPixels: 200) { Rectangle().fill(.quaternary) }
                     .frame(width: 52, height: 52)
@@ -454,12 +457,14 @@ struct AppleMusicRow: View {
         .hoverLift()
         .accessibilityLabel("\(song.title) by \(song.artist), found on Apple Music")
         .accessibilityHint("Opens the song in Apple Music")
+        .accessibilityAddTraits(.isLink)
+    }
+
+    private func open() {
         #if os(iOS)
-        .environment(\.openURL, OpenURLAction { _ in
-            PictureInPictureOwner.leavingForMusic()
-            return .systemAction
-        })
+        PictureInPictureOwner.leavingForMusic()
         #endif
+        openURL(song.url)
     }
 }
 #endif

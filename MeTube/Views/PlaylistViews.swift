@@ -338,9 +338,21 @@ struct PlaylistView: View {
                 }
             }
         }
+        #if os(tvOS)
+        // Full screen, as the other editors on Apple TV: a sheet there is too narrow for its title.
+        .fullScreenCover(isPresented: $editingAbout) {
+            if let playlist {
+                PlaylistAboutEditor(playlist: playlist)
+                    .frame(maxWidth: 1100)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(.ultraThickMaterial)
+            }
+        }
+        #else
         .sheet(isPresented: $editingAbout) {
             if let playlist { PlaylistAboutEditor(playlist: playlist) }
         }
+        #endif
         #if DEBUG
         .task { if CommandLine.arguments.contains("--demo-edit-about"), playlist != nil { editingAbout = true } }
         #endif

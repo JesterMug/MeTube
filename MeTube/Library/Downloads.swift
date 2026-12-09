@@ -149,6 +149,7 @@ final class DownloadManager: NSObject {
                 }
                 self.tidyWatched()
                 self.startNextQueued()
+                self.keepMissingPictures()
                 #if DEBUG
                 // `--demo-download <id>`: downloads it at 360p.
                 if let id = DemoLaunch.value("--demo-download"), self.item(id) == nil {
@@ -250,6 +251,7 @@ final class DownloadManager: NSObject {
             }
             task.resume()
             await Self.saveSideFiles(for: details)
+            await Self.keepPictures(extras, videoId: video.id)
         } catch {
             update(video.id) { $0.state = .failed; $0.error = Self.plainMessage(error) }
             startNextQueued()
@@ -535,6 +537,22 @@ final class DownloadManager: NSObject {
         for track in details.captions {
             guard let data = try? await HLSSource.captionData(for: track) else { continue }
             try? data.write(to: captionFile(for: track, videoId: details.id))
+        }
+    }
+
+    /// The channel's picture and the chapters' pictures, kept so the page is whole offline.
+    private static func keepPictures(_ extras: WatchExtras?, videoId: String) async {
+        guard let extras else { return }
+        let urls = ([extras.channelAvatar] + extras.chapters.map(\.thumbnail)).compactMap { $0 }.compactMap { URL(string: $0) }
+        await KeptPictures.keep(urls, videoId: videoId)
+    }
+
+    /// Downloads from before pictures were kept get them now, while there's a connection.
+    private func keepMissingPictures() {
+        let waiting = items.filter { $0.state == .finished && !KeptPictures.hasPictures(videoId: $0.id) }
+        guard !waiting.isEmpty, Connection.isUp else { return }
+        Task(priority: .background) {
+            for item in waiting { await Self.keepPictures(item.extras, videoId: item.id) }
         }
     }
 

@@ -1,5 +1,64 @@
+import CryptoKit
 import ImageIO
+import os
 import SwiftUI
+
+/// Pictures kept with a download (the channel's picture, the chapters' pictures), so its page is
+/// whole offline. Each lives in its download's own folder, and goes with it.
+enum KeptPictures {
+    private static let lock = OSAllocatedUnfairLock<[String: URL]?>(initialState: nil)
+
+    private static var downloads: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appending(path: "MeTube/Downloads", directoryHint: .isDirectory)
+    }
+
+    private static func name(_ url: URL) -> String {
+        SHA256.hash(data: Data(url.absoluteString.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Every kept picture, by name: read from disk once, then kept up to date.
+    private static func index() -> [String: URL] {
+        if let known = lock.withLock({ $0 }) { return known }
+        var found: [String: URL] = [:]
+        let folders = (try? FileManager.default.contentsOfDirectory(at: downloads, includingPropertiesForKeys: nil)) ?? []
+        for folder in folders {
+            let pictures = folder.appending(path: "pictures", directoryHint: .isDirectory)
+            for file in (try? FileManager.default.contentsOfDirectory(at: pictures, includingPropertiesForKeys: nil)) ?? [] {
+                found[file.deletingPathExtension().lastPathComponent] = file
+            }
+        }
+        let scanned = found
+        return lock.withLock { current in
+            if current == nil { current = scanned }
+            return current ?? scanned
+        }
+    }
+
+    /// The kept copy of this picture, if there is one.
+    static func file(for url: URL) -> URL? { index()[name(url)] }
+
+    /// Whether this download has its pictures kept already.
+    static func hasPictures(videoId: String) -> Bool {
+        FileManager.default.fileExists(atPath: downloads.appending(path: "\(videoId)/pictures").path(percentEncoded: false))
+    }
+
+    /// Fetches the pictures and keeps them in the download's folder. Ones kept already are skipped.
+    static func keep(_ urls: [URL], videoId: String) async {
+        let folder = downloads.appending(path: "\(videoId)/pictures", directoryHint: .isDirectory)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for url in Set(urls) {
+            let key = name(url)
+            let file = folder.appending(path: "\(key).img")
+            if FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) { continue }
+            guard let (data, response) = try? await PrivateNetwork.session.data(from: url),
+                  (response as? HTTPURLResponse)?.statusCode ?? 200 < 300, !data.isEmpty,
+                  (try? data.write(to: file)) != nil else { continue }
+            _ = index()
+            lock.withLock { $0?[key] = file }
+        }
+    }
+}
 
 /// Thumbnails, avatars and banners, decoded off the main thread and kept in memory.
 ///
@@ -146,6 +205,16 @@ final class ImageCache: @unchecked Sendable {
     func image(for url: URL, maxPixels: Int) async -> CGImage? {
         let key = Self.key(url, maxPixels)
         if let hit = memory.object(forKey: key as NSString) { return hit }
+        // Kept with a download: read from disk, online or not.
+        if let file = KeptPictures.file(for: url) {
+            let image = await Task.detached(priority: .userInitiated) {
+                (try? Data(contentsOf: file)).flatMap { Self.decode($0, maxPixels: maxPixels) }
+            }.value
+            if let image {
+                memory.setObject(image, forKey: key as NSString, cost: image.bytesPerRow * image.height)
+                return image
+            }
+        }
         let task: Task<CGImage?, Never> = lock.withLock {
             if isMissingLocked(url) { return Task { nil } }
             if let running = inFlight[key] { return running }

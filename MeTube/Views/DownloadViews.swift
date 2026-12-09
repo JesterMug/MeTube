@@ -183,13 +183,20 @@ struct DownloadedBadge: View {
 
 /// Everything downloaded (and downloading), with sizes, total space, and delete.
 struct DownloadsView: View {
+    /// Nil: everything, with Videos and Music each a page of its own. True: Music's page, false: Videos'.
+    var music: Bool? = nil
     private let downloads = DownloadManager.shared
     @State private var confirmDeleteAll = false
     @State private var query = ""
 
+    private var pageItems: [DownloadManager.Item] {
+        guard let music else { return downloads.items }
+        return downloads.items.filter { $0.isMusic == music }
+    }
+
     private var shownItems: [DownloadManager.Item] {
-        guard !query.isEmpty else { return downloads.items }
-        return downloads.items.filter {
+        guard !query.isEmpty else { return pageItems }
+        return pageItems.filter {
             ListSearch.matches(query, title: $0.summary.title.isEmpty ? ($0.details?.title ?? "") : $0.summary.title,
                                author: $0.summary.author ?? $0.details?.author)
         }
@@ -197,16 +204,27 @@ struct DownloadsView: View {
 
     var body: some View {
         Group {
-            if downloads.items.isEmpty {
-                ContentUnavailableView("No Downloads", systemImage: "arrow.down.circle",
+            if pageItems.isEmpty {
+                ContentUnavailableView(music == true ? "No Music" : music == false ? "No Videos" : "No Downloads",
+                                       systemImage: "arrow.down.circle",
                                        description: Text("Download a video from its page or menu to watch it offline."))
             } else if shownItems.isEmpty {
                 ContentUnavailableView.search(text: query)
             } else {
-                let music = shownItems.filter(\.isMusic), videos = shownItems.filter { !$0.isMusic }
+                let songs = shownItems.filter(\.isMusic), videos = shownItems.filter { !$0.isMusic }
                 List {
-                    section("Videos", videos, isLast: music.isEmpty)
-                    section("Music", music, isLast: true)
+                    if music == nil, query.isEmpty, !songs.isEmpty, !videos.isEmpty {
+                        // Both kinds: each opens to a page of its own, so Music isn't under every video.
+                        Section {
+                            kindLink(music: false, videos)
+                            kindLink(music: true, songs)
+                        }
+                        section("Downloading", shownItems.filter { $0.state != .finished }, isLast: true)
+                    } else {
+                        if music != nil, query.isEmpty { playButtons }
+                        section(music == nil ? "Videos" : "", videos, isLast: songs.isEmpty)
+                        section(music == nil ? "Music" : "", songs, isLast: true)
+                    }
                 }
                 #if os(macOS)
                 .listStyle(.inset)
@@ -215,9 +233,9 @@ struct DownloadsView: View {
                 #endif
             }
         }
-        .navigationTitle("Downloads")
-        .navigationSubtitle(downloads.items.isEmpty ? "" : summaryLine)
-        .listSearch($query, prompt: "Search Downloads")
+        .navigationTitle(music == true ? "Music" : music == false ? "Videos" : "Downloads")
+        .navigationSubtitle(pageItems.isEmpty ? "" : summaryLine)
+        .listSearch($query, prompt: music == true ? "Search Music" : music == false ? "Search Videos" : "Search Downloads")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
@@ -272,7 +290,7 @@ struct DownloadsView: View {
                         }
                 }
             } header: {
-                Text(title)
+                if !title.isEmpty { Text(title) }
             } footer: {
                 // (Only words that stay put: the counts are under the title, so a delete changes no footer.)
                 if isLast, downloads.autoTidy { Text("Watched videos are removed automatically.") }
@@ -282,13 +300,66 @@ struct DownloadsView: View {
 
     /// "3 videos · 2 songs · 1.2 GB": what's here and the room it takes, under the title.
     private var summaryLine: String {
-        let songs = downloads.items.filter(\.isMusic).count, videos = downloads.items.count - songs
+        let songs = pageItems.filter(\.isMusic).count, videos = pageItems.count - songs
         var parts: [String] = []
         if videos > 0 { parts.append("\(videos) video\(videos == 1 ? "" : "s")") }
         if songs > 0 { parts.append("\(songs) song\(songs == 1 ? "" : "s")") }
-        parts.append(formatBytes(downloads.totalBytes))
-        if downloads.savedBytes > 0 { parts.append("\(formatBytes(downloads.savedBytes)) saved") }
+        parts.append(formatBytes(music == nil ? downloads.totalBytes : pageItems.reduce(0) { $0 + $1.bytes }))
+        if music == nil, downloads.savedBytes > 0 { parts.append("\(formatBytes(downloads.savedBytes)) saved") }
         return parts.joined(separator: " · ")
+    }
+
+    /// Videos or Music, with how many and their size, opening to its own page.
+    private func kindLink(music: Bool, _ items: [DownloadManager.Item]) -> some View {
+        NavigationLink {
+            DownloadsView(music: music)
+        } label: {
+            HStack(spacing: 14) {
+                Image(systemName: music ? "music.note" : "play.rectangle.fill")
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+                    .background(music ? Color.pink.gradient : Color.metubeRed.gradient, in: .rect(cornerRadius: 10, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(music ? "Music" : "Videos").font(.headline)
+                    Text("\(items.count) \(music ? (items.count == 1 ? "song" : "songs") : (items.count == 1 ? "video" : "videos")) · \(formatBytes(items.reduce(0) { $0 + $1.bytes }))")
+                        .font(.subheadline).foregroundStyle(.muted)
+                }
+            }
+            .padding(.vertical, 4)
+        }
+    }
+
+    /// Play and Shuffle, over a page of one kind.
+    private var playButtons: some View {
+        HStack(spacing: 12) {
+            Button { play(shuffled: false) } label: {
+                Label("Play", systemImage: "play.fill").lineLimit(1).fixedSize().frame(maxWidth: .infinity)
+            }
+            Button { play(shuffled: true) } label: {
+                Label("Shuffle", systemImage: "shuffle").lineLimit(1).fixedSize().frame(maxWidth: .infinity)
+            }
+        }
+        .labelStyle(.titleAndIcon)
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.capsule)
+        .controlSize(.large)
+        .fontWeight(.semibold)
+        .tint(.metubeRed)
+        .foregroundStyle(Color.metubeRed)
+        .disabled(!pageItems.contains { $0.state == .finished })
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
+        .padding(.vertical, 6)
+    }
+
+    /// Plays this page's downloads from the top, or shuffled, one after another.
+    private func play(shuffled: Bool) {
+        let ready = pageItems.filter { $0.state == .finished }.map(\.summary)
+        let id = music == true ? "downloads.music" : "downloads.videos"
+        guard let first = PlayQueue.shared.play(list: id, name: music == true ? "Downloaded Music" : "Downloaded Videos",
+                                                videos: ready, shuffled: shuffled) else { return }
+        DeepLinkRouter.shared.open(.video(id: first.id, title: first.title))
     }
 
     private func row(_ item: DownloadManager.Item) -> some View {
@@ -347,6 +418,69 @@ struct DownloadsView: View {
         case .paused: "Paused · \(Int(item.progress * 100))%"
         case .failed: item.error ?? "Failed"
         }
+    }
+}
+
+/// Downloaded videos, or songs, in a row on Home while there's no connection: what can play now.
+struct DownloadedShelf: View {
+    let music: Bool
+    private let downloads = DownloadManager.shared
+
+    private var items: [DownloadManager.Item] {
+        downloads.items.filter { $0.state == .finished && $0.isMusic == music }.sorted { $0.addedAt > $1.addedAt }
+    }
+
+    var body: some View {
+        let items = items
+        if !items.isEmpty {
+            VStack(alignment: .leading, spacing: 14) {
+                NavigationLink { DownloadsView(music: music) } label: {
+                    HStack(spacing: 4) {
+                        Text(music ? "Downloaded Music" : "Downloaded Videos").font(.title2.weight(.bold))
+                        Image(systemName: "chevron.forward").font(.title3.weight(.semibold)).foregroundStyle(.muted)
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(.isHeader)
+                ScrollView(.horizontal) {
+                    LazyHStack(alignment: .top, spacing: 14) {
+                        ForEach(items.prefix(20)) { item in
+                            NavigationLink(value: Route.video(item.summary)) { card(item) }
+                                .buttonStyle(.plain)
+                        }
+                    }
+                    .scrollTargetLayout()
+                }
+                .scrollTargetBehavior(.viewAligned)
+                .scrollIndicators(.hidden)
+                .shelfScrolling()
+            }
+        }
+    }
+
+    private var width: CGFloat { music ? 124 : 220 }
+
+    private func card(_ item: DownloadManager.Item) -> some View {
+        let title = item.summary.title.isEmpty ? (item.details?.title ?? "") : item.summary.title
+        let channel = item.summary.author ?? item.details?.author ?? ""
+        return VStack(alignment: .leading, spacing: 6) {
+            RemoteImage(url: DownloadManager.thumbnailFile(for: item.id), maxPixels: 480, trimsBars: true) {
+                Rectangle().fill(.quaternary)
+            }
+            .scaledToFill()
+            .frame(width: width, height: music ? width : width * 9 / 16)
+            .clipShape(.rect(cornerRadius: 10, style: .continuous))
+            Text(music ? WatchKind.songTitle(title, artist: WatchKind.artistName(fromChannel: channel)) : title)
+                .font(.subheadline.weight(.semibold)).lineLimit(music ? 1 : 2)
+            if !channel.isEmpty {
+                Text(music ? WatchKind.artistName(fromChannel: channel) : channel)
+                    .font(.footnote).foregroundStyle(.muted).lineLimit(1)
+            }
+        }
+        .frame(width: width, alignment: .leading)
+        .contentShape(.rect)
+        .hoverLift()
+        .accessibilityElement(children: .combine)
     }
 }
 

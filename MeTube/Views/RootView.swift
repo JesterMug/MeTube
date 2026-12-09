@@ -89,8 +89,10 @@ struct RootView: View {
         #if !os(tvOS)
         .overlay(alignment: .bottom) { LibraryWorkPill() }
         .overlay(alignment: .bottom) { TVHandoverPill(clearance: pillClearance, onContinue: continueFromTV) }
+        .overlay(alignment: .bottom) { OfflinePill(clearance: pillClearance) }
         #else
         .overlay(alignment: .bottom) { DoneNotice() }
+        .overlay(alignment: .bottom) { OfflinePill(clearance: 60) }
         #endif
         .firstLaunchWelcome()
         .onReceive(NotificationCenter.libraryChanged) { scheduleProgressRefresh() }
@@ -1205,6 +1207,40 @@ private struct LibraryWorkPill: View {
     }
 }
 #endif
+
+/// "No Connection", at the foot of the main tabs while there's none (not over a video's page).
+private struct OfflinePill: View {
+    let clearance: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var shows: Bool {
+        let playing = NowPlaying.shared
+        return !Connection.shared.isConnected && playing.visiblePages == 0 && !playing.playerCoverShown
+    }
+
+    var body: some View {
+        GlassEffectContainer {
+            if shows {
+                Label("No Connection", systemImage: "wifi.slash")
+                    #if os(tvOS)
+                    .font(.headline)
+                    .padding(.horizontal, 32)
+                    .frame(height: 64)
+                    #else
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 16)
+                    .frame(height: 40)
+                    #endif
+                    .glassEffect(.regular, in: .capsule)
+                    .glassEffectTransition(.materialize)
+                    .accessibilityAddTraits(.isStaticText)
+            }
+        }
+        .padding(.bottom, clearance)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.35), value: shows)
+        .allowsHitTesting(false)
+    }
+}
 
 #if os(tvOS)
 /// Something just finished ("Profile Reset"), said at the bottom of the screen for a few seconds.

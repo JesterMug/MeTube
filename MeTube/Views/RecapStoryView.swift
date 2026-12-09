@@ -1268,9 +1268,11 @@ private struct RecapVideoRow: View {
     }
 
     private var thumbnail: some View {
-        RemoteImage(url: URL(string: thumbnailURL(for: video.id)), maxPixels: 360) {
+        // Bars baked into the picture (a 4:3 video in a wide frame) are cut away, then it fills the frame.
+        RemoteImage(url: URL(string: thumbnailURL(for: video.id)), maxPixels: 360, trimsBars: true) {
             Rectangle().fill(.white.opacity(0.12))
         }
+        .scaledToFill()
         .frame(width: 112 * RecapMetrics.scale, height: 63 * RecapMetrics.scale)
         // (Still: the video on the soundtrack plays in the floating picture alone. One player draws
         // in one layer at a time.)
@@ -1427,7 +1429,11 @@ private struct TimeCard: View {
 
     /// "3 hr in KoTube · 412 videos from your YouTube history"
     private var sourceLine: String {
-        let app = recap.appSeconds >= 60 ? "\(RecapFormat.duration(recap.appSeconds)) in KoTube" : "Nothing in KoTube yet"
+        // Time watched, in hours even past two days ("4 days in KoTube" read as days of use).
+        let watched = recap.appSeconds >= 2 * 86_400
+            ? RecapFormat.count(Int((recap.appSeconds / 3600).rounded()), "hour")
+            : RecapFormat.duration(recap.appSeconds)
+        let app = recap.appSeconds >= 60 ? "\(watched) watched in KoTube" : "Nothing watched in KoTube yet"
         let imported = "\(RecapFormat.count(recap.importedVideos, "video")) from your imported history"
         // Google's history says what was watched, not for how long: that time is estimated from each video's length.
         return recap.isMostlyEstimated ? "\(app) · \(imported), timed from their lengths" : "\(app) · \(imported)"

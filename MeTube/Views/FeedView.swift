@@ -80,7 +80,7 @@ struct FeedView: View {
 
     /// Started but not finished, most recent first. Songs have their own row, and Shorts none.
     private var inProgress: [WatchRecord] {
-        guard musicKnown else { return [] }
+        guard musicKnown, HomeRows.shared.continueWatching else { return [] }
         _ = ShortVideos.Changes.shared.serial
         return Array(records.lazy.filter { $0.isResumable && !musicIds.contains($0.videoId) }.prefix(8))
     }
@@ -128,7 +128,10 @@ struct FeedView: View {
         let _ = DemoLaunch.debugRedraws ? Self._printChanges() : ()
         #endif
         Group {
-            if subscriptions.isEmpty {
+            if offlineWithDownloads {
+                // No connection: what's downloaded, whether or not there are channels.
+                content
+            } else if subscriptions.isEmpty {
                 emptyState
             } else if feed.videos.isEmpty && feed.isLoading {
                 ProgressView("Loading \(subscriptions.count) channels…").frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -285,60 +288,11 @@ struct FeedView: View {
             #endif
             // Not a lazy stack: the rows above are few, and the videos are one grid (see `VideoSections`).
             VStack(alignment: .leading, spacing: Layout.sectionSpacing) {
-                #if os(macOS)
-                // What you started, then what's picked for you, then your channels; the group chips
-                // sit over the timeline, and Unwatched and the groups' editor are in the toolbar.
-                if !inProgress.isEmpty && activeGroup == nil { MacContinueHero(records: inProgress) }
-                if showsTopPicks { TopPicksRow(picks: topPicks) }
-                if activeGroup == nil {
-                    VStack(alignment: .leading, spacing: 14) {
-                        Text("New from Your Channels").font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
-                        ChannelStrip(subscriptions: subscriptions, videos: feed.videos, watched: watchedIds)
-                    }
-                }
-                FeedFilterBar(groupId: $filters.groupId, hideWatched: $filters.hideWatched, compact: true) { editingGroups = true }
-                #elseif os(tvOS)
-                VStack(alignment: .leading, spacing: 18) {
-                    HStack(spacing: 16) {
-                        Text("New from Your Channels").font(.title3.weight(.bold)).accessibilityAddTraits(.isHeader)
-                        if feed.isLoading { ProgressView() }
-                    }
-                    ChannelStrip(subscriptions: subscriptions, videos: feed.videos, watched: watchedIds)
-                }
-                // With no hero artwork above, start below the tab bar instead of under it.
-                .padding(.top, inProgress.isEmpty ? 150 : 0)
-                if showsTopPicks { TopPicksRow(picks: topPicks).focusSection() }
-                FeedFilterBar(groupId: $filters.groupId, hideWatched: $filters.hideWatched) { editingGroups = true }
-                #else
-                // Your channels first, then what's picked for you. Unwatched and the groups' editor are in
-                // the toolbar's filter menu; the group chips stay here, one tap from the timeline.
-                VStack(alignment: .leading, spacing: 14) {
-                    Text("New from Your Channels").font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
-                    ChannelStrip(subscriptions: subscriptions, videos: feed.videos, watched: watchedIds)
-                }
-                if showsTopPicks { TopPicksRow(picks: topPicks) }
-                FeedFilterBar(groupId: $filters.groupId, hideWatched: $filters.hideWatched, compact: true) { editingGroups = true }
-                #endif
                 #if !os(tvOS)
-                if (!listening.isEmpty || MusicMixModel.shared.mix != nil) && activeGroup == nil {
-                    ContinueListeningRow(records: listening, mixes: [MusicMixModel.shared.mix, MusicMixModel.shared.other].compactMap(\.self))
-                }
+                if showsDownloadsOnly { offlineSections } else { feedSections }
+                #else
+                feedSections
                 #endif
-                if visibleVideos.isEmpty {
-                    ContentUnavailableView(hideWatched ? "All Caught Up" : "No Videos",
-                                           systemImage: hideWatched ? "checkmark.circle" : "folder",
-                                           description: Text(activeGroup.map { "Nothing new from \($0.name)." } ?? "Nothing to show with these filters."))
-                }
-                if !visibleVideos.isEmpty {
-                    VideoSections(sections: sections.map { ($0.title, $0.videos) }, note: feedNote) { video in
-                        VideoCard(video: video, progress: progress[video.id])
-                    }
-                }
-                if !feed.failedChannels.isEmpty {
-                    Label("Couldn't load \(feed.failedChannels.count) channel(s): \(feed.failedChannels.prefix(3).joined(separator: ", "))",
-                          systemImage: "exclamationmark.triangle")
-                        .font(.callout).foregroundStyle(.muted)
-                }
             }
             .padding(.horizontal, Layout.pagePadding)
             .padding(.vertical, Layout.pagePadding / 2)
@@ -404,6 +358,94 @@ struct FeedView: View {
         #endif
     }
 
+    /// Home's own rows: what you started, your channels, picks and the feed.
+    @ViewBuilder private var feedSections: some View {
+        #if os(macOS)
+        // What you started, then what's picked for you, then your channels; the group chips
+        // sit over the timeline, and Unwatched and the groups' editor are in the toolbar.
+        if !inProgress.isEmpty && activeGroup == nil { MacContinueHero(records: inProgress) }
+        if showsTopPicks { TopPicksRow(picks: topPicks) }
+        if activeGroup == nil {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("New from Your Channels").font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
+                ChannelStrip(subscriptions: subscriptions, videos: feed.videos, watched: watchedIds)
+            }
+        }
+        FeedFilterBar(groupId: $filters.groupId, hideWatched: $filters.hideWatched, compact: true) { editingGroups = true }
+        #elseif os(tvOS)
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(spacing: 16) {
+                Text("New from Your Channels").font(.title3.weight(.bold)).accessibilityAddTraits(.isHeader)
+                if feed.isLoading { ProgressView() }
+            }
+            ChannelStrip(subscriptions: subscriptions, videos: feed.videos, watched: watchedIds)
+        }
+        // With no hero artwork above, start below the tab bar instead of under it.
+        .padding(.top, inProgress.isEmpty ? 150 : 0)
+        if showsTopPicks { TopPicksRow(picks: topPicks).focusSection() }
+        FeedFilterBar(groupId: $filters.groupId, hideWatched: $filters.hideWatched) { editingGroups = true }
+        #else
+        // Your channels first, then what's picked for you. Unwatched and the groups' editor are in
+        // the toolbar's filter menu; the group chips stay here, one tap from the timeline.
+        VStack(alignment: .leading, spacing: 14) {
+            Text("New from Your Channels").font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
+            ChannelStrip(subscriptions: subscriptions, videos: feed.videos, watched: watchedIds)
+        }
+        if showsTopPicks { TopPicksRow(picks: topPicks) }
+        FeedFilterBar(groupId: $filters.groupId, hideWatched: $filters.hideWatched, compact: true) { editingGroups = true }
+        #endif
+        #if !os(tvOS)
+        if showsListening && activeGroup == nil {
+            ContinueListeningRow(records: listening, mixes: [MusicMixModel.shared.mix, MusicMixModel.shared.other].compactMap(\.self))
+        }
+        #endif
+        if visibleVideos.isEmpty {
+            ContentUnavailableView(hideWatched ? "All Caught Up" : "No Videos",
+                                   systemImage: hideWatched ? "checkmark.circle" : "folder",
+                                   description: Text(activeGroup.map { "Nothing new from \($0.name)." } ?? "Nothing to show with these filters."))
+        }
+        if !visibleVideos.isEmpty {
+            VideoSections(sections: sections.map { ($0.title, $0.videos) }, note: feedNote) { video in
+                VideoCard(video: video, progress: progress[video.id])
+            }
+        }
+        if !feed.failedChannels.isEmpty {
+            Label("Couldn't load \(feed.failedChannels.count) channel(s): \(feed.failedChannels.prefix(3).joined(separator: ", "))",
+                  systemImage: "exclamationmark.triangle")
+                .font(.callout).foregroundStyle(.muted)
+        }
+    }
+
+    #if !os(tvOS)
+    /// No connection: what's downloaded, which can play now, in place of the feed.
+    @ViewBuilder private var offlineSections: some View {
+        #if os(macOS)
+        if !inProgress.isEmpty { MacContinueHero(records: inProgress) }
+        #endif
+        if showsListening {
+            ContinueListeningRow(records: listening, mixes: [MusicMixModel.shared.mix, MusicMixModel.shared.other].compactMap(\.self))
+        }
+        DownloadedShelf(music: false)
+        DownloadedShelf(music: true)
+    }
+    #endif
+
+    /// No connection, with downloads (never on Apple TV, which has none).
+    private var offlineWithDownloads: Bool {
+        #if os(tvOS)
+        false
+        #else
+        showsDownloadsOnly
+        #endif
+    }
+
+    #if !os(tvOS)
+    /// No connection, with something downloaded: Home shows that instead of the feed.
+    private var showsDownloadsOnly: Bool {
+        !Connection.shared.isConnected && DownloadManager.shared.finishedCount > 0
+    }
+    #endif
+
     #if os(iOS)
     /// The page is at its top, the hero right under the bar.
     @State private var heroInView = true
@@ -437,7 +479,15 @@ struct FeedView: View {
     #endif
 
     /// Top Picks belong to the whole feed, not to one group of channels.
-    private var showsTopPicks: Bool { activeGroup == nil && topPicks.count >= 3 }
+    /// Only with some history to pick from, and while it's switched on in Settings.
+    private var showsTopPicks: Bool { HomeRows.shared.topPicks && !records.isEmpty && activeGroup == nil && topPicks.count >= 3 }
+
+    #if !os(tvOS)
+    /// Songs played, or a mix made from them: none with no history, or when it's switched off.
+    private var showsListening: Bool {
+        HomeRows.shared.continueListening && !records.isEmpty && (!listening.isEmpty || MusicMixModel.shared.mix != nil)
+    }
+    #endif
 
     /// Without any that's been started since it was picked: that one's in Continue Watching now.
     private var topPicks: [TopPick] {
@@ -1284,3 +1334,19 @@ struct TVHomeHero: View {
     }
 }
 #endif
+
+/// Which of Home's own rows show (Settings › Content). Not `@AppStorage` in the page, which redraws
+/// on any saved setting: read here, and saved when changed.
+@MainActor @Observable
+final class HomeRows {
+    static let shared = HomeRows()
+    var topPicks = UserDefaults.standard.object(forKey: "home.topPicks") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(topPicks, forKey: "home.topPicks") }
+    }
+    var continueWatching = UserDefaults.standard.object(forKey: "home.continueWatching") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(continueWatching, forKey: "home.continueWatching") }
+    }
+    var continueListening = UserDefaults.standard.object(forKey: "home.continueListening") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(continueListening, forKey: "home.continueListening") }
+    }
+}

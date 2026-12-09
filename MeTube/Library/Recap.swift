@@ -611,11 +611,12 @@ extension LibraryMaintenance {
         var importedVideos: Set<String> = []
         var longest: WatchSession?, longestEpisode: WatchSession?
 
-        func add(_ session: WatchSession, seconds: Double, weight: Double, to tally: inout [String: VideoTally]) {
+        func add(_ session: WatchSession, seconds: Double, weight: Double, newWatch: Bool, to tally: inout [String: VideoTally]) {
             var video = tally[session.videoId] ?? VideoTally(title: session.title, channel: session.channelName, length: session.lengthSeconds)
             video.seconds += seconds
             video.weight += weight
-            video.sittings += 1
+            // Times watched, not sittings: a long video watched over many sittings is watched once.
+            if newWatch || video.sittings == 0 { video.sittings += 1 }
             if video.title.isEmpty { video.title = session.title }
             if video.channel == nil { video.channel = session.channelName }
             if video.length == nil { video.length = session.lengthSeconds }
@@ -638,7 +639,23 @@ extension LibraryMaintenance {
         // it earlier in the period). Coming back to finish something isn't one. Plays are every
         // viewing; the two are different numbers.
         var watchedSoFar: [String: Double] = [:]
-        var rewatches = 0
+        var rewatches = 0, videoViewings = 0
+        /// Whether this viewing starts a new watch of its video: its first, or one begun after the
+        /// last watch was finished. Coming back to carry on (a long video, over days) is the same watch.
+        func startsWatch(_ session: WatchSession, seconds: Double, inApp: Bool) -> Bool {
+            let length = Double(session.knownLength ?? 0)
+            let before = watchedSoFar[session.videoId] ?? 0
+            // Without a length (a live stream, or an import): only a repeated import counts,
+            // since coming back to a stream isn't watching it again.
+            let again = before > 0 && (length > 0 ? Watched.isFinished(position: before, length: length) : !inApp)
+            // Sponsor time skipped was got through too. (Watched at double speed, a video looks
+            // half watched here: speed isn't logged, so a rewatch of one can be missed, never invented.)
+            // An imported viewing has no time: YouTube's history lists it as watched, so it counts as one.
+            let got = inApp || (seconds > 0 && !session.isEstimated) ? seconds + max(0, session.skippedSeconds) : max(length, 1)
+            // A new watch starts counting afresh, so the one after it is counted when it too is finished.
+            watchedSoFar[session.videoId] = (again ? 0 : before) + got
+            return before == 0 || again
+        }
         // Who the late nights, early mornings and weekends went on; and (a year) each month's channels.
         typealias Share = (weight: Double, sittings: Int)
         var moments: [String: [String: Share]] = [:]
@@ -685,26 +702,20 @@ extension LibraryMaintenance {
                 importedViewings += 1
                 importedVideos.insert(session.videoId)
             }
+            let newWatch = startsWatch(session, seconds: seconds, inApp: inApp)
             if isMusic, musicApart {
                 musicSeconds += seconds
                 musicWeight += weight
-                add(session, seconds: seconds, weight: weight, to: &songs)
+                add(session, seconds: seconds, weight: weight, newWatch: newWatch, to: &songs)
                 // By artist: the channel, or (a play with no channel) the name alone.
                 let artist = WatchKind.artistName(fromChannel: session.channelName ?? "")
                 if let key = hasChannel ? session.channelId : (artist.isEmpty ? nil : "name:" + artist.lowercased()) {
                     add(session, key: key, name: artist, seconds: seconds, weight: weight, day: day, to: &artists)
                 }
             } else {
-                let length = Double(session.knownLength ?? 0)
-                let before = watchedSoFar[session.videoId] ?? 0
-                // Without a length (a live stream, or an import): only a repeated import counts,
-                // since coming back to a stream isn't watching it again.
-                if before > 0, length > 0 ? Watched.isFinished(position: before, length: length) : !inApp { rewatches += 1 }
-                // Sponsor time skipped was got through too. (Watched at double speed, a video looks
-                // half watched here: speed isn't logged, so a rewatch of one can be missed, never invented.)
-                // An imported viewing has no time: YouTube's history lists it as watched, so it counts as one.
-                watchedSoFar[session.videoId] = before + (inApp || (seconds > 0 && !session.isEstimated) ? seconds + max(0, session.skippedSeconds) : max(length, 1))
-                add(session, seconds: seconds, weight: weight, to: &videos)
+                videoViewings += 1
+                if newWatch, videos[session.videoId] != nil { rewatches += 1 }
+                add(session, seconds: seconds, weight: weight, newWatch: newWatch, to: &videos)
                 if let channelId = session.channelId, hasChannel {
                     add(session, key: channelId, name: session.channelName ?? "", seconds: seconds, weight: weight, day: day, to: &channels)
                     var onDay = channelDays[channelId, default: [:]][day] ?? ([], 0)
@@ -716,7 +727,7 @@ extension LibraryMaintenance {
             if isPodcast {
                 podcastSeconds += seconds
                 podcastWeight += weight
-                add(session, seconds: seconds, weight: weight, to: &episodes)
+                add(session, seconds: seconds, weight: weight, newWatch: newWatch, to: &episodes)
                 if let channelId = session.channelId, hasChannel {
                     add(session, key: channelId, name: session.channelName ?? "", seconds: seconds, weight: weight, day: day, to: &shows)
                 }
@@ -835,7 +846,8 @@ extension LibraryMaintenance {
             }
 
         // Watching again something already finished this period (songs aside: those are meant to repeat).
-        let videoSittings = videos.values.reduce(0) { $0 + $1.sittings }
+        // A share of viewings (sittings), since `sittings` on a video now counts its watches.
+        let videoSittings = videoViewings
         let repeatShare = videoSittings > 0 ? Double(rewatches) / Double(videoSittings) : 0
         // Shares of what's categorised, once that is most of the watching: a handful of answers out
         // of hundreds of videos says nothing about the rest, and a share of less than most would
@@ -976,7 +988,10 @@ extension LibraryMaintenance {
         }
         guard chosen.count >= 3, let most = chosen.first?.weight, most > 0 else { return [] }
         return chosen.map { subject in
-            let best = subject.ids.max { (videos[$0]?.weight ?? 0, $1) < (videos[$1]?.weight ?? 0, $0) }
+            // Shown under the subject: the most watched video that's mainly about it (its first topic),
+            // so a video that only touches on it doesn't stand for it.
+            let mainly = subject.ids.filter { id in note(id)?.topics.first.map(Topic.key) == subject.name }
+            let best = (mainly.isEmpty ? subject.ids : mainly).max { (videos[$0]?.weight ?? 0, $1) < (videos[$1]?.weight ?? 0, $0) }
             let name = spellings[subject.name]?.max { ($0.value, $1.key) < ($1.value, $0.key) }?.key ?? subject.name
             return RecapInterest(name: name.prefix(1).uppercased() + name.dropFirst(), weight: subject.weight / most,
                                  video: best.flatMap { videos[$0]?.title } ?? "")

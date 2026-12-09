@@ -269,6 +269,15 @@ struct SettingsView: View {
 
     #endif
 
+    /// One of Home's rows, on or off.
+    private func homeRowToggle(_ title: LocalizedStringKey, _ row: ReferenceWritableKeyPath<HomeRows, Bool>) -> some View {
+        Toggle(title, isOn: Binding(get: { HomeRows.shared[keyPath: row] },
+                                    set: { on in withAnimation(.smooth) { HomeRows.shared[keyPath: row] = on } }))
+            #if !os(tvOS)
+            .tint(.metubeRed)
+            #endif
+    }
+
     /// Shorts, Apple Music, Continue Watching's picture, titles and counts.
     @ViewBuilder private var contentSection: some View {
         Section {
@@ -284,10 +293,17 @@ struct SettingsView: View {
             #if !os(tvOS)
             Toggle("Found on Apple Music", isOn: $appleMusic).tint(.metubeRed)
             #endif
-            ChoiceSetting("Continue Watching Shows", value: continueStill ? "Where You Left Off" : "Thumbnail", selection: $continueStill) {
-                Text("Thumbnail").tag(false)
-                Text("Where You Left Off").tag(true)
+            homeRowToggle("Top Picks for You", \.topPicks)
+            homeRowToggle("Continue Watching", \.continueWatching)
+            if HomeRows.shared.continueWatching {
+                ChoiceSetting("Continue Watching Shows", value: continueStill ? "Where You Left Off" : "Thumbnail", selection: $continueStill) {
+                    Text("Thumbnail").tag(false)
+                    Text("Where You Left Off").tag(true)
+                }
             }
+            #if !os(tvOS)
+            homeRowToggle("Continue Listening", \.continueListening)
+            #endif
             Toggle("Better Titles and Thumbnails", isOn: $deArrow)
                 #if !os(tvOS)
                 .tint(.metubeRed)

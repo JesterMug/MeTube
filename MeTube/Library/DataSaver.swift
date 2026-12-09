@@ -12,6 +12,8 @@ final class Connection {
     private(set) var isMobile = false
     /// The system's Low Data Mode for this network.
     private(set) var isLowData = false
+    /// Whether there's a connection at all, for views to follow (`isUp` is the same, for any thread).
+    private(set) var isConnected = Connection.isUp
 
     /// Whether there's a connection at all.
     nonisolated static var isUp: Bool {
@@ -43,6 +45,9 @@ final class Connection {
                 }
                 if connection.isMobile != mobile { connection.isMobile = mobile }
                 if connection.isLowData != low { connection.isLowData = low }
+                if connection.isConnected != Connection.isUp {
+                    connection.isConnected = Connection.isUp
+                }
                 DataSaver.refresh()
             }
         }

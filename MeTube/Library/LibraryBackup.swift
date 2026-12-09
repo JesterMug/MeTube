@@ -254,17 +254,37 @@ extension LibraryBackup: Codable {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         encoder.dateEncodingStrategy = .custom { date, encoder in
             var container = encoder.singleValueContainer()
-            try container.encode(date.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
+            try container.encode(text(of: date))
         }
         return encoder
     }
+
+    /// "2026-11-26T09:41:07.123Z": to the millisecond, the same for a date read back from it. (Formatted
+    /// with fractional seconds, a date read back could sit a hair under its millisecond and be written a
+    /// millisecond earlier the next time, each backup moving it on.)
+    static func text(of date: Date) -> String {
+        let milliseconds = (date.timeIntervalSince1970 * 1000 + 0.001).rounded(.down)
+        let seconds = (milliseconds / 1000).rounded(.down)
+        let fraction = Int(milliseconds - seconds * 1000)
+        let whole = Date(timeIntervalSince1970: seconds).formatted(Date.ISO8601FormatStyle())
+        guard whole.hasSuffix("Z") else { return date.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)) }
+        return whole.dropLast() + "." + String(format: "%03d", fraction) + "Z"
+    }
+
+    /// A date read from a backup, on its millisecond exactly.
+    static func onTheMillisecond(_ date: Date) -> Date {
+        Date(timeIntervalSince1970: (date.timeIntervalSince1970 * 1000).rounded() / 1000)
+    }
+
+    /// Later by a millisecond or more: backups keep dates to the millisecond, so what's less is the same moment.
+    static func isLater(_ date: Date, than other: Date) -> Bool { date.timeIntervalSince(other) >= 0.001 }
 
     static func decoder() -> JSONDecoder {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .custom { decoder in
             let container = try decoder.singleValueContainer()
             let text = try container.decode(String.self)
-            if let date = try? Date(text, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)) { return date }
+            if let date = try? Date(text, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)) { return onTheMillisecond(date) }
             if let date = try? Date(text, strategy: .iso8601) { return date }
             throw DecodingError.dataCorruptedError(in: container, debugDescription: "Not an ISO 8601 date: \(text)")
         }
@@ -429,7 +449,7 @@ extension WatchRecord: Backupable {
         if lengthSeconds == nil, let length = backup.lengthSeconds { lengthSeconds = length; changed = true }
         if author == nil, let name = backup.author { author = name; changed = true }
         if channelId == nil, let id = backup.channelId { channelId = id; changed = true }
-        if backup.lastWatched > lastWatched {
+        if LibraryBackup.isLater(backup.lastWatched, than: lastWatched) {
             lastWatched = backup.lastWatched
             position = backup.position
             changed = true
@@ -482,7 +502,7 @@ extension Playlist: Backupable {
     static func key(of backup: Backup) -> String { "\(backup.profileId)/\(backup.playlistId)" }
     /// Renamed or described later in the other copy (an older device's change, say): that's kept.
     func merge(_ backup: Backup) -> Bool {
-        guard backup.updatedAt > updatedAt else { return false }
+        guard LibraryBackup.isLater(backup.updatedAt, than: updatedAt) else { return false }
         name = backup.name
         details = backup.details
         updatedAt = backup.updatedAt
@@ -642,7 +662,7 @@ extension RecapNote: Backupable {
     static func key(of backup: Backup) -> String { backup.noteId }
     /// The newer captions win. (What was read and said is both's: `LibraryBackup.Learned`.)
     func merge(_ backup: Backup) -> Bool {
-        guard !TasteSync.isShared(backup.periodId), backup.writtenAt > writtenAt else { return false }
+        guard !TasteSync.isShared(backup.periodId), LibraryBackup.isLater(backup.writtenAt, than: writtenAt) else { return false }
         fingerprint = backup.fingerprint
         payload = backup.payload
         writtenAt = backup.writtenAt
@@ -696,6 +716,9 @@ extension LibraryMaintenance {
                 if let noun = section.noun { result.added.append((noun, added)) }
                 result.updated += updated
             }
+            // A group's channels are records of their own too (see `GroupMember`), made now rather than at
+            // the next tidy-up, so the restored groups are whole straight away.
+            for group in try modelContext.fetch(FetchDescriptor<ChannelGroup>()) { LibraryStore.moveMembers(of: group, in: modelContext) }
             try modelContext.save()
         } catch {
             modelContext.rollback()

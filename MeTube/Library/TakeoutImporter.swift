@@ -36,6 +36,9 @@ enum TakeoutImporter {
         var historyUpdated = 0
         var historyRemoved = 0
         var historyWasHTML = false
+        /// The export is older than the one imported before: what it lacks may have been added on
+        /// YouTube since, so nothing was removed.
+        var olderThanLast = false
         /// Nothing earlier to compare with (the first import on this device), though the library
         /// already had some of it: removals carry over from the next import.
         var removalsStartNextTime = false
@@ -60,9 +63,11 @@ enum TakeoutImporter {
             if playlistVideosRemoved > 0 { removed.append(counted(playlistVideosRemoved, "playlist video")) }
             if songsRemoved > 0 { removed.append(counted(songsRemoved, "song")) }
             if historyRemoved > 0 { removed.append(counted(historyRemoved, "history entry", "history entries")) }
-            if !removed.isEmpty {
+            if olderThanLast {
+                lines.append("This export is older than the one you imported before, so nothing was removed.")
+            } else if !removed.isEmpty {
                 lines.append("Removed what you removed on YouTube: \(removed.formatted(.list(type: .and))).")
-            } else if removalsStartNextTime {
+            } else if removalsStartNextTime, !olderThanLast {
                 lines.append("From your next import on, subscriptions, playlist videos and songs you remove on YouTube are removed here too.")
             }
             if historyWasHTML {
@@ -80,6 +85,9 @@ enum TakeoutImporter {
         var subscriptions: Set<String>?
         /// Video IDs in each exported playlist, by KoTube playlist ID.
         var playlists: [String: Set<String>]
+        /// The latest date the export holds (a viewing, or a video added to a playlist): how recent it
+        /// is. Nil in snapshots kept before this was.
+        var newest: Date? = nil
     }
 
     enum ImportError: LocalizedError {
@@ -99,12 +107,23 @@ enum TakeoutImporter {
         progress?("Looking through the export…", 0)
         let files = allFiles(under: root)
         var result = Result()
-        var snapshot = Snapshot(importedAt: now, subscriptions: previous?.subscriptions, playlists: previous?.playlists ?? [:])
+        // An export older than the last one imported (a zip found again later): what it lacks may have
+        // been added on YouTube since, so it only adds, and the last import stays the one to compare with.
+        let historyFile = files.first { $0.lastPathComponent.lowercased() == "watch-history.json" }
+        // (Read once: a long history is tens of megabytes.)
+        let history = historyFile.flatMap(historyEntries(in:))
+        let newest = newestDate(history: history, in: files)
+        let lastImport = previous
+        var previous = previous
+        if let before = previous?.newest, let newest, newest < before.addingTimeInterval(-86_400) {
+            result.olderThanLast = true
+            previous = nil
+        }
+        var snapshot = Snapshot(importedAt: now, subscriptions: previous?.subscriptions, playlists: previous?.playlists ?? [:], newest: newest)
         var found = false
 
         // How the bar divides: a step for subscriptions, one per playlist, one for the music library,
         // and the watch history (by far the longest when there is one) as much as everything else.
-        let historyFile = files.first { $0.lastPathComponent.lowercased() == "watch-history.json" }
         let playlistCount = files.filter(isPlaylistCSV).count
         let small = Double(2 + playlistCount), total = small * (historyFile == nil ? 1 : 2) + 1
         var done = 0.0
@@ -137,10 +156,10 @@ enum TakeoutImporter {
             importMusicLibrary(from: file, into: context, profile: profile, previous: previous, snapshot: &snapshot, result: &result)
         }
 
-        if let file = historyFile {
+        if historyFile != nil {
             found = true
             progress?("Watch history…", small / total)
-            importHistory(from: file, into: context, profile: profile, result: &result) { fraction, count in
+            importHistory(history ?? [], into: context, profile: profile, result: &result) { fraction, count in
                 progress?("Watch history: \(count.formatted()) viewings…", (small + small * fraction) / total)
             }
         } else if files.contains(where: { $0.lastPathComponent.lowercased() == "watch-history.html" }) {
@@ -152,6 +171,10 @@ enum TakeoutImporter {
         progress?("Saving…", (total - 1) / total)
         try context.save()
         progress?("Saving…", 1)
+        if result.olderThanLast, let lastImport {
+            result.removalsStartNextTime = false
+            return (result, lastImport)
+        }
         // Stamped once everything is in: what this import added is dated before it, and anything
         // added in KoTube from now on is dated after it (so a later import never removes it).
         snapshot.importedAt = .now
@@ -236,8 +259,13 @@ enum TakeoutImporter {
     /// Imports one playlist's videos; returns its KoTube playlist ID (nil when the file couldn't be read).
     private static func importPlaylist(from file: URL, into context: ModelContext, profile: String, previous: Snapshot?,
                                        snapshot: inout Snapshot, result: inout Result) -> String? {
-        guard let rows = csvRows(file), let header = rows.first,
-              let idColumn = column(in: header, where: { $0.contains("video id") }) else { return nil }
+        // Older exports start with a block about the playlist itself, then a blank line, then the videos
+        // under their own heading: the videos start below whichever row names a video ID column.
+        guard let allRows = csvRows(file),
+              let headerRow = allRows.firstIndex(where: { row in row.contains { $0.lowercased().contains("video id") } }) else { return nil }
+        let rows = Array(allRows[headerRow...])
+        let header = rows[0]
+        guard let idColumn = column(in: header, where: { $0.contains("video id") }) else { return nil }
         let timeColumn = column(in: header) { $0.contains("timestamp") || $0.contains("time added") }
         let title = playlistTitle(of: file)
         let id = playlistId(forTitle: title)
@@ -262,7 +290,7 @@ enum TakeoutImporter {
     }
 
     /// One video an exported list holds, with what the export says about it.
-    private struct ExportedVideo {
+    struct ExportedVideo {
         let id: String
         var title = ""
         var author: String?
@@ -280,8 +308,8 @@ enum TakeoutImporter {
         var have = Dictionary(items.map { ($0.videoId, $0) }, uniquingKeysWith: { first, _ in first })
         var exported: Set<String> = []
         var added = 0
-        let start = Date.now
-        for (index, video) in videos.enumerated() where exported.insert(video.id).inserted {
+        let dates = Self.addedDates(for: videos, have: have, now: .now)
+        for video in videos where exported.insert(video.id).inserted {
             if let item = have[video.id] {
                 if item.title.isEmpty, !video.title.isEmpty {
                     item.title = video.title
@@ -291,8 +319,7 @@ enum TakeoutImporter {
             }
             let summary = VideoSummary(id: video.id, title: video.title, author: video.author, channelId: nil, duration: nil,
                                        thumbnail: nil, views: nil, published: nil)
-            // A millisecond apart keeps the export's order without dating anything noticeably earlier.
-            let item = PlaylistItem(playlistId: id, video: summary, addedAt: video.addedAt ?? start.addingTimeInterval(-Double(index) / 1000))
+            let item = PlaylistItem(playlistId: id, video: summary, addedAt: dates[video.id] ?? .now)
             item.profileId = profile
             item.origin = ImportOrigin.takeout
             context.insert(item)
@@ -306,6 +333,39 @@ enum TakeoutImporter {
         if added > 0 || removed > 0 { fetchPlaylist(id, profile: profile, in: context)?.updatedAt = .now }
         snapshot.playlists[id] = exported
         return (added, removed)
+    }
+
+    /// When each video new to the playlist counts as added. A KoTube playlist is newest first, so its
+    /// order is its dates (see `PlaylistOrder`).
+    ///
+    /// Dated in order, newest or oldest first: the real dates (as a playlist added to over time).
+    /// Put in an order of its own by hand: the export's order, each a moment below the one above and
+    /// above the one below (dated as it really was where that fits). Undated: the export's order.
+    /// Videos already here keep their place, and new ones go in beside their neighbours in the export.
+    static func addedDates(for exported: [ExportedVideo], have: [String: PlaylistItem], now: Date) -> [String: Date] {
+        var seen: Set<String> = []
+        var videos = exported.filter { seen.insert($0.id).inserted }
+        let stamps = videos.compactMap(\.addedAt)
+        // Oldest first (YouTube's own order when new videos go at the bottom): read from the bottom up.
+        if stamps.count == videos.count, zip(stamps, stamps.dropFirst()).allSatisfy({ $0 <= $1 }),
+           zip(stamps, stamps.dropFirst()).contains(where: { $0 < $1 }) {
+            videos.reverse()
+        }
+        var order: [Date?] = videos.map { have[$0.id]?.addedAt }
+        var dates: [String: Date] = [:]
+        for index in videos.indices where order[index] == nil {
+            let above = order[..<index].last { $0 != nil } ?? nil
+            let below = order[(index + 1)...].first { $0 != nil } ?? nil
+            var date = videos[index].addedAt ?? now
+            if let above, date >= above { date = above.addingTimeInterval(-0.001) }
+            if let below, date <= below {
+                if let above, above > below { date = below.addingTimeInterval(above.timeIntervalSince(below) / 2) }
+                else if above == nil { date = below.addingTimeInterval(0.001) }
+            }
+            order[index] = date
+            dates[videos[index].id] = date
+        }
+        return dates
     }
 
     // MARK: Music library
@@ -429,10 +489,13 @@ enum TakeoutImporter {
         let isMusic: Bool
     }
 
-    private static func importHistory(from file: URL, into context: ModelContext, profile: String, result: inout Result,
+    private static func historyEntries(in file: URL) -> [HistoryEntry]? {
+        guard let data = try? Data(contentsOf: file, options: .mappedIfSafe) else { return nil }
+        return try? JSONDecoder().decode([HistoryEntry].self, from: data)
+    }
+
+    private static func importHistory(_ entries: [HistoryEntry], into context: ModelContext, profile: String, result: inout Result,
                                       progress: (Double, Int) -> Void = { _, _ in }) {
-        guard let data = try? Data(contentsOf: file, options: .mappedIfSafe),
-              let entries = try? JSONDecoder().decode([HistoryEntry].self, from: data) else { return }
         // Ads appear in history as "From Google Ads". YouTube Music plays come along for Recap only.
         let viewings: [Viewing] = entries.compactMap { entry in
             let isMusic = entry.header == "YouTube Music"
@@ -501,8 +564,9 @@ enum TakeoutImporter {
 
         // Viewings removed from YouTube's history: only within the time the export covers, so history
         // YouTube deleted on its own (auto-delete) stays here, Recap included.
-        guard let oldest = viewings.compactMap(\.watched).min() else { return }
-        let removed = logged.filter { $0.startedAt >= oldest && !exportedIds.contains($0.sessionId) }
+        // (And not after the export was made: what was watched since isn't in it.)
+        guard let oldest = viewings.compactMap(\.watched).min(), let newest = viewings.compactMap(\.watched).max() else { return }
+        let removed = logged.filter { $0.startedAt >= oldest && $0.startedAt <= newest && !exportedIds.contains($0.sessionId) }
         guard !removed.isEmpty else { return }
         let removedIds = Set(removed.map(\.sessionId))
         let removedTimes = Dictionary(grouping: removed, by: \.videoId).mapValues { Set($0.map { Int($0.startedAt.timeIntervalSince1970) }) }
@@ -526,6 +590,20 @@ enum TakeoutImporter {
     }
 
     // MARK: Helpers
+
+    /// The latest date in the export: its newest viewing, or the newest video added to a playlist.
+    private static func newestDate(history: [HistoryEntry]?, in files: [URL]) -> Date? {
+        var newest: Date?
+        func see(_ date: Date?) { if let date, date > newest ?? .distantPast { newest = date } }
+        // (Newest first: a look at the first few is enough.)
+        for entry in (history ?? []).prefix(50) { see(entry.time.flatMap(parseDate)) }
+        for file in files where isPlaylistCSV(file) {
+            guard let rows = csvRows(file), let headerRow = rows.firstIndex(where: { row in row.contains { $0.lowercased().contains("video id") } }),
+                  let timeColumn = column(in: rows[headerRow], where: { $0.contains("timestamp") || $0.contains("time added") }) else { continue }
+            for row in rows[(headerRow + 1)...] where row.count > timeColumn { see(parseDate(row[timeColumn])) }
+        }
+        return newest
+    }
 
     private static func allFiles(under root: URL) -> [URL] {
         guard let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey]) else { return [] }

@@ -6,7 +6,7 @@ import SwiftData
 /// HLS index, related, comments, channel) and exits. Used after engine updates and in CI-style runs.
 enum EngineCheck {
     static var isRequested: Bool {
-        ["--engine-check", "--feed-check", "--engine-update", "--takeout-check", "--library-check", "--hls-dump", "--download-test", "--find-in-info", "--license-check", "--recap-write-check", "--search-check", "--autoplay-check", "--widget-render", "--cloud-schema", "--shared-playlist-check", "--intelligence-bench", "--mood-bench", "--thumbnail-check", "--subtitle-check", "--dns-check", "--route-check", "--music-check", "--framing-check", "--notes-check", "--notes-bench", "--shazam-check", "--themes-check", "--slow-check", "--stream-check", "--perf-check", "--sync-report", "--library-find"].contains { CommandLine.arguments.contains($0) }
+        ["--engine-check", "--feed-check", "--engine-update", "--takeout-check", "--library-check", "--data-check", "--hls-dump", "--download-test", "--find-in-info", "--license-check", "--recap-write-check", "--search-check", "--autoplay-check", "--widget-render", "--cloud-schema", "--shared-playlist-check", "--intelligence-bench", "--mood-bench", "--thumbnail-check", "--subtitle-check", "--dns-check", "--route-check", "--music-check", "--framing-check", "--notes-check", "--notes-bench", "--shazam-check", "--themes-check", "--slow-check", "--stream-check", "--perf-check", "--sync-report", "--library-find"].contains { CommandLine.arguments.contains($0) }
     }
 
     static func runAndExit() -> Never {
@@ -74,6 +74,7 @@ enum EngineCheck {
         #if !os(tvOS)
         if CommandLine.arguments.contains("--takeout-check") { takeoutCheckAndExit() }
         if CommandLine.arguments.contains("--library-check") { libraryCheckAndExit() }
+        if CommandLine.arguments.contains("--data-check") { dataCheckAndExit() }
         #if DEBUG
         if CommandLine.arguments.contains("--recap-write-check") { recapWriteCheckAndExit() }
         if CommandLine.arguments.contains("--search-check") { searchCheckAndExit() }

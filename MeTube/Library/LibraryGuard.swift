@@ -68,6 +68,9 @@ enum LibraryGuard {
         var resent: [String: Int] = [:]
         /// Seen missing for the first time: sent once an import has worked since (see `pending`).
         var waiting = 0
+        /// Playlists brought back because videos were added to them on one device while another
+        /// deleted them (see `Orphans`).
+        var broughtBack = 0
         var total: Int { resent.values.reduce(0, +) }
     }
 
@@ -141,7 +144,8 @@ enum LibraryGuard {
         }
         pending = waiting
         if !waiting.isEmpty { Log.sync.info("iCloud check-up: \(waiting.count, privacy: .public) records to look at again after the next import") }
-        let report = await Task.detached(priority: .utility) { resend(wanted, in: container) }.value
+        var report = await Task.detached(priority: .utility) { resend(wanted, in: container) }.value
+        report.broughtBack = await bringBackOrphans(in: container, imported: imported, now: now)
         if report.total > 0 {
             Log.sync.notice("iCloud check-up: sent again \(report.resent.map { "\($0.value) \($0.key)" }.sorted().joined(separator: ", "), privacy: .public)")
         } else if waiting.isEmpty {
@@ -174,11 +178,42 @@ enum LibraryGuard {
         await maintenance.syncSignals(profile: profile)
         await maintenance.syncNotes(profile: profile, ids: await maintenance.readableIds(profile: profile))
         UserDefaults.standard.set(Date.now.timeIntervalSince1970, forKey: checkedKey)
+        let broughtBack = report.broughtBack > 0
+            ? " Brought back \(counted(report.broughtBack, "playlist")) that had videos added on one device while another deleted it." : ""
         guard report.total > 0 else {
+            if !broughtBack.isEmpty { return "Everything on this device is in iCloud." + broughtBack }
             return report.waiting > 0 ? "Some of this device's library isn't in iCloud yet. It's sent once iCloud has brought in your other devices' latest changes."
                 : "Everything on this device is in iCloud."
         }
-        return "Sent to iCloud again: " + report.resent.sorted { $0.key < $1.key }.map { "\($0.value) \($0.key)" }.joined(separator: ", ") + "."
+        return "Sent to iCloud again: " + report.resent.sorted { $0.key < $1.key }.map { "\($0.value) \($0.key)" }.joined(separator: ", ") + "." + broughtBack
+    }
+
+    // MARK: Playlists deleted while videos were added
+
+    /// Playlists whose videos are here without the playlist, first seen when: brought back only once an
+    /// import that began after that has worked (as for `pending`), so a deletion still on its way
+    /// (the playlist arrived deleted, its videos not yet) never brings one back.
+    private static let orphansKey = "libraryGuard.orphans"
+
+    private static func bringBackOrphans(in container: ModelContainer, imported: Double, now: Double) async -> Int {
+        await Task.detached(priority: .utility) {
+            let context = ModelContext(container)
+            let found = Orphans.find(in: context)
+            let before = UserDefaults.standard.dictionary(forKey: orphansKey) as? [String: Double] ?? [:]
+            var waiting: [String: Double] = [:]
+            var due: Set<String> = []
+            for key in found {
+                if let seen = before[key], seen < imported { due.insert(key) } else { waiting[key] = before[key] ?? now }
+            }
+            UserDefaults.standard.set(waiting, forKey: orphansKey)
+            guard !due.isEmpty else { return 0 }
+            let count = Orphans.bringBack(due, names: Orphans.names(of: due, in: backups()), in: context)
+            if count > 0 {
+                context.saveOrLog()
+                Log.sync.notice("brought back \(count, privacy: .public) playlists deleted on one device while videos were added on another")
+            }
+            return count
+        }.value
     }
 
     /// Every record's key in iCloud's copy of the library, by type.
@@ -274,5 +309,69 @@ enum LibraryGuard {
         }
         if report.total > 0 { context.saveOrLog() }
         return report
+    }
+}
+
+/// One device deletes a playlist while another adds videos to it: iCloud brings in the deletion and
+/// keeps the videos added elsewhere, which then belong to no playlist and can't be seen. Rather than
+/// lose them without a word, the playlist is brought back with them, saying why.
+enum Orphans {
+    static let broughtBackNote = "Brought back because videos were added to it on another device while it was being deleted."
+
+    /// "profile/playlistId" of each playlist that has videos here but no playlist. Watch Later and
+    /// Liked always exist, so they're never missing, and a profile that's gone takes its videos with it.
+    static func find(in context: ModelContext) -> Set<String> {
+        var lists = FetchDescriptor<Playlist>()
+        lists.propertiesToFetch = [\.profileId, \.playlistId]
+        let have = Set(((try? context.fetch(lists)) ?? []).map { $0.profileId + "/" + $0.playlistId })
+        let profiles = Set(((try? context.fetch(FetchDescriptor<Profile>())) ?? []).map(\.profileId)).union([Profiles.mainId])
+        var items = FetchDescriptor<PlaylistItem>()
+        items.propertiesToFetch = [\.profileId, \.playlistId]
+        var found: Set<String> = []
+        for item in (try? context.fetch(items)) ?? [] {
+            let key = item.profileId + "/" + item.playlistId
+            guard !item.playlistId.isEmpty, item.playlistId != Playlist.watchLaterId, item.playlistId != Playlist.likedId,
+                  profiles.contains(item.profileId), !have.contains(key) else { continue }
+            found.insert(key)
+        }
+        return found
+    }
+
+    /// The names the playlists had, from the newest automatic backup that has each.
+    static func names(of keys: Set<String>, in backups: [URL]) -> [String: String] {
+        struct Listed: Decodable { let playlistId: String; let profileId: String; let name: String }
+        struct Library: Decodable { let playlists: [Listed]? }
+        struct File: Decodable { let library: Library }
+        var names: [String: String] = [:]
+        for backup in backups where names.count < keys.count {
+            guard let data = try? LibraryGuard.contents(of: backup), let file = try? JSONDecoder().decode(File.self, from: data) else { continue }
+            for list in file.library.playlists ?? [] {
+                let key = list.profileId + "/" + list.playlistId
+                if keys.contains(key), names[key] == nil, !list.name.isEmpty { names[key] = list.name }
+            }
+        }
+        return names
+    }
+
+    /// Makes the playlists again (the caller saves). Returns how many.
+    static func bringBack(_ keys: Set<String>, names: [String: String], in context: ModelContext) -> Int {
+        var made = 0
+        for key in keys.sorted() {
+            guard let slash = key.firstIndex(of: "/") else { continue }
+            let profile = String(key[..<slash]), id = String(key[key.index(after: slash)...])
+            let exists = ((try? context.fetchCount(FetchDescriptor<Playlist>(predicate: #Predicate { $0.playlistId == id && $0.profileId == profile }))) ?? 0) > 0
+            guard !exists else { continue }
+            let items = (try? context.fetch(FetchDescriptor<PlaylistItem>(predicate: #Predicate { $0.playlistId == id && $0.profileId == profile }))) ?? []
+            guard !items.isEmpty else { continue }
+            let name = names[key] ?? (id.hasPrefix("takeout:") ? String(id.dropFirst("takeout:".count))
+                                      : id == Playlist.musicLibraryId ? "Music Library" : "Recovered Playlist")
+            let earliest = items.map(\.addedAt).min() ?? .now
+            let list = Playlist(playlistId: id, name: name, details: broughtBackNote, createdAt: earliest)
+            list.profileId = profile
+            list.updatedAt = .now
+            context.insert(list)
+            made += 1
+        }
+        return made
     }
 }

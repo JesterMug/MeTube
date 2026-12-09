@@ -17,9 +17,15 @@ enum VideoKinds {
     private static let knownVideo = "jNQXAC9IVRw"
     private static var learned: [String: String] = [:]
 
+    /// Posted when the watch page learns what a video is, so Home can sort a song into Continue
+    /// Listening at once (the log entry gets it only once it's written, and that can be a while).
+    static let learnedKind = Notification.Name("VideoKinds.learnedKind")
+
     /// The watch page's answer, kept for the sitting's log entry (written once it's a real watch).
     static func remember(_ kind: VideoKind, for videoId: String) {
-        if let tag = WatchKind.tag(for: kind) { learned[videoId] = tag }
+        guard let tag = WatchKind.tag(for: kind), learned[videoId] != tag else { return }
+        learned[videoId] = tag
+        NotificationCenter.default.post(name: learnedKind, object: nil)
     }
 
     /// A Short is marked as one whatever else YouTube says of it (see `ShortVideos`).

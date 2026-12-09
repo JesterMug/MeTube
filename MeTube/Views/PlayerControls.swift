@@ -126,7 +126,7 @@ struct ChaptersRow: View {
     }
 }
 
-private struct ChapterCard: View {
+struct ChapterCard: View {
     #if os(iOS)
     static let width: CGFloat = 124
     #else
@@ -134,13 +134,14 @@ private struct ChapterCard: View {
     #endif
     let chapter: Chapter
     let isCurrent: Bool
+    var width: CGFloat = ChapterCard.width
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 6) {
                 Color.clear
-                    .frame(width: ChapterCard.width, height: ChapterCard.width * 9 / 16)
+                    .frame(width: width, height: width * 9 / 16)
                     .overlay {
                         if let thumb = chapter.thumbnail, let url = URL(string: thumb) {
                             RemoteImage(url: url, maxPixels: 400) { Rectangle().fill(.quaternary) }
@@ -162,7 +163,7 @@ private struct ChapterCard: View {
                     .lineLimit(3)
                     .multilineTextAlignment(.leading)
             }
-            .frame(width: Self.width, alignment: .leading)
+            .frame(width: width, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
             .contentShape(Rectangle())
         }
@@ -170,6 +171,69 @@ private struct ChapterCard: View {
         .hoverLift()
         .accessibilityLabel("\(chapter.title), \(formatDuration(Int(chapter.start)))")
         .accessibilityAddTraits(isCurrent ? .isSelected : [])
+    }
+}
+
+/// Every chapter over the player, opened from its chapter line: pick one to go there, or close it.
+struct ChapterPanel: View {
+    let session: PlaybackSession
+    var compact = false
+    var insets = EdgeInsets()
+    let onPick: (Chapter) -> Void
+    let onClose: () -> Void
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            // Dims the picture, and a tap on it closes the panel.
+            LinearGradient(colors: [.black.opacity(0.3), .black.opacity(0.88)], startPoint: .top, endPoint: .bottom)
+                .contentShape(Rectangle())
+                .onTapGesture(perform: onClose)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: compact ? 8 : 14) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("Chapters").font(compact ? .headline : .title3.weight(.semibold))
+                        .accessibilityAddTraits(.isHeader)
+                    if let current = session.currentChapter, let index = session.chapters.firstIndex(of: current) {
+                        Text("\(index + 1) of \(session.chapters.count)")
+                            .font(compact ? .subheadline : .callout)
+                            .foregroundStyle(.white.opacity(0.65))
+                    }
+                    Spacer()
+                    Button(action: onClose) {
+                        Image(systemName: "xmark")
+                            .font(.body.weight(.semibold))
+                            .frame(width: 40, height: 40)
+                            .contentShape(.circle)
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityLabel("Close Chapters")
+                }
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal) {
+                        HStack(alignment: .top, spacing: compact ? 10 : 16) {
+                            ForEach(session.chapters) { chapter in
+                                ChapterCard(chapter: chapter, isCurrent: chapter == session.currentChapter,
+                                            width: compact ? 120 : 200) { onPick(chapter) }
+                                    .id(chapter.start)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                    .scrollIndicators(.hidden)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .onAppear {
+                        if let start = session.currentChapter?.start { proxy.scrollTo(start, anchor: .center) }
+                    }
+                }
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, compact ? 16 : 32)
+            .padding(.bottom, compact ? 12 : 24)
+            .padding(insets)
+        }
+        .environment(\.colorScheme, .dark)
     }
 }
 

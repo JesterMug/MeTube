@@ -60,6 +60,9 @@ struct FeedView: View {
     /// The first answer has arrived (this launch or the last): until then neither row is shown,
     /// rather than shown wrongly and then rearranged.
     @State private var musicKnown = FeedView.knownMusic != nil
+    /// Bumped when the watch page learns what a video is: a song just played moves to Continue
+    /// Listening then, not at the next launch.
+    @State private var kindsLearned = 0
 
     private static let musicKey = "home.music"
 
@@ -179,9 +182,16 @@ struct FeedView: View {
         .sensoryFeedback(.selection, trigger: hideWatched)
         #endif
         .task(id: subscriptions.count) { await feed.refreshIfStale(channels: channels) }
-        .task(id: records.map(\.videoId)) {
-            let found = await LibraryMaintenance.background().musicVideos(among: records.map(\.videoId), profile: Profiles.currentId)
+        .onReceive(NotificationCenter.default.publisher(for: VideoKinds.learnedKind)) { _ in kindsLearned += 1 }
+        .task(id: records.map(\.videoId) + ["\(kindsLearned)"]) {
+            let ids = records.map(\.videoId)
+            var found = await LibraryMaintenance.background().musicVideos(among: ids, profile: Profiles.currentId)
             guard !Task.isCancelled else { return }
+            // What the watch page has just learned comes first: the log may not have it yet.
+            for id in ids {
+                guard let tag = VideoKinds.tag(for: id) else { continue }
+                if tag == WatchKind.music { found.insert(id) } else { found.remove(id) }
+            }
             FeedView.remember(music: found)
             if !musicKnown {
                 // The first answer: the rows simply appear, as they are.

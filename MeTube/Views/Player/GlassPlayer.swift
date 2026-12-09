@@ -42,6 +42,8 @@ struct GlassPlayer: View {
     /// A quick-choice menu (held quality or captions) is open: the controls stay up under it.
     @State private var choicesOpen = false
     @State private var showingShortcuts = false
+    /// Every chapter, over the picture (opened from the chapter line).
+    @State private var showingChapters = false
     /// The control bar is too short for everything (small window): drop the total time and PiP.
     @State private var volumeOpen = false
     @State private var barWidth: CGFloat = 1000
@@ -189,10 +191,19 @@ struct GlassPlayer: View {
                     .allowsHitTesting(false)
             }
             controls
-                .opacity(showControls ? 1 : 0)
+                .opacity(showControls && !showingChapters ? 1 : 0)
                 // Faded-out buttons mustn't catch taps meant for the picture.
-                .allowsHitTesting(showControls)
+                .allowsHitTesting(showControls && !showingChapters)
                 .animation(.easeInOut(duration: 0.25), value: showControls)
+            if showingChapters {
+                ChapterPanel(session: session, compact: isCompact, insets: isFullScreen ? safeInsets : EdgeInsets(),
+                             onPick: { chapter in
+                                 session.jump(to: chapter)
+                                 closeChapters()
+                             },
+                             onClose: closeChapters)
+                    .transition(.opacity)
+            }
             #if os(iOS)
             // A double tap with the controls hidden: that side's skip button alone, where it sits.
             if let echo = skipEcho, !showControls {
@@ -583,12 +594,35 @@ struct GlassPlayer: View {
 
     @ViewBuilder private var chapterLine: some View {
         if let chapter = session.currentChapter, let index = session.chapters.firstIndex(of: chapter) {
-            HStack {
-                Text(chapter.title).font(.callout.weight(.semibold)).lineLimit(1)
-                Spacer()
-                Text("Chapter \(index + 1) of \(session.chapters.count)").font(.callout).foregroundStyle(.white.opacity(0.65))
+            Button(action: openChapters) {
+                HStack {
+                    Text(chapter.title).font(.callout.weight(.semibold)).lineLimit(1)
+                    Spacer()
+                    HStack(spacing: 5) {
+                        Text("Chapter \(index + 1) of \(session.chapters.count)")
+                        Image(systemName: "chevron.up").font(.caption.weight(.bold))
+                    }
+                    .font(.callout)
+                    .foregroundStyle(.white.opacity(0.65))
+                }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .disabled(session.chapters.count < 2)
+            .accessibilityLabel("Chapter \(index + 1) of \(session.chapters.count), \(chapter.title)")
+            .accessibilityHint("Shows every chapter.")
         }
+    }
+
+    /// The chapter list over the picture: the controls step aside and stay put meanwhile.
+    private func openChapters() {
+        hideTask?.cancel()
+        withAnimation(.smooth(duration: 0.25)) { showingChapters = true }
+    }
+
+    private func closeChapters() {
+        withAnimation(.smooth(duration: 0.25)) { showingChapters = false }
+        revealControls(again: true)
     }
 
     /// Live streams: a red dot when at the live edge; tap to jump back to it when behind.

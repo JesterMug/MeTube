@@ -341,6 +341,9 @@ struct PlaylistView: View {
         .sheet(isPresented: $editingAbout) {
             if let playlist { PlaylistAboutEditor(playlist: playlist) }
         }
+        #if DEBUG
+        .task { if CommandLine.arguments.contains("--demo-edit-about"), playlist != nil { editingAbout = true } }
+        #endif
         .alert("Rename Playlist", isPresented: $renaming) {
             TextField("Name", text: $newName)
             Button("Cancel", role: .cancel) {}
@@ -711,15 +714,10 @@ struct PlaylistView: View {
             if let about = playlist?.about {
                 DescriptionText(text: about, alignment: .center).padding(.top, 10)
             }
-            // Buttons rather than links: in a list row, links lose their button look and share one tap.
-            HStack(spacing: 12) {
-                Button { playAll(shuffled: false) } label: {
-                    Label("Play", systemImage: "play.fill").frame(maxWidth: .infinity)
-                }
-                Button { playAll(shuffled: true) } label: {
-                    Label("Shuffle", systemImage: "shuffle").frame(maxWidth: .infinity)
-                }
-                PlaylistDownloadButton(playlistId: playlistId, videos: items.map(\.summary), matchesBordered: true)
+            // Labels stay on one line. When even that doesn't fit (half a narrow screen), icons alone.
+            ViewThatFits(in: .horizontal) {
+                phoneButtons.labelStyle(.titleAndIcon)
+                phoneButtons.labelStyle(.iconOnly)
             }
             .buttonStyle(.bordered)
             .buttonBorderShape(.capsule)
@@ -731,6 +729,19 @@ struct PlaylistView: View {
             if isWatchLater { pickForMeButton.padding(.top, 12) }
         }
         .frame(maxWidth: .infinity)
+    }
+
+    // Buttons rather than links: in a list row, links lose their button look and share one tap.
+    private var phoneButtons: some View {
+        HStack(spacing: 12) {
+            Button { playAll(shuffled: false) } label: {
+                Label("Play", systemImage: "play.fill").lineLimit(1).fixedSize().frame(maxWidth: .infinity)
+            }
+            Button { playAll(shuffled: true) } label: {
+                Label("Shuffle", systemImage: "shuffle").lineLimit(1).fixedSize().frame(maxWidth: .infinity)
+            }
+            PlaylistDownloadButton(playlistId: playlistId, videos: items.map(\.summary), matchesBordered: true)
+        }
     }
 
     /// Plays the whole list from the top (or shuffled), as Play All does.
@@ -1337,6 +1348,7 @@ struct PlaylistAboutEditor: View {
     @Environment(AppState.self) private var appState
     @State private var text: String
     @State private var confirmRemove = false
+    @State private var confirmDiscard = false
     @FocusState private var focused: Bool
 
     init(playlist: Playlist) {
@@ -1346,6 +1358,12 @@ struct PlaylistAboutEditor: View {
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var hadOne: Bool { playlist.about != nil }
+    private var changed: Bool { trimmed != (playlist.about ?? "") }
+    /// Shown only near the limit, so there's no surprise when typing stops.
+    private var countNote: String? {
+        text.count > Playlist.longestAbout - 500
+            ? "\(text.count.formatted()) of \(Playlist.longestAbout.formatted()) characters" : nil
+    }
 
     var body: some View {
         NavigationStack {
@@ -1353,10 +1371,16 @@ struct PlaylistAboutEditor: View {
                 Section {
                     TextField("Description", text: $text, prompt: Text("What's this playlist for?"), axis: .vertical)
                         .lineLimit(4...12)
+                        // A paragraph, so no name beside it, and it reads from the left.
+                        .labelsHidden()
+                        .multilineTextAlignment(.leading)
                         .focused($focused)
                         .onChange(of: text) { if text.count > Playlist.longestAbout { text = String(text.prefix(Playlist.longestAbout)) } }
                 } footer: {
-                    Text("It shows under the playlist's name, on all your devices.")
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("It shows under the playlist's name, on all your devices.")
+                        if let countNote { Text(countNote).monospacedDigit() }
+                    }
                 }
                 if hadOne {
                     Section {
@@ -1381,20 +1405,24 @@ struct PlaylistAboutEditor: View {
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel", role: .cancel) { dismiss() }
+                    Button("Cancel", role: .cancel) { if changed { confirmDiscard = true } else { dismiss() } }
+                        .confirmationDialog("Discard your changes?", isPresented: $confirmDiscard, titleVisibility: .visible) {
+                            Button("Discard Changes", role: .destructive) { dismiss() }
+                            Button("Keep Editing", role: .cancel) {}
+                        }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     // Emptied, saving removes it, after asking.
                     Button("Save") { if trimmed.isEmpty { confirmRemove = true } else { save(trimmed) } }
-                        .disabled(trimmed == (playlist.about ?? ""))
+                        .disabled(!changed)
                 }
             }
         }
         #if os(macOS)
-        .frame(minWidth: 440, idealWidth: 480, minHeight: 300)
+        .frame(minWidth: 460, idealWidth: 520, minHeight: 320)
         #endif
         // Unsaved words aren't lost to a stray swipe.
-        .interactiveDismissDisabled(trimmed != (playlist.about ?? ""))
+        .interactiveDismissDisabled(changed)
         .onAppear { focused = !hadOne }
     }
 

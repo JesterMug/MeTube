@@ -17,6 +17,7 @@ import SwiftData
 ///   --demo-offline         act as if there were no connection (saved comments shown at once)
 ///   --demo-playlist <id>   open a playlist's page (music-mix: the mix)
 ///   --demo-about <text>    the seeded playlist's description (with --demo-playlist id,id,…)
+///   --demo-edit-about      the seeded playlist's description editor, open
 ///   --demo-mix             a sample music mix, kept as it is (its description written as on any device)
 ///   --demo-channel <id>    open a channel's page
 ///   --demo-palette <query> open the ⌘K palette with a query typed in

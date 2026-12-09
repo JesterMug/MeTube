@@ -74,7 +74,9 @@ extension EngineCheck {
                 expect("first: a playlist's YouTube description comes with it", mixList?.about ?? "-", "Songs for the drive")
                 expect("first: no description where YouTube had none", try context.fetch(FetchDescriptor<Playlist>()).first { $0.playlistId == "takeout:Old" }?.about ?? "-", "-")
                 mixList?.about = nil
-                expect("description: removed stays removed, and older labels aren't one", [mixList?.takesSourceAbout ?? true, Playlist(name: "x", details: "From YouTube · Someone").about == nil], [false, true])
+                let takesAgain: Bool = mixList?.takesSourceAbout ?? true
+                let labelIsAbout: Bool = Playlist(name: "x", details: "From YouTube · Someone").about != nil
+                expect("description: removed stays removed, and older labels aren't one", [takesAgain, labelIsAbout], [false, false])
                 mixList?.about = "Songs for the drive"
 
                 // Added in KoTube after the import: must survive the next one.
@@ -830,9 +832,15 @@ extension EngineCheck {
                 let piano = VideoNote(kind: "music", topics: [], moods: ["relaxing"], energy: 0, seriousness: 1, isDark: false, genre: "classical")
                 let jazz = VideoNote(kind: "music", topics: [], moods: ["relaxing"], energy: 0, seriousness: 1, isDark: false, genre: "jazz", language: "en")
                 let calmJpop = VideoNote(kind: "music", topics: [], moods: ["relaxing"], energy: 0, seriousness: 1, isDark: false, genre: "j-pop", language: "ja")
-                let partly = MixNames.Moment(mood: .relaxing, genre: "j-pop", now: mixNow)
-                    .of(newOnes, note: { id in ["n0", "n1", "n2", "n3"].contains(id) ? calmJpop : ["n4", "n5"].contains(id) ? piano : jazz })
-                expect("mix: a genre only some of its songs are isn't in the name", [partly.genre ?? "-", partly.language ?? "-", MixNames.composed(partly, seed: 0).replacingOccurrences(of: " Weekend", with: "")],
+                func partlyNote(_ id: String) -> VideoNote? {
+                    if ["n0", "n1", "n2", "n3"].contains(id) { return calmJpop }
+                    if ["n4", "n5"].contains(id) { return piano }
+                    return jazz
+                }
+                let partly = MixNames.Moment(mood: .relaxing, genre: "j-pop", now: mixNow).of(newOnes, note: partlyNote)
+                let partlyName: String = MixNames.composed(partly, seed: 0).replacingOccurrences(of: " Weekend", with: "")
+                let partlyFound: [String] = [partly.genre ?? "-", partly.language ?? "-", partlyName]
+                expect("mix: a genre only some of its songs are isn't in the name", partlyFound,
                        ["-", "-", "Calm Evening"])
                 expect("mix: a few songs with notes say too little to go by", MixNames.Moment(mood: .relaxing, genre: nil, now: mixNow).of(Array(newOnes.prefix(3)), note: { _ in jpop }).genre == nil, true)
                 var moment = MixNames.Moment(mood: .relaxing, genre: "j-pop", now: mixNow)
@@ -840,9 +848,11 @@ extension EngineCheck {
                 var mixNames: [String] = []
                 for day in 0..<12 { mixNames.append(MixNames.composed(moment, avoiding: mixNames, seed: day)) }
                 let when = (Calendar.current.weekdaySymbols + Calendar.current.monthSymbols)
+                let tooLong: Int = mixNames.filter { (name: String) -> Bool in name.count > 24 }.count
+                let unsaid: Int = mixNames.filter { (name: String) -> Bool in !name.contains("J-Pop") && !name.contains("Japanese") }.count
+                let dated: Int = mixNames.filter { (name: String) -> Bool in when.contains { (day: String) -> Bool in name.contains(day) } }.count
                 expect("mix: twelve names, no two the same, none too long, each saying what the songs are and none a weekday or month",
-                       [Set(mixNames).count, mixNames.filter { $0.count > 24 }.count, mixNames.filter { !$0.contains("J-Pop") && !$0.contains("Japanese") }.count,
-                        mixNames.filter { name in when.contains { name.contains($0) } }.count], [12, 0, 0, 0])
+                       [Set(mixNames).count, tooLong, unsaid, dated], [12, 0, 0, 0])
                 // A second mix: another mood where there's enough of one, and none of the first's songs.
                 let livelySongs = (0..<9).flatMap { heard("x\($0)", "Lou\($0)", daysAgo: 4, hour: 9, times: 2) }
                 let bothMoods = MusicMix.choose(from: evenings + livelySongs, now: mixNow, note: { $0.hasPrefix("e") ? calm : loud })
@@ -879,8 +889,9 @@ extension EngineCheck {
                                                     note: { $0 == "e1" ? calm : loud })
                 expect("mix: after something lively, the lively song first", [afterWatching.songs.first?.video.id ?? "-", afterWatching.followsWatching ? "watched" : "-"], ["m1", "watched"])
                 let blended = MusicMix.blend(chosen, fresh: newOnes)
-                expect("mix: no artist more than three times, nor twice running while there's another",
-                       [Dictionary(grouping: blended, by: { $0.author ?? "" }).values.map(\.count).max() ?? 0, zip(blended, blended.dropFirst()).prefix(7).filter { $0.author == $1.author }.count], [3, 0])
+                let mostByOne: Int = Dictionary(grouping: blended, by: { (song: VideoSummary) -> String in song.author ?? "" }).values.map(\.count).max() ?? 0
+                let running: Int = zip(blended, blended.dropFirst()).prefix(7).filter { (pair: (VideoSummary, VideoSummary)) -> Bool in pair.0.author == pair.1.author }.count
+                expect("mix: no artist more than three times, nor twice running while there's another", [mostByOne, running], [3, 0])
                 expect("music: a song's name beside its artist", AppleMusic.songName(inTitle: "怪獣の花唄 / Vaundy ： MUSIC VIDEO", artists: ["Vaundy"]), "怪獣の花唄")
                 expect("music: both scripts of an artist", AppleMusic.names(title: "米津玄師  Kenshi Yonezu  - Lemon", channel: "Kenshi Yonezu  米津玄師", credits: []).artists.contains("Kenshi Yonezu"), true)
                 let kankan = AppleMusic.names(title: "カーテンコール / 缶缶", channel: "缶缶 - KANKAN", credits: [

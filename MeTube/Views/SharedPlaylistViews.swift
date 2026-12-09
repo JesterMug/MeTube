@@ -207,16 +207,10 @@ struct SharedPlaylistView: View {
                     }
                 }
                 if !list.items.isEmpty {
-                    HStack(spacing: 12) {
-                        NavigationLink(value: Route.playAll(playlistId: id, shuffled: false)) {
-                            Label("Play All", systemImage: "play.fill").lineLimit(1).fixedSize().frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.glassProminent)
-                        .tint(.metubeRed)
-                        NavigationLink(value: Route.playAll(playlistId: id, shuffled: true)) {
-                            Label("Shuffle", systemImage: "shuffle").lineLimit(1).fixedSize().frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.glass)
+                    // Labels stay on one line. When even that doesn't fit (half a narrow screen), icons alone.
+                    ViewThatFits(in: .horizontal) {
+                        playButtons(id).labelStyle(.titleAndIcon)
+                        playButtons(id).labelStyle(.iconOnly)
                     }
                     #if !os(tvOS)
                     .controlSize(.large)
@@ -239,6 +233,20 @@ struct SharedPlaylistView: View {
         .refreshable { await store.refresh() }
         .reloadsOnRequest { await store.refresh() }
         #endif
+    }
+
+    private func playButtons(_ id: String) -> some View {
+        HStack(spacing: 12) {
+            NavigationLink(value: Route.playAll(playlistId: id, shuffled: false)) {
+                Label("Play All", systemImage: "play.fill").lineLimit(1).fixedSize().frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.glassProminent)
+            .tint(.metubeRed)
+            NavigationLink(value: Route.playAll(playlistId: id, shuffled: true)) {
+                Label("Shuffle", systemImage: "shuffle").lineLimit(1).fixedSize().frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.glass)
+        }
     }
 
     @ViewBuilder private func videos(_ shown: [SharedPlaylist.Item]) -> some View {

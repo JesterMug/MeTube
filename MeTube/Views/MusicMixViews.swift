@@ -277,7 +277,12 @@ struct MusicMixPage: View {
             VStack(spacing: 20) {
                 CoverDrawer(tracks: mix.tracks, side: 220, rise: 40)
                 titles(mix, .center)
-                HStack(spacing: 12) { playButtons(fill: true) }.controlSize(.large)
+                // Labels stay on one line. When even that doesn't fit (half a narrow screen), icons alone.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) { playButtons(fill: true) }.labelStyle(.titleAndIcon)
+                    HStack(spacing: 12) { playButtons(fill: true) }.labelStyle(.iconOnly)
+                }
+                .controlSize(.large)
             }
         } else {
             HStack(alignment: .center, spacing: 36) {
@@ -334,11 +339,11 @@ struct MusicMixPage: View {
 
     @ViewBuilder private func playButtons(fill: Bool) -> some View {
         NavigationLink(value: Route.playAll(playlistId: mixId, shuffled: false)) {
-            Label("Play", systemImage: "play.fill").lineLimit(1).frame(maxWidth: fill ? .infinity : nil)
+            Label("Play", systemImage: "play.fill").lineLimit(1).fixedSize().frame(maxWidth: fill ? .infinity : nil)
         }
         .actionButtonStyle(prominent: .metubeRed)
         NavigationLink(value: Route.playAll(playlistId: mixId, shuffled: true)) {
-            Label("Shuffle", systemImage: "shuffle").lineLimit(1).frame(maxWidth: fill ? .infinity : nil)
+            Label("Shuffle", systemImage: "shuffle").lineLimit(1).fixedSize().frame(maxWidth: fill ? .infinity : nil)
         }
         .actionButtonStyle()
     }

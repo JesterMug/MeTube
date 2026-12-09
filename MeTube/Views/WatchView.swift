@@ -848,6 +848,9 @@ struct WatchView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @Environment(AppState.self) private var appState
+    #if os(macOS)
+    @Environment(FloatingSidebar.self) private var sidebarPanel: FloatingSidebar?
+    #endif
     @State private var model: WatchModel
     @State private var showUpNext = false
     @State private var counted = false
@@ -1165,6 +1168,9 @@ struct WatchView: View {
                     player
                     VStack(alignment: .leading, spacing: 0) { infoColumn }.frame(maxWidth: .infinity, alignment: .leading)
                     VStack(spacing: 0) { relatedColumn }
+                        #if os(macOS)
+                        .opacity(sidebarPanel?.settling == true ? 0 : 1)
+                        #endif
                 }
                 .padding(isTheatre ? EdgeInsets(top: 16, leading: 0, bottom: 16, trailing: 0)
                                    : EdgeInsets(top: Layout.pagePadding, leading: Layout.pagePadding,
@@ -1196,15 +1202,10 @@ struct WatchView: View {
     private func toggleTheatre() {
         var instant = Transaction(animation: nil)
         instant.disablesAnimations = true
-        // The sidebar goes (or comes back) in the same step, and both are laid out before anything is
-        // drawn: the split view only answers to the next layout, which showed the page at an in-between size.
+        // Laid out before anything is drawn, so the page never shows at an in-between size.
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        withTransaction(instant) {
-            appState.theatreMode.toggle()
-            appState.sidebar = appState.hidesSidebar ? .detailOnly : .all
-        }
-        WindowControl.setSidebar(hidden: appState.hidesSidebar)
+        withTransaction(instant) { appState.theatreMode.toggle() }
         WindowControl.keyWindow?.contentView?.layoutSubtreeIfNeeded()
         CATransaction.commit()
     }

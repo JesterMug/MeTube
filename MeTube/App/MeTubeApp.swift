@@ -291,8 +291,6 @@ final class AppState {
     /// Mac: the player fills the window (sidebar collapsed, related videos below).
     var theatreMode = false
     #if os(macOS)
-    /// Which of the Mac window's columns show (the sidebar gives way to theatre and full screen).
-    var sidebar = NavigationSplitViewVisibility.all
     #endif
     /// Mac: the window is full screen showing only the player.
     var playerFullScreen = false

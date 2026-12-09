@@ -25,34 +25,29 @@ struct MacSplitView: View {
     @State private var recountQueued = false
     /// Where you've been in this window, for Back and Forward in the toolbar (`WindowHistory`).
     @State private var history = WindowHistory()
-    @State private var wasFullScreen = false
-    /// The sidebar floating over theatre (see `floatingSidebar`).
-    @State private var showsFloatingSidebar = false
+    /// The floating sidebar's state (each window its own).
+    @State private var panel = FloatingSidebar()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private static let floatingWidth: CGFloat = 260
 
     var body: some View {
         @Bindable var appState = appState
-        NavigationSplitView(columnVisibility: $appState.sidebar) {
-            sidebarList
-                .navigationSplitViewColumnWidth(min: 240, ideal: 288, max: 360)
+        // The split view's own sidebar column is never shown, so it holds nothing: the sidebar floats
+        // on glass over the window (`morphingSidebar`), and its button is the toolbar's own.
+        NavigationSplitView(columnVisibility: floatingColumns) {
+            Color.clear
+                .toolbar(removing: .sidebarToggle)
         } detail: {
             detail
                 // One continuous page under the title bar; toolbar items float on their own glass.
                 .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         }
-        .overlay(alignment: .topLeading) { floatingSidebar }
-        // The sidebar's button (or ⌃⌘S) in theatre: it floats over the video instead, and the window's
-        // own sidebar stays away, so the video doesn't move.
-        .onChange(of: appState.sidebar) { _, shown in
-            guard shown != .detailOnly, appState.hidesSidebar, !appState.playerFullScreen else { return }
-            var instant = Transaction(animation: nil)
-            instant.disablesAnimations = true
-            withTransaction(instant) { appState.sidebar = .detailOnly }
-            withAnimation(.smooth(duration: 0.25)) { showsFloatingSidebar.toggle() }
-        }
+        .environment(panel)
+        .onAppear { panel.toggle = toggleFloatingSidebar }
+        .overlay(alignment: .topLeading) { morphingSidebar }
         .onChange(of: selection) { closeFloatingSidebar() }
         .onChange(of: feedPath) { closeFloatingSidebar() }
         .onChange(of: appState.hidesSidebar) { _, hide in if !hide { closeFloatingSidebar() } }
-        // Full screen and theatre give the player the whole window; the sidebar returns after.
         .task { refreshCounts(); refreshFresh() }
         .task { await SharedPlaylists.shared.refresh() }
         .onChange(of: feed.videos.count) { refreshFresh() }
@@ -69,22 +64,11 @@ struct MacSplitView: View {
                 refreshFresh()
             }
         }
-        .onChange(of: appState.hidesSidebar) { _, hide in
-            let isFullScreen = appState.playerFullScreen
-            defer { wasFullScreen = isFullScreen }
-            if isFullScreen != wasFullScreen {
-                withAnimation(.smooth(duration: 0.3)) { appState.sidebar = hide ? .detailOnly : .all }
-            } else {
-                var instant = Transaction(animation: nil)
-                instant.disablesAnimations = true
-                withTransaction(instant) { appState.sidebar = hide ? .detailOnly : .all }
-            }
-        }
     }
 
     // MARK: Sidebar
 
-    /// The sidebar's list: in the window's sidebar, and floating over the page in theatre.
+    /// The sidebar's list, on the floating glass.
     private var sidebarList: some View {
         List(selection: Binding<AppTab?>(get: { selection }, set: { if let new = $0 { selection = new } })) {
             Section {
@@ -123,30 +107,100 @@ struct MacSplitView: View {
         .listStyle(.sidebar)
     }
 
-    /// Theatre keeps the window for the video: the sidebar, asked for there, floats over it on glass
-    /// and goes again once something is picked, or with a click beside it or Escape.
-    @ViewBuilder private var floatingSidebar: some View {
-        if showsFloatingSidebar {
+    /// The sidebar is one glass shape. Closed, it's a pill behind the window's buttons and the
+    /// sidebar button. Open, it grows from that pill into the sidebar (the buttons stay on it).
+    /// The list keeps its size throughout and only fades, so nothing in it is laid out again per frame.
+    /// Theatre keeps the window for the video: the sidebar, asked for there, floats over it and goes
+    /// again once something is picked, or with a click beside it or Escape.
+    private var morphingSidebar: some View {
+        let open = panel.isDrawnOpen(appState)
+        // The space the window offers (under the toolbar too), which doesn't depend on what's drawn in it.
+        return GeometryReader { space in
+            let fullHeight = space.size.height
             ZStack(alignment: .topLeading) {
-                Color.clear
-                    .contentShape(Rectangle())
-                    .onTapGesture { closeFloatingSidebar() }
-                    .accessibilityHidden(true)
+                if panel.overTheatre {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture { closeFloatingSidebar() }
+                        .accessibilityHidden(true)
+                }
+                // The list keeps its full size and is cut to the glass as the glass grows from the pill,
+                // so it's never laid out again per frame and never shows outside the glass.
                 sidebarList
                     .scrollContentBackground(.hidden)
-                    .frame(width: 270)
-                    .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                    .shadow(color: .black.opacity(0.3), radius: 24, y: 8)
-                    .padding(10)
+                    // (Its rows start below the window's buttons, which sit on it.)
+                    .padding(.top, 40)
+                    .frame(width: Self.floatingWidth, height: max(0, fullHeight - 2 * MacSidebarStyle.pillInset))
+                    .opacity(open ? 1 : 0)
+                    .frame(width: open ? Self.floatingWidth : MacSidebarStyle.pillWidth,
+                           height: open ? max(0, fullHeight - 2 * MacSidebarStyle.pillInset) : MacSidebarStyle.pillHeight,
+                           alignment: .topLeading)
+                    .clipShape(Self.glassShape)
+                    .glassEffect(.regular, in: Self.glassShape)
+                    .shadow(color: .black.opacity(open ? 0.3 : 0.15), radius: open ? 24 : 8, y: open ? 8 : 2)
+                    // One inset open or closed: the corner by the window's buttons stays put and the glass
+                // only grows right and down, so the buttons never shift on it. (At this inset a 20-point
+                // corner is concentric with the window's.)
+                .padding(MacSidebarStyle.pillInset)
+                    .allowsHitTesting(open)
+                    .accessibilityHidden(!open)
                     .onExitCommand { closeFloatingSidebar() }
-                    .transition(.move(edge: .leading).combined(with: .opacity))
             }
+        }
+        // Up behind the window's buttons, as a sidebar reaches.
+        .ignoresSafeArea(.container, edges: .top)
+        .opacity(appState.playerFullScreen ? 0 : 1)
+    }
+
+    /// Corners follow the window's own (concentric), never tighter than half the pill's height, so
+    /// the closed pill is round at its ends.
+    private static let glassShape = ConcentricRectangle(
+        corners: .concentric(minimum: .fixed(MacSidebarStyle.pillHeight / 2)), isUniform: false)
+
+    /// The split view's own sidebar stays hidden: asking it to show (a system command) opens or
+    /// closes the floating one instead, beside the page, or over the video in theatre.
+    private var floatingColumns: Binding<NavigationSplitViewVisibility> {
+        Binding(get: { .detailOnly }, set: { shown in
+            guard shown != .detailOnly else { return }
+            toggleFloatingSidebar()
+        })
+    }
+
+    private func toggleFloatingSidebar() {
+        guard !appState.playerFullScreen else { return }
+        guard !appState.hidesSidebar else {
+            withAnimation(motion) { panel.overTheatre.toggle() }
+            return
+        }
+        // The page slides with the glass (only an offset animates, see `BesideFloatingSidebar`) and is
+        // laid out at its new width once: at the end when opening, so it's pushed aside whole and
+        // nothing opens up on its right, and at the start when closing, for the same reason.
+        // Up Next waits out of sight until the page has its width (it may move between beside and
+        // below the video), then fades in where it lands.
+        let opening = !panel.open
+        var instant = Transaction(animation: nil)
+        instant.disablesAnimations = true
+        withTransaction(instant) {
+            panel.open = opening
+            panel.settling = true
+            if !opening { panel.laidOutOpen = false }
+        }
+        withAnimation(motion, completionCriteria: .logicallyComplete) {
+            panel.drawnOpen = opening
+        } completion: {
+            // (A later click may have turned it back: that one finishes the job.)
+            guard panel.open == opening else { return }
+            withTransaction(instant) { panel.laidOutOpen = opening }
+            withAnimation(.easeOut(duration: 0.2)) { panel.settling = false }
         }
     }
 
+    /// A soft spring, the sidebar growing from the pill. With Reduce Motion, a short plain ease.
+    private var motion: Animation { reduceMotion ? .easeInOut(duration: 0.15) : MacSidebarStyle.motion }
+
     private func closeFloatingSidebar() {
-        guard showsFloatingSidebar else { return }
-        withAnimation(.smooth(duration: 0.25)) { showsFloatingSidebar = false }
+        guard panel.overTheatre else { return }
+        withAnimation(motion) { panel.overTheatre = false }
     }
 
     // MARK: Rows
@@ -260,7 +314,8 @@ struct MacSplitView: View {
     /// stacks while one has pages pushed trips SwiftUI's path bookkeeping.)
     private var detail: some View {
         NavigationStack(path: $feedPath) {
-            root.modifier(MacMiniPlayer(route: nil)).withRoutes()
+            // (The mini player, too, starts beside the floating sidebar.)
+            root.modifier(MacMiniPlayer(route: nil)).besideFloatingSidebar().withRoutes()
         }
         .environment(history)
         .onChange(of: selection) { if !history.isRevisiting { feedPath = [] } }
@@ -414,19 +469,45 @@ struct MacMiniPlayer: ViewModifier {
 
 private struct WindowHistoryButtons: ViewModifier {
     @Environment(WindowHistory.self) private var given: WindowHistory?
+    @Environment(AppState.self) private var appState
+    @Environment(FloatingSidebar.self) private var panel: FloatingSidebar?
 
     func body(content: Content) -> some View {
         content.toolbar {
+            // The sidebar's own button, drawn on its glass like the window's buttons (the split view's
+            // button brings a glass bubble of its own, out of place there).
+            if let panel {
+                ToolbarItem(placement: .navigation) {
+                    let title = panel.isOpen(appState) ? "Hide Sidebar" : "Show Sidebar"
+                    Button { panel.toggle() } label: { Label(title, systemImage: "sidebar.left") }
+                        // (The split view's own sidebar item leaves the View menu along with its button.)
+                        .keyboardShortcut("s", modifiers: [.control, .command])
+                        .help(title)
+                }
+                .sharedBackgroundVisibility(.hidden)
+            }
             if let history = given ?? WindowHistory.current {
-                ToolbarItemGroup(placement: .navigation) {
-                    Button { history.go(-1) } label: { Label("Back", systemImage: "chevron.backward") }
-                        .disabled(!history.canGoBack)
-                        .keyboardShortcut("[", modifiers: .command)
-                        .help("Back")
-                    Button { history.go(1) } label: { Label("Forward", systemImage: "chevron.forward") }
-                        .disabled(!history.canGoForward)
-                        .keyboardShortcut("]", modifiers: .command)
-                        .help("Forward")
+                // The page's buttons and title start past the sidebar, or past the pill.
+                ToolbarItem(placement: .navigation) {
+                    Color.clear
+                        .frame(width: panel?.isBeside(appState) == true ? MacSidebarStyle.toolbarRoom : 6, height: 1)
+                        .accessibilityHidden(true)
+                }
+                .sharedBackgroundVisibility(.hidden)
+                // (Its own item, so the room before it isn't drawn into its capsule.)
+                ToolbarItem(placement: .navigation) {
+                    HStack(spacing: 0) {
+                        Button { history.go(-1) } label: { Label("Back", systemImage: "chevron.backward") }
+                            .disabled(!history.canGoBack)
+                            .keyboardShortcut("[", modifiers: .command)
+                            .help("Back")
+                        Button { history.go(1) } label: { Label("Forward", systemImage: "chevron.forward") }
+                            .disabled(!history.canGoForward)
+                            .keyboardShortcut("]", modifiers: .command)
+                            .help("Forward")
+                    }
+                    // Two buttons in one capsule, each named for itself (not one element named "Back").
+                    .accessibilityElement(children: .contain)
                 }
             }
         }
@@ -436,6 +517,85 @@ private struct WindowHistoryButtons: ViewModifier {
 extension View {
     /// The window's Back and Forward, on every page (a page's own toolbar would otherwise hide them).
     func windowHistoryButtons() -> some View { modifier(WindowHistoryButtons()) }
+}
+
+/// The Mac's sidebar floats on glass: beside the page, over the video in theatre, and closed to a
+/// pill behind the window's buttons.
+enum MacSidebarStyle {
+    /// What the toolbar leaves for the open floating sidebar, after the window's own buttons.
+    static let toolbarRoom: CGFloat = 145
+    /// What a page leaves for the open floating sidebar: its width and the gap around it.
+    static let pageRoom: CGFloat = 270
+    /// The closed sidebar: a pill behind the window's buttons and the sidebar button.
+    /// Round ends centred on the close button and on the sidebar button.
+    static let pillWidth: CGFloat = 126
+    static let pillHeight: CGFloat = 40
+    static let pillInset: CGFloat = 6
+    /// Opening and closing: a soft spring, the panel growing from the pill.
+    static let motion = Animation.spring(duration: 0.45, bounce: 0.12)
+}
+
+/// One window's floating sidebar: open or not, and over theatre or not. Each window has its own.
+@MainActor @Observable
+final class FloatingSidebar {
+    /// open (beside the page, and again after theatre).
+    var open = true
+    /// Over theatre (either style), until something is picked, or a click beside it or Escape.
+    var overTheatre = false
+    /// what's drawn, which follows `open` with the animation.
+    var drawnOpen = true
+    /// the width the page is laid out for (see `toggleFloatingSidebar`).
+    var laidOutOpen = true
+    /// opening or closing (Up Next waits out of sight meanwhile).
+    var settling = false
+    /// Opens or closes it (set by its window).
+    @ObservationIgnored var toggle: () -> Void = {}
+
+    /// open beside the page (not in theatre or full screen).
+    func isBeside(_ appState: AppState) -> Bool { open && !appState.hidesSidebar }
+    /// Showing at all: beside the page or over theatre.
+    func isOpen(_ appState: AppState) -> Bool { isBeside(appState) || overTheatre }
+    /// As drawn: beside the page or over theatre.
+    func isDrawnOpen(_ appState: AppState) -> Bool {
+        (drawnOpen && !appState.hidesSidebar) || overTheatre
+    }
+}
+
+/// each page (the first, and each opened from it) starts beside the open sidebar.
+/// In theatre the sidebar goes over the video instead. (Pages opened in a navigation stack don't take
+/// space given to the stack itself, so each page takes it.)
+private struct BesideFloatingSidebar: ViewModifier {
+    @Environment(AppState.self) private var appState
+    @Environment(FloatingSidebar.self) private var panel: FloatingSidebar?
+
+    func body(content: Content) -> some View {
+        let room = MacSidebarStyle.pageRoom
+        let shown = !appState.hidesSidebar
+        let drawn = shown && panel?.drawnOpen == true ? room : 0
+        let given = shown && panel?.laidOutOpen == true ? room : 0
+        content
+            .safeAreaPadding(.leading, given)
+            .modifier(SlideToRoom(drawn: drawn, given: given))
+    }
+}
+
+/// The page is drawn where the sidebar is (`drawn`, animated) while laid out for `given`: only the
+/// offset animates, so nothing is laid out again per frame.
+private struct SlideToRoom: ViewModifier, Animatable {
+    var drawn: CGFloat
+    let given: CGFloat
+    var animatableData: CGFloat {
+        get { drawn }
+        set { drawn = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        content.offset(x: drawn - given)
+    }
+}
+
+extension View {
+    func besideFloatingSidebar() -> some View { modifier(BesideFloatingSidebar()) }
 }
 
 /// A click on a sidebar row, alongside the list's own selection (which says nothing when the row

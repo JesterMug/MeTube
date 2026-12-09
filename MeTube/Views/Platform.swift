@@ -67,6 +67,7 @@ extension View {
             .windowHistoryButtons()
             .environment(\.pageRoute, route)
             .modifier(MacMiniPlayer(route: route))
+            .besideFloatingSidebar()
             #endif
         }
     }
@@ -1248,6 +1249,14 @@ extension AnyTransition {
 /// edge and its content moved back by as much, so nothing shifts: only what counts as on screen grows.
 /// Measured on the row's own place (outside the widening), so it settles at once and changes only when
 /// the window or the sidebar does.
+/// The row's own rectangle, with room above and below for cards that lift or grow when pointed at,
+/// and on the right as far as the gap between the watch page's columns.
+private struct TallerThanRow: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path(CGRect(x: rect.minX, y: rect.minY - 60, width: rect.width + 40, height: rect.height + 120))
+    }
+}
+
 private struct ShelfReach: ViewModifier {
     @State private var reach: CGFloat = 0
 
@@ -1255,6 +1264,9 @@ private struct ShelfReach: ViewModifier {
         content
             .scrollClipDisabled()
             .contentMargins(.leading, reach, for: .scrollContent)
+            // Cut off on the right only past the gap where another column may sit (Up Next beside
+            // Chapters): cards still run on into the page's margin.
+            .clipShape(TallerThanRow())
             .padding(.leading, -reach)
             .onGeometryChange(for: CGFloat.self) { max(0, $0.frame(in: .global).minX.rounded()) } action: { reach = $0 }
     }

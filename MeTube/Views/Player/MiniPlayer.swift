@@ -32,7 +32,7 @@ struct MacMiniPlayerBar: View {
                     session.togglePlayPause()
                 }
                 if model.upNext != nil {
-                    barButton("forward.end.fill", "Next video") { nowPlaying.playNext() }
+                    barButton("forward.fill", "Next video") { nowPlaying.playNext() }
                 }
                 Group {
                     if session.isLive {
@@ -180,12 +180,12 @@ struct MiniPlayerAccessory: View {
     }
 
     private func bar(_ model: WatchModel, _ session: any MiniTransport) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             if !isInline {
                 RemoteImage(url: URL(string: thumbnailURL(for: session.videoId)), maxPixels: 120, trimsBars: true) { Color.secondary.opacity(0.2) }
                     .scaledToFill()
-                    .frame(width: 34, height: 34)
-                    .clipShape(.rect(cornerRadius: 7, style: .continuous))
+                    .frame(width: 32, height: 32)
+                    .clipShape(.rect(cornerRadius: 6, style: .continuous))
                     .accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 0) {
@@ -199,15 +199,15 @@ struct MiniPlayerAccessory: View {
                 .contentTransition(.symbolEffect(.replace))
             if !isInline {
                 if model.upNext != nil {
-                    control("forward.end.fill", size: 15, label: "Next video") { nowPlaying.playNext() }
+                    control("forward.fill", size: 17, label: "Next video") { nowPlaying.playNext() }
                 }
                 // Stops the video, and the bar and the floating video go.
                 control("xmark", size: 13, label: "Close") { withAnimation(.smooth(duration: 0.3)) { nowPlaying.stop() } }
                     .foregroundStyle(.secondary)
             }
         }
-        .padding(.leading, isInline ? 14 : 8)
-        .padding(.trailing, 4)
+        .padding(.leading, 14)
+        .padding(.trailing, 8)
         .contentShape(Rectangle())
         .onTapGesture(perform: onOpen)
         .contextMenu { NowPlayingMenu(model: model, onOpen: onOpen) }
@@ -237,7 +237,7 @@ private struct NowPlayingMenu: View {
     var body: some View {
         Button("Open Video", systemImage: "arrow.up.left.and.arrow.down.right", action: onOpen)
         if model.upNext != nil {
-            Button("Play Next Video", systemImage: "forward.end.fill") { NowPlaying.shared.playNext() }
+            Button("Play Next Video", systemImage: "forward.fill") { NowPlaying.shared.playNext() }
         }
         Button("Stop", systemImage: "xmark", role: .destructive) { NowPlaying.shared.stop() }
     }
@@ -251,7 +251,8 @@ struct FloatingVideo: View {
     let onOpen: () -> Void
     private let nowPlaying = NowPlaying.shared
     @AppStorage("floatingVideo.corner") private var corner = Corner.bottomTrailing
-    @State private var drag = CGSize.zero
+    /// Where the tile's middle is while a finger moves it, and as it settles (nil: in its corner).
+    @State private var dragged: CGPoint?
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.videoTransition) private var transition
@@ -280,11 +281,12 @@ struct FloatingVideo: View {
     var body: some View {
         if let model = nowPlaying.model, model.floatsVideo {
             GeometryReader { area in
+                // One position, followed by the finger and then sprung to a corner: a flick carries
+                // its speed into the settling, and nothing jumps as the corner changes.
                 tile(model)
                     .frame(width: width, height: height)
-                    .offset(drag)
+                    .position(dragged ?? point(of: corner, in: area.size))
                     .simultaneousGesture(move(in: area.size))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: corner.alignment)
             }
             .padding(.top, Self.topClearance)
             .padding(.horizontal, Self.side)
@@ -331,21 +333,44 @@ struct FloatingVideo: View {
         .sensoryFeedback(.selection, trigger: corner)
     }
 
-    /// Follows the finger, then settles in the corner nearest where a flick would have carried it.
+    /// The tile's middle when it's in a corner.
+    private func point(of place: Corner, in area: CGSize) -> CGPoint {
+        CGPoint(x: place.isLeading ? width / 2 : area.width - width / 2,
+                y: place.isTop ? height / 2 : area.height - height / 2)
+    }
+
+    /// Follows the finger, then settles in the corner nearest where a flick would have carried it,
+    /// moving off at the flick's own speed.
     private func move(in area: CGSize) -> some Gesture {
         DragGesture(minimumDistance: 6)
-            .onChanged { drag = $0.translation }
+            .onChanged { value in
+                let start = point(of: corner, in: area)
+                var moved = Transaction()
+                moved.disablesAnimations = true
+                withTransaction(moved) {
+                    dragged = CGPoint(x: start.x + value.translation.width, y: start.y + value.translation.height)
+                }
+            }
             .onEnded { value in
-                let x = (corner.isLeading ? width / 2 : area.width - width / 2) + value.predictedEndTranslation.width
-                let y = (corner.isTop ? height / 2 : area.height - height / 2) + value.predictedEndTranslation.height
-                settle(at: Corner(top: y < area.height / 2, leading: x < area.width / 2))
+                let start = point(of: corner, in: area)
+                let thrown = CGPoint(x: start.x + value.predictedEndTranslation.width, y: start.y + value.predictedEndTranslation.height)
+                let place = Corner(top: thrown.y < area.height / 2, leading: thrown.x < area.width / 2)
+                // The flick's speed toward the corner, as a share of the way still to go per second.
+                let now = dragged ?? start, to = point(of: place, in: area)
+                let gap = CGVector(dx: to.x - now.x, dy: to.y - now.y)
+                let distance = max(hypot(gap.dx, gap.dy), 1)
+                let speed = (value.velocity.width * gap.dx + value.velocity.height * gap.dy) / distance
+                settle(at: place, speed: max(0, speed / distance))
             }
     }
 
-    private func settle(at place: Corner) {
-        withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .snappy(duration: 0.35, extraBounce: 0.08)) {
+    private func settle(at place: Corner, speed: Double = 0) {
+        let animation: Animation = reduceMotion
+            ? .easeOut(duration: 0.2)
+            : .interpolatingSpring(duration: 0.45, bounce: 0.12, initialVelocity: speed)
+        withAnimation(animation) {
             corner = place
-            drag = .zero
+            dragged = nil
         }
     }
 }

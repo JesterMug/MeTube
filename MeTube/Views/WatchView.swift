@@ -166,6 +166,17 @@ final class WatchModel {
         let playing = VideoSummary(id: summary.id, title: details?.title ?? summary.title, author: details?.author ?? summary.author,
                                    channelId: details?.channelId ?? summary.channelId, duration: nil, thumbnail: nil, views: nil, published: nil)
         guard extras != nil else { return [] }
+        #if !os(tvOS)
+        // No connection: only what's downloaded can play next (songs after a song, videos after a video).
+        if !Connection.shared.isConnected {
+            let downloads = DownloadManager.shared
+            let others = downloads.items.filter { $0.state == .finished && $0.isMusic == isMusic }
+                .sorted { $0.addedAt > $1.addedAt }.map(\.summary)
+            var seen: Set<String> = [summary.id]
+            return (PlayQueue.shared.upNext(for: summary.id, lineup: related) + others)
+                .filter { downloads.isDownloaded($0.id) && seen.insert($0.id).inserted }
+        }
+        #endif
         if radioPending { return PlayQueue.shared.upNext(for: summary.id, lineup: []) }
         if let radio {
             let songs = AutoplayMemory.shared.radioLineup(after: playing, radio: radio.tracks)

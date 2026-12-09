@@ -556,8 +556,8 @@ extension LibraryMaintenance {
     /// Time watched since a date, and how many different videos that was.
     func watchTime(profile: String, since start: Date) -> (seconds: Double, videos: Int) {
         var descriptor = FetchDescriptor<WatchSession>(predicate: #Predicate { $0.profileId == profile && $0.startedAt >= start })
-        descriptor.propertiesToFetch = [\.sessionId, \.videoId, \.seconds]
-        let unique = LibraryMaintenance.unique((try? modelContext.fetch(descriptor)) ?? [])
+        descriptor.propertiesToFetch = [\.sessionId, \.videoId, \.seconds, \.kind]
+        let unique = LibraryMaintenance.counted((try? modelContext.fetch(descriptor)) ?? [])
         return (unique.reduce(0) { $0 + max(0, $1.seconds) }, Set(unique.map(\.videoId)).count)
     }
 }

@@ -22,6 +22,10 @@ enum Watched {
         return isFinished(position: progress * Double(length), length: Double(length))
     }
 
+    /// How much recent history Continue Watching looks through: enough that a run of Shorts (left out
+    /// of it) doesn't push everything started out of reach.
+    static let recentForContinuing = 120
+
     /// Played this long, a video is started whatever its length (a minute of an hour-long one is
     /// under 3% of it, yet more than a glance).
     static let startedSeconds: Double = 45

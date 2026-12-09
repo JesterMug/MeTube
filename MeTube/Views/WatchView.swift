@@ -473,6 +473,8 @@ final class WatchModel {
     }
 
     private func loadNow(context: ModelContext, autoplay: Bool) async {
+        // Found on a Shorts shelf or link: known as a Short before it plays.
+        if summary.isShort == true { ShortVideos.note([summary.id]) }
         guard details == nil else { return }
         #if !os(tvOS)
         guard embedded == nil else { return }  // already playing in YouTube's player

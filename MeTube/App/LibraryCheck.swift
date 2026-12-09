@@ -127,6 +127,48 @@ extension EngineCheck {
                 expect("recap: no ads counted for YouTube history", historyYear.estimatedAds, 0)
                 expect("recap: no KoTube card for YouTube history", RecapCard.cards(for: historyYear).contains(.koTube), false)
 
+                // Shorts: kept in History, left out of Continue Watching, Recap and taste.
+                expect("shorts: told by shape and length",
+                       [ShortVideos.fits(width: 1080, height: 1920, length: 40), ShortVideos.fits(width: 1080, height: 1920, length: 181),
+                        ShortVideos.fits(width: 1920, height: 1080, length: 40), ShortVideos.fits(width: 1080, height: 1920, length: nil)],
+                       [true, false, false, false])
+                expect("shorts: YouTube's answer recorded as a Short", WatchKind.tag(for: VideoKind(category: "Music", isShort: true)), Optional("short"))
+                let shortsDay = Calendar.current.date(from: DateComponents(year: 2019, month: 6, day: 1, hour: 12)) ?? .now
+                func logged(_ id: String, seconds: Double, length: Int, kind: String?) {
+                    let session = WatchSession(videoId: id, title: id, channelId: "UCshortsshortsshortsshor", channelName: "Short Maker",
+                                               startedAt: shortsDay, seconds: seconds, lengthSeconds: length)
+                    session.profileId = profile
+                    session.kind = kind
+                    context.insert(session)
+                }
+                logged("long1aaaaaa", seconds: 600, length: 900, kind: "yt:Education")
+                logged("shrt1aaaaaa", seconds: 50, length: 55, kind: WatchKind.short)
+                logged("shrt2aaaaaa", seconds: 30, length: 40, kind: "yt:Comedy")
+                logged("song1aaaaaa", seconds: 160, length: 170, kind: "music")
+                ShortVideos.note(["shrt2aaaaaa"])
+                for (id, length, position) in [("long1aaaaaa", 900, 300.0), ("shrt1aaaaaa", 55, 20.0), ("shrt2aaaaaa", 40, 25.0)] {
+                    let record = WatchRecord(videoId: id, title: id, author: "Short Maker", channelId: nil, lengthSeconds: length,
+                                             position: position, lastWatched: .now.addingTimeInterval(60))
+                    record.profileId = profile
+                    context.insert(record)
+                }
+                try context.save()
+                ShortVideos.note(await library.shortVideoIds())
+                expect("shorts: the log's mark is known", ShortVideos.contains("shrt1aaaaaa"), true)
+                expect("shorts: left out of Continue Watching",
+                       context.inProgressRecords(limit: 8).map(\.videoId).filter { ["long1aaaaaa", "shrt1aaaaaa", "shrt2aaaaaa"].contains($0) }, ["long1aaaaaa"])
+                expect("shorts: left out of the widgets", await library.widgetLists(profile: profile).continuing.map(\.summary.id).contains { $0.hasPrefix("shrt") }, false)
+                let shortsYear = await library.recap(for: .year(2019), profile: profile)
+                expect("shorts: not counted in Recap", [shortsYear.appViewings, Int(shortsYear.totalSeconds)], [2, 760])
+                expect("shorts: not counted in the year list", await library.recapAvailability(profile: profile).first { $0.period == .year(2019) }?.viewings, Optional(2))
+                await library.setKinds(["long1aaaaaa": "music", "shrt2aaaaaa": WatchKind.short])
+                let kinds = Dictionary(try context.fetch(FetchDescriptor<WatchSession>(predicate: #Predicate { $0.startedAt == shortsDay })).map { ($0.videoId, $0.kind ?? "") },
+                                       uniquingKeysWith: { first, _ in first })
+                expect("shorts: a Short's mark replaces a kind, nothing else does", [kinds["long1aaaaaa"], kinds["shrt2aaaaaa"]], [Optional("yt:Education"), Optional("short")])
+                expect("shorts: older ones to check are three minutes or less, not yet marked",
+                       await library.possibleShorts(limit: 10, skipping: [], before: .distantFuture).ids.filter { ["long1aaaaaa", "shrt1aaaaaa", "shrt2aaaaaa", "song1aaaaaa"].contains($0) }, ["song1aaaaaa"])
+                expect("shorts: the log is gone through once", await library.possibleShorts(limit: 10, skipping: [], before: shortsDay).ids.contains("song1aaaaaa"), false)
+
                 // Music and podcasts are told apart from ordinary videos.
                 func viewing(_ title: String, by channel: String?, length: Int?, tagged: String? = nil, id: String = UUID().uuidString) -> WatchKind.Viewing {
                     WatchKind.Viewing(videoId: id, title: title, channelId: channel.map { "UC" + $0 }, channelName: channel, length: length, tagged: tagged)

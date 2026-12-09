@@ -927,8 +927,9 @@ extension LibraryMaintenance {
             let id = channel.id
             var earliest = FetchDescriptor<WatchSession>(predicate: #Predicate { $0.profileId == profile && $0.channelId == id },
                                                          sortBy: [SortDescriptor(\.startedAt)])
-            earliest.fetchLimit = 1
-            guard let date = (try? modelContext.fetch(earliest))?.first?.startedAt, date < longAgo else { return nil }
+            earliest.fetchLimit = 20
+            // (Its Shorts aside, as everywhere in Recap.)
+            guard let date = (try? modelContext.fetch(earliest))?.first(where: { !$0.isShort })?.startedAt, date < longAgo else { return nil }
             return RecapLongtime(name: channel.name, since: date)
         }.min { $0.since < $1.since }
 
@@ -1023,8 +1024,8 @@ extension LibraryMaintenance {
     /// Every year and month with anything logged for the profile, newest first.
     func recapAvailability(profile: String) -> [RecapAvailability] {
         var descriptor = FetchDescriptor<WatchSession>(predicate: #Predicate { $0.profileId == profile })
-        descriptor.propertiesToFetch = [\.sessionId, \.startedAt, \.seconds, \.lengthSeconds, \.source, \.channelId, \.channelName, \.videoId]
-        let sessions = Self.unique((try? modelContext.fetch(descriptor)) ?? [])
+        descriptor.propertiesToFetch = [\.sessionId, \.startedAt, \.seconds, \.lengthSeconds, \.source, \.channelId, \.channelName, \.videoId, \.kind]
+        let sessions = Self.counted((try? modelContext.fetch(descriptor)) ?? [])
         let calendar = Calendar.current
         var totals: [RecapPeriod: (seconds: Double, viewings: Int)] = [:]
         // Different videos, as the story counts them (a video watched twice is one video).
@@ -1062,8 +1063,8 @@ extension LibraryMaintenance {
         let interval = period.interval()
         let start = interval.start, end = interval.end
         var descriptor = FetchDescriptor<WatchSession>(predicate: #Predicate { $0.startedAt >= start && $0.startedAt < end })
-        descriptor.propertiesToFetch = [\.sessionId, \.profileId, \.seconds]
-        let sessions = Self.unique((try? modelContext.fetch(descriptor)) ?? [])
+        descriptor.propertiesToFetch = [\.sessionId, \.profileId, \.seconds, \.videoId, \.kind]
+        let sessions = Self.counted((try? modelContext.fetch(descriptor)) ?? [])
         let totals = Dictionary(grouping: sessions, by: \.profileId).mapValues { $0.reduce(0) { $0 + $1.countedSeconds } }
         return totals.map { RecapHouseholdEntry(profileId: $0.key, seconds: $0.value) }.sorted { $0.seconds > $1.seconds }
     }
@@ -1075,7 +1076,7 @@ extension LibraryMaintenance {
         let descriptor = FetchDescriptor<WatchSession>(
             predicate: #Predicate { $0.profileId == profile && $0.startedAt >= start && $0.startedAt < end },
             sortBy: [SortDescriptor(\.startedAt)])
-        return Self.unique((try? modelContext.fetch(descriptor)) ?? [])
+        return Self.counted((try? modelContext.fetch(descriptor)) ?? [])
     }
 
     /// One of each sitting. iCloud can deliver copies of an entry from several devices before

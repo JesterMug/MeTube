@@ -48,13 +48,13 @@ final class DeepLinkRouter {
 }
 
 extension ModelContext {
-    /// Started but not finished, most recent first (as on Home).
+    /// Started but not finished, most recent first, Shorts left out (as on Home).
     func inProgressRecords(limit: Int) -> [WatchRecord] {
         var descriptor = FetchDescriptor<WatchRecord>(predicate: WatchRecord.inProfile,
                                                       sortBy: [SortDescriptor(\.lastWatched, order: .reverse)])
-        descriptor.fetchLimit = 60
+        descriptor.fetchLimit = Watched.recentForContinuing
         let records = (try? fetch(descriptor)) ?? []
-        return Array(records.lazy.filter(\.isInProgress).prefix(limit))
+        return Array(records.lazy.filter(\.isResumable).prefix(limit))
     }
 
     /// What's known about a video from history or a playlist, for opening it from just an ID.
@@ -80,8 +80,8 @@ extension LibraryMaintenance {
         newest.fetchLimit = limit
         var recent = FetchDescriptor<WatchRecord>(predicate: #Predicate { $0.profileId == profile },
                                                   sortBy: [SortDescriptor(\.lastWatched, order: .reverse)])
-        recent.fetchLimit = 60
-        let continuing = ((try? modelContext.fetch(recent)) ?? []).lazy.filter(\.isInProgress).prefix(limit).map { (summary: $0.summary, progress: $0.progress) }
+        recent.fetchLimit = Watched.recentForContinuing
+        let continuing = ((try? modelContext.fetch(recent)) ?? []).lazy.filter(\.isResumable).prefix(limit).map { (summary: $0.summary, progress: $0.progress) }
         return (Array(continuing), ((try? modelContext.fetch(newest)) ?? []).map(\.summary),
                 (try? modelContext.fetchCount(FetchDescriptor<PlaylistItem>(predicate: inWatchLater))) ?? 0)
     }

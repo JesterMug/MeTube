@@ -169,7 +169,7 @@ enum EngineCheck {
                 try context.save()
                 let maintenance = LibraryMaintenance(modelContainer: box)
                 let ids = await maintenance.videosWithoutKind(limit: 10, skipping: [])
-                let (tags, silent, lengths) = await VideoKinds.ask(ids)
+                let (tags, silent, lengths, _) = await VideoKinds.ask(ids)
                 await maintenance.setKinds(tags)
                 // Lengths come with the answers (Recap times imported viewings by them).
                 guard (lengths["jNQXAC9IVRw"] ?? 0) > 0 else {

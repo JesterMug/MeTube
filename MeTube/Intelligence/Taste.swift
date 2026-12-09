@@ -30,9 +30,9 @@ extension LibraryMaintenance {
     func taste(profile: String, now: Date = .now) -> Taste {
         let since = now.addingTimeInterval(-90 * 86_400)
         var sessions = FetchDescriptor<WatchSession>(predicate: #Predicate { $0.profileId == profile && $0.startedAt >= since })
-        sessions.propertiesToFetch = [\.sessionId, \.channelId, \.seconds]
+        sessions.propertiesToFetch = [\.sessionId, \.channelId, \.seconds, \.videoId, \.kind]
         var seconds: [String: Double] = [:]
-        for session in LibraryMaintenance.unique((try? modelContext.fetch(sessions)) ?? []) {
+        for session in LibraryMaintenance.counted((try? modelContext.fetch(sessions)) ?? []) {
             guard let channel = session.channelId, !channel.isEmpty else { continue }
             // Each sitting counts a little on its own, so imported viewings (no duration) still register.
             seconds[channel, default: 0] += max(0, session.seconds) + 120
@@ -41,12 +41,13 @@ extension LibraryMaintenance {
         let most = seconds.values.max() ?? 1
         let channels = seconds.mapValues { ($0 / most).squareRoot() }
 
-        // Just the IDs of everything watched, and the 80 newest in full: not every row with every field.
+        // Just the IDs of everything watched (Shorts too: they're seen), and the 80 newest in full, Shorts
+        // left out (they say little of what you like): not every row with every field.
         var ids = FetchDescriptor<WatchRecord>(predicate: #Predicate { $0.profileId == profile })
         ids.propertiesToFetch = [\.videoId]
         var recent = FetchDescriptor<WatchRecord>(predicate: #Predicate { $0.profileId == profile },
                                                   sortBy: [SortDescriptor(\.lastWatched, order: .reverse)])
-        recent.fetchLimit = 80
+        recent.fetchLimit = 160
         // Likes: the newest few hundred, counted per channel.
         let likedList = Playlist.likedId
         var likes = FetchDescriptor<PlaylistItem>(predicate: #Predicate { $0.profileId == profile && $0.playlistId == likedList },
@@ -59,7 +60,7 @@ extension LibraryMaintenance {
         }
         let mostLiked = likeCounts.values.max() ?? 1
         return Taste(channels: channels, watched: Set(((try? modelContext.fetch(ids)) ?? []).map(\.videoId)),
-                     recentVideos: ((try? modelContext.fetch(recent)) ?? []).map(\.summary),
+                     recentVideos: ((try? modelContext.fetch(recent)) ?? []).lazy.filter { !$0.isShort }.prefix(80).map(\.summary),
                      liked: likeCounts.mapValues { ($0 / mostLiked).squareRoot() })
     }
 }

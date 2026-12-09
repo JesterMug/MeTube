@@ -344,7 +344,7 @@ extension LibraryMaintenance {
         var saved = FetchDescriptor<PlaylistItem>(predicate: #Predicate { $0.profileId == profile && $0.title != "" },
                                                   sortBy: [SortDescriptor(\.addedAt, order: .reverse)])
         saved.fetchLimit = limit / 2
-        let recent: [VideoSummary] = ((try? modelContext.fetch(watched)) ?? []).map(\.summary)
+        let recent: [VideoSummary] = ((try? modelContext.fetch(watched)) ?? []).filter { !$0.isShort }.map(\.summary)
         let kept: [VideoSummary] = ((try? modelContext.fetch(saved)) ?? []).map(\.summary)
         var seen = Set<String>()
         return (playlists, subscriptions.map { (id: $0.channelId, name: $0.name) }, (recent + kept).filter { seen.insert($0.id).inserted })

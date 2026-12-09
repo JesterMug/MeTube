@@ -1180,7 +1180,8 @@ extension LibraryMaintenance {
         var sessions = FetchDescriptor<WatchSession>(predicate: #Predicate { $0.profileId == profile && $0.startedAt >= since },
                                                      sortBy: [SortDescriptor(\.startedAt, order: .reverse)])
         sessions.fetchLimit = 6_000
-        let log = LibraryMaintenance.unique((try? modelContext.fetch(sessions)) ?? [])
+        // (Shorts left out: a glance says little of what you like.)
+        let log = LibraryMaintenance.counted((try? modelContext.fetch(sessions)) ?? [])
         let classifier = WatchKind.Classifier(viewings: log.map(\.viewing))
         var viewings = log.map { session in
             TasteProfile.Viewing(videoId: session.videoId, title: session.title, channelId: session.channelId, channelName: session.channelName,
@@ -1212,9 +1213,9 @@ extension LibraryMaintenance {
     private func seasons(profile: String) -> [TasteHabits.Season] {
         var all = FetchDescriptor<WatchSession>(predicate: #Predicate { $0.profileId == profile && $0.channelId != nil }, sortBy: [SortDescriptor(\.startedAt, order: .reverse)])
         all.fetchLimit = 20_000
-        all.propertiesToFetch = [\.channelId, \.channelName, \.startedAt]
+        all.propertiesToFetch = [\.channelId, \.channelName, \.startedAt, \.videoId, \.kind]
         return TasteHabits.seasons(((try? modelContext.fetch(all)) ?? []).compactMap { session in
-            session.channelId.map { ($0, session.channelName ?? "", session.startedAt) }
+            session.isShort ? nil : session.channelId.map { ($0, session.channelName ?? "", session.startedAt) }
         }.filter { !$0.0.isEmpty && !$0.1.isEmpty })
     }
 

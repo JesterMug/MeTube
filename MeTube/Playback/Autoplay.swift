@@ -457,7 +457,7 @@ extension LibraryMaintenance {
         var started = FetchDescriptor<WatchRecord>(predicate: #Predicate { $0.profileId == profile && $0.position > 60 })
         started.propertiesToFetch = [\.videoId, \.position, \.lengthSeconds]
         let unfinished = ((try? modelContext.fetch(started)) ?? []).filter { record in
-            guard let length = record.lengthSeconds, length > 0 else { return false }
+            guard !record.isShort, let length = record.lengthSeconds, length > 0 else { return false }
             return !Watched.isFinished(position: record.position, length: Double(length))
         }
         return Autoplay.Library(taste: taste(profile: profile), saved: Set(((try? modelContext.fetch(saved)) ?? []).map(\.videoId)),

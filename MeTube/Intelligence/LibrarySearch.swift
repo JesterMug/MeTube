@@ -287,7 +287,7 @@ extension LibraryMaintenance {
             case .longAgo: guard now.timeIntervalSince(candidate.date) > 180 * 86_400 else { continue }
             }
             if filter.unfinished {
-                guard Watched.isInProgress(progress: candidate.progress, length: candidate.length) else { continue }
+                guard Watched.isInProgress(progress: candidate.progress, length: candidate.length), !ShortVideos.contains(candidate.summary.id) else { continue }
             }
             if filter.length != .any {
                 guard let length = candidate.length else { continue }

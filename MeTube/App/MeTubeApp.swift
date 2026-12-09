@@ -196,6 +196,7 @@ struct MeTubeApp: App {
     private func watchForSyncedChanges() async {
         let maintenance = await LibraryMaintenance.background()
         await maintenance.mergeDuplicates()
+        await VideoKinds.learnSyncedShorts()
         // (Without iCloud now; with it, once its imports have gone quiet, so History is all here.)
         if !LibraryStore.isSyncing { await maintenance.backfillWatchLog(profile: Profiles.currentId) }
         // Once the app has settled: what YouTube says the most recently watched videos are, for Recap.
@@ -216,6 +217,7 @@ struct MeTubeApp: App {
             await maintenance.mergeDuplicates()
             await maintenance.backfillWatchLog(profile: Profiles.currentId)
             await maintenance.dropDoubledEstimates(profile: Profiles.currentId)
+            await VideoKinds.learnSyncedShorts()
             // iCloud's copy checked against this device's, once things have settled (see `LibraryGuard`).
             await LibraryGuard.checkIfDue()
         }
@@ -236,6 +238,8 @@ struct MeTubeApp: App {
                     again = false
                     try? await Task.sleep(for: .seconds(8))
                     await maintenance.mergeDuplicates()
+                    // Shorts another device marked, now here too.
+                    await VideoKinds.learnSyncedShorts()
                     // Records seen missing from iCloud before this import: sent again now (see `LibraryGuard`).
                     await LibraryGuard.followUpIfWaiting()
                 } while again

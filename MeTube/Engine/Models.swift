@@ -198,6 +198,8 @@ struct MusicRadio: Codable, Sendable {
 struct VideoKind: Codable, Sendable, Hashable {
     var category: String?
     var isPodcast = false
+    /// Upright and three minutes or less (see `ShortVideos`). Nil from an engine too old to say.
+    var isShort: Bool?
     /// The video's length, when asked about on its own (`videoKind`); 0 for a live stream.
     var lengthSeconds: Int?
     /// Who it's by (asked about on its own).

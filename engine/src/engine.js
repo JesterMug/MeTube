@@ -604,11 +604,20 @@ function kindOf(info) {
 async function videoKind({ id }) {
   const info = await (await yt()).getInfo(id);
   const owner = info.secondary_info?.owner?.author;
-  return { ...kindOf(info), lengthSeconds: info.basic_info?.duration ?? null, title: info.basic_info?.title ?? null,
+  return { ...kindOf(info), isShort: isShortVideo(info), lengthSeconds: info.basic_info?.duration ?? null, title: info.basic_info?.title ?? null,
            author: owner?.name ?? info.basic_info?.author ?? null, channelId: owner?.id ?? info.basic_info?.channel_id ?? null,
            channelAvatar: thumb(owner?.thumbnails),
            description: (info.basic_info?.short_description || text(info.secondary_info?.description) || '').slice(0, 1200),
            chapters: chapters(info).slice(0, 16).map((c) => c.title), song: songOf(info), replayed: mostReplayed(info) };
+}
+
+// A Short: upright and three minutes or less (the app's ShortVideos has the same rule). Null when
+// the answer carries no picture sizes to tell by.
+function isShortVideo(info) {
+  const formats = [...(info.streaming_data?.adaptive_formats ?? []), ...(info.streaming_data?.formats ?? [])].filter((f) => f.width > 0 && f.height > 0);
+  const length = info.basic_info?.duration ?? 0;
+  if (!formats.length || !(length > 0)) return null;
+  return formats[0].height > formats[0].width && length <= 180;
 }
 
 // Where a video is played back most, as a share of its length (its busy opening aside); null when YouTube doesn't say.

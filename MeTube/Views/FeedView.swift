@@ -18,7 +18,7 @@ struct FeedView: View {
     private static var recentHistory: FetchDescriptor<WatchRecord> {
         var descriptor = FetchDescriptor<WatchRecord>(predicate: WatchRecord.inProfile,
                                                       sortBy: [SortDescriptor(\.lastWatched, order: .reverse)])
-        descriptor.fetchLimit = 60
+        descriptor.fetchLimit = Watched.recentForContinuing
         return descriptor
     }
     /// The group and Unwatched filters. Not `@AppStorage`: that redraws the whole page whenever any
@@ -75,16 +75,18 @@ struct FeedView: View {
         UserDefaults.standard.set(["profile": Profiles.currentId, "ids": Array(music)] as [String: Any], forKey: musicKey)
     }
 
-    /// Started but not finished, most recent first. Songs have their own row.
+    /// Started but not finished, most recent first. Songs have their own row, and Shorts none.
     private var inProgress: [WatchRecord] {
         guard musicKnown else { return [] }
-        return Array(records.lazy.filter { $0.isInProgress && !musicIds.contains($0.videoId) }.prefix(8))
+        _ = ShortVideos.Changes.shared.serial
+        return Array(records.lazy.filter { $0.isResumable && !musicIds.contains($0.videoId) }.prefix(8))
     }
 
     /// The music played most recently, finished or not: a song is picked up again more often than
     /// it's resumed.
     private var listening: [WatchRecord] {
-        Array(records.lazy.filter { musicIds.contains($0.videoId) }.prefix(12))
+        _ = ShortVideos.Changes.shared.serial
+        return Array(records.lazy.filter { musicIds.contains($0.videoId) && !$0.isShort }.prefix(12))
     }
 
     #if !os(tvOS)

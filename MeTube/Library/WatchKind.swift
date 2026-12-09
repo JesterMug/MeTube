@@ -14,11 +14,14 @@ import Foundation
 enum WatchKind {
     static let music = "music"
     static let podcast = "podcast"
+    /// A Short (see `ShortVideos`): kept for History, left out of Recap and taste, so its category isn't needed.
+    static let short = "short"
     /// Before YouTube's category for any other video ("yt:Gaming"): asked, and not music or a podcast.
     static let categoryPrefix = "yt:"
 
     /// What the log records for YouTube's answer, or nil when it gave none (so it's asked again).
     nonisolated static func tag(for kind: VideoKind) -> String? {
+        if kind.isShort == true { return short }
         if kind.isPodcast { return podcast }
         guard let category = kind.category, !category.isEmpty else { return nil }
         return category == "Music" ? music : categoryPrefix + category

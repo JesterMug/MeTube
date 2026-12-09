@@ -548,7 +548,8 @@ extension LibraryMaintenance {
         var saved = FetchDescriptor<PlaylistItem>(predicate: #Predicate { $0.profileId == profile && $0.title != "" },
                                                   sortBy: [SortDescriptor(\.addedAt, order: .reverse)])
         saved.fetchLimit = 400
-        let history = ((try? modelContext.fetch(watched)) ?? []).map { (id: $0.videoId, title: $0.title) }
+        // (Not Shorts: a glance says little of what you like.)
+        let history = ((try? modelContext.fetch(watched)) ?? []).filter { !$0.isShort }.map { (id: $0.videoId, title: $0.title) }
         let items = (try? modelContext.fetch(saved)) ?? []
         let likes = items.filter { $0.playlistId == Playlist.likedId }.map { (id: $0.videoId, title: $0.title) }
         let rest = items.filter { $0.playlistId != Playlist.likedId }.map { (id: $0.videoId, title: $0.title) }

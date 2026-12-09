@@ -174,6 +174,8 @@ final class PlaybackSession {
            let width = format.width, let height = format.height {
             aspectRatio = Double(width) / Double(height)
             upright = width < height
+            // A Short (upright, three minutes or less): kept out of Continue Watching, Recap and taste.
+            if !details.isLive, ShortVideos.fits(width: width, height: height, length: details.lengthSeconds) { ShortVideos.note([details.id]) }
         }
         WatchLog.opened(details.id)
         #if os(tvOS)
@@ -688,11 +690,14 @@ final class PlaybackSession {
         if isBuffering != buffering { isBuffering = buffering }
         if !placeNoted, playing, seconds > 45 {
             placeNoted = true
-            TasteMoment.watched(videoId, music: VideoKinds.tag(for: videoId) == WatchKind.music || VideoKinds.tag(for: videoId) == WatchKind.categoryPrefix + "Music")
-            #if !os(tvOS)
-            VideoInside.hear(details)
-            #endif
-            if let place = ListeningPlace.current { TasteSignals.played(videoId, at: place) }
+            // (Not for a Short: a glance says little of what you like.)
+            if !ShortVideos.contains(videoId) {
+                TasteMoment.watched(videoId, music: VideoKinds.tag(for: videoId) == WatchKind.music || VideoKinds.tag(for: videoId) == WatchKind.categoryPrefix + "Music")
+                #if !os(tvOS)
+                VideoInside.hear(details)
+                #endif
+                if let place = ListeningPlace.current { TasteSignals.played(videoId, at: place) }
+            }
         }
         countData()
         if !nearEndTold, playing, !isLive, let length = duration, length > 60, length - seconds < 30 {
@@ -712,6 +717,10 @@ final class PlaybackSession {
                 if abs(ratio - aspectRatio) > 0.01 {
                     let turned = (ratio < 1) != (aspectRatio < 1)
                     aspectRatio = ratio
+                    // Known as upright only once it plays (no sizes given up front): a Short is told here.
+                    if ratio < 1, !isLive, ShortVideos.fits(width: Int(size.width), height: Int(size.height), length: duration.map { Int($0.rounded()) }) {
+                        ShortVideos.note([videoId])
+                    }
                     // An upright video's limit is the other way round (see `size(height:portrait:)`).
                     if turned { player.currentItem?.preferredMaximumResolution = resolution(forCap: qualityCap) }
                 }
@@ -740,7 +749,7 @@ final class PlaybackSession {
     private func offerTaste(at seconds: Double) {
         #if !os(tvOS)
         let left = (duration ?? 0) - seconds
-        let wanted = !tasteAnswered && !isLive && !loops && !hasEnded && left > 0.5 && left <= 10 && (duration ?? 0) > 90 && TasteProfile.isEnabled
+        let wanted = !tasteAnswered && !isLive && !loops && !hasEnded && left > 0.5 && left <= 10 && (duration ?? 0) > 90 && TasteProfile.isEnabled && !ShortVideos.contains(videoId)
         guard wanted != asksTaste else { return }
         // Said already, here or in a menu.
         if wanted, TasteFeedback.said(videoId) != nil { tasteAnswered = true; return }

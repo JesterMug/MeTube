@@ -413,11 +413,12 @@ struct HistoryView: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pageWidth = $0 }
     }
 
-    /// Started this week and not finished, newest first.
+    /// Started this week and not finished, newest first (Shorts left out).
     private var unfinishedThisWeek: [WatchRecord] {
         let start = Calendar.current.dateInterval(of: .weekOfYear, for: .now)?.start ?? .now.addingTimeInterval(-7 * 86_400)
+        _ = ShortVideos.Changes.shared.serial
         // Newest first: stop at the start of the week instead of reading the whole history.
-        return Array(records.prefix { $0.lastWatched >= start }.lazy.filter(\.isInProgress).prefix(50))
+        return Array(records.prefix { $0.lastWatched >= start }.lazy.filter(\.isResumable).prefix(50))
     }
     #endif
 
@@ -798,7 +799,8 @@ private struct HistoryWeekCard: View {
 
     var body: some View {
         let calendar = Calendar.current
-        let thisWeek = sessions.filter { week.contains($0.startedAt) }
+        // (Shorts left out, as in Recap. Reading `serial` redraws this when one is found.)
+        let thisWeek = ShortVideos.Changes.shared.serial < 0 ? [] : sessions.filter { week.contains($0.startedAt) && !$0.isShort }
         let total = thisWeek.reduce(0) { $0 + $1.countedSeconds }
         if total >= 60 {
             let days = (0..<7).compactMap { offset -> Day? in
@@ -858,7 +860,7 @@ private struct HistoryWeekCard: View {
     private func comparison(_ total: Double) -> String? {
         let elapsed = Date.now.timeIntervalSince(week.start)
         let lastStart = week.start.addingTimeInterval(-7 * 86_400)
-        let lastSoFar = sessions.filter { $0.startedAt >= lastStart && $0.startedAt < lastStart.addingTimeInterval(elapsed) }
+        let lastSoFar = sessions.filter { $0.startedAt >= lastStart && $0.startedAt < lastStart.addingTimeInterval(elapsed) && !$0.isShort }
             .reduce(0) { $0 + $1.countedSeconds }
         guard lastSoFar >= 60 else { return nil }
         let difference = total - lastSoFar

@@ -237,7 +237,8 @@ final class WatchTimeTracker {
             self.entry = new
             return new
         }()
-        if entry.kind == nil, let kind = VideoKinds.tag(for: videoId) { entry.kind = kind }
+        // (A Short is marked as one even after its category was: it's often known only once it plays.)
+        if let kind = VideoKinds.tag(for: videoId), entry.kind != kind, entry.kind == nil || kind == WatchKind.short { entry.kind = kind }
         if entry.seconds != watched.rounded() { entry.seconds = watched.rounded() }
         if entry.skippedSeconds != skipped.rounded() { entry.skippedSeconds = skipped.rounded() }
     }

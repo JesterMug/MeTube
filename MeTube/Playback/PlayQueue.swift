@@ -141,6 +141,13 @@ final class PlayQueue {
         return browsing.list
     }
 
+    /// Whether opening this video now plays the playlist being looked at, from it.
+    func opensWithList(_ id: String) -> Bool { browsedList(holding: id) != nil }
+
+    /// The video about to open plays by itself (Play Just This), not as part of the playlist it's in.
+    private var opensAlone: String?
+    func openAlone(_ id: String) { opensAlone = id }
+
     func leaveList() {
         guard list != nil else { return }
         list = nil
@@ -248,6 +255,14 @@ final class PlayQueue {
     /// is no longer what's playing.
     func opening(_ id: String) {
         let before = (list, listCursor)
+        if opensAlone == id {
+            opensAlone = nil
+            list = nil
+            listCursor = nil
+            listCursorIndex = 0
+            if before.0 != nil || before.1 != nil { revision += 1 }
+            return
+        }
         if contains(id), list != nil {
             // Queued: nothing about the list changes.
         } else if let list, let index = list.videos.firstIndex(where: { $0.id == id }) {

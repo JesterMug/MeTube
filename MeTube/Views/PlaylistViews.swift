@@ -524,7 +524,6 @@ struct PlaylistView: View {
         let chosen = items.filter { ids.contains($0.videoId) }
         if chosen.count == 1, let item = chosen.first {
             Button("Play", systemImage: "play.fill") { DeepLinkRouter.shared.open(.video(id: item.videoId, title: item.title)) }
-            Divider()
             VideoContextMenu(video: item.summary)
             if !isLiked {
                 Divider()
@@ -533,11 +532,14 @@ struct PlaylistView: View {
                 Button("Remove from \(pageTitle)", systemImage: "minus.circle") { remove(chosen) }
             }
         } else if !chosen.isEmpty {
-            Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") {
-                for item in chosen.reversed() { PlayQueue.shared.playNext(item.summary) }
-            }
-            Button("Add \(chosen.count) to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") {
-                for item in chosen { PlayQueue.shared.add(item.summary) }
+            // Next and the queue only mean something while a video is playing or paused.
+            if NowPlaying.shared.model != nil {
+                Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") {
+                    for item in chosen.reversed() { PlayQueue.shared.playNext(item.summary) }
+                }
+                Button("Add \(chosen.count) to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") {
+                    for item in chosen { PlayQueue.shared.add(item.summary) }
+                }
             }
             if !isLiked {
                 Divider()
@@ -664,10 +666,13 @@ struct PlaylistView: View {
                         .listRowSeparator(.hidden)
                         .listRowBackground(Color.clear)
                         .swipeActions(edge: .leading) {
-                            Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") {
-                                PlayQueue.shared.playNext(item.summary)
+                            // Only while something is playing or paused: with nothing, there's no next.
+                            if NowPlaying.shared.model != nil {
+                                Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") {
+                                    PlayQueue.shared.playNext(item.summary)
+                                }
+                                .tint(.indigo)
                             }
-                            .tint(.indigo)
                         }
                         .swipeActions(edge: .trailing) {
                             if !isLiked {

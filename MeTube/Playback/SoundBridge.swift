@@ -80,16 +80,17 @@ final class SoundBridge {
         return !Task.isCancelled
     }
 
-    /// Seeks `follower` until it plays within a frame or two of `leader`. False if it couldn't.
+    /// Seeks `follower` until it plays within a frame of `leader` (20 ms: any more apart and the two
+    /// are heard as an echo while they cross). False if it couldn't.
     private func align(_ follower: AVPlayer, to leader: AVPlayer) async -> Bool {
         var lead = 0.15
-        for _ in 0..<4 {
+        for _ in 0..<5 {
             guard !Task.isCancelled, leader.rate != 0 else { return false }
             let target = CMTime(seconds: seconds(leader) + lead, preferredTimescale: 600)
             await follower.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
             guard await wait(1.5, until: { follower.timeControlStatus == .playing || leader.rate == 0 }), leader.rate != 0 else { return false }
             let off = seconds(follower) - seconds(leader)
-            if abs(off) < 0.04 { return true }
+            if abs(off) < 0.02 { return true }
             lead -= off
         }
         return false
@@ -118,13 +119,19 @@ final class SoundBridge {
         // Paused meanwhile, or the new stream never came: the main player has the sound back as it is.
         guard ready, main.rate != 0 else { return }
         bridge.rate = main.rate
-        _ = await align(main, to: bridge)
-        for step in 1...8 {
+        // In step: a quick cross, too short to hear as two. Not in step: straight over, with no overlap
+        // (a tiny jump is less noticeable than an echo).
+        guard await align(main, to: bridge) else {
+            main.volume = heldVolume
+            bridge.volume = 0
+            return
+        }
+        for step in 1...4 {
             guard !Task.isCancelled else { return }
-            let share = Float(step) / 8
+            let share = Float(step) / 4
             main.volume = heldVolume * share
             bridge.volume = heldVolume * (1 - share)
-            try? await Task.sleep(for: .milliseconds(25))
+            try? await Task.sleep(for: .milliseconds(20))
         }
     }
 }

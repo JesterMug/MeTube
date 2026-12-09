@@ -516,11 +516,21 @@ struct VideoContextMenu: View {
     @Environment(AppState.self) private var appState
 
     var body: some View {
-        Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { PlayQueue.shared.playNext(video) }
-        Button(PlayQueue.shared.contains(video.id) ? "In Queue" : "Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") {
-            PlayQueue.shared.add(video)
+        // In a playlist or mix, opening a video plays the list from it: this plays it by itself.
+        if PlayQueue.shared.opensWithList(video.id) {
+            Button("Play Just This", systemImage: "play") {
+                PlayQueue.shared.openAlone(video.id)
+                DeepLinkRouter.shared.open(.video(id: video.id, title: video.title))
+            }
         }
-        .disabled(PlayQueue.shared.contains(video.id))
+        // Next and the queue only mean something while a video is playing or paused.
+        if NowPlaying.shared.model != nil {
+            Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { PlayQueue.shared.playNext(video) }
+            Button(PlayQueue.shared.contains(video.id) ? "In Queue" : "Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") {
+                PlayQueue.shared.add(video)
+            }
+            .disabled(PlayQueue.shared.contains(video.id))
+        }
         Divider()
         LikeMenuItem(video: video)
         SaveMenuItems(video: video)

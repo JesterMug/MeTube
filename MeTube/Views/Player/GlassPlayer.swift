@@ -449,7 +449,7 @@ struct GlassPlayer: View {
                     }
                     // Next sits with the transport, where every player keeps it. (On iPhone in full
                     // screen the transport is big in the middle, so it leads the bar instead.)
-                    if let onNext { iconButton("forward.end.fill", "Next Video", action: onNext) }
+                    if let onNext { iconButton("forward.fill", "Next Video", action: onNext) }
                     if onBack != nil || onForward != nil {
                         // Both once there's somewhere to go; the one that can't be used dimmed.
                         iconButton("chevron.backward", "Back") { onBack?() }
@@ -569,7 +569,7 @@ struct GlassPlayer: View {
                             // Beside full screen, out of the way of the big transport: a skip is
                             // meant, never brushed on the way to pause.
                             Button { onNext() } label: {
-                                Image(systemName: "forward.end.fill").font(.footnote.weight(.semibold))
+                                Image(systemName: "forward.fill").font(.footnote.weight(.semibold))
                                     .frame(width: 44, height: 44)
                                     .contentShape(Rectangle())
                             }

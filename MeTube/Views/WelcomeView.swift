@@ -233,6 +233,9 @@ struct WelcomeView: View {
         newest.insert(Feature(symbol: "antenna.radiowaves.left.and.right", color: .green, title: "Data Saver your way",
                               detail: "Choose the highest quality it plays, and whether comments wait until you open them.",
                               since: "0.43.2"), at: 0)
+        newest.insert(Feature(symbol: "wifi.slash", color: .indigo, title: "Ready offline",
+                              detail: "With no connection, Home shows what you've downloaded. Videos and music each open to a page with Play and Shuffle.",
+                              since: "0.43.2"), at: 1)
         #endif
         #if os(macOS)
         newest.insert(Feature(symbol: "sidebar.left", color: .blue, title: "A sidebar that floats",

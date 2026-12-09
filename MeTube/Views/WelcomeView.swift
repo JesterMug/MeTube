@@ -227,21 +227,12 @@ struct WelcomeView: View {
             Feature(symbol: "square.stack.fill", color: .pink, title: "A mix for the moment",
                     detail: "Songs for the time of day and your mood.", since: "0.41.0"),
         ]
-        newest.insert(Feature(symbol: "play.circle.fill", color: .red, title: "Plays to the end",
-                              detail: "Some videos that stopped about a minute in now play through.", since: "0.43.0"), at: 0)
         newest.insert(Feature(symbol: "slider.horizontal.3", color: .orange, title: "Your quality stays",
-                              detail: "Pick a quality once and the next videos play at it too. Pick Auto to go back.", since: "0.43.1"), at: 1)
-        newest.insert(Feature(symbol: "rectangle.portrait.slash", color: .pink, title: "Shorts stay out of the way",
-                              detail: "Shorts no longer show in Continue Watching or count in Recap. They're still in History.",
-                              since: "0.43.1"), at: 2)
+                              detail: "Pick a quality once and the next videos play at it too. Pick Auto to go back.", since: "0.43.1"), at: 0)
         #if os(macOS)
         newest.insert(Feature(symbol: "sidebar.left", color: .blue, title: "A sidebar that floats",
                               detail: "Open it over theatre without leaving it. Click the tab you're on to go back to its start.",
-                              since: "0.43.1"), at: 3)
-        #endif
-        #if os(tvOS)
-        newest.insert(Feature(symbol: "rectangle.stack.fill", color: .indigo, title: "What's next, at the end",
-                              detail: "With Autoplay off, videos to watch next show when one ends.", since: "0.43.0"), at: 1)
+                              since: "0.43.1"), at: 1)
         #endif
         #if !os(tvOS)
         newest.insert(Feature(symbol: "music.note.house.fill", color: .pink, title: "Your Apple Music in mixes",

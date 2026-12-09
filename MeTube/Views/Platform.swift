@@ -61,6 +61,11 @@ extension View {
                 }
             }
             .returnsOnCollapse()
+            #if os(iOS)
+            // Scrolling any page opened from a tab tucks the mini player into the tab bar, as on the
+            // tab's first page (a watch page has no mini player under it).
+            .modifier(TabBarCollapseTracker(active: !route.isVideoPage))
+            #endif
             #if os(macOS)
             // The window's own Back and Forward (in the toolbar) take its place.
             .navigationBarBackButtonHidden(true)

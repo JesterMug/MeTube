@@ -348,9 +348,12 @@ struct MiniPlayerAccessory: View {
 
 /// Follows list scrolling to know when the tab bar collapses (down) and expands (up, or back at the top).
 struct TabBarCollapseTracker: ViewModifier {
+    var active = true
+
     func body(content: Content) -> some View {
         // Like the system bar: collapsed by scrolling down, and it stays that way until the top is reached.
         content.onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { old, new in
+            guard active else { return }
             let now = NowPlaying.shared
             if new <= 4 {
                 if now.tabBarCollapsed { withAnimation(MiniPlayer.barChange) { now.tabBarCollapsed = false } }

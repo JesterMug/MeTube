@@ -300,6 +300,10 @@ struct DownloadsView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(item.summary.title.isEmpty ? (item.details?.title ?? "") : item.summary.title)
                         .font(.system(size: 15, weight: .semibold)).lineLimit(3)
+                    // The channel, then the download's state on its own line.
+                    if let channel = channel(item) {
+                        Text(channel).font(.system(size: 12.5)).foregroundStyle(.muted).lineLimit(1)
+                    }
                     Text(detail(item)).font(.system(size: 12.5)).foregroundStyle(.muted).lineLimit(2)
                     if item.state != .finished {
                         ProgressView(value: item.progress)
@@ -329,9 +333,13 @@ struct DownloadsView: View {
         return true
     }
 
-    private func detail(_ item: DownloadManager.Item) -> String {
+    private func channel(_ item: DownloadManager.Item) -> String? {
         let channel = item.summary.author ?? item.details?.author ?? ""
-        let state: String = switch item.state {
+        return channel.isEmpty ? nil : channel
+    }
+
+    private func detail(_ item: DownloadManager.Item) -> String {
+        switch item.state {
         case .finished: "\(item.qualityLabel) · \(formatBytes(item.bytes))" + (item.license != nil ? " · CC BY" : "")
         case .downloading: "Downloading \(Int(item.progress * 100))% · \(item.qualityLabel)"
         case .queued: "Waiting"
@@ -339,7 +347,6 @@ struct DownloadsView: View {
         case .paused: "Paused · \(Int(item.progress * 100))%"
         case .failed: item.error ?? "Failed"
         }
-        return channel.isEmpty ? state : "\(channel) · \(state)"
     }
 }
 

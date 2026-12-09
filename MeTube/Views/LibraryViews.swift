@@ -745,21 +745,26 @@ private struct HistoryRow: View {
                     #endif
                 VStack(alignment: .leading, spacing: 3) {
                     Text(video.displayTitle).font(.subheadline.weight(.semibold)).lineLimit(2)
-                    Text(detail).font(.caption).foregroundStyle(.muted).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                    // The channel on its own line, and where it stands under it, so neither is cut short.
+                    if let author = video.author, !author.isEmpty {
+                        Text(author).font(.caption).foregroundStyle(.muted).lineLimit(1)
+                    }
+                    if !status.isEmpty {
+                        Text(status).font(.caption).foregroundStyle(.muted).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .contentShape(Rectangle())
     }
 
-    /// "Slow Workshop · 20 min left", or "· Watched" once it's finished: where it stands, on its latest day.
-    private var detail: String {
+    /// "20 min left · 1.2M views", or "Watched" once it's finished: where it stands, on its latest day.
+    private var status: String {
         var parts: [String] = []
         if typeSize.isAccessibilitySize {
             parts.append(entry.at.formatted(.dateTime.hour().minute()))
             if let watched = entry.watchedText { parts.append(watched) }
         }
-        if let author = video.author, !author.isEmpty { parts.append(author) }
         if entry.isLatest {
             if Watched.isFinished(progress: record.progress, length: record.lengthSeconds) {
                 parts.append("Watched")
@@ -1065,19 +1070,26 @@ private struct HistoryCard: View {
                 .lineLimit(3)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
-            Text(metadata)
-                #if os(iOS)
-                .font(.system(size: 13))
-                #else
-                .font(.subheadline)
-                #endif
-                .foregroundStyle(.muted)
-                .lineLimit(2)
+            // The channel on its own line, then how far it got and when.
+            if let author = record.author, !author.isEmpty {
+                detailText(author).lineLimit(1)
+            }
+            detailText(metadata).lineLimit(2)
         }
         .asksForViewCount(record.videoId)
     }
 
-    /// Channel, how far it got and when: "Watched 16:38" once it's finished (see `Watched`),
+    private func detailText(_ text: String) -> some View {
+        Text(text)
+            #if os(iOS)
+            .font(.system(size: 13))
+            #else
+            .font(.subheadline)
+            #endif
+            .foregroundStyle(.muted)
+    }
+
+    /// How far it got and when: "Watched 16:38" once it's finished (see `Watched`),
     /// "Unfinished, 38% · 16:38" when it was left part-way, "Started · 16:38" for a glance. An
     /// imported entry says only when: YouTube's history doesn't record how far.
     private var metadata: String {
@@ -1098,7 +1110,7 @@ private struct HistoryCard: View {
         } else {
             watched = time
         }
-        return [record.author, ViewCountStore.shared.text(for: record.videoId), watched].compactMap { $0 }.joined(separator: " · ")
+        return [ViewCountStore.shared.text(for: record.videoId), watched].compactMap { $0 }.joined(separator: " · ")
     }
 }
 

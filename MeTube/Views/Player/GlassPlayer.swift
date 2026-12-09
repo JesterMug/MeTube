@@ -33,7 +33,9 @@ struct GlassPlayer: View {
     var onBack: (() -> Void)?
     var onForward: (() -> Void)?
 
-    @State private var host = PlayerLayerHost()
+    /// The video's one picture layer, and this player's place for it.
+    private var host: PlayerLayerHost { session.pictureHost }
+    @State private var slot = PictureSlot(.page)
     @State private var controlsVisible = true
     @State private var hideTask: Task<Void, Never>?
     @State private var showingSettings = false
@@ -80,6 +82,8 @@ struct GlassPlayer: View {
 
     /// The video's own picture is on screen: drawn, and neither Audio Only nor ended. Otherwise its artwork.
     private var showsPicture: Bool { host.hasPicture && !session.isAudioOnly && !session.hasEnded }
+    /// Showing in another place (full screen over this page): the artwork, without a fade.
+    private var elsewhere: Bool { !host.shows(in: slot) }
 
     var body: some View {
         ZStack {
@@ -95,7 +99,7 @@ struct GlassPlayer: View {
             // places softly: the artwork comes into focus as the picture goes, and leaves once the
             // first frame is drawn.
             ZStack {
-                if !showsPicture {
+                if !showsPicture || elsewhere {
                     // Laid out exactly where the picture is (the video's own shape, clear of the notch in
                     // full screen), and as an overlay so it can never be bigger than the player: left to
                     // size itself, a thumbnail filling a wide screen grew taller than the screen, took
@@ -116,7 +120,7 @@ struct GlassPlayer: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .transition(.softFocus)
                 }
-                VideoSurface(host: host, player: session.player)
+                VideoSurface(host: host, slot: slot, rank: isFullScreen ? .fullScreen : .page)
                     // Fades in on its first frame (not the instant Audio Only is turned off, over nothing).
                     .opacity(showsPicture ? 1 : 0)
                     .scaleEffect(session.isAudioOnly ? 0.97 : 1)
@@ -235,8 +239,8 @@ struct GlassPlayer: View {
         .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.6), trigger: fillsScreen)
         .simultaneousGesture(MagnifyGesture().onEnded { value in
             guard isFullScreen else { return }
-            if value.magnification > 1.1, !fillsScreen { fillsScreen = true; host.setFills(true); flashZoom("Zoomed to Fill") }
-            else if value.magnification < 0.9, fillsScreen { fillsScreen = false; host.setFills(false); flashZoom("Original") }
+            if value.magnification > 1.1, !fillsScreen { fillsScreen = true; host.setFills(true, in: slot); flashZoom("Zoomed to Fill") }
+            else if value.magnification < 0.9, fillsScreen { fillsScreen = false; host.setFills(false, in: slot); flashZoom("Original") }
         })
         .simultaneousGesture(DragGesture(minimumDistance: 10)
             .onChanged { value in
@@ -312,17 +316,8 @@ struct GlassPlayer: View {
                 }
             }
             #endif
-            PictureInPictureOwner.appeared(host)
-            // Picture in Picture keeps the session alive after its page closes.
-            let layerHost = host
-            layerHost.onPictureInPictureChange = { [session, weak layerHost] active in
-                if let layerHost { session.setPictureInPicture(active, keeping: layerHost) }
-            }
         }
-        .onDisappear {
-            hideTask?.cancel()
-            PictureInPictureOwner.disappeared(host)
-        }
+        .onDisappear { hideTask?.cancel() }
         .sheet(isPresented: $showingShortcuts) { ShortcutsSheet() }
         #if os(iOS)
         .sheet(isPresented: $showingSettings) {

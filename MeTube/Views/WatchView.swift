@@ -1061,6 +1061,21 @@ struct WatchView: View {
     private func pageAppeared() {
         guard !counted else { return }
         counted = true
+        #if DEBUG
+        // `--demo-full-screen-flip <seconds>`: full screen on and off a few times, to watch the change.
+        if let every = DemoLaunch.value("--demo-full-screen-flip").flatMap(Double.init), DemoLaunch.value("--demo-video") == model.summary.id {
+            Task { @MainActor in
+                for _ in 0..<6 {
+                    try? await Task.sleep(for: .seconds(every))
+                    #if os(macOS)
+                    setFullScreen(!appState.playerFullScreen)
+                    #elseif os(iOS)
+                    setPhoneFullScreen(!appState.playerFullScreen)
+                    #endif
+                }
+            }
+        }
+        #endif
         #if os(macOS)
         isOnScreen = true
         #endif

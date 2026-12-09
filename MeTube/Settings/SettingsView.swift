@@ -224,10 +224,10 @@ struct SettingsView: View {
     @ViewBuilder private var playbackSection: some View {
         Section {
             // A height picked in the player shows as the choice it matches here.
-            Picker("Quality", selection: Binding(get: { VideoQuality(nearest: quality) }, set: { quality = $0.rawValue })) {
+            ChoiceSetting("Quality", value: VideoQuality(nearest: quality).label, selection: Binding(get: { VideoQuality(nearest: quality) }, set: { quality = $0.rawValue })) {
                 ForEach(VideoQuality.allCases) { Text($0.label).tag($0) }
             }
-            Picker("Default Speed", selection: $speed) {
+            ChoiceSetting("Default Speed", value: formatSpeed(speed), selection: $speed) {
                 ForEach(PlaybackPreferences.speeds, id: \.self) { Text(formatSpeed($0)).tag($0) }
             }
             LabeledContent("Channel Speeds") {
@@ -284,7 +284,7 @@ struct SettingsView: View {
             #if !os(tvOS)
             Toggle("Found on Apple Music", isOn: $appleMusic).tint(.metubeRed)
             #endif
-            Picker("Continue Watching Shows", selection: $continueStill) {
+            ChoiceSetting("Continue Watching Shows", value: continueStill ? "Where You Left Off" : "Thumbnail", selection: $continueStill) {
                 Text("Thumbnail").tag(false)
                 Text("Where You Left Off").tag(true)
             }
@@ -630,9 +630,12 @@ private struct EngineSection: View {
         }
         .task { await updater.refreshRunning() }
         Section {
-            Picker("Encrypted DNS", selection: Binding(get: { dns.provider }, set: { dns.provider = $0 })) {
+            ChoiceSetting("Encrypted DNS", value: dns.provider.label, selection: Binding(get: { dns.provider }, set: { dns.provider = $0 })) {
                 ForEach(EncryptedDNS.Provider.allCases) { Text($0.label).tag($0) }
             }
+            // Animated on its own: on the whole section, the animation also caught the picker's page
+            // on Apple TV, which opened blank, and Back then left the app.
+            Group {
             switch dns.status {
             case .off:
                 EmptyView()
@@ -654,10 +657,11 @@ private struct EngineSection: View {
                 Button("Try Again") { dns.start() }
                     .settingsButton()
             }
+            }
+            .animation(.smooth, value: dns.status)
         } footer: {
             Text("Looks up servers' addresses over an encrypted connection, so the network you're on can't see which ones KoTube contacts. Video streams are fetched by the system's player, which uses the network's own lookups.")
         }
-        .animation(.smooth, value: dns.status)
     }
 }
 
@@ -776,5 +780,40 @@ struct SettingsHeading: View {
 
     var body: some View {
         if page != title { Text(title) }
+    }
+}
+
+/// A setting with a few choices. On Apple TV the row opens them in place: pushed as a page of their own
+/// from Settings, they came up blank, and Back then left the app.
+struct ChoiceSetting<Selection: Hashable, Choices: View>: View {
+    let title: LocalizedStringKey
+    /// What the row shows as chosen (Apple TV).
+    let value: String
+    @Binding var selection: Selection
+    @ViewBuilder let choices: () -> Choices
+
+    init(_ title: LocalizedStringKey, value: String, selection: Binding<Selection>, @ViewBuilder choices: @escaping () -> Choices) {
+        self.title = title
+        self.value = value
+        _selection = selection
+        self.choices = choices
+    }
+
+    var body: some View {
+        #if os(tvOS)
+        Menu {
+            Picker(title, selection: $selection, content: choices)
+                .pickerStyle(.inline)
+        } label: {
+            LabeledContent(title, value: value)
+        }
+        // The menu is the row, rather than a button inside one.
+        .listRowBackground(Color.clear)
+        .listRowInsets(EdgeInsets())
+        // The system's own colours: the form's text-coloured tint left a focused row's words white on white.
+        .tint(nil)
+        #else
+        Picker(title, selection: $selection, content: choices)
+        #endif
     }
 }

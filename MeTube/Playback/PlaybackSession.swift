@@ -457,6 +457,7 @@ final class PlaybackSession {
     var playLabel: String { hasEnded ? "Replay" : isPlaying ? "Pause" : "Play" }
 
     func pause() {
+        endSoundBridge(playing: false)
         savePosition(currentPosition, force: true)
         player.pause()
         updateStayAwake()
@@ -468,6 +469,7 @@ final class PlaybackSession {
     /// `byHand`: moved by the person (the scrubber, a chapter, a time in the description), which says
     /// something about how it's watched; not when carrying on from another device.
     func seek(to seconds: Double, byHand: Bool = true) {
+        endSoundBridge()
         if byHand { noteSeek(from: currentPosition, to: seconds) }
         hasEnded = false
         movedSinceSave = true
@@ -667,6 +669,11 @@ final class PlaybackSession {
         layerHost.onPictureInPictureChange = { [weak self, weak layerHost] active in
             if let self, let layerHost { self.setPictureInPicture(active, keeping: layerHost) }
         }
+        // The window's layer is this video's picture from now on, wherever it's shown.
+        if pictureHostIfMade !== layerHost {
+            pictureHostIfMade = layerHost
+            pictureHostChanges += 1
+        }
         #endif
         old.setPictureInPicture(false, keeping: host)
         setPictureInPicture(true, keeping: host)
@@ -683,6 +690,12 @@ final class PlaybackSession {
         // Played, for a while, at a speed of its own.
         if leaving, !isStopped, placeNoted, abs(speed - 1) >= 0.2, currentPosition > 120 { TasteSignals.note(.sped, videoId: videoId, text: details.title, rate: speed) }
         isStopped = true
+        soundBridge?.cancel()
+        soundBridge = nil
+        #if !os(tvOS)
+        // Its picture lets go of the player, unless it's floating in Picture in Picture.
+        if !isInPictureInPicture { pictureHostIfMade?.layer.player = nil }
+        #endif
         savePosition(currentPosition, force: true)
         SharePlayModel.shared.unregister(player: player)
         // Leaving the page shouldn't pause everyone in SharePlay: detach the item before stopping.
@@ -1133,10 +1146,65 @@ final class PlaybackSession {
         updateAutoLimit()
     }
 
+    #if !os(tvOS)
+    /// The video's picture: one layer, shown in one place at a time (see `PictureSlot`). Made when
+    /// first shown. A video carrying on in Picture in Picture takes over the window's instead.
+    var pictureHost: PlayerLayerHost {
+        // (Read, so views showing the picture follow a takeover.)
+        _ = pictureHostChanges
+        if let pictureHostIfMade { return pictureHostIfMade }
+        let host = PlayerLayerHost()
+        host.attach(player)
+        // Picture in Picture keeps the session alive after its page closes.
+        host.onPictureInPictureChange = { [weak self, weak host] active in
+            if let self, let host { self.setPictureInPicture(active, keeping: host) }
+        }
+        pictureHostIfMade = host
+        return host
+    }
+    @ObservationIgnored private var pictureHostIfMade: PlayerLayerHost?
+    private var pictureHostChanges = 0
+    #endif
+
+    /// Carries the sound over while the player changes stream (see `SoundBridge`).
+    @ObservationIgnored private var soundBridge: SoundBridge?
+
     private func reloadItem(playing: Bool? = nil) {
+        endSoundBridge()
         // (An item that failed before it was ready is at nought, not where the video was to be taken up.)
         let position = player.currentItem?.status == .readyToPlay ? currentPosition : max(currentPosition, time)
         let wasPlaying = playing ?? (player.rate != 0)
+        // Playing a stream that works: its sound goes on, alone, while the new one loads. Not over
+        // AirPlay (the bridge would play here), from a file (nothing to wait for), or live (a seek near
+        // the live edge doesn't land exactly).
+        if wasPlaying, player.timeControlStatus == .playing, player.currentItem?.status == .readyToPlay,
+           source.localPackage == nil, !followsGroup, !isLive, !player.isExternalPlaybackActive {
+            let bridge = SoundBridge(main: player)
+            soundBridge = bridge
+            bridge.run(sound: source.makePlayerItem(audioOnly: true)) { [weak self] at in
+                guard let self, !self.isStopped else { return }
+                if let at {
+                    self.replaceItem(at: at, playing: true)
+                } else {
+                    self.replaceItem(at: self.currentPosition, playing: self.player.rate != 0)
+                }
+            }
+            return
+        }
+        replaceItem(at: position, playing: wasPlaying)
+    }
+
+    /// Ends a sound bridge under way (paused, sought, the sound or speed changed, closed). If the
+    /// player hadn't taken up its new stream yet, it does now, where it is.
+    private func endSoundBridge(playing: Bool? = nil) {
+        guard let bridge = soundBridge else { return }
+        soundBridge = nil
+        if !bridge.cancel(), !isStopped {
+            replaceItem(at: currentPosition, playing: playing ?? (player.rate != 0))
+        }
+    }
+
+    private func replaceItem(at position: Double, playing wasPlaying: Bool) {
         let item = source.makePlayerItem(audioOnly: isAudioOnly)
         item.preferredMaximumResolution = resolution(forCap: qualityCap)
         observe(item)
@@ -1318,6 +1386,7 @@ final class PlaybackSession {
     }
 
     func toggleMute() {
+        endSoundBridge()
         player.isMuted.toggle()
         isMuted = player.isMuted
         if !isMuted && volume < 0.02 { setVolume(0.5) }
@@ -1325,6 +1394,7 @@ final class PlaybackSession {
 
     /// Dragging the volume slider also unmutes (and dragging to zero mutes).
     func setVolume(_ value: Float) {
+        endSoundBridge()
         let clamped = min(max(value, 0), 1)
         volume = clamped
         player.volume = clamped
@@ -1368,6 +1438,7 @@ final class PlaybackSession {
     }
 
     func setSpeed(_ speed: Double) {
+        endSoundBridge()
         self.speed = speed
         player.defaultRate = Float(speed)
         if player.rate != 0 { player.rate = Float(speed) }
@@ -1434,6 +1505,7 @@ final class PlaybackSession {
 
     func beginScrub() {
         guard !isScrubbing else { return }
+        endSoundBridge()
         isScrubbing = true
         scrubStart = currentPosition
         resumeAfterScrub = player.rate != 0

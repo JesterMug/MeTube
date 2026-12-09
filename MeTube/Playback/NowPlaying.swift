@@ -25,8 +25,8 @@ final class NowPlaying {
     /// in place underneath until the page has zoomed back into it.
     var playerCoverShown = false
 
-    /// The tab bar has collapsed (the list is being scrolled down): the mini player moves into it, between
-    /// the current tab and the search button, as the tab bar's accessory. Tracked from the lists' scrolling.
+    /// The tab bar has collapsed (a page was scrolled down), with the player bar inside it, between the
+    /// current tab and the search button. Reported by the bar itself: the floating video moves down with it.
     var tabBarCollapsed = false
     /// The video page in front is still loading its video (iPhone: it can't be pulled closed then).
     var pageLoading = false
@@ -34,9 +34,6 @@ final class NowPlaying {
     /// A page has put a bar of its own along the bottom (History's Select All / Remove): the mini
     /// player steps aside for it, and comes back when the bar goes. Playback carries on.
     var isTuckedAway = false
-
-    /// Lists leave room for the mini player when it's on screen with no watch page over it.
-    var reservesMiniSpace: Bool { showsMiniPlayer }
 
     var showsMiniPlayer: Bool { model?.playback != nil && (visiblePages == 0 || playerCoverShown) && !isTuckedAway }
 
@@ -90,8 +87,6 @@ final class NowPlaying {
 
     func pageAppeared() {
         visiblePages += 1
-        // A page hides the tab bar; coming back from it the bar is full size again, wherever the list was.
-        tabBarCollapsed = false
     }
     func pageDisappeared() {
         visiblePages = max(0, visiblePages - 1)

@@ -546,6 +546,7 @@ struct KoTubeShortcuts: AppShortcutsProvider {
     /// at launch, and at most every half minute after the library saves.
     @MainActor private static var namesUpdated: ContinuousClock.Instant?
     @MainActor static func namesMayHaveChanged() {
+        guard SiriContext.talksToSystem else { return }
         if let last = namesUpdated, ContinuousClock.now - last < .seconds(30) { return }
         namesUpdated = .now
         updateAppShortcutParameters()

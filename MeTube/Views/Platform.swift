@@ -61,11 +61,6 @@ extension View {
                 }
             }
             .returnsOnCollapse()
-            #if os(iOS)
-            // Scrolling any page opened from a tab tucks the mini player into the tab bar, as on the
-            // tab's first page (a watch page has no mini player under it).
-            .modifier(TabBarCollapseTracker(active: !route.isVideoPage))
-            #endif
             #if os(macOS)
             // The window's own Back and Forward (in the toolbar) take its place.
             .navigationBarBackButtonHidden(true)
@@ -904,18 +899,6 @@ extension ShapeStyle where Self == Color {
 extension ShapeStyle where Self == HierarchicalShapeStyle {
     /// Secondary text (the system's own on Mac and iPhone).
     static var muted: HierarchicalShapeStyle { .secondary }
-}
-#endif
-
-#if os(tvOS)
-extension View {
-    /// Apple TV has no mini player (the system player handles playback).
-    func miniPlayerInset(open: @escaping () -> Void) -> some View { self }
-}
-
-/// Only the iPhone's collapsing tab bar needs this (see `TabBarCollapseTracker` in MiniPlayer.swift).
-struct TabBarCollapseTracker: ViewModifier {
-    func body(content: Content) -> some View { content }
 }
 #endif
 

@@ -475,21 +475,20 @@ struct RootView: View {
         TabView(selection: Binding(get: { selection }, set: { new in
             // Picking Search shows the page (recent searches and the browse tiles); the keyboard waits
             // for a tap in the field, or a second tap on the tab (see `TabBarTapWatcher` below).
-            NowPlaying.shared.tabBarCollapsed = false
             if new != selection { tabBounces[new, default: 0] += 1 }
             selection = new
         })) {
             Tab(value: AppTab.feed) {
-                NavigationStack(path: stack($feedPath)) { FeedView().withRoutes().modifier(TabBarCollapseTracker()) }.miniPlayerInset(open: openNowPlaying).tint(.primary)
+                NavigationStack(path: stack($feedPath)) { FeedView().withRoutes() }.floatingVideo(open: openNowPlaying).tint(.primary)
             } label: { homeTabLabel }
             Tab(value: AppTab.library) {
-                NavigationStack(path: stack($libraryPath)) { LibraryView().withRoutes().modifier(TabBarCollapseTracker()) }.miniPlayerInset(open: openNowPlaying).tint(.primary)
+                NavigationStack(path: stack($libraryPath)) { LibraryView().withRoutes() }.floatingVideo(open: openNowPlaying).tint(.primary)
             } label: { tabLabel("Library", "books.vertical", .library) }
             Tab(value: AppTab.channels) {
-                NavigationStack(path: stack($channelsPath)) { ChannelListView().withRoutes().modifier(TabBarCollapseTracker()) }.miniPlayerInset(open: openNowPlaying).tint(.primary)
+                NavigationStack(path: stack($channelsPath)) { ChannelListView().withRoutes() }.floatingVideo(open: openNowPlaying).tint(.primary)
             } label: { tabLabel("Channels", "person.2", .channels) }
             Tab(value: AppTab.search, role: Self.searchRole) {
-                NavigationStack(path: stack($searchPath)) { SearchView(initialQuery: demoSearch).withRoutes().modifier(TabBarCollapseTracker()) }.miniPlayerInset(open: openNowPlaying).tint(.primary)
+                NavigationStack(path: stack($searchPath)) { SearchView(initialQuery: demoSearch).withRoutes() }.floatingVideo(open: openNowPlaying).tint(.primary)
             } label: { tabLabel("Search", "magnifyingglass", .search) }
         }
         #if os(iOS)
@@ -538,10 +537,10 @@ struct RootView: View {
         .onChange(of: NowPlaying.shared.model?.summary.id) { _, id in
             if coverOpen, id != nil { coverSourceID = MiniPlayer.zoomID }
         }
-        // The mini player is drawn by each tab (see `miniPlayerInset`), not the system accessory slot,
-        // which is fixed at about 47 pt and too small to show the video properly.
+        // The player bar is the tab bar's own accessory, and goes into the bar as it collapses. The
+        // video floats over each tab's pages (see `floatingVideo`).
         .tabBarMinimizeBehavior(.onScrollDown)
-        .tabViewBottomAccessory(isEnabled: NowPlaying.shared.showsMiniPlayer && NowPlaying.shared.tabBarCollapsed) {
+        .tabViewBottomAccessory(isEnabled: NowPlaying.shared.showsMiniPlayer) {
             MiniPlayerAccessory(onOpen: openNowPlaying)
         }
         #endif

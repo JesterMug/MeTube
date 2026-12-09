@@ -2,152 +2,14 @@
 import AVKit
 import SwiftUI
 
-/// The playing video, small: above the tab bar on iPhone and iPad (the tab view's bottom accessory),
-/// and a glass bar along the bottom of the Mac window. Tap to open the video, swipe sideways to stop.
-struct MiniPlayer: View {
-    /// The mini player's name as a zoom source (see `zoomSource`).
+/// Names and timings shared by the mini player's pieces: the player bar (the tab bar's accessory),
+/// the floating video over the page (iPhone and iPad), and the Mac's bar.
+enum MiniPlayer {
+    /// The floating video's name as a zoom source (see `zoomSource`): the video page zooms out of it,
+    /// and closing the page zooms back into it.
     static let zoomID = "now-playing"
-    /// Opens the video's page.
-    let onOpen: () -> Void
-    /// Drawn inside the tab bar's accessory, which supplies the glass and the shape.
-    var insideAccessory = false
-    private let nowPlaying = NowPlaying.shared
-    @State private var dragX: CGFloat = 0
-    @Environment(\.horizontalSizeClass) private var sizeClass
-    #if os(iOS)
-    @Environment(\.videoTransition) private var transition
-    #endif
-
-    var body: some View {
-        if let model = nowPlaying.model, let session = model.playback {
-            content(model, session)
-                #if os(iOS)
-                // The video page zooms out of the mini player, and swiping it down zooms back in. A name
-                // of its own: a card of the same video still on the page must never be taken for it.
-                .zoomSource(id: MiniPlayer.zoomID, in: transition)
-                #endif
-                .offset(x: dragX)
-                .opacity(1 - min(abs(dragX) / 220, 0.6))
-                .contentShape(Rectangle())
-                .onTapGesture(perform: onOpen)
-                .gesture(DragGesture(minimumDistance: 20)
-                    .onChanged { value in
-                        // Sideways only; vertical drags belong to the page.
-                        if abs(value.translation.width) > abs(value.translation.height) { dragX = value.translation.width }
-                    }
-                    .onEnded { value in
-                        if abs(value.translation.width) > 110 {
-                            withAnimation(.smooth(duration: 0.25)) { dragX = value.translation.width > 0 ? 500 : -500 }
-                            Task {
-                                try? await Task.sleep(for: .milliseconds(220))
-                                nowPlaying.stop()
-                                dragX = 0
-                            }
-                        } else {
-                            withAnimation(.smooth) { dragX = 0 }
-                        }
-                    })
-                .contextMenu {
-                    Button("Open Video", systemImage: "arrow.up.left.and.arrow.down.right", action: onOpen)
-                    if model.upNext != nil {
-                        Button("Play Next Video", systemImage: "forward.end.fill") { nowPlaying.playNext() }
-                    }
-                    Button("Stop", systemImage: "xmark", role: .destructive) { nowPlaying.stop() }
-                }
-                .accessibilityElement(children: .contain)
-                .accessibilityLabel("Now playing: \(model.title)")
-                .accessibilityAction(named: "Open Video", onOpen)
-        }
-    }
-
-    private var isInline: Bool { false }
-
-    /// The video's slot: 16:9, as tall as the bar.
-    static let videoSize = CGSize(width: 139, height: 78)
-    /// Space between the bar and the floating tab bar below it.
-    static let bottomGap: CGFloat = 12
-    /// The tab bar collapsing or opening out, and the mini player going into it or out of it.
+    /// The tab bar collapsing or opening out, and the floating video moving with it.
     static let barChange = Animation.smooth(duration: 0.4)
-    static let cornerRadius: CGFloat = 26
-    /// Rounded on the right, straight on the left where the video sits flush.
-    static let shape = UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: 0,
-                                              bottomTrailingRadius: cornerRadius, topTrailingRadius: cornerRadius,
-                                              style: .continuous)
-
-    @ViewBuilder
-    private func content(_ model: WatchModel, _ session: PlaybackSession) -> some View {
-        HStack(spacing: 12) {
-            if !isInline {
-                // The video is the point of the mini player: it fills the bar's whole left end, edge to
-                // edge, and the bar's rounded corners trim it.
-                Group {
-                    // An AVPlayer shows its picture in only its newest layer: while a watch page is open
-                    // over it, the mini player shows the thumbnail so the page keeps the video.
-                    if nowPlaying.playerCoverShown {
-                        RemoteImage(url: model.summary.thumbnail.flatMap(URL.init(string:)), maxPixels: 300, trimsBars: true) { Color.black }
-                    } else {
-                        MiniVideo(session: session)
-                    }
-                }
-                    .frame(width: Self.videoSize.width, height: Self.videoSize.height)
-                    .clipped()
-            }
-            VStack(alignment: .leading, spacing: 1) {
-                Text(model.title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
-                if !isInline, !model.author.isEmpty {
-                    Text(model.author).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Button { session.togglePlayPause() } label: {
-                Image(systemName: session.playSymbol)
-                    .font(.system(size: 17, weight: .semibold))
-                    .contentTransition(.symbolEffect(.replace))
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.bouncy)
-            .accessibilityLabel(session.playLabel)
-            // Next fits where there's room (iPad); on iPhone it's in the context menu and on the lock screen.
-            if sizeClass == .regular, model.upNext != nil {
-                Button { nowPlaying.playNext() } label: {
-                    Image(systemName: "forward.end.fill")
-                        .font(.system(size: 15, weight: .semibold))
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.bouncy)
-                .accessibilityLabel("Next video")
-            }
-            // Close: stops the video and dismisses the mini player (swiping it sideways does the same).
-            Button { withAnimation(.smooth(duration: 0.3)) { nowPlaying.stop() } } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 30, height: 30)
-                    .background(.quaternary, in: .circle)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.bouncy)
-            .accessibilityLabel("Close")
-        }
-        .padding(.trailing, 4)
-        .frame(height: Self.videoSize.height)
-        #if os(iOS)
-        .modifier(MiniChrome(insideAccessory: insideAccessory))
-        #endif
-        .overlay(alignment: .bottom) { progress(session) }
-        #if os(iOS)
-        .sensoryFeedback(.impact(weight: .light), trigger: session.isPlaying)
-        #endif
-    }
-
-    /// The thin red line along the bottom edge.
-    private func progress(_ session: PlaybackSession) -> some View {
-        PlaybackLine(session: session)
-            .padding(.horizontal, 14)
-    }
 }
 
 /// Mac: the mini player as a floating glass bar, with time, volume, Open and close.
@@ -251,19 +113,27 @@ private struct MiniTime: View {
 
 struct MiniVideo: View {
     let session: PlaybackSession
-    @State private var host = PlayerLayerHost(fill: true)
+    @State private var slot = PictureSlot(.mini)
 
+    private var host: PlayerLayerHost { session.pictureHost }
     private var showsPicture: Bool { host.hasPicture && !session.isAudioOnly && !session.hasEnded }
 
     var body: some View {
-        VideoSurface(host: host, player: session.player)
+        VideoSurface(host: host, slot: slot, rank: .mini)
             .opacity(showsPicture ? 1 : 0)
             .background {
-                // Audio only, ended (a player at its end has no picture to show), or not drawn yet: the
-                // artwork, coming into focus as the picture goes and leaving as its first frame shows.
+                // Audio only, ended, not drawn yet, or the picture shown elsewhere (the video page over
+                // this): the artwork. Coming into focus as the picture goes and leaving as its first
+                // frame shows. A picture handed back from a page is there at once, with no fade.
                 ZStack {
                     Color.black
-                    if !showsPicture {
+                    // The video page over this has the picture: a recent frame of it (what the page
+                    // closes into), not the artwork.
+                    if showsPicture, !host.shows(in: slot), let still = host.still {
+                        Image(decorative: still, scale: 1)
+                            .resizable()
+                            .scaledToFill()
+                    } else if !showsPicture || !host.shows(in: slot) {
                         RemoteImage(url: URL(string: thumbnailURL(for: session.videoId)), maxPixels: 320, trimsBars: true) { Color.black }
                             .scaledToFill()
                             .transition(.softFocus)
@@ -271,123 +141,223 @@ struct MiniVideo: View {
                 }
             }
             .clipped()
-            .animation(.smooth(duration: 0.5), value: showsPicture)
-            .onDisappear { PictureInPictureOwner.disappeared(host) }
-            .onAppear {
-                PictureInPictureOwner.appeared(host)
-                // While PiP runs from here, the session (and this layer) is kept alive.
-                let layerHost = host
-                layerHost.onPictureInPictureChange = { [session, weak layerHost] active in
-                    if let layerHost { session.setPictureInPicture(active, keeping: layerHost) }
-                }
-            }
+            .animation(.smooth(duration: 0.25), value: showsPicture)
     }
 }
 #if os(iOS)
-private struct MiniChrome: ViewModifier {
-    let insideAccessory: Bool
-    func body(content: Content) -> some View {
-        if insideAccessory {
-            content.clipShape(.capsule)
-        } else {
-            content.clipShape(MiniPlayer.shape).glassEffect(.regular, in: MiniPlayer.shape)
-        }
-    }
+extension WatchModel {
+    /// Collapsed, the video floats over the page in its own window. Not for a song (the player bar
+    /// is enough) or sound alone (there's no picture).
+    var floatsVideo: Bool { playback.map { !$0.isAudioOnly } == true && !isMusic }
 }
 
-/// The mini player as the tab bar's own accessory, used while the bar is collapsed (the list is scrolled
-/// down): the system puts it inline, between the current tab and the search button. With the bar full
-/// size the big mini player is drawn over the content instead.
+/// The player bar: the tab bar's own accessory, above the tabs, and between them once the tab bar
+/// collapses as a page is scrolled down. What's playing and its controls. The picture is in the
+/// floating video above it (see `FloatingVideo`).
 struct MiniPlayerAccessory: View {
     let onOpen: () -> Void
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
+    @Environment(\.videoTransition) private var transition
     private let nowPlaying = NowPlaying.shared
 
+    private var isInline: Bool { placement == .inline }
+
     var body: some View {
-        content
-            // The bar opened out from collapsed (its tab button tapped, not a scroll to the top): the
-            // full-size mini player comes back above it, rather than squeezed into the bar's slot.
-            .onChange(of: placement) { old, new in
-                if old == .inline, new == .expanded, nowPlaying.tabBarCollapsed {
-                    withAnimation(MiniPlayer.barChange) { nowPlaying.tabBarCollapsed = false }
-                }
+        Group {
+            if let model = nowPlaying.model, let session = model.playback {
+                bar(model, session)
+                    // With no floating video (a song, or sound only), the video page zooms out of the bar instead.
+                    .zoomSource(id: MiniPlayer.zoomID, in: model.floatsVideo ? nil : transition)
             }
+        }
+        // The floating video follows the bar down into the tab bar and back up.
+        .onChange(of: placement, initial: true) { _, new in
+            let collapsed = new == .inline
+            if nowPlaying.tabBarCollapsed != collapsed {
+                withAnimation(MiniPlayer.barChange) { nowPlaying.tabBarCollapsed = collapsed }
+            }
+        }
     }
 
-    @ViewBuilder private var content: some View {
-        if placement == .inline, let model = nowPlaying.model, let session = model.playback {
-            // The collapsed bar is slim: just what's playing and play/pause (the video is in the full-size one).
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(model.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                    if !model.author.isEmpty {
-                        Text(model.author).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                Button { session.togglePlayPause() } label: {
-                    Image(systemName: session.playSymbol)
-                        .font(.system(size: 17, weight: .semibold))
-                        .contentTransition(.symbolEffect(.replace))
-                        .frame(width: 40, height: 40)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.bouncy)
-                .accessibilityLabel(session.isPlaying ? "Pause" : "Play")
+    private func bar(_ model: WatchModel, _ session: PlaybackSession) -> some View {
+        HStack(spacing: 10) {
+            if !isInline {
+                RemoteImage(url: URL(string: thumbnailURL(for: session.videoId)), maxPixels: 120, trimsBars: true) { Color.secondary.opacity(0.2) }
+                    .scaledToFill()
+                    .frame(width: 34, height: 34)
+                    .clipShape(.rect(cornerRadius: 7, style: .continuous))
+                    .accessibilityHidden(true)
             }
-            .padding(.leading, 14)
-            .padding(.trailing, 6)
-            .contentShape(Rectangle())
-            .onTapGesture(perform: onOpen)
-        } else if let model = nowPlaying.model, model.playback != nil {
-            // The system's size for the bar didn't match what scrolling suggested: still show it.
-            MiniPlayer(onOpen: onOpen, insideAccessory: true)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(model.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                if !model.author.isEmpty {
+                    Text(model.author).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            control(session.playSymbol, size: 17, label: session.playLabel) { session.togglePlayPause() }
+                .contentTransition(.symbolEffect(.replace))
+            if !isInline {
+                if model.upNext != nil {
+                    control("forward.end.fill", size: 15, label: "Next video") { nowPlaying.playNext() }
+                }
+                // Stops the video, and the bar and the floating video go.
+                control("xmark", size: 13, label: "Close") { withAnimation(.smooth(duration: 0.3)) { nowPlaying.stop() } }
+                    .foregroundStyle(.secondary)
+            }
         }
+        .padding(.leading, isInline ? 14 : 8)
+        .padding(.trailing, 4)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onOpen)
+        .contextMenu { NowPlayingMenu(model: model, onOpen: onOpen) }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Now playing: \(model.title)")
+        .accessibilityAction(named: "Open Video", onOpen)
+        .sensoryFeedback(.impact(weight: .light), trigger: session.isPlaying)
+    }
+
+    private func control(_ symbol: String, size: CGFloat, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: size, weight: .semibold))
+                .frame(width: 40, height: 40)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.bouncy)
+        .accessibilityLabel(label)
     }
 }
 
-/// Follows list scrolling to know when the tab bar collapses (down) and expands (up, or back at the top).
-struct TabBarCollapseTracker: ViewModifier {
-    var active = true
+/// Open, Next and Stop: the player bar's and the floating video's menu.
+private struct NowPlayingMenu: View {
+    let model: WatchModel
+    let onOpen: () -> Void
 
-    func body(content: Content) -> some View {
-        // Like the system bar: collapsed by scrolling down, and it stays that way until the top is reached.
-        content.onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { old, new in
-            guard active else { return }
-            let now = NowPlaying.shared
-            if new <= 4 {
-                if now.tabBarCollapsed { withAnimation(MiniPlayer.barChange) { now.tabBarCollapsed = false } }
-            } else if new - old > 8, !now.tabBarCollapsed {
-                withAnimation(MiniPlayer.barChange) { now.tabBarCollapsed = true }
+    var body: some View {
+        Button("Open Video", systemImage: "arrow.up.left.and.arrow.down.right", action: onOpen)
+        if model.upNext != nil {
+            Button("Play Next Video", systemImage: "forward.end.fill") { NowPlaying.shared.playNext() }
+        }
+        Button("Stop", systemImage: "xmark", role: .destructive) { NowPlaying.shared.stop() }
+    }
+}
+
+/// The playing video, floating over the page in the corner you choose: drag it to another and it
+/// stays there. Just above the player bar at the bottom (and down with it as the tab bar collapses),
+/// or under the navigation bar at the top. Tap to open the video. Its own layer on the player, so
+/// leaving the app turns it into Picture in Picture.
+struct FloatingVideo: View {
+    let onOpen: () -> Void
+    private let nowPlaying = NowPlaying.shared
+    @AppStorage("floatingVideo.corner") private var corner = Corner.bottomTrailing
+    @State private var drag = CGSize.zero
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.videoTransition) private var transition
+
+    enum Corner: String, CaseIterable, Identifiable {
+        case topLeading, topTrailing, bottomLeading, bottomTrailing
+        var id: Self { self }
+        init(top: Bool, leading: Bool) {
+            self = top ? (leading ? .topLeading : .topTrailing) : (leading ? .bottomLeading : .bottomTrailing)
+        }
+        var isTop: Bool { self == .topLeading || self == .topTrailing }
+        var isLeading: Bool { self == .topLeading || self == .bottomLeading }
+        var alignment: Alignment { isTop ? (isLeading ? .topLeading : .topTrailing) : (isLeading ? .bottomLeading : .bottomTrailing) }
+        var name: String { (isTop ? "Top " : "Bottom ") + (isLeading ? "Left" : "Right") }
+    }
+
+    private var width: CGFloat { sizeClass == .regular ? 320 : 184 }
+    private var height: CGFloat { width * 9 / 16 }
+    private static let radius: CGFloat = 16
+    /// In line with the player bar's ends, and just above it.
+    private static let side: CGFloat = 20
+    private static let gap: CGFloat = 12
+    /// Clear of the navigation bar's buttons, in a top corner.
+    private static let topClearance: CGFloat = 60
+
+    var body: some View {
+        if let model = nowPlaying.model, let session = model.playback, model.floatsVideo {
+            GeometryReader { area in
+                tile(model, session)
+                    .frame(width: width, height: height)
+                    .offset(drag)
+                    .simultaneousGesture(move(in: area.size))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: corner.alignment)
             }
+            .padding(.top, Self.topClearance)
+            .padding(.horizontal, Self.side)
+            .padding(.bottom, Self.gap)
+            .transition(.scale(scale: 0.8).combined(with: .opacity))
+        }
+    }
+
+    private func tile(_ model: WatchModel, _ session: PlaybackSession) -> some View {
+        ZStack(alignment: .bottom) {
+            MiniVideo(session: session)
+            PlaybackLine(session: session)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 6)
+        }
+        .frame(width: width, height: height)
+        .clipShape(.rect(cornerRadius: Self.radius, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
+                .strokeBorder(.white.opacity(0.18), lineWidth: 0.5)
+        }
+        .shadow(color: .black.opacity(0.28), radius: 14, y: 6)
+        .zoomSource(id: MiniPlayer.zoomID, in: transition)
+        .contentShape(.rect(cornerRadius: Self.radius, style: .continuous))
+        .onTapGesture(perform: onOpen)
+        .contextMenu { NowPlayingMenu(model: model, onOpen: onOpen) }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Video: \(model.title)")
+        .accessibilityHint("Opens the video. Drag it to move it to another corner.")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { onOpen() }
+        .accessibilityActions {
+            ForEach(Corner.allCases.filter { $0 != corner }) { place in
+                Button("Move to \(place.name)") { settle(at: place) }
+            }
+        }
+        .sensoryFeedback(.selection, trigger: corner)
+    }
+
+    /// Follows the finger, then settles in the corner nearest where a flick would have carried it.
+    private func move(in area: CGSize) -> some Gesture {
+        DragGesture(minimumDistance: 6)
+            .onChanged { drag = $0.translation }
+            .onEnded { value in
+                let x = (corner.isLeading ? width / 2 : area.width - width / 2) + value.predictedEndTranslation.width
+                let y = (corner.isTop ? height / 2 : area.height - height / 2) + value.predictedEndTranslation.height
+                settle(at: Corner(top: y < area.height / 2, leading: x < area.width / 2))
+            }
+    }
+
+    private func settle(at place: Corner) {
+        withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .snappy(duration: 0.35, extraBounce: 0.08)) {
+            corner = place
+            drag = .zero
         }
     }
 }
 
 extension View {
-    /// Draws the mini player just above the tab bar (iPhone and iPad) while a video is playing and no
-    /// watch page is showing. Part of the tab's content, so it moves with the bar and above its safe area.
-    func miniPlayerInset(open: @escaping () -> Void) -> some View {
-        // Content makes room for the mini player...
-        safeAreaInset(edge: .bottom, spacing: 8) {
-            if NowPlaying.shared.reservesMiniSpace {
-                Color.clear.frame(height: MiniPlayer.videoSize.height + MiniPlayer.bottomGap)
+    /// The floating video over a tab's pages (iPhone and iPad), while a video is playing and no watch
+    /// page is showing.
+    func floatingVideo(open: @escaping () -> Void) -> some View {
+        overlay {
+            // The animations stay on the floating video: on the whole page they also caught the
+            // status bar coming back as a video page closed, and the page's title was left under it.
+            ZStack {
+                if NowPlaying.shared.showsMiniPlayer {
+                    FloatingVideo(onOpen: open)
+                }
             }
+            .animation(.smooth(duration: 0.3), value: NowPlaying.shared.showsMiniPlayer)
+            .animation(MiniPlayer.barChange, value: NowPlaying.shared.tabBarCollapsed)
         }
-        // ...which is drawn over it.
-        .overlay(alignment: .bottom) {
-            if NowPlaying.shared.showsMiniPlayer, !NowPlaying.shared.tabBarCollapsed {
-                MiniPlayer(onOpen: open)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, MiniPlayer.bottomGap)
-                    // Rises out of the tab bar as the bar opens out (and as a video starts minimised), and
-                    // sinks back into it as the bar collapses; under a watch page it's simply there.
-                    .transition(NowPlaying.shared.playerCoverShown || NowPlaying.shared.visiblePages > 0
-                                ? .identity : .scale(scale: 0.6, anchor: .bottom).combined(with: .offset(y: 30)).combined(with: .opacity))
-            }
-        }
-        .animation(.smooth(duration: 0.3), value: NowPlaying.shared.showsMiniPlayer)
-        .animation(MiniPlayer.barChange, value: NowPlaying.shared.tabBarCollapsed)
     }
 }
 #endif

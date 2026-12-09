@@ -120,7 +120,7 @@ final class ProfileState {
         NowPlaying.shared.stop()
         PlayQueue.shared.reset()
         AutoplayMemory.shared.forget()
-        KoTubeShortcuts.updateAppShortcutParameters()
+        if SiriContext.talksToSystem { KoTubeShortcuts.updateAppShortcutParameters() }
         UserDefaults.standard.set(id, forKey: Profiles.currentKey)
         UserDefaults.standard.set("", forKey: FeedFilter.groupKey)
         RecentSearches.shared.profileChanged()

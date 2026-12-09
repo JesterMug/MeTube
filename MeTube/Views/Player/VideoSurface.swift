@@ -1,30 +1,173 @@
 #if !os(tvOS)
 import AVKit
+import CoreImage
 import SwiftUI
 
-/// Owns the `AVPlayerLayer` that draws the video and its Picture in Picture controller.
+#if os(macOS)
+typealias PlatformView = NSView
+#else
+typealias PlatformView = UIView
+#endif
+
+/// A place on screen the video's picture can be shown: the floating video, a video page's player,
+/// full screen. A video has one picture layer, handed from place to place, so a page opening or
+/// closing, or full screen, carries on with the frame already showing instead of waiting for a new
+/// layer's first one. It's shown in the highest ranked place that's in a window (the newest of
+/// equals). The others show the video's artwork.
+@MainActor
+final class PictureSlot {
+    enum Rank: Int { case mini, page, fullScreen }
+    var rank: Rank
+    /// Pinched out to fill the frame.
+    var zoomed = false
+    fileprivate weak var view: PlatformView?
+    fileprivate var order = 0
+    init(_ rank: Rank) { self.rank = rank }
+    /// The small players crop to their frame; the others fit the whole picture unless zoomed.
+    fileprivate var gravity: AVLayerVideoGravity { rank == .mini || zoomed ? .resizeAspectFill : .resizeAspect }
+}
+
+/// Owns the `AVPlayerLayer` that draws a video and its Picture in Picture controller. One for each
+/// video (its session keeps it), shown in one `PictureSlot` at a time.
 /// MeTube draws its own controls on top (`GlassPlayer`); Apple TV keeps the system player.
 @MainActor @Observable
 final class PlayerLayerHost: NSObject, AVPictureInPictureControllerDelegate {
     @ObservationIgnored let layer = AVPlayerLayer()
     /// The layer is showing a frame; until then the player shows the video's thumbnail instead of black.
     private(set) var hasPicture = false
+    /// The place showing the picture now.
+    private(set) var holder: ObjectIdentifier?
+    /// A recent frame of the video (twice a second, small). Opening or closing a page is drawn from
+    /// snapshots of the page and the floating video, taken as it starts, and video never shows in a
+    /// snapshot: it came out black, then as the video's artwork. With this frame under the picture,
+    /// and in the floating video while the page has the picture, the snapshots show the video as it
+    /// was a moment before, and the live picture takes over where it left off.
+    private(set) var still: CGImage?
+    /// `still`, under the live picture wherever it's shown (live, it's never seen).
+    @ObservationIgnored private let backdrop = CALayer()
+    @ObservationIgnored private var output: AVPlayerItemVideoOutput?
+    /// The item `output` is on.
+    @ObservationIgnored private weak var outputItem: AVPlayerItem?
+    @ObservationIgnored private var itemObservation: NSKeyValueObservation?
+    /// Frames are kept only while the picture has somewhere to be shown.
+    @ObservationIgnored private var keepsFrames = false
+    @ObservationIgnored private var refreshing: Task<Void, Never>?
+    private static let imaging = CIContext()
+
     @ObservationIgnored private var readyObservation: NSKeyValueObservation?
     @ObservationIgnored private var pip: AVPictureInPictureController?
     /// Told when Picture in Picture starts (true) and ends (false).
     @ObservationIgnored var onPictureInPictureChange: ((Bool) -> Void)?
-    @ObservationIgnored private let gravity: AVLayerVideoGravity
 
-    /// `fill`: crop to the frame (the mini player); otherwise the whole picture fits.
-    init(fill: Bool = false) {
-        gravity = fill ? .resizeAspectFill : .resizeAspect
-        super.init()
+    private final class Weak { weak var slot: PictureSlot?; init(_ slot: PictureSlot) { self.slot = slot } }
+    @ObservationIgnored private var slots: [Weak] = []
+    @ObservationIgnored private var entries = 0
+
+    /// Whether this place is the one showing the picture.
+    func shows(in slot: PictureSlot) -> Bool { holder == ObjectIdentifier(slot) }
+
+    /// A place's view has come into a window.
+    func entered(_ slot: PictureSlot, view: PlatformView) {
+        if grace === slot { grace = nil }
+        entries += 1
+        slot.order = entries
+        slot.view = view
+        slots.removeAll { $0.slot == nil || $0.slot === slot }
+        slots.append(Weak(slot))
+        place()
+    }
+
+    /// A place's view has gone.
+    func left(_ slot: PictureSlot) {
+        slots.removeAll { $0.slot == nil || $0.slot === slot }
+        if grace === slot { grace = nil }
+        place()
+    }
+
+    /// A place's view has left its window but is still there. The one showing the picture keeps it
+    /// a moment: a closing page leaves its window as it starts to shrink and is still drawn, from its
+    /// own views, until it's gone. Moved at once, the picture went to the floating video under it and
+    /// the shrinking page showed the artwork. Held at most a second (a page only covered gives it up).
+    func leftWindow(_ slot: PictureSlot) {
+        guard shows(in: slot) else { place(); return }
+        grace = slot
+        graceEnd?.cancel()
+        graceEnd = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            guard let self, !Task.isCancelled, self.grace != nil else { return }
+            self.grace = nil
+            self.place()
+        }
+    }
+    @ObservationIgnored private var graceEnd: Task<Void, Never>?
+
+    /// A view stops being a place for this picture (it shows another video's now): the layer leaves it,
+    /// so it neither keeps this video's player alive nor shows through the new one's picture.
+    func release(from view: PlatformView) {
+        #if os(macOS)
+        let target = view.layer
+        #else
+        let target: CALayer? = view.layer
+        #endif
+        guard let target, layer.superlayer === target else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.removeFromSuperlayer()
+        backdrop.removeFromSuperlayer()
+        CATransaction.commit()
+    }
+
+    /// The place keeping the picture after leaving its window (see `leftWindow`).
+    @ObservationIgnored private weak var grace: PictureSlot?
+
+    /// Puts the layer in the best place showing. With none, it stays where it was, and that place
+    /// still counts as showing it: a page closing leaves its window as it starts to shrink, and is
+    /// drawn from a snapshot taken then, which should have the picture rather than the artwork. A
+    /// picture in Picture in Picture goes on from there too.
+    private func place() {
+        let best = slots.compactMap(\.slot)
+            .filter { $0.view?.window != nil || $0 === grace }
+            .max { ($0.rank.rawValue, $0.order) < ($1.rank.rawValue, $1.order) }
+        guard let best, let view = best.view else {
+            setKeepsFrames(false)
+            PictureInPictureOwner.disappeared(self)
+            return
+        }
+        #if os(macOS)
+        let target = view.layer
+        #else
+        let target: CALayer? = view.layer
+        #endif
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if let target, layer.superlayer !== target {
+            target.addSublayer(layer)
+            target.insertSublayer(backdrop, below: layer)
+            renewPictureInPictureSoon()
+        }
+        layer.frame = view.bounds
+        backdrop.frame = view.bounds
+        layer.videoGravity = best.gravity
+        backdrop.contentsGravity = best.gravity == .resizeAspectFill ? .resizeAspectFill : .resizeAspect
+        CATransaction.commit()
+        if holder != ObjectIdentifier(best) { holder = ObjectIdentifier(best) }
+        setKeepsFrames(true)
+        PictureInPictureOwner.appeared(self)
     }
 
     func attach(_ player: AVPlayer) {
         guard layer.player !== player else { return }
+        // Another video (carried on in Picture in Picture): the last one's frame goes.
+        if layer.player != nil {
+            still = nil
+            backdrop.contents = nil
+        }
         layer.player = player
-        layer.videoGravity = gravity
+        // A new stream (another quality, sound only and back): frames are copied from it instead.
+        itemObservation = player.observe(\.currentItem, options: [.new]) { [weak self] _, _ in
+            Task { @MainActor in self?.attachOutput() }
+        }
+        attachOutput()
         if readyObservation == nil {
             readyObservation = layer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] layer, _ in
                 let ready = layer.isReadyForDisplay
@@ -40,15 +183,74 @@ final class PlayerLayerHost: NSObject, AVPictureInPictureControllerDelegate {
         }
     }
 
-    func detach() { layer.player = nil }
+    private func setKeepsFrames(_ on: Bool) {
+        guard on != keepsFrames else { return }
+        keepsFrames = on
+        attachOutput()
+        refreshing?.cancel()
+        guard on else { return }
+        refreshing = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                self.refreshStill()
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+        }
+    }
+
+    /// Takes a new `still` while the video moves (or until there is one).
+    private func refreshStill() {
+        // Nothing to hand over in the background or while floating in Picture in Picture.
+        #if os(iOS)
+        guard UIApplication.shared.applicationState == .active else { return }
+        #endif
+        guard pip?.isPictureInPictureActive != true else { return }
+        guard hasPicture, let player = layer.player, player.rate != 0 || still == nil, let frame = captureStill() else { return }
+        still = frame
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        backdrop.contents = frame
+        CATransaction.commit()
+    }
+
+    /// Puts the frame copier on the playing item while frames are wanted, and takes it off otherwise.
+    private func attachOutput() {
+        let item = layer.player?.currentItem
+        if let output, !(keepsFrames && outputItem === item && item != nil) {
+            if let owner = outputItem, owner.outputs.contains(output) { owner.remove(output) }
+            self.output = nil
+            outputItem = nil
+        }
+        guard keepsFrames, output == nil, let item else { return }
+        // (The decoder's own format: nothing is converted for frames that aren't asked for.)
+        let fresh = AVPlayerItemVideoOutput(pixelBufferAttributes: CVPixelBufferAttributes())
+        item.add(fresh)
+        output = fresh
+        outputItem = item
+    }
+
+    /// The frame on screen now, at most 640 points wide, if frames are being kept.
+    private func captureStill() -> CGImage? {
+        guard let output else { return nil }
+        let time = output.itemTime(forHostTime: CACurrentMediaTime())
+        guard let frame = output.pixelBufferAndDisplayTime(forItemTime: time).pixelBuffer else { return nil }
+        return frame.withUnsafeBuffer { buffer in
+            var image = CIImage(cvPixelBuffer: buffer)
+            let scale = min(1, 640 / max(image.extent.width, 1))
+            if scale < 1 { image = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale)) }
+            return Self.imaging.createCGImage(image, from: image.extent)
+        }
+    }
 
     /// Crop to fill the frame (pinch out in full screen), or fit the whole picture.
-    func setFills(_ fills: Bool) {
-        let gravity: AVLayerVideoGravity = fills ? .resizeAspectFill : self.gravity
-        guard layer.videoGravity != gravity else { return }
+    func setFills(_ fills: Bool, in slot: PictureSlot) {
+        slot.zoomed = fills
+        let gravity = slot.gravity
+        guard shows(in: slot), layer.videoGravity != gravity else { return }
         CATransaction.begin()
         CATransaction.setAnimationDuration(0.3)
         layer.videoGravity = gravity
+        backdrop.contentsGravity = gravity == .resizeAspectFill ? .resizeAspectFill : .resizeAspect
         CATransaction.commit()
     }
 
@@ -102,6 +304,16 @@ final class PlayerLayerHost: NSObject, AVPictureInPictureControllerDelegate {
                 completion(true)
             }
         }
+    }
+
+    /// Moved to another view: once it has settled there, Picture in Picture is checked.
+    private func renewPictureInPictureSoon() {
+        #if os(iOS)
+        Task {
+            try? await Task.sleep(for: .milliseconds(600))
+            renewPictureInPicture()
+        }
+        #endif
     }
 
     /// A layer taken out of the window and put back (covered by full screen) can leave its controller
@@ -205,22 +417,44 @@ enum PictureInPictureOwner {
 #if os(macOS)
 struct VideoSurface: NSViewRepresentable {
     let host: PlayerLayerHost
-    let player: AVPlayer
+    let slot: PictureSlot
+    var rank: PictureSlot.Rank = .page
 
-    func makeNSView(context: Context) -> NSView {
+    func makeNSView(context: Context) -> LayerView {
         let view = LayerView()
         view.wantsLayer = true
         view.layer = CALayer()
-        view.layer?.backgroundColor = NSColor.black.cgColor
-        view.layer?.addSublayer(host.layer)
-        host.attach(player)
+        slot.rank = rank
+        view.slot = slot
+        view.host = host
         return view
     }
 
-    func updateNSView(_ view: NSView, context: Context) { host.attach(player) }
+    func updateNSView(_ view: LayerView, context: Context) {
+        slot.rank = rank
+        view.host = host
+    }
 
-    /// Keeps the player layer sized to the view.
-    private final class LayerView: NSView {
+    static func dismantleNSView(_ view: LayerView, coordinator: ()) { view.host = nil }
+
+    /// Takes the picture while it's in a window, and keeps the layer sized to it.
+    final class LayerView: NSView {
+        var slot: PictureSlot?
+        var host: PlayerLayerHost? {
+            didSet {
+                guard oldValue !== host, let slot else { return }
+                oldValue?.release(from: self)
+                oldValue?.left(slot)
+                if window != nil { host?.entered(slot, view: self) }
+            }
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let slot, let host else { return }
+            if window != nil { host.entered(slot, view: self) } else { host.leftWindow(slot) }
+        }
+
         override func layout() {
             super.layout()
             CATransaction.begin()
@@ -233,19 +467,44 @@ struct VideoSurface: NSViewRepresentable {
 #else
 struct VideoSurface: UIViewRepresentable {
     let host: PlayerLayerHost
-    let player: AVPlayer
+    let slot: PictureSlot
+    var rank: PictureSlot.Rank = .page
 
-    func makeUIView(context: Context) -> UIView {
+    func makeUIView(context: Context) -> LayerView {
         let view = LayerView()
-        view.backgroundColor = .black
-        view.layer.addSublayer(host.layer)
-        host.attach(player)
+        // Clear: a place not showing the picture lets the artwork under it through.
+        view.backgroundColor = .clear
+        slot.rank = rank
+        view.slot = slot
+        view.host = host
         return view
     }
 
-    func updateUIView(_ view: UIView, context: Context) { host.attach(player) }
+    func updateUIView(_ view: LayerView, context: Context) {
+        slot.rank = rank
+        view.host = host
+    }
 
-    private final class LayerView: UIView {
+    static func dismantleUIView(_ view: LayerView, coordinator: ()) { view.host = nil }
+
+    /// Takes the picture while it's in a window, and keeps the layer sized to it.
+    final class LayerView: UIView {
+        var slot: PictureSlot?
+        var host: PlayerLayerHost? {
+            didSet {
+                guard oldValue !== host, let slot else { return }
+                oldValue?.release(from: self)
+                oldValue?.left(slot)
+                if window != nil { host?.entered(slot, view: self) }
+            }
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard let slot, let host else { return }
+            if window != nil { host.entered(slot, view: self) } else { host.leftWindow(slot) }
+        }
+
         override func layoutSubviews() {
             super.layoutSubviews()
             CATransaction.begin()

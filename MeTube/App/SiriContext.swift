@@ -21,7 +21,7 @@ import CoreTransferable
 extension View {
     /// Tells the system which of the app's things this page is showing.
     @ViewBuilder func onScreen<Entity: AppEntity>(_ type: Entity.Type, id: Entity.ID?, title: String) -> some View where Entity.ID == String {
-        if let id, !id.isEmpty {
+        if SiriContext.talksToSystem, let id, !id.isEmpty {
             let identifier = EntityIdentifier(for: type, identifier: id)
             appEntityIdentifier(identifier)
                 // The current activity as well: with one main thing on screen, that is what Siri reads.
@@ -40,6 +40,18 @@ extension View {
 }
 
 enum SiriContext {
+    /// Whether the app tells the system what's on screen and what was done (Siri, Spotlight, shortcut
+    /// names). Not in the simulator: its App Intents services fail an entitlement check on every such
+    /// request and crash, again and again, and each crash puts a report dialog on the Mac.
+    /// `--siri-check` turns it on there, to try this code.
+    static let talksToSystem: Bool = {
+        #if targetEnvironment(simulator)
+        return CommandLine.arguments.contains("--siri-check")
+        #else
+        return true
+        #endif
+    }()
+
     static let viewingActivity = "dev.metube.app.viewing"
     /// The video page: Siri's "this", and Handoff to your other devices.
     static let watchingActivity = "dev.metube.app.watching"
@@ -58,28 +70,30 @@ struct WatchingActivity: View {
         // A fresh moment every 15 seconds of playing, and on pause or play: not every tick.
         let moment = Int((model.playback?.time ?? 0) / 15)
         let playing = model.playback?.isPlaying ?? model.embedded?.isPlaying ?? false
-        Color.clear
-            .accessibilityHidden(true)
-            .appEntityIdentifier(identifier)
-            .userActivity(SiriContext.watchingActivity, element: "\(id)|\(title)|\(moment)|\(playing)") { _, activity in
-                let position = model.playback?.time ?? model.embedded?.position ?? 0
-                activity.title = title
-                activity.appEntityIdentifier = identifier
-                // KoTube's own index covers search.
-                activity.isEligibleForSearch = false
-                activity.isEligibleForHandoff = true
-                // Taken over on another device: it pauses here, so it isn't playing in two places.
-                activity.delegate = HandoffHandover.shared
-                var info: [String: Any] = ["videoId": id, "title": title, "position": position]
-                if !model.author.isEmpty { info["author"] = model.author }
-                if let channel = model.channelId { info["channelId"] = channel }
-                if let length = model.details?.lengthSeconds { info["length"] = length }
-                activity.userInfo = info
-                activity.requiredUserInfoKeys = ["videoId"]
-                var components = URLComponents(string: "https://www.youtube.com/watch")
-                components?.queryItems = [URLQueryItem(name: "v", value: id)] + (position >= 5 ? [URLQueryItem(name: "t", value: "\(Int(position))s")] : [])
-                activity.webpageURL = components?.url
-            }
+        if SiriContext.talksToSystem {
+            Color.clear
+                .accessibilityHidden(true)
+                .appEntityIdentifier(identifier)
+                .userActivity(SiriContext.watchingActivity, element: "\(id)|\(title)|\(moment)|\(playing)") { _, activity in
+                    let position = model.playback?.time ?? model.embedded?.position ?? 0
+                    activity.title = title
+                    activity.appEntityIdentifier = identifier
+                    // KoTube's own index covers search.
+                    activity.isEligibleForSearch = false
+                    activity.isEligibleForHandoff = true
+                    // Taken over on another device: it pauses here, so it isn't playing in two places.
+                    activity.delegate = HandoffHandover.shared
+                    var info: [String: Any] = ["videoId": id, "title": title, "position": position]
+                    if !model.author.isEmpty { info["author"] = model.author }
+                    if let channel = model.channelId { info["channelId"] = channel }
+                    if let length = model.details?.lengthSeconds { info["length"] = length }
+                    activity.userInfo = info
+                    activity.requiredUserInfoKeys = ["videoId"]
+                    var components = URLComponents(string: "https://www.youtube.com/watch")
+                    components?.queryItems = [URLQueryItem(name: "v", value: id)] + (position >= 5 ? [URLQueryItem(name: "t", value: "\(Int(position))s")] : [])
+                    activity.webpageURL = components?.url
+                }
+        }
     }
 }
 #endif
@@ -124,6 +138,7 @@ enum SiriLearning {
     private static var told = Set<String>()
 
     static func playedPlaylist(id: String, name: String, count: Int) {
+        guard SiriContext.talksToSystem else { return }
         guard id != Playlist.watchLaterId else {
             if told.insert("watchLater").inserted { Task { _ = try? await IntentDonationManager.shared.donate(intent: PlayWatchLaterIntent()) } }
             return
@@ -140,18 +155,18 @@ enum SiriLearning {
 
     /// The video most recently watched, taken up again.
     static func continuedWatching() {
-        guard told.insert("continue").inserted else { return }
+        guard SiriContext.talksToSystem, told.insert("continue").inserted else { return }
         Task { _ = try? await IntentDonationManager.shared.donate(intent: ContinueWatchingIntent()) }
     }
 
     static func pickedForMe() {
-        guard told.insert("pickForMe").inserted else { return }
+        guard SiriContext.talksToSystem, told.insert("pickForMe").inserted else { return }
         Task { _ = try? await IntentDonationManager.shared.donate(intent: PickForMeIntent()) }
     }
 
     /// Channels you follow only: those are the ones Siri can name.
     static func openedChannel(id: String, name: String) {
-        guard !name.isEmpty, told.insert("channel:\(id)").inserted else { return }
+        guard SiriContext.talksToSystem, !name.isEmpty, told.insert("channel:\(id)").inserted else { return }
         Task {
             guard await LibraryMaintenance.background().isSubscribed(to: id, profile: Profiles.currentId) else { return }
             let intent = OpenChannelIntent()
@@ -256,6 +271,7 @@ enum LibraryIndex {
 
     /// After launch and now and then: fills the index if it's stale or was built for another profile.
     static func refreshIfStale() {
+        guard SiriContext.talksToSystem else { return }
         let stamp = UserDefaults.standard.string(forKey: stampKey)?.split(separator: "|", maxSplits: 1).map(String.init) ?? []
         let fresh = stamp.count == 2 && stamp[0] == Profiles.currentId
             && Date.now.timeIntervalSince1970 - (Double(stamp[1]) ?? 0) < 6 * 3600
@@ -265,6 +281,7 @@ enum LibraryIndex {
     /// Something that must not stay findable changed (history cleared, a profile switched): emptied
     /// at once, and filled again shortly. Calls close together make one refill.
     static func rebuild(after delay: Duration = .seconds(3)) {
+        guard SiriContext.talksToSystem else { return }
         schedule(after: delay, emptyingFirst: true)
     }
 

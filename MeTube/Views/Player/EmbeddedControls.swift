@@ -102,7 +102,7 @@ struct EmbeddedControls: View {
                         EmbeddedTimeLabel(playback: playback, dragTime: dragTime)
                         Spacer()
                         if let onNext {
-                            smallButton("forward.end.fill", "Next Video", action: onNext)
+                            smallButton("forward.fill", "Next Video", action: onNext)
                         }
                         if let onToggleFullScreen {
                             smallButton(isFullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",

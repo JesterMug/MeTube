@@ -3,12 +3,15 @@ import SwiftUI
 /// The sleep timer at a glance in the player's controls: a ring that empties as the time runs out,
 /// with the minutes left inside (seconds in the last minute). Set to the end of the video, the ring
 /// follows the video instead, with a moon inside. Only drawn while a timer is set, and it only ticks
-/// while it's on screen.
+/// while it's shown: under hidden controls it stays still.
 struct SleepTimerRing: View {
     let session: PlaybackSession
     var size: CGFloat = 30
     /// Nil: only shown, not a button (on Apple TV, where the timer is set in the player's own bar).
     var action: (() -> Void)?
+    /// The controls are showing. False: drawn once and left still, not ticking every second under
+    /// controls that are faded out.
+    var active = true
 
     var body: some View {
         let timer = SleepTimer.shared
@@ -26,7 +29,7 @@ struct SleepTimerRing: View {
     }
 
     private var face: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
+        TimelineView(.periodic(from: .now, by: active ? 1 : 3600)) { context in
             ring(at: context.date)
         }
         .frame(width: size, height: size)
@@ -38,7 +41,7 @@ struct SleepTimerRing: View {
 
     private func ring(at now: Date) -> some View {
         let timer = SleepTimer.shared
-        let state = Self.state(timer: timer, session: session, at: now)
+        let state = Self.state(timer: timer, session: session, at: now, live: active)
         return ZStack {
             Circle().stroke(.white.opacity(0.25), lineWidth: line)
             Circle()
@@ -64,7 +67,9 @@ struct SleepTimerRing: View {
     }
 
     /// What the ring shows: how full it is, the number inside (nil for the moon) and what VoiceOver says.
-    static func state(timer: SleepTimer, session: PlaybackSession, at now: Date) -> (fraction: Double, digits: String?, spoken: String) {
+    /// `live`: reads the playhead through the session's observed time (redrawn as it moves). Otherwise
+    /// straight from the player, so nothing redraws.
+    static func state(timer: SleepTimer, session: PlaybackSession, at now: Date, live: Bool = true) -> (fraction: Double, digits: String?, spoken: String) {
         if let left = timer.left(at: now) {
             let seconds = Int(left.seconds.rounded(.up))
             let minutes = Int((left.seconds / 60).rounded(.up))
@@ -74,7 +79,8 @@ struct SleepTimerRing: View {
         }
         // End of video: what's left of this one.
         let length = session.duration ?? 0
-        let fraction = length > 0 ? max(0, min(1, 1 - session.time / length)) : 1
+        let position = live ? session.time : session.currentPosition
+        let fraction = length > 0 ? max(0, min(1, 1 - position / length)) : 1
         return (fraction, nil, "Stops at the end of this video")
     }
 }

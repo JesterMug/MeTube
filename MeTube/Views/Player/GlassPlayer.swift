@@ -37,6 +37,8 @@ struct GlassPlayer: View {
     @State private var controlsVisible = true
     @State private var hideTask: Task<Void, Never>?
     @State private var showingSettings = false
+    /// A quick-choice menu (held quality or captions) is open: the controls stay up under it.
+    @State private var choicesOpen = false
     @State private var showingShortcuts = false
     /// The control bar is too short for everything (small window): drop the total time and PiP.
     @State private var volumeOpen = false
@@ -342,7 +344,7 @@ struct GlassPlayer: View {
         #if DEBUG
         if CommandLine.arguments.contains("--demo-scrub") { return true }
         #endif
-        return controlsVisible || showingSettings
+        return controlsVisible || showingSettings || choicesOpen
     }
 
     private var isCompact: Bool {
@@ -421,7 +423,7 @@ struct GlassPlayer: View {
                 }
                 Spacer(minLength: 12)
                 // The sleep timer counting down, at the top (only while one is set).
-                SleepTimerRing(session: session, size: 32) { showingSettings = true; revealControls() }
+                SleepTimerRing(session: session, size: 32, action: { showingSettings = true; revealControls() }, active: showControls)
                     .glassEffect(.regular.interactive(), in: .circle)
                     .padding(.top, 6)
             }
@@ -539,7 +541,7 @@ struct GlassPlayer: View {
                                 .glassEffect(.regular, in: .circle)
                         }
                     }
-                    SleepTimerRing(session: session, size: 26) { showingSettings = true; revealControls() }
+                    SleepTimerRing(session: session, size: 26, action: { showingSettings = true; revealControls() }, active: showControls)
                         .glassEffect(.regular.interactive(), in: .circle)
                     settingsButton
                         .padding(.horizontal, 2)
@@ -613,11 +615,10 @@ struct GlassPlayer: View {
         // A tap opens the settings; held (iPhone, iPad) or right-clicked (Mac), just the qualities, to
         // switch in one go.
         #if os(iOS)
-        Menu { qualityChoices } label: { settingsLabel } primaryAction: { showingSettings.toggle() }
-            .menuOrder(.fixed)
-            .buttonStyle(.bouncy)
-            .accessibilityLabel("Playback settings, \(session.qualityLabel)")
-            .accessibilityHint("Hold for qualities")
+        HoldMenuButton(title: "Quality", choices: { qualityList }, action: { showingSettings.toggle() },
+                       onMenu: choicesShown,
+                       accessibilityLabel: "Playback settings, \(session.qualityLabel)",
+                       accessibilityHint: "Hold for qualities") { settingsLabel }
         #else
         Button { showingSettings.toggle() } label: { settingsLabel }
             .buttonStyle(.bouncy)
@@ -647,6 +648,7 @@ struct GlassPlayer: View {
         .contentShape(Rectangle())
     }
 
+    #if !os(iOS)
     /// The same choices as the settings' Quality, with the one playing ticked.
     @ViewBuilder private var qualityChoices: some View {
         Picker("Quality", selection: Binding(get: { session.isAudioOnly ? -1 : session.qualityCap == 0 ? 0 : session.pickedHeight },
@@ -677,14 +679,45 @@ struct GlassPlayer: View {
         .pickerStyle(.inline)
     }
 
+    #endif
+
+    #if os(iOS)
+    /// The qualities for a held quality button, the one playing ticked.
+    private var qualityList: [HoldChoice] {
+        let current = session.isAudioOnly ? -1 : session.qualityCap == 0 ? 0 : session.pickedHeight
+        let pick = { (height: Int) in
+            if height < 0 { session.setAudioOnly(true) } else { session.setQualityCap(height) }
+        }
+        return [HoldChoice(title: "Auto", chosen: current == 0) { pick(0) }]
+            + session.qualityOptions.map { option in HoldChoice(title: option.label, chosen: current == option.height) { pick(option.height) } }
+            + [HoldChoice(title: "Audio Only", chosen: current == -1) { pick(-1) }]
+    }
+
+    /// Captions off or a language for a held captions button, the one showing ticked.
+    private var captionList: [HoldChoice] {
+        [HoldChoice(title: "Off", chosen: session.selectedCaption == nil) { session.selectCaption(nil) }]
+            + session.captionTracks.map { track in
+                HoldChoice(title: track.name, chosen: session.selectedCaption == track) {
+                    session.noteCaptions()
+                    session.selectCaption(track)
+                }
+            }
+    }
+
+    /// A held button's menu opened or closed: the controls stay up while it's open, then wait as usual.
+    private func choicesShown(_ open: Bool) {
+        choicesOpen = open
+        if open { hideTask?.cancel() } else { revealControls(again: true) }
+    }
+    #endif
+
     /// Captions on and off with a tap; held (iPhone, iPad) or right-clicked (Mac), the languages.
     @ViewBuilder private func captionsButton<Label: View>(@ViewBuilder label: () -> Label) -> some View {
         #if os(iOS)
-        Menu(content: { captionChoices }, label: label, primaryAction: { session.toggleCaptions(); revealControls() })
-            .menuOrder(.fixed)
-            .buttonStyle(.bouncy)
-            .accessibilityLabel(session.selectedCaption == nil ? "Turn captions on" : "Turn captions off")
-            .accessibilityHint("Hold for languages")
+        HoldMenuButton(title: "Captions", choices: { captionList }, action: { session.toggleCaptions(); revealControls() },
+                       onMenu: choicesShown,
+                       accessibilityLabel: session.selectedCaption == nil ? "Turn captions on" : "Turn captions off",
+                       accessibilityHint: "Hold for languages", label: label)
         #else
         Button(action: { session.toggleCaptions(); revealControls() }, label: label)
             .buttonStyle(.bouncy)
@@ -835,8 +868,17 @@ struct GlassPlayer: View {
         if !again, controlsVisible, let hideTask, !hideTask.isCancelled, Date.now.timeIntervalSince(revealedAt) < 0.5 { return }
         revealedAt = .now
         controlsVisible = true
-        hide(after: .seconds(3))
+        hide(after: Self.hideWait)
     }
+
+    /// How long the controls stay after the last use. `--demo-controls-wait <s>` (debug): longer, for
+    /// checks driven slower than a hand.
+    private static let hideWait: Duration = {
+        #if DEBUG
+        if let seconds = DemoLaunch.value("--demo-controls-wait").flatMap(Double.init) { return .seconds(seconds) }
+        #endif
+        return .seconds(3)
+    }()
 
     /// Hides the controls after `wait`, or later if an arrow key is still being held or the video is paused then. Every
     /// way of showing them comes through here, so none can leave them up for good.
@@ -892,9 +934,9 @@ private struct SkipTurn: ViewModifier {
 
     func body(content: Content) -> some View {
         if symbol.hasPrefix("goforward") {
-            content.symbolEffect(.rotate.clockwise.byLayer, value: pulse)
+            content.symbolEffect(.rotate.clockwise.byLayer, options: .speed(2.5), value: pulse)
         } else if symbol.hasPrefix("gobackward") {
-            content.symbolEffect(.rotate.counterClockwise.byLayer, value: pulse)
+            content.symbolEffect(.rotate.counterClockwise.byLayer, options: .speed(2.5), value: pulse)
         } else {
             content
         }
@@ -1078,7 +1120,7 @@ struct PlayerScrubber: View {
                         ZStack(alignment: .leading) {
                             Capsule().fill(.white.opacity(0.25))
                             Capsule().fill(.white.opacity(0.35))
-                                .frame(width: fill(segment, until: session.loadedUntil) * width * fraction)
+                                .frame(width: fill(segment, until: active ? session.loadedUntil : session.currentLoadedUntil) * width * fraction)
                             Capsule().fill(.white)
                                 .frame(width: fill(segment, until: shown) * width * fraction)
                         }
@@ -1464,4 +1506,5 @@ struct VideoStepBar: View {
     }
 }
 #endif
+
 

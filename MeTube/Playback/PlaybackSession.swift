@@ -368,6 +368,16 @@ final class PlaybackSession {
         return t.isFinite ? t : record.position
     }
 
+    /// How far it's buffered, read from the player (not observed): for views that are out of sight
+    /// and mustn't redraw each time more arrives.
+    var currentLoadedUntil: Double {
+        guard let range = player.currentItem?.loadedTimeRanges.last?.timeRangeValue else { return loadedUntilUnobserved }
+        let until = (range.start + range.duration).seconds
+        return until.isFinite ? until.rounded() : loadedUntilUnobserved
+    }
+
+    private var loadedUntilUnobserved: Double { _loadedUntil }
+
     /// A live stream: the scrubber covers the rewindable window and the time shows LIVE.
     var isLive: Bool { details.isLive }
 
@@ -656,6 +666,9 @@ final class PlaybackSession {
     }
 
     @ObservationIgnored private var lastQuietTick = 0.0
+    /// When the picture's size and the buffered stretch were last read (they change every few seconds
+    /// at most, so once a second is plenty).
+    @ObservationIgnored private var lastItemCheck = -Double.infinity
 
     private func tick(_ seconds: Double) {
         guard seconds.isFinite else { return }
@@ -707,7 +720,10 @@ final class PlaybackSession {
         offerTaste(at: seconds)
         watchTime.tick(playing: playing && !buffering)
         if isMuted != player.isMuted { isMuted = player.isMuted }
-        if let item = player.currentItem {
+        // Every tick until the picture's size is known (the first frame shows its shape at once), then
+        // once a second.
+        if let item = player.currentItem, playingHeight == 0 || abs(seconds - lastItemCheck) >= 1 {
+            lastItemCheck = seconds
             let size = item.presentationSize
             // Named as the quality menu names it (an upright 1080×1920 is "1080p").
             let height = HLSSource.tier(width: Int(size.width.rounded()), height: Int(size.height.rounded()))

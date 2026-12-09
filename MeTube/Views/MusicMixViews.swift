@@ -197,6 +197,7 @@ struct MusicMixPage: View {
             model.isOpen = showing
             if showing, let mix = model.mix(for: mixId) {
                 PlayQueue.shared.browse(playlistId: mixId, name: mix.title, videos: mix.tracks)
+                model.describe(mixId)
             } else if !showing {
                 PlayQueue.shared.stopBrowsing(mixId)
             }
@@ -314,7 +315,13 @@ struct MusicMixPage: View {
             Text([counted(mix.tracks.count, "song"), length(mix)].compactMap { $0 }.joined(separator: " · "))
                 .font(.subheadline)
                 .foregroundStyle(.muted)
+            DescriptionText(text: mix.description, alignment: alignment)
+                .padding(.top, 6)
+                .frame(maxWidth: 560, alignment: alignment == .center ? .center : .leading)
+                .id(mix.description)
+                .transition(.asymmetric(insertion: .opacity, removal: .identity))
         }
+        .animation(.smooth(duration: 0.35), value: mix.description)
     }
 
     private func length(_ mix: MusicMix) -> String? {
@@ -400,7 +407,7 @@ struct MusicMixPage: View {
     }
 
     private func save(_ mix: MusicMix) {
-        let list = Playlist(name: mix.title)
+        let list = Playlist(name: mix.title, details: mix.description)
         context.insert(list)
         let start = Date.now
         for (index, track) in mix.tracks.enumerated() {

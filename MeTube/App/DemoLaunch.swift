@@ -16,6 +16,8 @@ import SwiftData
 ///   --demo-downloads       sample finished downloads (videos and songs) on the Downloads page, nothing saved
 ///   --demo-offline         act as if there were no connection (saved comments shown at once)
 ///   --demo-playlist <id>   open a playlist's page (music-mix: the mix)
+///   --demo-about <text>    the seeded playlist's description (with --demo-playlist id,id,…)
+///   --demo-mix             a sample music mix, kept as it is (its description written as on any device)
 ///   --demo-channel <id>    open a channel's page
 ///   --demo-palette <query> open the ⌘K palette with a query typed in
 ///   --demo-seek <fraction> after a few seconds, seek to that fraction of the video and log progress
@@ -32,6 +34,7 @@ import SwiftData
 ///   --demo-embedded        play every video in YouTube's embedded player (normally only ones KoTube can't finish)
 ///   --demo-avoid <routes>  skip these stream routes (comma-separated), as when YouTube refuses them
 ///   --demo-picture-outage <s> pictures fail for that many seconds after launch (placeholders, recovery)
+///   --window-size <WxH>    Mac: the window at that size (with --window-shot)
 ///   --window-shot <png>    Mac: after --window-shot-after seconds (default 10), save the window as a
 ///                          picture and quit (works with the display asleep, unlike screencapture)
 enum DemoLaunch {
@@ -76,6 +79,13 @@ enum DemoLaunch {
     /// `--window-shot <png>`: draws the main window's content into a PNG, then quits.
     @MainActor static func shootWindow(to path: String) {
         let delay = value("--window-shot-after").flatMap(Double.init) ?? 10
+        // `--window-size 700x900`: the window at that size first (narrow and wide layouts).
+        if let size = value("--window-size")?.split(separator: "x").compactMap({ Double($0) }), size.count == 2 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                guard let window = NSApp.windows.first(where: { $0.isVisible && $0.frame.width > 400 }) else { return }
+                window.setFrame(NSRect(x: 40, y: 40, width: size[0], height: size[1]), display: true)
+            }
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
             // The Settings window when it was opened, else the main window.
             let settingsShown = value("--demo-tab") == "settings"
@@ -201,7 +211,8 @@ enum DemoLaunch {
     static func seedPlaylist(_ context: ModelContext) {
         guard let ids = value("--demo-playlist")?.split(separator: ",").map(String.init), !ids.isEmpty,
               ((try? context.fetch(FetchDescriptor<Playlist>())) ?? []).allSatisfy(\.isBuiltIn) else { return }
-        let list = Playlist(name: "Seeded Playlist")
+        // (Its ID is the option's own text, so the same option opens it.)
+        let list = Playlist(playlistId: ids.joined(separator: ","), name: "Seeded Playlist", details: value("--demo-about"))
         context.insert(list)
         for (i, id) in ids.enumerated() {
             let video = VideoSummary(id: id, title: "Seeded song \(i)", author: "Seed Channel", channelId: nil, duration: "3:00",
@@ -365,6 +376,22 @@ enum DemoLaunch {
                                        lastWatched: Date.now.addingTimeInterval(-Double(index) * 3_600)))
         }
         context.saveOrLog()
+    }
+
+    /// `--demo-mix`: a calm mix of J-Pop with classical and jazz beside it.
+    static var sampleMix: MusicMix? {
+        guard CommandLine.arguments.contains("--demo-mix") else { return nil }
+        let songs: [(id: String, title: String, artist: String, length: String)] = [
+            ("fJ9rUzIMcZQ", "melt", "BIN", "3:20"), ("dQw4w9WgXcQ", "D(evil) feat. yama", "春野", "2:37"),
+            ("S-Xm7s9eGxU", "Gymnopédie No.1", "Satie", "3:36"), ("kJQP7kiw5Fk", "インスタント", "BIN", "3:02"),
+            ("JGwWNGJdvx8", "金木犀 feat.Ado", "くじら", "4:21"), ("9bZkp7q19f0", "Sleeping town (feat. yama)", "くじら", "3:18"),
+            ("CvFH_6DNRCY", "Clair de Lune", "Debussy", "5:01"), ("djV11Xbc914", "Autumn Leaves", "Bill Evans", "5:58"),
+            ("jNQXAC9IVRw", "snow jam", "Rin音", "3:15"), ("w6uX9jamcwQ", "Blue in Green", "Miles Davis", "5:37"),
+        ]
+        let tracks = songs.map { VideoSummary(id: $0.id, title: "\($0.title) - \($0.artist)", author: "\($0.artist) - Topic", channelId: nil,
+                                              duration: $0.length, thumbnail: thumbnailURL(for: $0.id), views: nil, published: nil) }
+        return MusicMix(title: "Calm Evening", reason: "Your evening mix", artists: "BIN, 春野 and more", tracks: tracks,
+                        part: TasteProfile.part(of: .now), why: [.init(symbol: "moon", text: "Songs you play in the evening")])
     }
 
     @MainActor

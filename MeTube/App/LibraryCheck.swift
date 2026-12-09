@@ -33,7 +33,7 @@ extension EngineCheck {
                 // The first export.
                 let first = root.appending(path: "first/Takeout/YouTube and YouTube Music")
                 try write(first, "subscriptions/subscriptions.csv", "Channel Id,Channel Url,Channel Title\nUCaaaaaaaaaaaaaaaaaaaaaa,u,Alpha\nUCbbbbbbbbbbbbbbbbbbbbbb,u,Beta\n")
-                try write(first, "playlists/playlists.csv", "Playlist ID,Add new videos to top,Playlist title (original)\nPL1,False,Mix\nPL2,False,Old\n")
+                try write(first, "playlists/playlists.csv", "Playlist ID,Add new videos to top,Playlist description (original),Playlist description (original) language,Playlist title (original)\nPL1,False,Songs for the drive,en,Mix\nPL2,False,,,Old\n")
                 try write(first, "playlists/Mix-videos.csv", "Video ID,Playlist video creation timestamp\nvid1aaaaaaa,2024-01-01T00:00:00+00:00\nvid2aaaaaaa,2024-01-02T00:00:00+00:00\n")
                 try write(first, "playlists/Old-videos.csv", "Video ID,Playlist video creation timestamp\noldaaaaaaaa,2024-01-01T00:00:00+00:00\n")
                 try write(first, "playlists/Watch later-videos.csv", "Video ID,Playlist video creation timestamp\nwl1aaaaaaaa,2024-01-01T00:00:00+00:00\nwl2aaaaaaaa,2024-01-02T00:00:00+00:00\n")
@@ -70,6 +70,12 @@ extension EngineCheck {
                 expect("first: song credited", "\(song?.title ?? "") – \(song?.author ?? "")", "Song, One – Artist A, Artist B")
                 expect("first: Music Library in the export's order", context.items(in: Playlist.musicLibraryId).map(\.videoId), ["mus1aaaaaaa", "mus2aaaaaaa"])
                 expect("first: viewings logged", try context.fetchCount(FetchDescriptor<WatchSession>()), 3)
+                let mixList = try context.fetch(FetchDescriptor<Playlist>()).first { $0.playlistId == "takeout:Mix" }
+                expect("first: a playlist's YouTube description comes with it", mixList?.about ?? "-", "Songs for the drive")
+                expect("first: no description where YouTube had none", try context.fetch(FetchDescriptor<Playlist>()).first { $0.playlistId == "takeout:Old" }?.about ?? "-", "-")
+                mixList?.about = nil
+                expect("description: removed stays removed, and older labels aren't one", [mixList?.takesSourceAbout ?? true, Playlist(name: "x", details: "From YouTube · Someone").about == nil], [false, true])
+                mixList?.about = "Songs for the drive"
 
                 // Added in KoTube after the import: must survive the next one.
                 context.insert(Subscription(channelId: "UCcccccccccccccccccccccc", name: "Gamma"))
@@ -820,6 +826,14 @@ extension EngineCheck {
                 let fromSongs = MixNames.Moment(mood: .relaxing, genre: nil, now: mixNow).of(newOnes, note: { _ in jpop })
                 expect("mix: named from what its songs share", [fromSongs.mood?.rawValue ?? "-", fromSongs.genre ?? "-", fromSongs.language ?? "-", MixNames.composed(fromSongs, seed: 0)],
                        ["sad", "j-pop", "Japanese", "Blue J-Pop"])
+                // Only a few of its songs J-Pop (a piano piece, jazz and the rest beside them): the name doesn't say J-Pop.
+                let piano = VideoNote(kind: "music", topics: [], moods: ["relaxing"], energy: 0, seriousness: 1, isDark: false, genre: "classical")
+                let jazz = VideoNote(kind: "music", topics: [], moods: ["relaxing"], energy: 0, seriousness: 1, isDark: false, genre: "jazz", language: "en")
+                let calmJpop = VideoNote(kind: "music", topics: [], moods: ["relaxing"], energy: 0, seriousness: 1, isDark: false, genre: "j-pop", language: "ja")
+                let partly = MixNames.Moment(mood: .relaxing, genre: "j-pop", now: mixNow)
+                    .of(newOnes, note: { id in ["n0", "n1", "n2", "n3"].contains(id) ? calmJpop : ["n4", "n5"].contains(id) ? piano : jazz })
+                expect("mix: a genre only some of its songs are isn't in the name", [partly.genre ?? "-", partly.language ?? "-", MixNames.composed(partly, seed: 0).replacingOccurrences(of: " Weekend", with: "")],
+                       ["-", "-", "Calm Evening"])
                 expect("mix: a few songs with notes say too little to go by", MixNames.Moment(mood: .relaxing, genre: nil, now: mixNow).of(Array(newOnes.prefix(3)), note: { _ in jpop }).genre == nil, true)
                 var moment = MixNames.Moment(mood: .relaxing, genre: "j-pop", now: mixNow)
                 moment.language = "Japanese"

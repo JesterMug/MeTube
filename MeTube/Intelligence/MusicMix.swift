@@ -32,6 +32,11 @@ struct MusicMix: Codable, Sendable, Equatable {
     var angle: String?
     /// The other's: when the first it was made beside was made (so a device takes the pair together).
     var beside: Date?
+    /// The lines under its name, as Apple Intelligence wrote them (`MixBlurb`). Nil until then, and
+    /// the page shows a plain one instead.
+    var blurb: String?
+    /// What its page says under its name.
+    var description: String { blurb ?? MixBlurb.plain(self) }
     var playlistId: String { angle == nil ? Self.id : Self.otherId }
 
     /// "Queen and more"
@@ -439,6 +444,9 @@ final class MusicMixModel {
         profile = Profiles.currentId
         mix = Self.kept(profile)
         other = mix == nil ? nil : Self.kept(profile, other: true)
+        #if DEBUG
+        if let sample = DemoLaunch.sampleMix { (mix, other) = (sample, nil) }
+        #endif
     }
 
     private static func file(_ profile: String, other: Bool = false) -> URL {
@@ -508,6 +516,7 @@ final class MusicMixModel {
         if let synced = await library.syncedOtherMix(beside: first, profile: current) { return setOther(synced) }
         setOther(made)
         await library.publishOtherMix(made, profile: current)
+        describe(MusicMix.otherId)
     }
 
     private func setOther(_ new: MusicMix?) {
@@ -524,7 +533,7 @@ final class MusicMixModel {
     func refresh() async {
         #if DEBUG
         // `--demo-picks`: what's kept stays as it is, to look at.
-        if CommandLine.arguments.contains("--demo-picks") { return }
+        if CommandLine.arguments.contains("--demo-picks") || DemoLaunch.sampleMix != nil { return }
         #endif
         let current = Profiles.currentId
         if current != profile {
@@ -544,7 +553,7 @@ final class MusicMixModel {
         let theirs = await library.syncedMix(profile: current).flatMap { Self.isForNow($0) ? $0 : nil }
         guard current == Profiles.currentId else { return }
         let mine = mix.flatMap { Self.isForNow($0) ? $0 : nil }
-        if let theirs, mine.map({ theirs.built < $0.built || (theirs.built == $0.built && theirs.savedAs != nil && $0.savedAs == nil) }) ?? true {
+        if let theirs, mine.map({ theirs.built < $0.built || (theirs.built == $0.built && ((theirs.savedAs != nil && $0.savedAs == nil) || (theirs.blurb != nil && $0.blurb == nil))) }) ?? true {
             show(theirs)
             keep(theirs)
             await takeOther(beside: theirs, profile: current)
@@ -554,7 +563,7 @@ final class MusicMixModel {
             // The other made beside it on another device, or as changed there (a song taken out).
             // (Not this device's own change on its way out: only another mix, fewer songs or newly kept.)
             if let synced = await library.syncedOtherMix(beside: mine, profile: current),
-               other.map({ synced.built != $0.built || synced.tracks.count < $0.tracks.count || (synced.savedAs != nil && $0.savedAs == nil) }) ?? true {
+               other.map({ synced.built != $0.built || synced.tracks.count < $0.tracks.count || (synced.savedAs != nil && $0.savedAs == nil) || (synced.blurb != nil && $0.blurb == nil) }) ?? true {
                 guard current == Profiles.currentId, !isOpen, !isPlaying else { return }
                 return setOther(synced)
             }
@@ -586,9 +595,36 @@ final class MusicMixModel {
         show(made)
         keep(made)
         await LibraryMaintenance.background().publishMix(made, profile: current)
+        describe(MusicMix.id)
         triedOther = true
         await makeOther(from: choice, beside: made, profile: current)
     }
+
+    /// Has Apple Intelligence write the lines under a mix's name, when it has none yet: once, then kept
+    /// and sent on with it, so the other devices (Apple TV among them) show the same. Meanwhile, and
+    /// without Apple Intelligence, the page shows the plain lines.
+    func describe(_ mixId: String) {
+        guard AppleIntelligence.isReady, let mix = mix(for: mixId), mix.blurb == nil, !describing.contains(mixId) else { return }
+        describing.insert(mixId)
+        let profile = profile
+        Task {
+            defer { describing.remove(mixId) }
+            guard let text = await MixBlurb.written(mix) else { return }
+            // Still the same mix: not made again meanwhile, nor another profile's.
+            guard profile == self.profile, var now = self.mix(for: mixId), now.built == mix.built, now.blurb == nil else { return }
+            now.blurb = text
+            if mixId == MusicMix.otherId {
+                setOther(now)
+                await LibraryMaintenance.background().publishOtherMix(now, profile: profile)
+            } else {
+                withAnimation(.smooth(duration: 0.35)) { self.mix = now }
+                keep(now)
+                await LibraryMaintenance.background().publishMix(now, profile: profile)
+            }
+        }
+    }
+
+    @ObservationIgnored private var describing: Set<String> = []
 
     /// (Looked for once a launch where the first was already here: not on every visit to Home.)
     @ObservationIgnored private var triedOther = false

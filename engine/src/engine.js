@@ -778,12 +778,14 @@ async function channelTab({ id, tab, sort }) {
   return { videos: items, next: stash(list) };
 }
 
-// A YouTube playlist: its title, who made it, and its videos (up to `limit`: all of them, up to 2,000,
+// A YouTube playlist: its title, who made it, its description and its videos (up to `limit`: all of them, up to 2,000,
 // to import it; the first page or two to show it).
 async function playlist({ id, limit = 2000 }) {
   let page = await (await yt()).getPlaylist(id);
   const title = text(page.info?.title) || 'Playlist';
   const author = page.info?.author?.name ?? null;
+  // What its maker wrote about it, when there's anything.
+  const description = text(page.info?.description)?.trim() || null;
   const all = [];
   const seen = new Set();
   for (;;) {
@@ -792,7 +794,7 @@ async function playlist({ id, limit = 2000 }) {
     page = await page.getContinuation();
   }
   const count = text(page.info?.total_items);
-  return { title, author, videos: all, ...(count ? { videoCount: count } : {}) };
+  return { title, author, videos: all, ...(count ? { videoCount: count } : {}), ...(description ? { description } : {}) };
 }
 
 async function channelVideos({ token }) {

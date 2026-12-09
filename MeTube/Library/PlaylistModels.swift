@@ -39,6 +39,32 @@ final class SealedPlaylist: LibraryCopy {
     var isMusicLibrary: Bool { playlistId == Self.musicLibraryId }
     /// Watch Later and Liked: always there, never renamed or deleted, and listed on their own.
     var isBuiltIn: Bool { playlistId == Self.watchLaterId || playlistId == Self.likedId }
+
+    /// The description on its page: written here, or brought from YouTube. Kept in `details`, which
+    /// syncs and is backed up with the rest of the playlist. Removed is an empty `details`, so a
+    /// YouTube playlist brought up to date doesn't put its description back.
+    var about: String? {
+        get {
+            guard let text = details?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty, !Self.isSourceLabel(text) else { return nil }
+            return text
+        }
+        set {
+            let text = newValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            details = String(text.prefix(Self.longestAbout))
+        }
+    }
+
+    /// YouTube allows 5,000 characters. So does this.
+    static let longestAbout = 5_000
+
+    /// What older imports kept in `details`: where the playlist came from, not what it's about.
+    static func isSourceLabel(_ text: String) -> Bool {
+        text == "From YouTube" || text == "From YouTube Music" || text.hasPrefix("From YouTube · ")
+    }
+
+    /// No description of its own yet (never written, or only an older import's label): one from
+    /// YouTube may be filled in.
+    var takesSourceAbout: Bool { details.map(Self.isSourceLabel) ?? true }
 }
 
 /// One video in a playlist. Kept flat (no SwiftData relationship) so CloudKit sync stays simple.
@@ -325,10 +351,11 @@ extension ModelContext {
         if let existing = playlist(playlistId) {
             list = existing
         } else {
-            list = Playlist(playlistId: playlistId, name: source.title,
-                            details: source.author.map { "From YouTube · \($0)" } ?? "From YouTube")
+            list = Playlist(playlistId: playlistId, name: source.title)
             insert(list)
         }
+        // Its description, when it had none here yet (never one taken out here).
+        if list.takesSourceAbout, let about = source.description, !about.isEmpty { list.about = about }
         var have = Set(items(in: playlistId).map(\.videoId))
         var added = 0
         // Kept in YouTube's order: the first video is the newest addition here.

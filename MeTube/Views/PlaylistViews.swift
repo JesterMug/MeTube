@@ -59,6 +59,7 @@ struct PlaylistView: View {
     #endif
     @State private var renaming = false
     @State private var newName = ""
+    @State private var editingAbout = false
     @State private var confirmDelete = false
     @State private var confirmRemoveWatched = false
     @State private var confirmClear = false
@@ -305,6 +306,7 @@ struct PlaylistView: View {
                             .disabled(isSharing || !SharedPlaylists.shared.isAvailable)
                         #endif
                         Button("Rename…", systemImage: "pencil") { newName = playlist.name; renaming = true }
+                        Button(playlist.about == nil ? "Add Description…" : "Edit Description…", systemImage: "text.alignleft") { editingAbout = true }
                         Button("Delete Playlist", systemImage: "trash", role: .destructive) { confirmDelete = true }
                     }
                 } label: {
@@ -336,6 +338,9 @@ struct PlaylistView: View {
                 }
             }
         }
+        .sheet(isPresented: $editingAbout) {
+            if let playlist { PlaylistAboutEditor(playlist: playlist) }
+        }
         .alert("Rename Playlist", isPresented: $renaming) {
             TextField("Name", text: $newName)
             Button("Cancel", role: .cancel) {}
@@ -352,6 +357,9 @@ struct PlaylistView: View {
     private var gridPage: some View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
+                        if let about = playlist?.about {
+                            DescriptionText(text: about).frame(maxWidth: 720, alignment: .leading)
+                        }
                         #if os(macOS)
                         HStack(spacing: 10) { playButtons(fill: false) }.controlSize(.large)
                         #else
@@ -476,6 +484,9 @@ struct PlaylistView: View {
                     .font(.system(size: 30, weight: .bold))
                     .lineLimit(2)
                 Text(summaryLine).foregroundStyle(.muted)
+                if let about = playlist?.about {
+                    DescriptionText(text: about, lines: 2).frame(maxWidth: 620, alignment: .leading)
+                }
                 HStack(spacing: 10) {
                     playButtons(fill: false)
                     if isWatchLater {
@@ -697,6 +708,9 @@ struct PlaylistView: View {
                 .foregroundStyle(.muted)
                 .multilineTextAlignment(.center)
                 .padding(.top, 3)
+            if let about = playlist?.about {
+                DescriptionText(text: about, alignment: .center).padding(.top, 10)
+            }
             // Buttons rather than links: in a list row, links lose their button look and share one tap.
             HStack(spacing: 12) {
                 Button { playAll(shuffled: false) } label: {
@@ -1313,3 +1327,83 @@ struct PlaylistRow: Identifiable {
     }
 }
 #endif
+
+/// Adds, changes or removes a playlist's description. It shows under the name on the playlist's page,
+/// and syncs with the playlist.
+struct PlaylistAboutEditor: View {
+    let playlist: Playlist
+    @Environment(\.modelContext) private var context
+    @Environment(\.dismiss) private var dismiss
+    @Environment(AppState.self) private var appState
+    @State private var text: String
+    @State private var confirmRemove = false
+    @FocusState private var focused: Bool
+
+    init(playlist: Playlist) {
+        self.playlist = playlist
+        _text = State(initialValue: playlist.about ?? "")
+    }
+
+    private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var hadOne: Bool { playlist.about != nil }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Description", text: $text, prompt: Text("What's this playlist for?"), axis: .vertical)
+                        .lineLimit(4...12)
+                        .focused($focused)
+                        .onChange(of: text) { if text.count > Playlist.longestAbout { text = String(text.prefix(Playlist.longestAbout)) } }
+                } footer: {
+                    Text("It shows under the playlist's name, on all your devices.")
+                }
+                if hadOne {
+                    Section {
+                        Button("Remove Description", systemImage: "trash", role: .destructive) { confirmRemove = true }
+                            #if os(macOS)
+                            .buttonStyle(.borderless)
+                            .foregroundStyle(.red)
+                            #endif
+                            // Asked beside the button.
+                            .confirmationDialog("Remove the description?", isPresented: $confirmRemove, titleVisibility: .visible) {
+                                Button("Remove Description", role: .destructive) { save(nil) }
+                            } message: {
+                                Text("It's removed on all your devices.")
+                            }
+                    }
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle(hadOne ? "Edit Description" : "Add Description")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel", role: .cancel) { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    // Emptied, saving removes it, after asking.
+                    Button("Save") { if trimmed.isEmpty { confirmRemove = true } else { save(trimmed) } }
+                        .disabled(trimmed == (playlist.about ?? ""))
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 440, idealWidth: 480, minHeight: 300)
+        #endif
+        // Unsaved words aren't lost to a stray swipe.
+        .interactiveDismissDisabled(trimmed != (playlist.about ?? ""))
+        .onAppear { focused = !hadOne }
+    }
+
+    private func save(_ new: String?) {
+        let had = hadOne
+        playlist.about = new
+        playlist.updatedAt = .now
+        context.saveOrLog()
+        appState.announce(new == nil ? "Description Removed" : had ? "Description Saved" : "Description Added")
+        dismiss()
+    }
+}

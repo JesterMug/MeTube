@@ -30,31 +30,44 @@ enum MixNames {
             month = Calendar.current.component(.month, from: now)
         }
 
-        /// What most of its songs share, from their notes, over what the moment alone suggested.
+        /// What its songs really share, from their notes, over what the moment alone suggested. A name
+        /// only promises what most of the songs are: a genre, language or decade the songs don't bear out
+        /// is left out ("Calm J-Pop" with a Satie piece and a jazz standard in it becomes "Calm Evening").
         func of(_ tracks: [VideoSummary], note: (String) -> VideoNote? = VideoNotes.of) -> Moment {
             let notes = tracks.compactMap { note($0.id) }
-            guard notes.count >= 4 else { return self }
+            var moment = self
+            // Too few songs known to say what they are: nothing promised but the mood and the hour.
+            guard notes.count >= max(4, tracks.count / 2) else {
+                moment.genre = nil
+                return moment
+            }
             func most<T: Hashable>(_ values: [T], share: Double) -> T? {
                 var count: [T: Int] = [:]
                 for value in values { count[value, default: 0] += 1 }
-                guard let top = count.max(by: { $0.value < $1.value }), Double(top.value) >= share * Double(notes.count) else { return nil }
+                guard let top = count.max(by: { ($0.value, "\($1.key)") < ($1.value, "\($0.key)") }),
+                      Double(top.value) >= share * Double(notes.count) else { return nil }
                 return top.key
             }
-            var moment = self
-            if let mood = most(notes.flatMap { $0.moods }, share: 0.35).flatMap(VideoMood.init(rawValue:)) { moment.mood = mood }
-            else if moment.mood == nil {
+            if let mood = most(notes.flatMap { $0.moods }, share: Self.moodShare).flatMap(VideoMood.init(rawValue:)) { moment.mood = mood }
+            else {
                 let energy = Double(notes.reduce(0) { $0 + $1.energy }) / Double(notes.count)
-                moment.mood = energy <= 0.5 ? .relaxing : energy >= 1.6 ? .energetic : nil
+                moment.mood = energy <= 0.5 ? .relaxing : energy >= 1.6 ? .energetic : moment.mood
             }
-            if let genre = most(notes.compactMap(\.genre).map { $0.lowercased() }, share: 0.35) { moment.genre = genre }
+            // The genre the listening leaned to stays only when the songs bear it out.
+            moment.genre = most(notes.compactMap(\.genre).map { $0.lowercased() }, share: Self.share)
             let here = Locale.current.language.languageCode?.identifier
-            if let code = most(notes.compactMap(\.language).map { $0.lowercased() }, share: 0.5), code != here, code != "en",
+            if let code = most(notes.compactMap(\.language).map { $0.lowercased() }, share: Self.share), code != here, code != "en",
                let word = Locale(identifier: "en").localizedString(forLanguageCode: code) {
                 moment.language = word
             }
-            moment.era = most(notes.compactMap(\.era), share: 0.5)
+            moment.era = most(notes.compactMap(\.era), share: Self.share)
             return moment
         }
+
+        /// How many of the known songs a genre, language or decade must cover to be in the name.
+        static let share = 0.65
+        /// A mood is looser (songs carry two or three): still the one most of them have.
+        static let moodShare = 0.4
     }
 
     // MARK: Put together
@@ -123,10 +136,13 @@ enum MixNames {
         return all.min { (order.lastIndex(of: $0.lowercased()) ?? -1) < (order.lastIndex(of: $1.lowercased()) ?? -1) } ?? "Your \(moment.part.capitalized)"
     }
 
-    private static func spelled(_ genre: String) -> String {
-        let kept = ["j-pop": "J-Pop", "k-pop": "K-Pop", "r&b": "R&B", "edm": "EDM", "lo-fi": "Lo-Fi", "hip-hop": "Hip-Hop", "rnb": "R&B"]
-        return kept[genre.lowercased()] ?? genre.capitalized
-    }
+    private static let kept = ["j-pop": "J-Pop", "k-pop": "K-Pop", "r&b": "R&B", "edm": "EDM", "lo-fi": "Lo-Fi", "hip-hop": "Hip-Hop", "rnb": "R&B"]
+
+    /// As it's said in a name ("J-Pop", "Synth-Pop").
+    static func spelled(_ genre: String) -> String { kept[genre.lowercased()] ?? genre.capitalized }
+
+    /// As it's said in a sentence ("J-Pop", "classical").
+    static func said(_ genre: String) -> String { kept[genre.lowercased()] ?? genre.lowercased() }
 
     private static let longest = 24
 

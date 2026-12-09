@@ -139,10 +139,16 @@ enum TakeoutImporter {
         let playlistIndex = files.first { $0.lastPathComponent.lowercased() == "playlists.csv" }
         if !playlistFiles.isEmpty || playlistIndex != nil { found = true }
         var exportedLists: Set<String> = []
+        let descriptions = playlistIndex.flatMap(playlistDescriptions(in:)) ?? [:]
         for (index, file) in playlistFiles.enumerated() {
             step("Playlist \(index + 1) of \(playlistFiles.count)…")
             if let id = importPlaylist(from: file, into: context, profile: profile, previous: previous, snapshot: &snapshot, result: &result) {
                 exportedLists.insert(id)
+                // Its description on YouTube, when it has none here yet.
+                if id.hasPrefix(importedPrefix), let about = descriptions[playlistTitle(of: file).lowercased()],
+                   let list = fetchPlaylist(id, profile: profile, in: context), list.takesSourceAbout {
+                    list.about = about
+                }
             }
         }
         if let playlistIndex, let titles = playlistTitles(in: playlistIndex) {
@@ -456,6 +462,20 @@ enum TakeoutImporter {
         return Set(rows.dropFirst().compactMap { row in
             row.count > column ? row[column].trimmingCharacters(in: .whitespaces).lowercased() : nil
         })
+    }
+
+    /// Each playlist's description in YouTube's list of playlists, by its title (lowercased). Only
+    /// those that have one.
+    private static func playlistDescriptions(in file: URL) -> [String: String]? {
+        guard let rows = csvRows(file), let header = rows.first,
+              let titleColumn = column(in: header, where: { $0.contains("title") && !$0.contains("language") }),
+              let aboutColumn = column(in: header, where: { $0.contains("description") && !$0.contains("language") }) else { return nil }
+        var found: [String: String] = [:]
+        for row in rows.dropFirst() where row.count > max(titleColumn, aboutColumn) {
+            let about = row[aboutColumn].trimmingCharacters(in: .whitespacesAndNewlines)
+            if !about.isEmpty { found[row[titleColumn].trimmingCharacters(in: .whitespaces).lowercased()] = about }
+        }
+        return found
     }
 
     private static func fetchPlaylist(_ id: String, profile: String, in context: ModelContext) -> Playlist? {

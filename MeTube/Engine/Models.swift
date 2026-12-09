@@ -322,6 +322,8 @@ struct YouTubePlaylist: Codable {
     let videos: [VideoSummary]
     /// "41 videos" (all of them, when only some were fetched).
     var videoCount: String? = nil
+    /// What its maker wrote about it (from engines before it, nil).
+    var description: String? = nil
 
     /// The playlist ID in a YouTube link ("…?list=PL…"), or a bare ID.
     static func id(from text: String) -> String? {

@@ -226,10 +226,14 @@ if (!g.AbortController) {
 }
 
 class Body {
-  _bytes(){ return this._body ?? new Uint8Array(0); }
+  // Text stays text until its bytes are asked for (they seldom are).
+  _bytes(){
+    if (this._body == null && this._text != null) this._body = toBytes(this._text);
+    return this._body ?? new Uint8Array(0);
+  }
   get bodyUsed() { return false; }
   async arrayBuffer() { return this._bytes().slice().buffer; }
-  async text() { return new g.TextDecoder().decode(this._bytes()); }
+  async text() { return this._text ?? new g.TextDecoder().decode(this._bytes()); }
   async json() { return JSON.parse(await this.text()); }
   async blob() { return new g.Blob([this._bytes()]); }
 }
@@ -257,7 +261,8 @@ if (!g.Response) {
   g.Response = class Response extends Body {
     constructor(body = null, init = {}) {
       super();
-      this._body = body == null ? null : toBytes(body);
+      if (typeof body === 'string') this._text = body;
+      this._body = body == null || this._text != null ? null : toBytes(body);
       this.status = init.status ?? 200;
       this.statusText = init.statusText ?? '';
       this.headers = new g.Headers(init.headers);
@@ -266,7 +271,7 @@ if (!g.Response) {
       this.redirected = false;
     }
     get ok() { return this.status >= 200 && this.status < 300; }
-    get body() { return this._body; }
-    clone() { const r = new Response(this._body, this); r.url = this.url; return r; }
+    get body() { return this._text != null ? this._bytes() : this._body; }
+    clone() { const r = new Response(this._text ?? this._body, this); r.url = this.url; return r; }
   };
 }

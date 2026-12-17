@@ -173,8 +173,8 @@ struct LibraryBackup: Sendable {
     /// except what belongs to one device.
     private static let settingPrefixes = ["playback.", "content.", "display.", "sponsorBlock.", "notify.", "feed.hideWatched",
                                           "intelligence.", "personalisation.", "watchLog.enabled", "recap.", "autoplay", "downloads.", "data.saver",
-                                          "network.", "home.continueStill", "pickForMe.", "search.recent"]
-    private static let devicePrefixes = ["playback.volume", "downloads.activityBatch", "recap.window.", "pickForMe.moodWords", "notify.watching."]
+                                          "network.", "home.continueStill", "home.topPicks", "home.continueWatching", "home.continueListening", "pickForMe.", "search.recent"]
+    private static let devicePrefixes = ["playback.volume", "downloads.activityBatch", "recap.window.", "pickForMe.moodWords", "notify.watching.", "notify.thisDevice"]
 
     static func isBackedUpSetting(_ key: String) -> Bool {
         !devicePrefixes.contains { key.hasPrefix($0) } && settingPrefixes.contains { key.hasPrefix($0) }
@@ -197,6 +197,7 @@ struct LibraryBackup: Sendable {
         EncryptedDNS.shared.provider = defaults.string(forKey: EncryptedDNS.providerKey).flatMap(EncryptedDNS.Provider.init) ?? .off
         PlayQueue.shared.autoplay = defaults.object(forKey: "autoplay") as? Bool ?? true
         RecentSearches.shared.profileChanged()
+        HomeRows.shared.reload()
         #if !os(tvOS)
         DownloadManager.shared.autoTidy = defaults.bool(forKey: "downloads.autoTidy")
         // (Allowed on the device it was made on; here it has to be asked for.)
@@ -693,7 +694,7 @@ extension LibraryMaintenance {
         } catch let error as LibraryBackup.BackupError {
             throw error
         } catch {
-            Log.library.error("Backup couldn't be read: \(error.localizedDescription, privacy: .public)")
+            Log.library.error("Backup couldn't be read: \(error.logged, privacy: .public)")
             throw LibraryBackup.BackupError.notABackup
         }
         var result = LibraryBackup.Result()

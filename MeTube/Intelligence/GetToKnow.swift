@@ -110,8 +110,12 @@ final class GetToKnow {
         #endif
     }
 
+    /// The run under way was asked for just now, rather than carried on by itself.
+    @ObservationIgnored private var isAsked = false
+
     private func begin(asked: Bool) {
         guard task == nil, TasteProfile.isEnabled else { return }
+        isAsked = asked
         ReadingTrail.add(asked ? "started" : "carried on")
         let profile = Profiles.currentId
         stoppedEarly = false
@@ -319,13 +323,18 @@ final class GetToKnow {
             while !Task.isCancelled, [.serious, .critical].contains(process.thermalState) { try? await Task.sleep(for: .seconds(10)) }
             isResting = false
         }
+        // Carried on by itself: never beside a video or a song. (One asked for just now goes on, gently.)
+        while !Task.isCancelled, !isAsked, PlaybackSession.anythingPlaying {
+            isResting = true
+            try? await Task.sleep(for: .seconds(10))
+        }
         #if !os(macOS)
         // Not in Low Power Mode: the battery was asked to be spared.
         while !Task.isCancelled, process.isLowPowerModeEnabled {
             isResting = true
             try? await Task.sleep(for: .seconds(10))
         }
-        // Beside a video, at a gentler pace, and not at all once that has warmed it. (A Mac has room for both.)
+        // (See above for one carried on by itself.) Beside a video, at a gentler pace, and not at all once that has warmed it. (A Mac has room for both.)
         if PlaybackSession.anythingPlaying {
             try? await Task.sleep(for: .seconds(2))
             while !Task.isCancelled, PlaybackSession.anythingPlaying, process.thermalState != .nominal {
@@ -443,11 +452,7 @@ final class GetToKnow {
     func erase(_ profile: String) async {
         stop()
         TasteProfile.erase(profile)
-        AppleMusicLibrary.forget(profile)
-        MusicMixModel.shared.forget()
-        TasteNearby.forget(profile)
-        Interests.forget(profile: profile)
-        if profile == Profiles.currentId { TopPicksModel.shared.forget() }
+        TasteSync.forgetMade(profile)
         let library = await LibraryMaintenance.background()
         await library.eraseTaste(profile: profile)
         // Told to the other devices: what they hold from before is forgotten too.

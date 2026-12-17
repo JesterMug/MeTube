@@ -61,7 +61,7 @@ enum PlaylistLengths {
                 group.addTask {
                     try? await Task.sleep(for: .milliseconds(200))
                     guard !Task.isCancelled else { return (id, .some(nil)) }
-                    return (id, try? await YouTubeEngine.shared.duration(id))
+                    return (id, try? await YouTubeEngine.shared.quietly({ try await $0.duration(id) }))
                 }
             }
             ask()

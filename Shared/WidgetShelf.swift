@@ -128,6 +128,17 @@ struct WidgetShelf: Codable, Equatable {
     }
     #endif
 
+    /// The same, whatever how far through each video is.
+    var withoutProgress: WidgetShelf {
+        func still(_ videos: [Video]) -> [Video] { videos.map { var video = $0; video.progress = nil; return video } }
+        var shelf = self
+        shelf.continueWatching = still(continueWatching)
+        shelf.watchLater = still(watchLater)
+        shelf.topPicks = still(topPicks)
+        shelf.latest = still(latest)
+        return shelf
+    }
+
     /// Widget kinds, for reloading one at a time.
     enum Kind {
         static let continueWatching = "ContinueWatching"
@@ -142,6 +153,7 @@ struct WidgetShelf: Codable, Equatable {
 ///
 ///     kotube://watch?v=ID          a video
 ///     kotube://continue            the most recent unfinished video
+///     kotube://watch?v=ID&t=90     a video from a moment in it
 ///     kotube://watch-later         Watch Later from the top
 ///     kotube://liked               Liked videos from the top
 ///     kotube://search?q=QUERY      search (empty: the search field)
@@ -151,7 +163,8 @@ struct WidgetShelf: Codable, Equatable {
 ///     kotube://downloads           Downloads
 ///     kotube://channel?id=ID       a channel's page
 enum DeepLink: Equatable, Sendable {
-    case video(id: String, title: String?)
+    /// `at`: the moment to start from, in seconds (a link's `t=`).
+    case video(id: String, title: String?, at: Double? = nil)
     case continueWatching
     case watchLater(shuffled: Bool)
     case liked(shuffled: Bool)
@@ -181,7 +194,7 @@ enum DeepLink: Equatable, Sendable {
             case "watch":
                 // Any app can open these links: only a well-formed video ID, and a title of sane length.
                 guard let id = query("v"), Self.isVideoId(id) else { return nil }
-                self = .video(id: id, title: query("title").map { String($0.prefix(200)) })
+                self = .video(id: id, title: query("title").map { String($0.prefix(200)) }, at: Self.startTime(in: url.absoluteString))
             case "continue": self = .continueWatching
             case "watch-later": self = .watchLater(shuffled: shuffled)
             case "liked": self = .liked(shuffled: shuffled)
@@ -198,7 +211,7 @@ enum DeepLink: Equatable, Sendable {
             }
         } else if let id = Self.youTubeVideoId(in: url.absoluteString) {
             // A YouTube link handed to the app (Shortcuts, Open in KoTube).
-            self = .video(id: id, title: nil)
+            self = .video(id: id, title: nil, at: Self.startTime(in: url.absoluteString))
         } else {
             return nil
         }
@@ -208,9 +221,10 @@ enum DeepLink: Equatable, Sendable {
         var components = URLComponents()
         components.scheme = Self.scheme
         switch self {
-        case .video(let id, let title):
+        case .video(let id, let title, let start):
             components.host = "watch"
             components.queryItems = [URLQueryItem(name: "v", value: id)] + (title.map { [URLQueryItem(name: "title", value: $0)] } ?? [])
+                + (start.map { [URLQueryItem(name: "t", value: String(Int($0)))] } ?? [])
         case .continueWatching:
             components.host = "continue"
         case .watchLater(let shuffled):
@@ -238,6 +252,21 @@ enum DeepLink: Equatable, Sendable {
             components.host = "downloads"
         }
         return components.url ?? URL(fileURLWithPath: "/")
+    }
+
+    /// The moment a link starts at (`t=90`, `t=1m30s`, `start=90`, `#t=90`), in seconds; nil without one.
+    static func startTime(in text: String) -> Double? {
+        guard let components = URLComponents(string: text.trimmingCharacters(in: .whitespacesAndNewlines)) else { return nil }
+        let fragment = components.fragment.flatMap { $0.hasPrefix("t=") ? String($0.dropFirst(2)) : nil }
+        guard let written = (components.queryItems?.first { $0.name == "t" || $0.name == "start" }?.value ?? fragment)?.lowercased(),
+              written.wholeMatch(of: /(\d{1,6}s?)|((\d{1,3}h)?(\d{1,4}m)?(\d{1,5}s)?)/) != nil else { return nil }
+        var total = 0.0, number = ""
+        for character in written + "s" {
+            if character.isNumber { number.append(character); continue }
+            total += (Double(number) ?? 0) * (character == "h" ? 3600 : character == "m" ? 60 : 1)
+            number = ""
+        }
+        return total > 0 ? total : nil
     }
 
     /// The video in a YouTube link: youtube.com/watch?v=, youtu.be/, /shorts/, /live/, /embed/, or a bare ID.

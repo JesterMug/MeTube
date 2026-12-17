@@ -85,7 +85,7 @@ final class DownloadShrinker {
             } catch is CancellationError {
                 return  // another time
             } catch {
-                Log.playback.notice("download kept as it is: \(error.localizedDescription, privacy: .public)")
+                Log.playback.notice("download kept as it is: \(error.logged, privacy: .public)")
                 DownloadManager.shared.shrunk(item.id, to: nil)
             }
             try? await Task.sleep(for: .seconds(5))

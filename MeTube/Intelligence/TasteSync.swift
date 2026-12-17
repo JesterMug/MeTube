@@ -25,6 +25,20 @@ enum TasteSync {
         period == signalsPeriod || period == mixRemovedPeriod || period == checksPeriod || period == heardPeriod || notePeriods.contains(period)
     }
 
+    /// What this device made of a profile's watching and keeps beside the library: its topics, mixes, songs
+    /// and what's near them. With an erase here or on another device, and a profile reset or deleted.
+    static func forgetMade(_ profile: String) {
+        Interests.forget(profile: profile)
+        TasteNearby.forget(profile)
+        AppleMusicLibrary.forget(profile)
+        MusicMixModel.forgetKept(profile)
+        Task { @MainActor in
+            guard profile == Profiles.currentId else { return }
+            MusicMixModel.shared.forget()
+            TopPicksModel.shared.forget()
+        }
+    }
+
     private static let shards = 12
     /// The same on every device (Swift's own hashes aren't).
     static func shard(_ id: String) -> Int { id.utf8.reduce(0) { ($0 &* 31 &+ Int($1)) % 100_003 } % shards }
@@ -151,7 +165,10 @@ extension LibraryMaintenance {
     /// Both ways: what other devices were told is learned here, and what was said here is told to them.
     func syncSignals(profile: String) {
         let theirs = tasteNote(TasteSync.signalsPeriod, profile).flatMap { try? JSONDecoder().decode(TasteSignals.Store.self, from: $0.payload) }
+        let before = TasteSignals.load(profile).erased
         let merged = TasteSignals.merge(theirs, profile: profile)
+        // Erased on another device: what this one made of the same watching goes too.
+        if let erased = merged.erased, before.map({ $0 < erased }) ?? true { TasteSync.forgetMade(profile) }
         guard !merged.isEmpty else { return }
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys

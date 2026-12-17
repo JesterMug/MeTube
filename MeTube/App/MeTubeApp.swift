@@ -17,10 +17,12 @@ struct MeTubeApp: App {
     #endif
     private let container = LibraryStore.shared
     @State private var feed = FeedModel()
-    @State private var appState = AppState()
-    @State private var reportedOpenProblem = false
 
     init() {
+        SpeedLog.start()
+        #if os(macOS)
+        SavedWindows.openOneIfNoneCameBack()
+        #endif
         #if DEBUG
         setvbuf(stdout, nil, _IOLBF, 0)  // line-buffer logs even when redirected to a file
         // Developer checks (`--engine-check` and friends), not part of release builds.
@@ -53,9 +55,17 @@ struct MeTubeApp: App {
     }
 
     @Environment(\.scenePhase) private var scenePhase
+    #if os(macOS)
+    @Environment(\.openWindow) private var openWindow
+    #endif
 
     var body: some Scene {
-        WindowGroup {
+        #if os(macOS)
+        let _ = SavedWindows.open = { openWindow(id: "main") }
+        #endif
+        // Named, or the system knows its saved windows by the exact type of what's inside: an update that
+        // changed that type left it restoring a window that no longer existed, and the Mac opened none.
+        WindowGroup(id: "main") {
             RootView()
                 // Another profile: every page is rebuilt with that profile's library.
                 // (And the same profile emptied: see `ProfileState.resets`.)
@@ -71,39 +81,12 @@ struct MeTubeApp: App {
                 .frame(minWidth: 860, minHeight: 560)
                 #endif
                 .environment(feed)
-                .environment(appState)
+                .modifier(OwnWindowState())
                 // Up Next adds new uploads from your channels on what's playing.
                 .onChange(of: feed.videos, initial: true) { _, videos in AutoplayMemory.shared.feed = videos }
-                .task { await watchForSyncedChanges() }
-                .task {
-                    // The library couldn't be opened as it was: say so, once, now the window is up.
-                    if let problem = LibraryStore.openProblem, !reportedOpenProblem {
-                        reportedOpenProblem = true
-                        appState.alert = .init(title: problem.title, message: problem.message)
-                    }
-                }
-                .task { await SharePlayModel.shared.observeSessions() }
-                .task {
-                    EngineUpdater.shared.start()
-                    EnginePack.refreshInBackground()
-                }
-                .task { HLSSource.prepare(); VideoNotes.prepare() }
-                #if !os(tvOS)
-                // Others' changes to shared playlists arrive as they're made.
-                .task { SharedPlaylists.shared.listenForChanges() }
-                #endif
-                // Where videos were left on the other devices, in seconds (see `NowWatching`).
-                // The settings that are about you, the same on all your devices.
-                .task {
-                    SyncedSettings.start()
-                    DeviceVersions.announce()
-                }
-                .task {
-                    NowWatching.shared.listenForChanges()
-                    await NowWatching.shared.refresh()
-                }
+                .task { startOnce() }
                 .onChange(of: scenePhase) { _, phase in
-                    if phase == .active { Task { await NowWatching.shared.refresh() } }
+                    if phase == .active { Task { await NowWatching.shared.refresh() } } else { WidgetShelfWriter.catchUp() }
                 }
         }
         .modelContainer(container)
@@ -124,32 +107,16 @@ struct MeTubeApp: App {
         .defaultSize(width: 1380, height: 880)
         .commands {
             // Every toolbar action is also reachable from the menu bar (HIG: toolbars).
-            CommandGroup(after: .newItem) {
-                Button("New Playlist…") { appState.requestNewPlaylist(adding: nil) }
-                    .keyboardShortcut("n", modifiers: [.command, .shift])
-            }
-            CommandMenu("Library") {
-                Button("Go To…") { appState.showPalette = true }
-                    .keyboardShortcut("k")
-                Divider()
-                Button("Refresh") { appState.requestFeedRefresh() }
-                    .keyboardShortcut("r")
-                Divider()
-                Button("Import from FreeTube…") { appState.importFromFreeTube(into: container.mainContext) }
-                Button("Import from YouTube (Google Takeout)…") { appState.chooseTakeout(into: container.mainContext) }
-                Divider()
-                Button("Back Up Library…") { appState.chooseBackupDestination() }
-                Button("Restore from Backup…") { appState.chooseBackupToRestore() }
-            }
+            LibraryCommands()
             // Single-key shortcuts (Space, J/K/L, arrows) work on the watch page itself; menu items use
             // modifiers so they never steal keys from the search field.
             CommandMenu("Playback") {
-                Button("Play/Pause") { PlaybackSession.current?.togglePlayPause() }
+                Button("Play/Pause") { NowPlaying.shared.playing?.togglePlayPause() }
                     .keyboardShortcut("k", modifiers: [.command, .option])
                 Divider()
-                Button("Back 10 Seconds") { PlaybackSession.current?.skip(by: -10) }
+                Button("Back 10 Seconds") { NowPlaying.shared.playing?.skip(by: -10) }
                     .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
-                Button("Forward 10 Seconds") { PlaybackSession.current?.skip(by: 10) }
+                Button("Forward 10 Seconds") { NowPlaying.shared.playing?.skip(by: 10) }
                     .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
                 Button("Previous Chapter") { PlaybackSession.current?.previousChapter() }
                     .keyboardShortcut("[", modifiers: [.command, .option])
@@ -160,10 +127,12 @@ struct MeTubeApp: App {
                     .keyboardShortcut("t", modifiers: [.command, .option])
                 Button("Full Screen") { PlaybackSession.current?.perform(.fullScreen) }
                     .keyboardShortcut("f", modifiers: [.command, .control])
-                Button("Picture in Picture") { PlaybackSession.current?.perform(.pictureInPicture) }
+                Button("Picture in Picture") {
+                    if let embedded = NowPlaying.shared.playing as? EmbeddedPlayback { embedded.togglePictureInPicture() } else { PlaybackSession.current?.perform(.pictureInPicture) }
+                }
                     .keyboardShortcut("i", modifiers: [.command, .option])
                 Button("Captions") { PlaybackSession.current?.toggleCaptions() }
-                Button("Mute") { PlaybackSession.current?.toggleMute() }
+                Button("Mute") { NowPlaying.shared.playing?.toggleMute() }
                     .keyboardShortcut("m", modifiers: [.command, .option])
                 Divider()
                 Button("Keyboard Shortcuts") { PlaybackSession.current?.perform(.help) }
@@ -178,14 +147,39 @@ struct MeTubeApp: App {
         #endif
         #if os(macOS)
         Settings {
-            // A separate window: it gets the same shared state as the main window, or views asking for it crash.
-            SettingsView()
+            // A separate window: it needs the state the other windows have, or views asking for it crash.
+            SettingsWindow()
                 .modelContainer(container)
                 .environment(feed)
-                .environment(appState)
                 .modifier(AppearanceModifier())
         }
         #endif
+    }
+
+    private static var isStarted = false
+
+    /// What the app does whatever its windows show, begun with the first of them. (Each window began it all
+    /// again, the look through the whole library included, and closing the first one ended its share.)
+    @MainActor
+    private func startOnce() {
+        guard !Self.isStarted else { return }
+        Self.isStarted = true
+        Task { await watchForSyncedChanges() }
+        Task { await SharePlayModel.shared.observeSessions() }
+        EngineUpdater.shared.start()
+        EnginePack.refreshInBackground()
+        HLSSource.prepare()
+        VideoNotes.prepare()
+        #if !os(tvOS)
+        // Others' changes to shared playlists arrive as they're made.
+        SharedPlaylists.shared.listenForChanges()
+        #endif
+        // The settings that are about you, the same on all your devices.
+        SyncedSettings.start()
+        DeviceVersions.announce()
+        // Where videos were left on the other devices, in seconds (see `NowWatching`).
+        NowWatching.shared.listenForChanges()
+        Task { await NowWatching.shared.refresh() }
     }
 
     /// Merge duplicate channels/videos now and whenever iCloud brings in changes from another device.
@@ -249,9 +243,12 @@ struct MeTubeApp: App {
     }
 }
 
-/// App-wide UI state that isn't tied to one screen.
+/// A window's UI state that isn't tied to one screen (see `OwnWindowState`).
 @MainActor @Observable
 final class AppState {
+    /// The window in front: where menus act and links open.
+    static weak var front: AppState?
+
     var alert: AlertMessage?
     /// Why a video was picked, being asked.
     var whyThis: WhyThis?
@@ -297,6 +294,8 @@ final class AppState {
     /// Mac: the window went full screen for the player (it wasn't already), so leaving the player's
     /// full screen leaves the window's too. A window made full screen with its green button stays so.
     var windowFullScreenForPlayer = false
+    /// What the open sidebar takes of the page's width, for what's centred over the page.
+    var sidebarRoom: CGFloat = 0
     /// Mac: the player has the window to itself (full screen, or theatre while a video is showing).
     var hidesSidebar: Bool { playerFullScreen || (theatreMode && immersiveScreens > 0) }
     /// A page to open (from a menu, where links don't work): pushed on Home, or the Mac's stack.
@@ -325,12 +324,21 @@ final class AppState {
 
     #if !os(tvOS)
     /// What the library is busy with ("Importing…"), shown in Settings; one thing at a time.
-    private(set) var libraryWork: String?
+    private(set) var libraryWork: String? {
+        get { LibraryActivity.shared.work }
+        set { LibraryActivity.shared.work = newValue }
+    }
     /// How far along it is (0...1), when that's known.
-    private(set) var libraryProgress: Double?
+    private(set) var libraryProgress: Double? {
+        get { LibraryActivity.shared.progress }
+        set { LibraryActivity.shared.progress = newValue }
+    }
     /// After an import: titles still being fetched for playlist videos ("Fetching titles: 120 of 1,369").
     /// The app is fully usable meanwhile; shown so the blank titles are explained.
-    private(set) var titlesWork: (done: Int, total: Int)?
+    private(set) var titlesWork: (done: Int, total: Int)? {
+        get { LibraryActivity.shared.titles }
+        set { LibraryActivity.shared.titles = newValue }
+    }
 
     /// Imports a Google Takeout export (folder, or a .zip on the Mac) on the background worker, then
     /// fills in missing titles and channel pictures.

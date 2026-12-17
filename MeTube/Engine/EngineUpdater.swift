@@ -4,9 +4,9 @@ import os
 /// Keeps youtubei.js current from inside the app, on every device, with no rebuild:
 /// at launch and every 12 hours it asks npm for the latest release. A newer one is downloaded,
 /// checked against npm's SHA-512, and tested against live YouTube in a separate engine
-/// (search, a stream that plays past the first minute, watch page, channel). Only if every
-/// check passes does the app switch to it; otherwise it keeps the working version and won't
-/// retry that release for a day. The built-in copy is always there as a fallback.
+/// (search, a stream that plays past the first minute, watch page, channel, comments, playlists…).
+/// Only if it can do all the running version can does the app switch to it; otherwise it keeps the
+/// working version and won't retry that release for a day. One that stops working later is given up too. The built-in copy is always there as a fallback.
 @MainActor @Observable
 final class EngineUpdater {
     static let shared = EngineUpdater()
@@ -29,13 +29,26 @@ final class EngineUpdater {
             running = await YouTubeEngine.shared.library()
             try? await Task.sleep(for: .seconds(15))  // let the first screen load first
             while !Task.isCancelled {
-                if (lastChecked.map { Date.now.timeIntervalSince($0) > 12 * 3600 }) ?? true {
-                    await check()
-                }
+                // (Never checked: counted from when it first wanted to.)
+                if UserDefaults.standard.object(forKey: Self.wantedKey) == nil { UserDefaults.standard.set(Date.now.timeIntervalSince1970, forKey: Self.wantedKey) }
+                let wanted = Date.now.timeIntervalSince1970 - UserDefaults.standard.double(forKey: Self.wantedKey)
+                if Self.isDue(since: lastChecked.map { Date.now.timeIntervalSince($0) }, wanted: wanted, isMobile: Connection.shared.isMobile, isLowData: Connection.shared.isLowData) { await check() }
+                await stepBackIfBroken()
                 try? await Task.sleep(for: .seconds(3600))
             }
         }
     }
+
+    /// Twice a day. Never by itself in Low Data Mode, and over mobile data only once a week has gone by
+    /// without Wi-Fi: YouTube's changes reach everyone, and a player that no longer works costs more than
+    /// the few megabytes an update takes.
+    nonisolated static func isDue(since checked: TimeInterval?, wanted: TimeInterval, isMobile: Bool, isLowData: Bool) -> Bool {
+        guard !isLowData else { return false }
+        if isMobile { return (checked ?? wanted) > 7 * 86_400 }
+        return (checked ?? .infinity) > 12 * 3600
+    }
+
+    private static let wantedKey = "engineUpdate.wantedSince"
 
     /// Check now (Settings › Check for Update). With `version`, try that exact release (debug/testing).
     /// `asked`: by hand, so a release that was turned down (Use Built-In Version) may be taken again.
@@ -90,11 +103,18 @@ final class EngineUpdater {
             defer { try? FileManager.default.removeItem(at: candidateURL) }
 
             let candidate = EngineLibrary(version: release.version, url: candidateURL, isBuiltIn: false)
-            let failures = await EngineSelfTest.run(YouTubeEngine(library: candidate), expecting: release.version)
+            var failures = await EngineSelfTest.run(YouTubeEngine(library: candidate), expecting: release.version)
+            // Something the running version can't do either (YouTube away, or changed under both) isn't
+            // held against the new one, unless it's what KoTube can't do without.
+            if !failures.isEmpty, !failures.contains(where: \.isEssential), let running {
+                let same = await EngineSelfTest.run(YouTubeEngine(library: running), expecting: running.version)
+                failures = EngineSelfTest.broken(by: failures, before: same)
+            }
             guard failures.isEmpty else {
-                State.reject(release.version, reason: failures.joined(separator: "; "))
-                message = "youtubei.js \(release.version) failed: \(failures.first ?? "")"
-                log("rejected \(release.version): \(failures.joined(separator: "; "))")
+                let reason = failures.map(\.description).joined(separator: "; ")
+                State.reject(release.version, reason: reason)
+                message = "youtubei.js \(release.version) failed: \(failures[0])"
+                log("rejected \(release.version): \(reason)")
                 return
             }
 
@@ -117,6 +137,34 @@ final class EngineUpdater {
             message = "Couldn't check for updates: \(error.localizedDescription)"
             log("check failed: \(error.localizedDescription)")
         }
+    }
+
+    @ObservationIgnored private var lastLookedInto = Date.distantPast
+
+    /// Parts of YouTube keep failing on a downloaded release that passed its checks: it's checked again
+    /// beside the version it replaced, and given up when that one still works.
+    func stepBackIfBroken() async {
+        // (Checking plays videos' openings: not over mobile data or in Low Data Mode.)
+        guard !isChecking, let active = running, !active.isBuiltIn, !active.isPack, Connection.isUp, !Connection.shared.isMobile, !Connection.shared.isLowData, EngineHealth.shared.looksBroken,
+              Date.now.timeIntervalSince(lastLookedInto) > 6 * 3600 else { return }
+        isChecking = true
+        defer { isChecking = false }
+        lastLookedInto = .now
+        var without = State.load()
+        without.activeVersion = nil
+        guard let before = EngineLibrary.preferred(state: without), before != active else { return }
+        let failures = await EngineSelfTest.run(YouTubeEngine(library: active), expecting: active.version)
+        guard !failures.isEmpty else { return EngineHealth.shared.forget() }
+        let same = await EngineSelfTest.run(YouTubeEngine(library: before), expecting: before.version)
+        let broken = EngineSelfTest.broken(by: failures, before: same)
+        guard !broken.isEmpty else { return log("\(active.version) and \(before.version) fail alike") }
+        let reason = broken.map(\.description).joined(separator: "; ")
+        State.reject(active.version, reason: reason)
+        YouTubeEngine.shared.reload(with: before)
+        EngineHealth.shared.forget()
+        running = before
+        message = "youtubei.js \(active.version) stopped working. Using \(before.version)."
+        log("stepped back from \(active.version) to \(before.version): \(reason)")
     }
 
     /// Settings › Check for Update: youtubei.js releases, then the engine pack from Apple.
@@ -147,7 +195,7 @@ final class EngineUpdater {
         }
     }
 
-    private func log(_ text: String) { Log.engine.info("update: \(text, privacy: .public)") }
+    private func log(_ text: String) { Log.engine.info("update: \(Log.clean(text), privacy: .public)") }
 
     // MARK: Persistent state (per device)
 
@@ -194,23 +242,51 @@ final class EngineUpdater {
 
 /// The checks a youtubei.js release must pass before the app switches to it. Returns failure messages.
 enum EngineSelfTest {
-    static func run(_ engine: YouTubeEngine, expecting version: String) async -> [String] {
-        var failures: [String] = []
+    struct Failure: Sendable, Equatable, CustomStringConvertible {
+        var part: String
+        var why: String
+        /// Finding and playing videos: a release that can't is never taken.
+        var isEssential: Bool { ["load", "search", "playback"].contains(part) }
+        var description: String { part == "load" ? why : "\(part): \(why)" }
+    }
+
+    /// What one version can't do that the other still can.
+    static func broken(by failures: [Failure], before: [Failure]) -> [Failure] {
+        let parts = Set(before.map(\.part))
+        // (The other doesn't even load, or can't search: it says nothing of the rest.)
+        guard !before.contains(where: { $0.part == "load" || $0.part == "search" }) else { return failures.filter(\.isEssential).filter { !parts.contains($0.part) } }
+        return failures.filter { !parts.contains($0.part) }
+    }
+
+    static func run(_ engine: YouTubeEngine, expecting version: String) async -> [Failure] {
+        var failures: [Failure] = []
         // Make sure the engine really loaded this release before testing it.
         guard let loaded = await engine.library(), loaded.version == version else {
-            return ["youtubei.js \(version) didn't load"]
+            return [Failure(part: "load", why: "youtubei.js \(version) didn't load")]
         }
         func check(_ name: String, _ body: () async throws -> Void) async {
-            do { try await body() } catch { failures.append("\(name): \(error.localizedDescription)") }
+            do { try await body() } catch { failures.append(Failure(part: name, why: error.localizedDescription)) }
         }
-        var first: VideoSummary?
+        /// Works for any of a few videos: one that's live, age-limited or just taken down says nothing about
+        /// the engine, and mustn't turn a good release away.
+        func check(_ name: String, any videos: [VideoSummary], _ body: (VideoSummary) async throws -> Void) async {
+            await check(name) {
+                var refusal: Error = URLError(.resourceUnavailable)
+                for video in videos {
+                    do { return try await body(video) } catch { refusal = error }
+                }
+                throw refusal
+            }
+        }
+        var tried: [VideoSummary] = []
         await check("search") {
             let results = try await engine.search("documentary").videos
-            first = results.first { $0.channelId != nil }
-            guard results.count > 5, first != nil else { throw URLError(.cannotParseResponse) }
+            // (With a length: a live one or a premiere has none.)
+            tried = Array(results.filter { $0.channelId?.hasPrefix("UC") == true && $0.duration?.contains(":") == true }.prefix(3))
+            guard results.count > 5, !tried.isEmpty else { throw URLError(.cannotParseResponse) }
         }
-        guard let video = first else { return failures }
-        await check("playback") {
+        guard !tried.isEmpty else { return failures }
+        await check("playback", any: tried) { video in
             let details = try await engine.video(video.id)
             let source = try HLSSource(details: details)
             guard let manifest = source.manifestURL else { throw URLError(.resourceUnavailable) }
@@ -224,15 +300,70 @@ enum EngineSelfTest {
             let (_, response) = try await PrivateNetwork.session.data(from: late)
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
         }
-        await check("watch page") {
+        await check("watch page", any: tried) { video in
             let extras = try await engine.watchExtras(video.id)
             guard !extras.related.isEmpty else { throw URLError(.cannotParseResponse) }
         }
-        await check("channel") {
+        await check("channel", any: tried) { video in
             guard let channel = video.channelId else { throw URLError(.cannotParseResponse) }
             let page = try await engine.channel(channel)
             guard !page.videos.isEmpty else { throw URLError(.cannotParseResponse) }
         }
+        await check("suggestions") {
+            guard try await !engine.searchSuggestions("documentary").isEmpty else { throw URLError(.cannotParseResponse) }
+        }
+        await check("comments", any: tried) { video in
+            // (A video can have its comments turned off: one with none is no failure, one that can't be read is.)
+            _ = try await engine.comments(video.id)
+        }
+        await check("playlist", any: tried) { video in
+            // Every channel's uploads are a playlist of their own.
+            guard let channel = video.channelId, channel.hasPrefix("UC") else { throw URLError(.cannotParseResponse) }
+            let uploads = try await engine.playlist("UU" + channel.dropFirst(2), limit: 20)
+            guard !uploads.videos.isEmpty else { throw URLError(.cannotParseResponse) }
+        }
+        await check("lengths", any: tried) { video in
+            guard let seconds = try await engine.duration(video.id), seconds > 0 else { throw URLError(.cannotParseResponse) }
+        }
         return failures
     }
+}
+
+/// Whether the running engine keeps failing at something, counted from its own answers.
+final class EngineHealth: Sendable {
+    static let shared = EngineHealth()
+
+    /// Failures in a row for each part of it, since that part last worked.
+    struct Tally: Sendable, Equatable {
+        private(set) var inARow: [String: Int] = [:]
+        static let many = 4
+
+        mutating func worked(_ part: String) { inARow[part] = nil }
+        mutating func failed(_ part: String) { inARow[part, default: 0] += 1 }
+        /// One video that can't be played says nothing: the same part, time after time, does.
+        var looksBroken: Bool { inARow.values.contains { $0 >= Self.many } }
+    }
+
+    private let tally = OSAllocatedUnfairLock(initialState: Tally())
+
+    /// Whether an error says something of the engine, and not of one video (private, removed, members only),
+    /// a list kept too long, or this connection (the bot check): an old playlist has many such in a row.
+    static func isEngines(_ error: Error) -> Bool {
+        guard [.refused, .stoppedPartWay].contains(PlaybackProblem(error, afterStreamFailure: false)) else { return false }
+        return error.localizedDescription.range(of: "list has expired|not a bot", options: [.regularExpression, .caseInsensitive]) == nil
+    }
+
+    func worked(_ part: String) { tally.withLock { $0.worked(part) } }
+    func failed(_ part: String) {
+        // (No connection: nothing to do with the engine.)
+        guard Connection.isUp else { return }
+        let isBroken = tally.withLock { tally in
+            tally.failed(part)
+            return tally.looksBroken
+        }
+        // (Each time, since it may be put off until there's Wi-Fi. It looks into it every six hours at most.)
+        if isBroken { Task { @MainActor in await EngineUpdater.shared.stepBackIfBroken() } }
+    }
+    func forget() { tally.withLock { $0 = Tally() } }
+    var looksBroken: Bool { tally.withLock { $0.looksBroken } }
 }

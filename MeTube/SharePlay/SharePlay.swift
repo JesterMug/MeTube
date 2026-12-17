@@ -103,7 +103,7 @@ final class SharePlayModel {
         let activity = WatchTogether(video)
         switch await activity.prepareForActivation() {
         case .activationPreferred:
-            do { _ = try await activity.activate() } catch { Log.sharePlay.error("activate failed: \(error.localizedDescription, privacy: .public)") }
+            do { _ = try await activity.activate() } catch { Log.sharePlay.error("activate failed: \(error.logged, privacy: .public)") }
         case .activationDisabled, .cancelled:
             break
         @unknown default:
@@ -139,7 +139,7 @@ final class SharePlayModel {
         joinTask?.cancel()
         coordinated = nil
         self.session = session
-        log.info("session received for \(session.activity.videoId, privacy: .public)")
+        log.info("session received for \(session.activity.videoId)")
 
         session.$state
             .receive(on: DispatchQueue.main)
@@ -212,7 +212,7 @@ final class SharePlayModel {
         coordinatorDelegate = delegate
         player.playbackCoordinator.delegate = delegate
         player.playbackCoordinator.coordinateWithSession(session)
-        log.info("coordinating \(session.activity.videoId, privacy: .public)")
+        log.info("coordinating \(session.activity.videoId)")
     }
 }
 

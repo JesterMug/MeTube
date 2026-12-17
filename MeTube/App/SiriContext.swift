@@ -295,7 +295,7 @@ enum LibraryIndex {
             if emptyingFirst { await empty() }
             try? await Task.sleep(for: delay)
             // Refilling never competes with a video for the chip; emptying didn't wait.
-            while !Task.isCancelled, PlaybackSession.current?.isPlaying == true { try? await Task.sleep(for: .seconds(30)) }
+            while !Task.isCancelled, PlaybackSession.anythingPlaying { try? await Task.sleep(for: .seconds(30)) }
             guard !Task.isCancelled else { return }
             await fill()
         }
@@ -311,7 +311,7 @@ enum LibraryIndex {
             try await index.deleteAppEntities(ofType: ChannelEntity.self)
             return true
         } catch {
-            Log.intelligence.error("spotlight: \(String(describing: error), privacy: .public)")
+            Log.intelligence.error("spotlight: \(error.logged, privacy: .public)")
             return false
         }
     }
@@ -336,7 +336,7 @@ enum LibraryIndex {
             guard current() else { return }
             UserDefaults.standard.set("\(profile)|\(Date.now.timeIntervalSince1970)", forKey: stampKey)
         } catch {
-            Log.intelligence.error("spotlight: \(String(describing: error), privacy: .public)")
+            Log.intelligence.error("spotlight: \(error.logged, privacy: .public)")
         }
     }
 }

@@ -52,7 +52,7 @@ final class PlayerLayerHost: NSObject, AVPictureInPictureControllerDelegate {
     /// Frames are kept only while the picture has somewhere to be shown.
     @ObservationIgnored private var keepsFrames = false
     @ObservationIgnored private var refreshing: Task<Void, Never>?
-    private static let imaging = CIContext()
+    nonisolated private static let imaging = CIContext()
 
     @ObservationIgnored private var readyObservation: NSKeyValueObservation?
     @ObservationIgnored private var pip: AVPictureInPictureController?
@@ -192,20 +192,34 @@ final class PlayerLayerHost: NSObject, AVPictureInPictureControllerDelegate {
         refreshing = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
-                self.refreshStill()
+                await self.refreshStill()
+                // (The Mac draws nothing from snapshots: there it only stands in for a moment as the
+                // picture changes place.)
+                #if os(macOS)
+                try? await Task.sleep(for: .seconds(2))
+                #else
                 try? await Task.sleep(for: .milliseconds(500))
+                #endif
             }
         }
     }
 
     /// Takes a new `still` while the video moves (or until there is one).
-    private func refreshStill() {
+    private func refreshStill() async {
         // Nothing to hand over in the background or while floating in Picture in Picture.
         #if os(iOS)
         guard UIApplication.shared.applicationState == .active else { return }
+        #else
+        // A window that's hidden, minimised or covered.
+        guard slots.contains(where: { $0.slot?.view?.window?.occlusionState.contains(.visible) == true }) else { return }
         #endif
         guard pip?.isPictureInPictureActive != true else { return }
-        guard hasPicture, let player = layer.player, player.rate != 0 || still == nil, let frame = captureStill() else { return }
+        guard hasPicture, let player = layer.player, player.rate != 0 || still == nil, let output,
+              let buffer = output.pixelBufferAndDisplayTime(forItemTime: output.itemTime(forHostTime: CACurrentMediaTime())).pixelBuffer else { return }
+        // Made into a picture off the main thread: twice a second, it's work that can hold up a scroll.
+        let frame = await Task.detached(priority: .utility) { Self.picture(of: buffer) }.value
+        // (Another video or stream has come meanwhile: that frame isn't its.)
+        guard let frame, self.output === output, keepsFrames else { return }
         still = frame
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -229,16 +243,13 @@ final class PlayerLayerHost: NSObject, AVPictureInPictureControllerDelegate {
         outputItem = item
     }
 
-    /// The frame on screen now, at most 640 points wide, if frames are being kept.
-    private func captureStill() -> CGImage? {
-        guard let output else { return nil }
-        let time = output.itemTime(forHostTime: CACurrentMediaTime())
-        guard let frame = output.pixelBufferAndDisplayTime(forItemTime: time).pixelBuffer else { return nil }
-        return frame.withUnsafeBuffer { buffer in
+    /// A frame as a picture, at most 640 points wide.
+    nonisolated private static func picture(of frame: CVReadOnlyPixelBuffer) -> CGImage? {
+        frame.withUnsafeBuffer { buffer in
             var image = CIImage(cvPixelBuffer: buffer)
             let scale = min(1, 640 / max(image.extent.width, 1))
             if scale < 1 { image = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale)) }
-            return Self.imaging.createCGImage(image, from: image.extent)
+            return imaging.createCGImage(image, from: image.extent)
         }
     }
 
@@ -331,11 +342,31 @@ final class PlayerLayerHost: NSObject, AVPictureInPictureControllerDelegate {
         pip = fresh
     }
 
-    var canTogglePictureInPicture: Bool { pip?.isPictureInPicturePossible ?? false }
+    /// Starts it, or ends it. False when it can't be started: the system can need a moment after the
+    /// picture has moved (or another controller, see `renewPictureInPicture`), so it's given that first.
+    func togglePictureInPicture() async -> Bool {
+        if let pip, pip.isPictureInPictureActive { pip.stopPictureInPicture(); return true }
+        if pip?.isPictureInPicturePossible != true {
+            renewPictureInPicture()
+            for _ in 0..<10 where pip?.isPictureInPicturePossible != true { try? await Task.sleep(for: .milliseconds(100)) }
+        }
+        guard let pip, pip.isPictureInPicturePossible else { return false }
+        failedToStart = false
+        pip.startPictureInPicture()
+        // (It says so shortly if it couldn't after all.)
+        for _ in 0..<10 where !pip.isPictureInPictureActive && !failedToStart { try? await Task.sleep(for: .milliseconds(100)) }
+        return !failedToStart
+    }
+    @ObservationIgnored private var failedToStart = false
 
-    func togglePictureInPicture() {
-        guard let pip else { return }
-        if pip.isPictureInPictureActive { pip.stopPictureInPicture() } else { pip.startPictureInPicture() }
+    nonisolated func pictureInPictureController(_ controller: AVPictureInPictureController, failedToStartPictureInPictureWithError error: any Error) {
+        Log.playback.error("picture in picture: \(error.logged, privacy: .public)")
+        MainActor.assumeIsolated { failedToStart = true }
+    }
+
+    /// Ends it, if it's there: its video has gone to YouTube's player, which the window can't show.
+    func endPictureInPicture() {
+        if let pip, pip.isPictureInPictureActive { pip.stopPictureInPicture() }
     }
 }
 

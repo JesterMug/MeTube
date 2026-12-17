@@ -527,7 +527,7 @@ enum VideoNotes {
 
     static func gather(_ id: String, title: String) async -> Gathered {
         let kind: VideoKind
-        do { kind = try await YouTubeEngine.shared.videoKind(id) } catch {
+        do { kind = try await YouTubeEngine.shared.quietly({ try await $0.videoKind(id) }) } catch {
             return Task.isCancelled || !Connection.isUp || error is CancellationError || error is URLError ? .later : .unreadable
         }
         var parts = ["Title: \((kind.title ?? title).prefix(140))"]
@@ -612,7 +612,7 @@ enum VideoNotes {
         if let picture { tries.insert((text, picture), at: 0) }
         for (words, shown) in tries {
             do { return .note(note(try await respond(words, picture: shown))) } catch {
-                Log.intelligence.notice("video note \(id, privacy: .private): \(String(describing: error).prefix(200), privacy: .public)")
+                Log.intelligence.notice("video note \(id, privacy: .private): \(error.logged, privacy: .public)")
                 if case LanguageModelError.rateLimited(let limit) = error { held.withLock { $0 = limit.resetDate } }
                 if isAway(error) {
                     // In the background the picture can be what isn't allowed: words alone, then.

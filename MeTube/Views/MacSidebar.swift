@@ -28,7 +28,7 @@ struct MacSplitView: View {
     /// The floating sidebar's state (each window its own).
     @State private var panel = FloatingSidebar()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private static let floatingWidth: CGFloat = 260
+    @Environment(\.appearsActive) private var appearsActive
 
     var body: some View {
         @Bindable var appState = appState
@@ -43,14 +43,17 @@ struct MacSplitView: View {
                 .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         }
         .environment(panel)
+        // A narrow window keeps more of itself for the page.
+        .onGeometryChange(for: Bool.self) { $0.size.width < MacSidebarStyle.narrowWindow } action: { panel.isNarrow = $0 }
         .onAppear { panel.toggle = toggleFloatingSidebar }
         .overlay(alignment: .topLeading) { morphingSidebar }
+        .onChange(of: panel.isBeside(appState) ? panel.pageRoom : 0, initial: true) { _, room in appState.sidebarRoom = room }
         .onChange(of: selection) { closeFloatingSidebar() }
         .onChange(of: feedPath) { closeFloatingSidebar() }
         .onChange(of: appState.hidesSidebar) { _, hide in if !hide { closeFloatingSidebar() } }
         .task { refreshCounts(); refreshFresh() }
         .task { await SharedPlaylists.shared.refresh() }
-        .onChange(of: feed.videos.count) { refreshFresh() }
+        .onChange(of: feed.contents) { refreshFresh() }
         .onChange(of: playlists.count) { refreshCounts() }
         // Saves (adding to a playlist, watching something, iCloud merges) can change both.
         // Several saves in the same instant (an iCloud merge) share one recount, on the next turn of the
@@ -90,9 +93,9 @@ struct MacSplitView: View {
                     }
                 }
             }
-            if !SharedPlaylists.shared.lists.isEmpty {
+            if !SharedPlaylists.shared.shown.isEmpty {
                 Section("Shared Playlists") {
-                    ForEach(SharedPlaylists.shared.lists) { list in
+                    ForEach(SharedPlaylists.shared.shown) { list in
                         row(.sharedPlaylist(list.id), list.name, "person.2", count: list.items.count)
                     }
                 }
@@ -130,9 +133,9 @@ struct MacSplitView: View {
                     .scrollContentBackground(.hidden)
                     // (Its rows start below the window's buttons, which sit on it.)
                     .padding(.top, 40)
-                    .frame(width: Self.floatingWidth, height: max(0, fullHeight - 2 * MacSidebarStyle.pillInset))
+                    .frame(width: panel.width, height: max(0, fullHeight - 2 * MacSidebarStyle.pillInset))
                     .opacity(open ? 1 : 0)
-                    .frame(width: open ? Self.floatingWidth : MacSidebarStyle.pillWidth,
+                    .frame(width: open ? panel.width : MacSidebarStyle.pillWidth,
                            height: open ? max(0, fullHeight - 2 * MacSidebarStyle.pillInset) : MacSidebarStyle.pillHeight,
                            alignment: .topLeading)
                     .clipShape(Self.glassShape)
@@ -323,6 +326,8 @@ struct MacSplitView: View {
             history.note { WindowHistory.Place(selection: selection, path: feedPath) }
         }
         .onChange(of: feedPath, initial: true) { history.showing(feedPath) }
+        // The window in front is the one the pages without a history of their own go by.
+        .onChange(of: appearsActive) { _, active in if active { WindowHistory.current = history } }
         .onAppear {
             WindowHistory.current = history
             history.openNowPlaying = onOpenNowPlaying
@@ -490,7 +495,7 @@ private struct WindowHistoryButtons: ViewModifier {
                 // The page's buttons and title start past the sidebar, or past the pill.
                 ToolbarItem(placement: .navigation) {
                     Color.clear
-                        .frame(width: panel?.isBeside(appState) == true ? MacSidebarStyle.toolbarRoom : 6, height: 1)
+                        .frame(width: panel.map { $0.isBeside(appState) ? $0.toolbarRoom : 6 } ?? 6, height: 1)
                         .accessibilityHidden(true)
                 }
                 .sharedBackgroundVisibility(.hidden)
@@ -522,10 +527,8 @@ extension View {
 /// The Mac's sidebar floats on glass: beside the page, over the video in theatre, and closed to a
 /// pill behind the window's buttons.
 enum MacSidebarStyle {
-    /// What the toolbar leaves for the open floating sidebar, after the window's own buttons.
-    static let toolbarRoom: CGFloat = 145
-    /// What a page leaves for the open floating sidebar: its width and the gap around it.
-    static let pageRoom: CGFloat = 270
+    /// Below this the sidebar takes its narrower width.
+    static let narrowWindow: CGFloat = 1040
     /// The closed sidebar: a pill behind the window's buttons and the sidebar button.
     /// Round ends centred on the close button and on the sidebar button.
     static let pillWidth: CGFloat = 126
@@ -551,6 +554,14 @@ final class FloatingSidebar {
     /// Opens or closes it (set by its window).
     @ObservationIgnored var toggle: () -> Void = {}
 
+    /// The window is narrow.
+    var isNarrow = false
+    var width: CGFloat { isNarrow ? 208 : 260 }
+    /// What a page leaves for it when open: its width and the gap around it.
+    var pageRoom: CGFloat { width + 10 }
+    /// What the toolbar leaves for it when open, after the window's own buttons.
+    var toolbarRoom: CGFloat { width - 115 }
+
     /// open beside the page (not in theatre or full screen).
     func isBeside(_ appState: AppState) -> Bool { open && !appState.hidesSidebar }
     /// Showing at all: beside the page or over theatre.
@@ -569,7 +580,7 @@ private struct BesideFloatingSidebar: ViewModifier {
     @Environment(FloatingSidebar.self) private var panel: FloatingSidebar?
 
     func body(content: Content) -> some View {
-        let room = MacSidebarStyle.pageRoom
+        let room = panel?.pageRoom ?? 0
         let shown = !appState.hidesSidebar
         let drawn = shown && panel?.drawnOpen == true ? room : 0
         let given = shown && panel?.laidOutOpen == true ? room : 0

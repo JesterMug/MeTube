@@ -31,6 +31,9 @@ final class StreamWatch {
     private var controlObservation: NSKeyValueObservation?
     private var observers: [NSObjectProtocol] = []
     private var waiting: Task<Void, Never>?
+    /// It plays from a download: however long it waits (for a TV, say), nothing is wrong with it. Only the
+    /// player giving up on the file is trouble.
+    var isFile = false
     private var isRefused = false
     private var isBusy = false
     /// When the server refused this item's requests, lately. The player asks again by itself, and can
@@ -114,7 +117,7 @@ final class StreamWatch {
     }
 
     private func logged(_ code: Int, _ comment: String) {
-        Log.playback.notice("stream log \(code, privacy: .public) \(comment, privacy: .public)")
+        Log.playback.notice("stream log \(code, privacy: .public) \(Log.clean(comment), privacy: .public)")
         if code == -16845 || comment.contains("429") { isBusy = true }
         if Self.isRefusal(code, comment) {
             isRefused = true
@@ -159,9 +162,9 @@ final class StreamWatch {
                 try? await Task.sleep(for: .seconds(1))
                 guard !Task.isCancelled, let self else { return }
                 waited += 1
-                if waited >= 4 { self.onWaiting?(true) }
+                if waited >= 4, !self.isFile { self.onWaiting?(true) }
                 // No connection at all: nothing to ask for until there is.
-                guard Connection.isUp else { quiet = 0; continue }
+                guard Connection.isUp, !self.isFile else { quiet = 0; continue }
                 let now = await self.arrived()
                 guard !Task.isCancelled else { return }
                         // Slow, but coming.

@@ -70,7 +70,16 @@ struct SharedPlaylist: Identifiable, Codable, Hashable, Sendable {
 final class SharedPlaylists {
     static let shared = SharedPlaylists()
 
+    /// Every one this iCloud account has. Pages show `shown`.
     private(set) var lists: [SharedPlaylist] = []
+    /// The ones for the profile showing: its own, and any kept for everyone.
+    var shown: [SharedPlaylist] { Self.shown(lists, belonging: belonging, to: Profiles.currentId) }
+    /// Which profile each belongs to, by its zone's name; none for one every profile sees (as all did
+    /// before this was kept). In iCloud's key-value store, so your devices agree: the playlist itself is
+    /// shared with other people, and your profiles are nobody's business but yours.
+    private(set) var belonging: [String: String] = [:]
+    @ObservationIgnored private var belongingObserver: NSObjectProtocol?
+    private static let belongingPrefix = "shared.for."
     /// The last thing that went wrong, in words for the person (cleared by the next success).
     private(set) var problem: String?
     /// A playlist just made by sharing one: its page opens the sharing sheet when it appears.
@@ -96,6 +105,46 @@ final class SharedPlaylists {
 
     private init() {
         if let data = try? Data(contentsOf: Self.file), let saved = try? JSONDecoder().decode([SharedPlaylist].self, from: data) { lists = saved }
+        readBelonging()
+        belongingObserver = NotificationCenter.default.addObserver(forName: NSUbiquitousKeyValueStore.didChangeExternallyNotification,
+                                                                   object: NSUbiquitousKeyValueStore.default, queue: .main) { _ in
+            MainActor.assumeIsolated { SharedPlaylists.shared.readBelonging() }
+        }
+    }
+
+    // MARK: Profiles
+
+    nonisolated static func shown(_ lists: [SharedPlaylist], belonging: [String: String], to profile: String) -> [SharedPlaylist] {
+        lists.filter { belonging[$0.zoneName] == nil || belonging[$0.zoneName] == profile }
+    }
+
+    private func readBelonging() {
+        var found: [String: String] = [:]
+        for (key, value) in NSUbiquitousKeyValueStore.default.dictionaryRepresentation where key.hasPrefix(Self.belongingPrefix) {
+            if let profile = value as? String { found[String(key.dropFirst(Self.belongingPrefix.count))] = profile }
+        }
+        if found != belonging { belonging = found }
+    }
+
+    /// Whether every profile sees it.
+    func isForEveryone(_ id: String) -> Bool { list(id).map { belonging[$0.zoneName] == nil } ?? true }
+
+    /// Kept to one profile, or (nil) shown in all of them.
+    func keep(_ id: String, to profile: String?) {
+        guard let zone = list(id)?.zoneName else { return }
+        setBelonging(zone, profile)
+    }
+
+    private func setBelonging(_ zone: String, _ profile: String?) {
+        let store = NSUbiquitousKeyValueStore.default
+        if let profile { store.set(profile, forKey: Self.belongingPrefix + zone) } else { store.removeObject(forKey: Self.belongingPrefix + zone) }
+        belonging[zone] = profile
+    }
+
+    /// A profile is being deleted: its shared playlists go to the main one rather than out of sight
+    /// (other people may be using them, so they aren't deleted with it).
+    func profileDeleted(_ profile: String) {
+        for (zone, owner) in belonging where owner == profile { setBelonging(zone, Profiles.mainId) }
     }
 
     func list(_ id: String) -> SharedPlaylist? { lists.first { $0.id == id } }
@@ -156,7 +205,7 @@ final class SharedPlaylists {
         } catch {
             // Offline: what was last seen stays on screen. Signed out of iCloud: nothing of the last
             // account's stays (its playlists, and the people on them, aren't this person's to see).
-            Log.library.info("shared playlists: refresh failed: \(error.localizedDescription, privacy: .public)")
+            Log.library.info("shared playlists: refresh failed: \(error.logged, privacy: .public)")
             problem = Self.words(for: error)
             if (error as? CKError)?.code == .notAuthenticated {
                 tokens = [:]
@@ -227,7 +276,7 @@ final class SharedPlaylists {
                 _ = try await database.modifySubscriptions(saving: [subscription], deleting: [])
                 UserDefaults.standard.set(true, forKey: key)
             } catch {
-                Log.library.info("shared playlists: couldn't ask to be told of changes: \(error.localizedDescription, privacy: .public)")
+                Log.library.info("shared playlists: couldn't ask to be told of changes: \(error.logged, privacy: .public)")
             }
         }
     }
@@ -354,7 +403,9 @@ final class SharedPlaylists {
     /// then removes the private one: one playlist, now shared, not two to keep in step).
     func share(_ name: String, items: [PlaylistItem]) async throws -> String {
         let lengths = Dictionary(items.compactMap { item in item.lengthSeconds.map { (item.videoId, $0) } }, uniquingKeysWith: { first, _ in first })
+        let profile = Profiles.currentId
         let made = try await create(named: name, videos: items.map(\.summary), lengths: lengths)
+        keep(made.id, to: profile)
         inviteOnOpen = made.id
         return made.id
     }
@@ -421,9 +472,10 @@ final class SharedPlaylists {
                     // Leaving is deleting my copy of the share (the zone and its videos are the owner's).
                     _ = try await database.deleteRecord(withID: CKRecord.ID(recordName: CKRecordNameZoneWideShare, zoneID: list.zoneID))
                 }
+                setBelonging(list.zoneName, nil)
                 problem = nil
             } catch {
-                Log.library.error("shared playlists: deleting failed: \(error.localizedDescription, privacy: .public)")
+                Log.library.error("shared playlists: deleting failed: \(error.logged, privacy: .public)")
                 problem = Self.words(for: error)
                 // Still there after all: back in the list, and the truth read again.
                 if self.list(id) == nil {
@@ -449,7 +501,7 @@ final class SharedPlaylists {
                 try await work(database)
                 problem = nil
             } catch {
-                Log.library.error("shared playlists: change failed: \(error.localizedDescription, privacy: .public)")
+                Log.library.error("shared playlists: change failed: \(error.logged, privacy: .public)")
                 problem = Self.words(for: error)
                 if var now = self.list(id) {
                     undo(&now)
@@ -486,14 +538,23 @@ final class SharedPlaylists {
     @discardableResult
     func accept(_ metadata: CKShare.Metadata) async -> String? {
         guard isAvailable else { return nil }
+        let profile = Profiles.currentId
         do {
+            let before = Set(lists.map(\.id))
             _ = try await CKContainer(identifier: metadata.containerIdentifier).accept(metadata)
             await refresh(fresh: true)
             // The share's own ID names the zone it shares.
             let zoneID = metadata.share.recordID.zoneID
-            return lists.first { $0.zoneName == zoneID.zoneName && $0.ownerName == zoneID.ownerName }?.id
+            guard let joined = lists.first(where: { $0.zoneName == zoneID.zoneName && $0.ownerName == zoneID.ownerName }) else { return nil }
+            if !before.contains(joined.id) {
+                keep(joined.id, to: profile)
+            } else if let owner = belonging[joined.zoneName], owner != profile {
+                // Joined before, in another profile, and opened again in this one: wanted in both.
+                keep(joined.id, to: nil)
+            }
+            return joined.id
         } catch {
-            Log.library.error("shared playlists: accepting failed: \(error.localizedDescription, privacy: .public)")
+            Log.library.error("shared playlists: accepting failed: \(error.logged, privacy: .public)")
             problem = Self.words(for: error)
             return nil
         }

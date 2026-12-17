@@ -24,8 +24,12 @@ final class StoryboardFrames {
         }
         if requested.insert(sheet).inserted {
             Task {
-                _ = await ImageCache.shared.image(for: url, maxPixels: pixels)
+                let found = await ImageCache.shared.image(for: url, maxPixels: pixels)
                 loaded += 1
+                // Didn't come: asked for again if it's still wanted in a few seconds.
+                guard found == nil else { return }
+                try? await Task.sleep(for: .seconds(3))
+                requested.remove(sheet)
             }
         }
         return nil

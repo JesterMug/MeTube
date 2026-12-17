@@ -132,7 +132,7 @@ enum LibrarySearch {
             return grounded(keywords: request.keywords, channel: request.channel, place: Place(request.place), when: When(request.when),
                             unfinished: request.unfinished, length: Length(request.length), request: text, knownChannels: known)
         } catch {
-            Log.intelligence.error("library search: \(String(describing: error), privacy: .public)")
+            Log.intelligence.error("library search: \(error.logged, privacy: .public)")
             return nil
         }
     }

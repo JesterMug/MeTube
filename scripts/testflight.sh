@@ -24,6 +24,9 @@ if [[ -r "$settings" ]]; then
     echo "API key not complete (both IDs, and the key file in private_keys): using Xcode's account"
   fi
 fi
+# Nothing is uploaded unless KoTube's own checks pass.
+scripts/check.sh || { echo "The checks failed: nothing was uploaded."; exit 1; }
+
 build=$(date +%Y%m%d%H%M)
 out="build/testflight/$build"
 mkdir -p "$out"

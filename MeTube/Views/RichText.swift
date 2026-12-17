@@ -69,8 +69,7 @@ enum RichText {
                 // "#1" is a ranking, not a tag.
                 target = piece.dropFirst().allSatisfy(\.isNumber) ? nil : inside("tag", String(piece.dropFirst()))
             } else if timestamps {
-                let seconds = piece.split(separator: ":").reduce(0) { $0 * 60 + (Int($1) ?? 0) }
-                target = inside("time", String(seconds))
+                target = seconds(in: piece).map { inside("time", String($0)) } ?? nil
             }
             guard let target else { continue }
             plain(to: range.location)
@@ -83,6 +82,20 @@ enum RichText {
         cache.setObject(Box(result), forKey: key)
         return result
         #endif
+    }
+
+    /// "2:15" as seconds, in any script's digits (Persian and Hindi comments write times in their own).
+    static func seconds(in time: String) -> Int? {
+        var total = 0
+        for part in time.split(separator: ":") {
+            var value = 0
+            for character in part {
+                guard let digit = character.wholeNumberValue, (0...9).contains(digit) else { return nil }
+                value = value * 10 + digit
+            }
+            total = total * 60 + value
+        }
+        return total
     }
 
     private static func inside(_ kind: String, _ value: String) -> URL? {
@@ -100,7 +113,7 @@ enum RichText {
         let parts = url.pathComponents.filter { $0 != "/" }
         if let first = parts.first, first.hasPrefix("@"), first.count > 3 { return inside("handle", String(first.dropFirst())) }
         if parts.count >= 2, parts[0] == "channel", parts[1].hasPrefix("UC") { return DeepLink.channel(id: parts[1], name: nil).url }
-        if let id = DeepLink.youTubeVideoId(in: text) { return DeepLink.video(id: id, title: nil).url }
+        if let id = DeepLink.youTubeVideoId(in: text) { return DeepLink.video(id: id, title: nil, at: DeepLink.startTime(in: text)).url }
         return url
     }
 
@@ -177,10 +190,16 @@ private struct RichTextLinks: ViewModifier {
                 DeepLinkRouter.shared.open(.search("#\(value)"))
             case "handle":
                 Task {
-                    if let id = try? await YouTubeEngine.shared.channelId(forHandle: value) {
-                        DeepLinkRouter.shared.open(.channel(id: id, name: "@\(value)"))
-                    } else {
-                        appState?.alert = AppState.AlertMessage(title: "Channel Not Found", message: "There's no channel called @\(value) on YouTube now.")
+                    do {
+                        if let id = try await YouTubeEngine.shared.channelId(forHandle: value) {
+                            DeepLinkRouter.shared.open(.channel(id: id, name: "@\(value)"))
+                        } else {
+                            appState?.alert = AppState.AlertMessage(title: "Channel Not Found", message: "There's no channel called @\(value) on YouTube now.")
+                        }
+                    } catch {
+                        // Not an answer about the channel: it couldn't be asked.
+                        appState?.alert = AppState.AlertMessage(title: "Couldn't Open @\(value)",
+                                                                message: Connection.isUp ? "YouTube didn't answer. Try again in a moment." : "There's no internet connection.")
                     }
                 }
             default:

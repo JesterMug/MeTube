@@ -38,12 +38,28 @@ struct SaveMenuItems: View {
             Button("New Playlist…", systemImage: "plus") { appState.requestNewPlaylist(adding: video) }
         }
         SharedPlaylistMenuItems(video: video)
+        #if !os(macOS)
+        // (The Mac drags rows. Liked Videos keeps the order things were liked in.)
+        if let playlistContext, playlistContext != Playlist.likedId {
+            Menu("Move in Playlist", systemImage: "arrow.up.arrow.down") {
+                Button("To Top", systemImage: "arrow.up.to.line") { move(nil, in: playlistContext) }
+                Button("Earlier", systemImage: "arrow.up") { move(-1, in: playlistContext) }
+                Button("Later", systemImage: "arrow.down") { move(1, in: playlistContext) }
+            }
+        }
+        #endif
         if let playlistContext, playlistContext != Playlist.likedId, playlistContext != Playlist.watchLaterId || !saved {
             Button("Remove from Playlist", systemImage: "minus.circle", role: .destructive) {
                 context.remove(video.id, from: playlistContext)
             }
         }
     }
+
+    #if !os(macOS)
+    private func move(_ places: Int?, in playlistId: String) {
+        withAnimation(.smooth) { context.move(video.id, in: playlistId, by: places) }
+    }
+    #endif
 }
 
 /// One playlist (or Watch Later) as a grid, newest additions first.
@@ -70,6 +86,7 @@ struct PlaylistView: View {
     @State private var pickedVideo: VideoSummary?
     @State private var query = ""
     @State private var isSharing = false
+    @State private var confirmShare = false
     @State private var sharingFailed = false
     @Environment(\.dismiss) private var dismiss
     #if os(iOS)
@@ -93,8 +110,17 @@ struct PlaylistView: View {
     @State private var rowsRebuild: Task<Void, Never>?
     #endif
 
-    /// Makes this playlist a shared one and goes to its page, which opens the sheet to invite people.
-    private func share(_ playlist: Playlist) {
+    private var canShare: Bool {
+        #if DEBUG
+        // (A simulator has no iCloud: the question can still be looked at, and sharing then says it failed.)
+        if DemoSample.isOn { return true }
+        #endif
+        return SharedPlaylists.shared.isAvailable
+    }
+
+    /// Makes a shared playlist of this one and goes to its page, which opens the sheet to invite people.
+    /// Without a copy, this one goes: the shared one takes its place.
+    private func share(_ playlist: Playlist, keepingCopy: Bool) {
         isSharing = true
         Task {
             do {
@@ -102,7 +128,7 @@ struct PlaylistView: View {
                 // `isSharing` stays set from here: this page is on its way out, and the playlist
                 // vanishing must not be taken for a deletion (which leaves the page its own way).
                 // Only now that the shared one is safely made.
-                context.deletePlaylist(playlist)
+                if keepingCopy { isSharing = false } else { context.deletePlaylist(playlist) }
                 #if !os(macOS)
                 // (On the Mac this page is the sidebar's selection, which the link below changes;
                 // dismissing there would close the window.)
@@ -110,7 +136,7 @@ struct PlaylistView: View {
                 #endif
                 DeepLinkRouter.shared.open(.sharedPlaylist(id: sharedId))
             } catch {
-                Log.library.error("sharing a playlist failed: \(error.localizedDescription, privacy: .public)")
+                Log.library.error("sharing a playlist failed: \(error.logged, privacy: .public)")
                 isSharing = false
                 sharingFailed = true
             }
@@ -205,7 +231,8 @@ struct PlaylistView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 #if os(iOS)
-                if sizeClass == .compact { phoneList } else { gridPage }
+                // (An iPad puts its pictures in order as a list: rows can be dragged and removed there.)
+                if sizeClass == .compact || editMode.isEditing { phoneList } else { gridPage.toolbar { editButton } }
                 #elseif os(macOS)
                 if showsTable { macTable } else { gridPage }
                 #else
@@ -295,15 +322,18 @@ struct PlaylistView: View {
                     .disabled(items.isEmpty)
                     #endif
                     Divider()
-                    Button("Remove Watched Videos", systemImage: "checkmark.circle") { confirmRemoveWatched = true }
+                    // (Not for Liked Videos: a like says you enjoyed it, and watching it doesn't take that back.)
+                    if !isLiked {
+                        Button("Remove Watched Videos", systemImage: "checkmark.circle") { confirmRemoveWatched = true }
+                    }
                     if isWatchLater {
                         Button("Clear Watch Later…", systemImage: "trash", role: .destructive) { confirmClear = true }
                             .disabled(items.isEmpty)
                     }
                     if !isWatchLater, !isLiked, let playlist {
                         #if !os(tvOS)
-                        Button("Share Playlist…", systemImage: "person.crop.circle.badge.plus") { share(playlist) }
-                            .disabled(isSharing || !SharedPlaylists.shared.isAvailable)
+                        Button("Share Playlist…", systemImage: "person.crop.circle.badge.plus") { confirmShare = true }
+                            .disabled(isSharing || !canShare)
                         #endif
                         Button("Rename…", systemImage: "pencil") { newName = playlist.name; renaming = true }
                         Button(playlist.about == nil ? "Add Description…" : "Edit Description…", systemImage: "text.alignleft") { editingAbout = true }
@@ -319,6 +349,16 @@ struct PlaylistView: View {
                 } message: {
                     Text("The videos stay on YouTube; only this list is removed, on all your devices.")
                 }
+                #if !os(tvOS)
+                .confirmationDialog("Share “\(playlist?.name ?? "")”?", isPresented: $confirmShare, titleVisibility: .visible) {
+                    Button("Share and Keep a Copy") { if let playlist { share(playlist, keepingCopy: true) } }
+                    Button("Share Without a Copy") { if let playlist { share(playlist, keepingCopy: false) } }
+                } message: {
+                    Text(playlist?.about == nil
+                         ? "The shared playlist gets the same videos. Shared playlists aren't in your backups, but your own copy is."
+                         : "The shared playlist gets the same videos, but not the description. Shared playlists aren't in your backups. Your own copy keeps both.")
+                }
+                #endif
                 .confirmationDialog("Clear Watch Later?", isPresented: $confirmClear, titleVisibility: .visible) {
                     Button("Remove All \(items.count) Videos", role: .destructive) {
                         withAnimation(.smooth) { for item in items { context.delete(item) } }
@@ -482,7 +522,8 @@ struct PlaylistView: View {
         .onChange(of: progress) { rebuildRows() }
         .onChange(of: items.count) { rebuildRows() }
         // Saves (a video added or moved, lengths filled in, iCloud) arrive in bursts: once they settle.
-        .onReceive(NotificationCenter.libraryChanged) { rebuildRows(after: .milliseconds(400)) }
+        // (The place a playing video is at isn't one of them: its bar follows `progress`.)
+        .onReceive(NotificationCenter.libraryShapeChanged) { rebuildRows(after: .milliseconds(400)) }
         .onDisappear { rowsRebuild?.cancel() }
     }
 
@@ -700,17 +741,21 @@ struct PlaylistView: View {
             ToolbarItem(placement: .principal) {
                 Text(pageTitle).font(.headline).lineLimit(1).opacity(barTitleShown ? 1 : 0)
             }
-            if canEdit {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(editMode.isEditing ? "Done" : "Edit") {
-                        withAnimation { editMode = editMode.isEditing ? .inactive : .active }
-                    }
-                    .fontWeight(editMode.isEditing ? .semibold : .regular)
-                }
-            }
+            editButton
         }
         .onChange(of: canEdit) { _, can in if !can { editMode = .inactive } }
         .sensoryFeedback(.impact(weight: .light), trigger: swiped)
+    }
+
+    @ToolbarContentBuilder private var editButton: some ToolbarContent {
+        if canEdit {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(editMode.isEditing ? "Done" : "Edit") {
+                    withAnimation { editMode = editMode.isEditing ? .inactive : .active }
+                }
+                .fontWeight(editMode.isEditing ? .semibold : .regular)
+            }
+        }
     }
 
     private var phoneHeader: some View {
@@ -946,7 +991,7 @@ struct LibraryView: View {
     /// Watch Later, Liked, History and Downloads as big tiles: each in its own colour over the picture
     /// of its latest video, two across on iPhone and four where there's room.
     private var libraryTiles: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: tilesAcross), spacing: 12) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: typeSize.isAccessibilitySize ? max(1, tilesAcross / 2) : tilesAcross), spacing: 12) {
             tile("Watch Later", "clock.fill", .indigo, detail: videoCount(count(Playlist.watchLaterId)),
                  picture: stats[Playlist.watchLaterId]?.newest, route: .playlist(Playlist.watchLaterId))
             tile("Liked", "hand.thumbsup.fill", .pink, detail: videoCount(count(Playlist.likedId)),
@@ -976,8 +1021,8 @@ struct LibraryView: View {
                     .frame(width: 38, height: 38)
                     .background(.white.opacity(0.2), in: .circle)
                 Spacer(minLength: 14)
-                Text(title).font(.headline.weight(.bold)).lineLimit(1).minimumScaleFactor(0.8)
-                Text(detail).font(.subheadline).foregroundStyle(.white.opacity(0.78)).lineLimit(1).minimumScaleFactor(0.8)
+                Text(title).font(.headline.weight(.bold)).lineLimit(typeSize.isAccessibilitySize ? 2 : 1).minimumScaleFactor(0.8)
+                Text(detail).font(.subheadline).foregroundStyle(.white.opacity(0.78)).lineLimit(typeSize.isAccessibilitySize ? 2 : 1).minimumScaleFactor(0.8)
             }
             .foregroundStyle(.white)
             .padding(14)

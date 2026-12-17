@@ -34,12 +34,10 @@ final class WatchModel {
         #if !os(tvOS)
         if let embedded {
             wasPlayingWhenHidden = false
-            #if os(iOS)
-            // Handed to the floating video and the player bar, as KoTube's player is.
+            // Handed to the mini player, as KoTube's player is.
             if PlaybackPreferences.keepsPlayingInMiniPlayer, NowPlaying.shared.model === self, !embedded.isClosed { return }
             // In its Picture in Picture window, it carries on there.
             if embedded.isInPictureInPicture { return }
-            #endif
             embedded.pause()
             return
         }
@@ -323,22 +321,22 @@ final class WatchModel {
 
     private func startEmbedded(context: ModelContext, autoplay: Bool) {
         let known = known
+        // (Its stream cut off in the mini player or the background, with no page up: it carries on there.)
+        let isWanted = isVisible || NowPlaying.shared.model === self
         // One video at a time, whichever player it's in.
-        if autoplay, isVisible {
+        if autoplay, isWanted {
             // (Its page, come back to, carries on with it.)
             if let other = NowPlaying.shared.model, other !== self, other.playback?.isPlaying == true { other.wasPlayingWhenHidden = !other.isVisible }
             PlaybackSession.current?.pause()
         }
         let player = EmbeddedPlayback(videoId: summary.id, title: known?.title ?? summary.title, author: known?.author ?? summary.author,
                                       channelId: known?.channelId ?? summary.channelId, lengthSeconds: known?.lengthSeconds,
-                                      context: context, autoplay: autoplay && isVisible)
+                                      context: context, autoplay: autoplay && isWanted)
         player.onFailed = { [weak self] code in self?.embeddedFailed(code: code) }
         embedded?.close()
         embedded = player
-        #if os(iOS)
-        // The video playing now: the lock screen, the player bar and the floating video follow it.
-        if isVisible || NowPlaying.shared.model === self { NowPlaying.shared.adopt(self) }
-        #endif
+        // The video playing now: the lock screen and the mini player follow it.
+        if isWanted { NowPlaying.shared.adopt(self) }
     }
 
     /// YouTube's player refused it too, or never answered. Its code 100 means removed or private.
@@ -354,6 +352,9 @@ final class WatchModel {
     private func stoppedPartWay() {
         Log.playback.notice("stream keeps stopping at \(Int(self.stall?.time ?? 0)) for \(self.summary.id); not reloading it again")
         let route = details?.route
+        #if !os(tvOS)
+        let window = playback?.isInPictureInPicture == true ? PlaybackSession.pictureInPicture?.1 : nil
+        #endif
         playback?.stop(leaving: false)
         playback = nil
         details = nil
@@ -374,7 +375,7 @@ final class WatchModel {
                     self.refreshes = []
                     try self.startSession(fresh, context: context, autoplay: true)
                 } catch {
-                    Log.playback.notice("HLS route still refused: \(error.localizedDescription, privacy: .public)")
+                    Log.playback.notice("HLS route still refused: \(error.logged, privacy: .public)")
                     guard self.playback == nil, self.details == nil else { return }
                     self.fail(.stoppedPartWay)
                 }
@@ -383,6 +384,7 @@ final class WatchModel {
         }
         #else
         if let loadContext {
+            (window as? PlayerLayerHost)?.endPictureInPicture()
             startEmbedded(context: loadContext, autoplay: true)
             return
         }
@@ -405,7 +407,7 @@ final class WatchModel {
         #endif
         details = nil
         // Tried again from the start: nothing held from before.
-        for kind in ["video", "extras"] { RequestCache.shared.forget("\(kind)|\(summary.id)") }
+        for kind in ["video", "page", "extras"] { RequestCache.shared.forget("\(kind)|\(summary.id)") }
         #if !os(tvOS)
         embedded?.close()
         embedded = nil
@@ -416,7 +418,41 @@ final class WatchModel {
     private func fail(_ problem: PlaybackProblem) {
         self.problem = problem
         UnavailableVideos.shared.note(problem, for: summary.id)
+        // (The lock screen says so too, rather than showing the one before it still playing.)
+        if NowPlaying.shared.model === self { NowPlaying.shared.refreshInfo() }
     }
+
+    /// To a moment in it, in whichever player has it (a time written in the description or a comment).
+    func seek(to seconds: Double) {
+        playback?.seek(to: seconds)
+        #if !os(tvOS)
+        embedded?.seek(to: seconds)
+        #endif
+    }
+
+    #if !os(tvOS)
+    /// The downloaded copy was opened afresh once already.
+    @ObservationIgnored private var reopenedDownload = false
+
+    /// The downloaded copy won't play. Opened once more (the system's player can have been the trouble);
+    /// after that the file is damaged: it's streamed instead, or says so with no connection.
+    private func downloadFailed() {
+        guard let playback, let context = loadContext else { return }
+        if !reopenedDownload, let details, let package = DownloadManager.shared.localPackage(for: summary.id), let again = try? source(for: details) {
+            reopenedDownload = true
+            again.localPackage = package
+            return playback.refresh(with: again)
+        }
+        DownloadManager.shared.foundDamaged(summary.id)
+        playback.stop(leaving: false)
+        self.playback = nil
+        lastDetails = details
+        details = nil
+        isOffline = false
+        guard Connection.isUp else { return fail(.damagedDownload) }
+        Task { await load(context: context, autoplay: true) }
+    }
+    #endif
 
     /// When the stream was last fetched again, and where it had got to.
     @ObservationIgnored private var refreshes: [(at: Date, time: Double)] = []
@@ -430,6 +466,9 @@ final class WatchModel {
     /// The stream went wrong while playing. Its links are fetched again first, and it carries on from
     /// the same moment; only if that doesn't help is another way of getting it tried.
     private func streamFailed(_ trouble: StreamWatch.Trouble) {
+        #if !os(tvOS)
+        if isOffline { return downloadFailed() }
+        #endif
         guard !isOffline, !refreshing, let playback, let route = details?.route else { return }
         let time = playback.time
         Log.playback.notice("stream \(trouble.rawValue, privacy: .public) at \(Int(time)) on \(route, privacy: .public)")
@@ -515,9 +554,9 @@ final class WatchModel {
 
     private func fetchDetails() async throws -> VideoDetails {
         if failedRoutes.isEmpty, Self.forcedRoute == nil, Self.avoidedRoutes.isEmpty, let ready = await NextVideo.shared.take(summary.id) { return ready }
-        let details = try await YouTubeEngine.shared.video(summary.id, avoid: failedRoutes + Self.avoidedRoutes, route: Self.forcedRoute)
+        let details = try await YouTubeEngine.shared.video(summary.id, avoid: failedRoutes + Self.avoidedRoutes, route: Self.forcedRoute, embeds: NextVideo.embeds)
         if !details.skippedRoutes.isEmpty {
-            Log.playback.notice("route \(details.route ?? "-", privacy: .public) for \(self.summary.id), passed over \(details.skippedRoutes.joined(separator: "; "), privacy: .public)")
+            Log.playback.notice("route \(details.route ?? "-", privacy: .public) for \(self.summary.id), passed over \(Log.clean(details.skippedRoutes.joined(separator: "; ")), privacy: .public)")
         }
         return details
     }
@@ -724,7 +763,7 @@ struct WatchView: View {
                 }
                 .lineLimit(1)
                 if let description = model.extras?.description, !description.isEmpty {
-                    Text(description).lineLimit(3).foregroundStyle(.muted).frame(maxWidth: 1200, alignment: .leading)
+                    DescriptionText(text: RichText.tidied(description)).frame(maxWidth: 1200, alignment: .leading)
                 }
                 if model.details?.isLive != true {
                     TVCommentsShelf(videoId: model.summary.id).id(model.summary.id)
@@ -953,15 +992,20 @@ struct WatchView: View {
         // whichever branch is showing (switching branches would fire onDisappear mid-page).
         ZStack {
             #if os(macOS)
-            if appState.playerFullScreen, isOnScreen, let playback = model.playback {
+            if appState.playerFullScreen, isOnScreen, model.playback != nil || isLoadingVideo {
                 // Full screen: the window itself goes full screen (native animation) showing only the player.
                 GeometryReader { geo in
-                    GlassPlayer(session: playback, channelName: model.author, isFullScreen: true, title: model.title,
-                                safeInsets: geo.safeAreaInsets,
-                                onExitFullScreen: { setFullScreen(false) }, onToggleFullScreen: { setFullScreen(false) }, onNext: skipToNext,
-                                onBack: goBack, onForward: goForward)
-                        .overlay { upNextOverlay }
-                        .ignoresSafeArea()
+                    if let playback = model.playback {
+                        GlassPlayer(session: playback, channelName: model.author, isFullScreen: true, title: model.title,
+                                    safeInsets: geo.safeAreaInsets,
+                                    onExitFullScreen: { setFullScreen(false) }, onToggleFullScreen: { setFullScreen(false) }, onNext: skipToNext,
+                                    onBack: goBack, onForward: goForward)
+                            .overlay { upNextOverlay }
+                            .ignoresSafeArea()
+                    } else {
+                        // The next video on its way: full screen stays, rather than the page showing for a moment.
+                        loadingFullScreen
+                    }
                 }
                 .transition(.opacity)
             } else {
@@ -979,7 +1023,7 @@ struct WatchView: View {
         .background { WatchingActivity(model: model) }
         #endif
         // A time written in the description or a comment jumps there.
-        .environment(\.seekInVideo, SeekInVideo(videoId: summary.id) { [model] seconds in model.playback?.seek(to: seconds) })
+        .environment(\.seekInVideo, SeekInVideo(videoId: summary.id) { [model] seconds in model.seek(to: seconds) })
         #if os(iOS)
         // iPhone width: the video and its title are the page, with no bars; the player has its own close
         // button. iPad width: the system's bar stays, so its back button is the way out (the player there
@@ -995,6 +1039,10 @@ struct WatchView: View {
         .toolbar(appState.playerFullScreen && isOnScreen ? .hidden : .automatic, for: .windowToolbar)
         // (The green button or ⌃⌘F makes just the window full screen, page and all; only the player's
         // own button fills it with the video.)
+        // It can't play here (or only in YouTube's player): back to the page, which says why.
+        .onChange(of: appState.playerFullScreen && isOnScreen && model.playback == nil && !isLoadingVideo) { _, stuck in
+            if stuck { setFullScreen(false) }
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { _ in
             appState.windowFullScreenForPlayer = false
             guard appState.playerFullScreen else { return }
@@ -1014,7 +1062,14 @@ struct WatchView: View {
         .labelStyle(.titleAndIcon)
         #endif
         // Player keys also work while focus is elsewhere on the page (but not while typing).
-        .onKeyPress(phases: .all) { press in model.playback?.handle(press) ?? .ignored }
+        .onKeyPress(phases: .all) { press in
+            if let playback = model.playback { return playback.handle(press) }
+            #if os(iOS)
+            return model.embedded?.handle(press, fullScreen: { setPhoneFullScreen(!phoneFullScreen) }) ?? .ignored
+            #else
+            return model.embedded?.handle(press) ?? .ignored
+            #endif
+        }
         .onAppear { pageAppeared() }
         .onDisappear { pageDisappeared() }
         #if os(macOS)
@@ -1048,7 +1103,7 @@ struct WatchView: View {
             withAnimation(.smooth) { showUpNext = true }
         }
         .onChange(of: model.embedded?.endedCount) { _, count in
-            guard (count ?? 0) > 0, model.upNext != nil else { return }
+            guard (count ?? 0) > 0, model.upNext != nil, NowPlaying.shared.model === model, !NowPlaying.shared.goesStraightOn else { return }
             withAnimation(.smooth) { showUpNext = true }
         }
         // The card goes when there's nothing to go to, or when you start watching again.
@@ -1062,7 +1117,7 @@ struct WatchView: View {
             #endif
             withAnimation(.smooth(duration: 0.35)) { model = playing }
         }
-        .onChange(of: model.playback?.isPlaying) { _, playing in if playing == true { showUpNext = false } }
+        .onChange(of: model.playback?.isPlaying ?? model.embedded?.isPlaying) { _, playing in if playing == true { showUpNext = false } }
         #if os(iOS)
         .fullScreenCover(isPresented: $phoneFullScreen) {
             GeometryReader { geo in
@@ -1203,7 +1258,7 @@ struct WatchView: View {
             // below it scrolls, so the video never slides away or under the clock.
             VStack(spacing: 0) {
                 player
-                    .background(Color.black.ignoresSafeArea(edges: .top))
+                    .background(Color.black.ignoresSafeArea(edges: [.top, .horizontal]))
                     .zIndex(1)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 28) {
@@ -1240,7 +1295,7 @@ struct WatchView: View {
         GeometryReader { geo in
             let room = geo.size.width - 2 * Layout.pagePadding - 40
             let sideWidth = min(380, max(300, room * 0.3))
-            let wide = !isTheatre && room - sideWidth >= 560
+            let wide = !isTheatre && (room - sideWidth >= 560 || isShort(geo.size, room: room - sideWidth))
             ScrollView {
                 WatchPageLayout(shape: isTheatre ? .theatre(height: geo.size.height - 40) : wide ? .beside(width: sideWidth) : .below) {
                     player
@@ -1255,6 +1310,16 @@ struct WatchView: View {
                                                 bottom: Layout.pagePadding, trailing: Layout.pagePadding))
             }
         }
+    }
+
+    /// A short, wide window (iPhone Duo open): the video across the top would leave little room for
+    /// anything else, so Up Next goes beside a smaller one.
+    private func isShort(_ size: CGSize, room: CGFloat) -> Bool {
+        #if os(iOS)
+        room >= 440 && (size.width - 2 * Layout.pagePadding) * 9 / 16 > size.height * 0.6
+        #else
+        false
+        #endif
     }
 
     private var isTheatre: Bool {
@@ -1277,6 +1342,25 @@ struct WatchView: View {
     #endif
 
     #if os(macOS)
+    private var loadingFullScreen: some View {
+        ZStack {
+            Color.black
+            RemoteImage(url: URL(string: "https://i.ytimg.com/vi/\(model.summary.id)/hq720.jpg"), maxPixels: 1280,
+                        lastResort: URL(string: "https://i.ytimg.com/vi/\(model.summary.id)/hqdefault.jpg")) { Color.black }
+                .scaledToFit()
+                .opacity(0.4)
+            ProgressView().controlSize(.large).tint(.white)
+            // (Escape leaves full screen while it loads too.)
+            Button("Exit Full Screen") { setFullScreen(false) }
+                .keyboardShortcut(.cancelAction)
+                .opacity(0)
+                .accessibilityHidden(true)
+        }
+        .ignoresSafeArea()
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Loading video")
+    }
+
     private func toggleTheatre() {
         var instant = Transaction(animation: nil)
         instant.disablesAnimations = true
@@ -1385,6 +1469,10 @@ struct WatchView: View {
         Label {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Playing in YouTube's player. YouTube only lets its own player show this video in full, so skipping sponsors and choosing the quality aren't available for it.")
+                if SharePlayModel.shared.isWatching(model.summary.id) {
+                    Text("SharePlay can't keep this video in step. Press play at the same time as everyone else.")
+                        .foregroundStyle(.primary)
+                }
                 Button { retryIfNotPlayingHere() } label: {
                     Label("Try Again in KoTube's Player", systemImage: "arrow.clockwise")
                         .font(.footnote.weight(.semibold))
@@ -1406,10 +1494,8 @@ struct WatchView: View {
         .transition(.opacity)
     }
 
-    #if os(iOS)
     /// Nothing playing yet in either player, and nothing gone wrong: the video is still on its way.
     private var isLoadingVideo: Bool { model.playback == nil && model.embedded == nil && model.problem == nil }
-    #endif
 
     /// The video's details haven't arrived yet (and haven't failed).
     private var isLoadingDetails: Bool {
@@ -1477,7 +1563,7 @@ struct WatchView: View {
         }
         // A time in the description jumps there, and the sheet goes so you can see it.
         .environment(\.seekInVideo, SeekInVideo(videoId: summary.id) { [model] seconds in
-            model.playback?.seek(to: seconds)
+            model.seek(to: seconds)
             showDescription = false
         })
         .presentationDetents([.medium, .large])
@@ -1512,6 +1598,7 @@ struct WatchView: View {
                 .clipped()
                 #else
                 EmbeddedPlayerView(playback: embedded)
+                    .modifier(TakesPlayerKeys())
                 #endif
             } else {
                 // The artwork fills the box without shaping it: placed beside the other layers, a 4:3
@@ -1572,7 +1659,11 @@ struct WatchView: View {
         // Drawn once and kept as a picture: a blur this wide, left live, is worked out again whenever
         // anything over it moves (the page scrolling, the video beside it).
         .drawingGroup()
+        #if os(iOS)
+        .ignoresSafeArea(edges: [.top, .horizontal])
+        #else
         .ignoresSafeArea(edges: .top)
+        #endif
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
@@ -1790,7 +1881,7 @@ struct WatchView: View {
                             withAnimation(.smooth) { queue.clearUpNext(playing: model.summary.id, shown: model.upNextList) }
                         }
                     } label: {
-                        Image(systemName: "ellipsis").frame(width: 34, height: 30).contentShape(.rect)
+                        Image(systemName: "ellipsis").frame(width: 34, height: 30).contentShape(Rectangle().inset(by: -7))
                     }
                     .menuIndicator(.hidden)
                     .buttonStyle(.plain)
@@ -1821,7 +1912,11 @@ struct WatchView: View {
                 .accessibilityAddTraits(queue.autoplay ? .isSelected : [])
                 .accessibilityHint("Plays the next video when this one ends")
             }
-            if model.extras != nil {
+            if !Connection.shared.isConnected, model.upNextList.isEmpty {
+                Text("More videos show here once you're back online.")
+                    .font(.callout)
+                    .foregroundStyle(.muted)
+            } else if model.extras != nil {
                 // The one that will play when this ends is marked, while Autoplay is on.
                 let playsNext = queue.autoplay && queue.isEmpty && queue.list == nil ? model.upNext?.id : nil
                 let list = model.upNextList
@@ -1982,7 +2077,7 @@ struct RelatedRow: View {
                                     .foregroundStyle(.secondary)
                                     .frame(width: 26, height: 22)
                                     .background(.quaternary, in: .capsule)
-                                    .contentShape(.capsule)
+                                    .contentShape(Rectangle().inset(by: -10))
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel("Skip")
@@ -2078,7 +2173,7 @@ extension View {
             .foregroundStyle(.primary)
             .frame(width: 38, height: 38)
             .glassCapsule()
-            .contentShape(.circle)
+            .contentShape(Rectangle().inset(by: -3))
     }
 }
 #endif

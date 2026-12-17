@@ -177,7 +177,7 @@ enum VideoKinds {
                 next += 1
                 group.addTask {
                     try? await Task.sleep(for: .milliseconds(150))
-                    let kind = try? await YouTubeEngine.shared.videoKind(id)
+                    let kind = try? await YouTubeEngine.shared.quietly({ try await $0.videoKind(id) })
                     return (id, kind.flatMap(WatchKind.tag(for:)), kind?.lengthSeconds, kind?.isShort != nil)
                 }
             }
@@ -215,11 +215,23 @@ extension LibraryMaintenance {
     }
 
     /// Which of these videos are music, by the same rules as Recap (YouTube's own label where it's
-    /// known, else the title and channel).
-    func musicVideos(among ids: [String], profile: String) -> Set<String> {
+    /// known, else the title and channel). `learned`: what the watch page has just been told, which the
+    /// log may not have yet.
+    func musicVideos(among ids: [String], learned: [String: String] = [:], profile: String) -> Set<String> {
         guard !ids.isEmpty else { return [] }
         let sessions = (try? modelContext.fetch(FetchDescriptor<WatchSession>(predicate: #Predicate { $0.profileId == profile && ids.contains($0.videoId) }))) ?? []
-        let viewings = sessions.map(\.viewing)
+        var viewings = sessions.map(\.viewing)
+        // Started on another device: its place in History arrives first and its log entry later, or never
+        // (a short listen leaves none). Judged by the History entry until then, not taken for a video.
+        let logged = Set(viewings.map(\.videoId))
+        let unlogged = ids.filter { !logged.contains($0) }
+        if !unlogged.isEmpty {
+            let records = (try? modelContext.fetch(FetchDescriptor<WatchRecord>(predicate: #Predicate { $0.profileId == profile && unlogged.contains($0.videoId) }))) ?? []
+            viewings += records.map {
+                WatchKind.Viewing(videoId: $0.videoId, title: $0.title, channelId: $0.channelId, channelName: $0.author, length: $0.lengthSeconds, tagged: nil)
+            }
+        }
+        for index in viewings.indices { if let tag = learned[viewings[index].videoId] { viewings[index].tagged = tag } }
         let classifier = WatchKind.Classifier(viewings: viewings)
         return Set(viewings.filter { classifier.kind(of: $0) == WatchKind.music }.map(\.videoId))
     }

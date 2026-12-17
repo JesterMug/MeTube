@@ -22,7 +22,11 @@ struct EmbeddedControls: View {
     /// The skip shown by itself after a double tap while the controls are hidden.
     @State private var echo: (forward: Bool, id: UUID)?
 
-    private var showControls: Bool { visible || !playback.isPlaying || dragTime != nil }
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
+
+    /// (Always there for VoiceOver and Switch Control, which can't reach controls that have gone.)
+    private var showControls: Bool { visible || voiceOver || switchControl || !playback.isPlaying || dragTime != nil }
 
     var body: some View {
         ZStack {
@@ -49,6 +53,8 @@ struct EmbeddedControls: View {
             }
         }
         .foregroundStyle(.white)
+        .environment(\.colorScheme, .dark)
+        .modifier(TakesPlayerKeys())
         // (For which half a double tap was on.)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { playerWidth = $0 }
         .animation(.easeOut(duration: 0.2), value: showControls)
@@ -90,7 +96,7 @@ struct EmbeddedControls: View {
                                     .contentShape(Rectangle().inset(by: -2))
                             }
                             .buttonStyle(.bouncy)
-                            .glassEffect(.regular.interactive(), in: .circle)
+                            .glassEffect(.overVideo.interactive(), in: .circle)
                             .accessibilityLabel(playback.isInPictureInPicture ? "Exit Picture in Picture" : "Picture in Picture")
                         }
                     }
@@ -124,7 +130,7 @@ struct EmbeddedControls: View {
                 .frame(width: size, height: size)
         }
         .buttonStyle(.bouncy)
-        .glassEffect(.regular.interactive(), in: .circle)
+        .glassEffect(.overVideo.interactive(), in: .circle)
         .accessibilityLabel(label)
     }
 
@@ -143,7 +149,7 @@ struct EmbeddedControls: View {
         Image(systemName: forward ? "goforward.10" : "gobackward.10")
             .font(.system(size: 22, weight: .semibold))
             .frame(width: 54, height: 54)
-            .glassEffect(.regular, in: .circle)
+            .glassEffect(.overVideo, in: .circle)
             .frame(maxWidth: .infinity, alignment: forward ? .trailing : .leading)
             .padding(.horizontal, 40)
             .allowsHitTesting(false)
@@ -202,6 +208,11 @@ struct EmbeddedControls: View {
     }
 }
 
+#endif
+
+#if !os(tvOS)
+import SwiftUI
+
 /// The time so far and the length, under the bar.
 struct EmbeddedTimeLabel: View {
     let playback: EmbeddedPlayback
@@ -219,6 +230,7 @@ struct EmbeddedScrubber: View {
     let playback: EmbeddedPlayback
     @Binding var dragTime: Double?
     var onScrub: () -> Void = {}
+    @GestureState private var touching = false
 
     var body: some View {
         GeometryReader { geo in
@@ -235,6 +247,7 @@ struct EmbeddedScrubber: View {
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)
+                    .updating($touching) { _, on, _ in on = true }
                     .onChanged { value in
                         dragTime = min(max(value.location.x / max(geo.size.width, 1), 0), 1) * length
                         onScrub()
@@ -245,6 +258,7 @@ struct EmbeddedScrubber: View {
                         onScrub()
                     }
             )
+            .onInterruptedDrag(touching) { dragTime = nil }
             .animation(.smooth(duration: 0.2), value: dragTime == nil)
         }
         .frame(height: 24)
@@ -261,19 +275,34 @@ struct EmbeddedScrubber: View {
     }
 }
 
-/// The floating video's picture for a video in YouTube's player: its web view while it's here, and
+/// The mini player's picture for a video in YouTube's player: its web view while it's here, and
 /// the video's artwork while a page over it has it.
 struct EmbeddedTileVideo: View {
     let playback: EmbeddedPlayback
+
+    @ViewBuilder private var picture: some View {
+        #if os(macOS)
+        // Drawn larger and shrunk: the Mac's has YouTube's own controls on it, which keep their size
+        // whatever its, and covered a picture this small.
+        GeometryReader { area in
+            EmbeddedPlayerView(playback: playback, rank: .mini)
+                .frame(width: area.size.width * 3, height: area.size.height * 3)
+                .scaleEffect(1.0 / 3, anchor: .topLeading)
+        }
+        #else
+        EmbeddedPlayerView(playback: playback, rank: .mini)
+        #endif
+    }
 
     var body: some View {
         ZStack {
             Color.black
             RemoteImage(url: URL(string: thumbnailURL(for: playback.videoId)), maxPixels: 320, trimsBars: true) { Color.black }
                 .scaledToFill()
-            EmbeddedPlayerView(playback: playback, rank: .mini)
-                // Just the picture: the tile's own taps and drags go to the tile.
+            // Just the picture: the tile's own taps and drags go to the tile.
+            picture
                 .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
         .clipped()
     }
@@ -295,22 +324,10 @@ struct EmbeddedLine: View {
 }
 #endif
 
-#if os(iOS)
-/// What the player bar needs of either player: KoTube's, or YouTube's own.
-@MainActor protocol MiniTransport: AnyObject {
-    var videoId: String { get }
-    var isPlaying: Bool { get }
-    var playSymbol: String { get }
-    var playLabel: String { get }
-    func togglePlayPause()
-}
-
-extension PlaybackSession: MiniTransport {}
-extension EmbeddedPlayback: MiniTransport {}
-
+#if !os(tvOS)
 extension WatchModel {
-    /// The player the bar controls: YouTube's, when the video is in it, or KoTube's.
-    var miniTransport: (any MiniTransport)? {
+    /// The player the mini player controls: YouTube's, when the video is in it, or KoTube's.
+    var miniTransport: (any VideoTransport)? {
         if let embedded { return embedded }
         return playback
     }

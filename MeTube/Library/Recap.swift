@@ -227,6 +227,9 @@ struct Recap: Sendable {
     /// FreeTube or older history.
     let appSeconds: Double
     let appViewings: Int
+    /// The same as watches, for shares: a long video come back to over a week is one, as an imported one is.
+    var appWatches = 0
+    var importedWatches = 0
     /// Viewings an import brought in (YouTube history, FreeTube), and how many different videos.
     let importedViewings: Int
     let importedVideos: Int
@@ -303,10 +306,10 @@ struct Recap: Sendable {
     /// Some of the period's watching came from an import, so the story says which part was KoTube.
     var hasImported: Bool { importedViewings > 0 }
 
-    /// Share of the period's viewings that happened in KoTube.
+    /// Share of the period's watches that happened in KoTube.
     var appShare: Double {
-        let all = appViewings + importedViewings
-        return all > 0 ? Double(appViewings) / Double(all) : 0
+        let all = appWatches + importedWatches
+        return all > 0 ? Double(appWatches) / Double(all) : 0
     }
 
     /// The hour viewings most often start in.
@@ -608,6 +611,9 @@ extension LibraryMaintenance {
         // Ordinary videos by YouTube's category, where it's known (it is asked for a batch at a time).
         var categoryWeight: [String: Double] = [:], plainWeight = 0.0
         var appSeconds = 0.0, appViewings = 0, importedViewings = 0, estimated = 0.0
+        var appWatches = 0, importedWatches = 0
+        // What was got through of each video where that's known: YouTube's history doesn't say how far.
+        var gotThrough: [String: Double] = [:]
         var importedVideos: Set<String> = []
         var longest: WatchSession?, longestEpisode: WatchSession?
 
@@ -703,6 +709,8 @@ extension LibraryMaintenance {
                 importedVideos.insert(session.videoId)
             }
             let newWatch = startsWatch(session, seconds: seconds, inApp: inApp)
+            if newWatch { if inApp { appWatches += 1 } else { importedWatches += 1 } }
+            if session.seconds > 0 { gotThrough[session.videoId, default: 0] += session.seconds + max(0, session.skippedSeconds) }
             if isMusic, musicApart {
                 musicSeconds += seconds
                 musicWeight += weight
@@ -789,9 +797,17 @@ extension LibraryMaintenance {
         let topChannels = ranked(channels)
         let rankedVideos = ranked(videos)
 
-        // Finished: watched to within the last tenth (credits and end screens) across its sittings.
-        let known = videos.values.filter { ($0.length ?? 0) > 0 && $0.seconds > 0 }
-        let finished = known.filter { $0.seconds >= Double($0.length ?? 0) * 0.9 }.count
+        // Finished: played to its end by where it was left (at any speed, parts skipped or not), or watched
+        // to within the last tenth across its sittings (one started again since is left part-way).
+        // Only videos whose watching was measured have a say.
+        let places = places(profile: profile, since: interval.start)
+        func isFinished(_ id: String, _ video: VideoTally) -> Bool {
+            let length = Double(video.length ?? 0)
+            guard length > 0, let got = gotThrough[id] else { return false }
+            return got >= length * 0.9 || places[id].map { Watched.isFinished(position: $0, length: length) } ?? false
+        }
+        let known = videos.filter { ($0.value.length ?? 0) > 0 && gotThrough[$0.key] != nil }
+        let finished = known.filter { isFinished($0.key, $0.value) }.count
         let finishRate = known.count >= 3 ? Double(finished) / Double(known.count) : nil
 
         let sortedDays = days.keys.sorted()
@@ -883,6 +899,8 @@ extension LibraryMaintenance {
                      alsoTrait: personalities.dropFirst(2).first, repeatShare: repeatShare,
                      music: music, podcasts: podcasts, binge: binge, categories: categories, traits: traits)
         recap.estimatedSeconds = estimated.rounded()
+        recap.appWatches = appWatches
+        recap.importedWatches = importedWatches
 
         // The channel that clearly led a stretch: a third of it or more, and a few viewings, not one long one.
         func leader(of shares: [String: Share]?) -> String? {
@@ -909,7 +927,7 @@ extension LibraryMaintenance {
                                      date: opening.startedAt)
         }
         // The longest video watched to the end (twenty minutes or more: anything shorter isn't a feat).
-        if let (id, _) = videos.filter({ ($0.value.length ?? 0) >= 1200 && $0.value.seconds >= Double($0.value.length ?? 0) * 0.9 })
+        if let (id, _) = videos.filter({ ($0.value.length ?? 0) >= 1200 && isFinished($0.key, $0.value) })
             .max(by: { (($0.value.length ?? 0), $1.key) < (($1.value.length ?? 0), $0.key) }) {
             recap.longestFinished = video(id)
         }
@@ -1022,6 +1040,13 @@ extension LibraryMaintenance {
         let measured = sessions.filter { $0.source == WatchSession.measured && $0.seconds >= 30 }.map(\.seconds).sorted()
         guard measured.count >= 5 else { return 600 }
         return min(measured[measured.count / 2], 3600)
+    }
+
+    /// How far into each video it was left, for those watched since a date (the furthest of its copies).
+    private func places(profile: String, since start: Date) -> [String: Double] {
+        var descriptor = FetchDescriptor<WatchRecord>(predicate: #Predicate { $0.profileId == profile && $0.lastWatched >= start && $0.position > 0 })
+        descriptor.propertiesToFetch = [\.videoId, \.position]
+        return Dictionary(((try? modelContext.fetch(descriptor)) ?? []).map { ($0.videoId, $0.position) }, uniquingKeysWith: max)
     }
 
     /// When this profile first watched something in KoTube (two one-row reads, whatever the log's size).

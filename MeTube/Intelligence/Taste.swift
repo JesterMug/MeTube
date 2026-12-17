@@ -305,7 +305,7 @@ enum Interests {
             guard isTopicName(name), flat != "mixed", flat != channelFlat else { return .mixed }
             return .named(name)
         } catch let error as LanguageModelError {
-            Log.intelligence.error("interests: \(String(describing: error), privacy: .public)")
+            Log.intelligence.error("interests: \(error.logged, privacy: .public)")
             // Declining these titles is an answer (the same one every time): the channel is left out.
             // Being busy or cut off isn't: the whole search is given up and tried again later.
             switch error {
@@ -313,7 +313,7 @@ enum Interests {
             default: return .failed
             }
         } catch {
-            Log.intelligence.error("interests: \(String(describing: error), privacy: .public)")
+            Log.intelligence.error("interests: \(error.logged, privacy: .public)")
             return .failed
         }
     }

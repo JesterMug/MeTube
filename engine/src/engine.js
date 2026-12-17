@@ -12,11 +12,19 @@ import './polyfills.js';
 
 const pending = new Map();
 let nextRequestId = 1;
-globalThis.__hostReply = (id, json) => {
+// Tells the host it may hand over an answer that is text as text, apart from `json`. (As base64 inside it,
+// every answer was packed and then unpacked here a character at a time: a tenth of a second and more for one
+// page, with everything else waiting.) An app from before this still sends `body` in base64.
+globalThis.__engineTakesText = true;
+globalThis.__hostReply = (id, json, text) => {
   const p = pending.get(id);
   if (!p) return;
   pending.delete(id);
-  try { p.resolve(JSON.parse(json)); } catch (e) { p.reject(e); }
+  try {
+    const reply = JSON.parse(json);
+    if (typeof text === 'string') reply.text = text;
+    p.resolve(reply);
+  } catch (e) { p.reject(e); }
 };
 globalThis.__hostFail = (id, message) => {
   const p = pending.get(id);
@@ -65,7 +73,7 @@ async function nativeFetch(input, init = {}) {
 
   const r = await native({ type: 'fetch', url, method, headers, body: bytes ? toB64(bytes) : null });
   const nullBody = [101, 204, 205, 304].includes(r.status);
-  const response = new Response(nullBody ? null : fromB64(r.body), { status: r.status, headers: r.headers });
+  const response = new Response(nullBody ? null : r.text ?? fromB64(r.body), { status: r.status, headers: r.headers });
   Object.defineProperty(response, 'url', { value: r.url });
   return response;
 }
@@ -76,7 +84,9 @@ const library = () => {
   if (!lib?.Innertube) throw new Error('youtubei.js is not loaded');
   return lib;
 };
-const yt = () => (ytPromise ??= library().Innertube.create({ fetch: nativeFetch, retrieve_player: false }));
+// (One that couldn't be made, for want of a connection, is made again the next time.)
+const yt = () => (ytPromise ??= library().Innertube.create({ fetch: nativeFetch, retrieve_player: false })
+  .catch((e) => { ytPromise = undefined; throw e; }));
 
 const text = (t) => {
   const s = t == null ? null : typeof t === 'string' ? t : t.toString?.() || null;
@@ -338,6 +348,16 @@ async function suggestions({ query }) {
 // the iOS client is the fallback for videos where that fails.
 // A second Innertube that downloads YouTube's player script, for the TV route: its stream URLs are
 // signed with ciphers the player script undoes. Made only if that route is needed.
+// What youtubei.js works out from the player script, kept by the app between launches (an app from before
+// this has nowhere to keep it). Only that: a session is always new.
+const kept = globalThis.__hostKept && globalThis.__hostKeep ? {
+  cache_dir: '',
+  get: async (key) => { const s = globalThis.__hostKept(key); return s ? fromB64(s).buffer : undefined; },
+  set: async (key, value) => { globalThis.__hostKeep(key, toB64(new Uint8Array(value))); },
+  remove: async (key) => { globalThis.__hostKeep(key, null); },
+} : undefined;
+const withPlayer = { fetch: nativeFetch, retrieve_player: true, cache: kept, enable_session_cache: false };
+
 let ytWithPlayerPromise;
 const ytWithPlayer = () => (ytWithPlayerPromise ??= (async () => {
   const lib = library();
@@ -349,8 +369,12 @@ const ytWithPlayer = () => (ytWithPlayerPromise ??= (async () => {
     if (env.sig) parts.push(`sig: exportedVars.sigFunction(${JSON.stringify(env.sig)})`);
     return new Function(`${data.output}\nreturn { ${parts.join(', ')} }`)();
   };
-  return lib.Innertube.create({ fetch: nativeFetch, retrieve_player: true });
-})());
+  return lib.Innertube.create(withPlayer);
+})().catch((e) => {
+  // (A lost connection while it was made: made again the next time, not failed for good.)
+  ytWithPlayerPromise = undefined;
+  throw e;
+}));
 
 // Ways to play a video, most preferred first. Each is independent of the others, so when YouTube
 // closes one (as it did the plain byte-range route in 2026), playback moves to the next.
@@ -381,7 +405,7 @@ async function potTube() {
   if (r.status !== 200) throw new Error(`No proof-of-origin token (${r.status})`);
   const token = await r.text();
   await ytWithPlayer();  // sets up deciphering
-  const tube = await library().Innertube.create({ fetch: nativeFetch, retrieve_player: true, po_token: token, visitor_data: visitorData });
+  const tube = await library().Innertube.create({ ...withPlayer, po_token: token, visitor_data: visitorData });
   potState = { tube, at: Date.now() };
   return tube;
 }
@@ -413,14 +437,30 @@ async function infoFor(id, route) {
 // which videos made for children get on some routes, isn't one: other routes play them.)
 const DEFINITIVE = /\bprivate\b|\bunavailable\b|been removed|no longer available|terminated|confirm your age|inappropriate for some users|members|join this channel|premier|will begin|scheduled/i;
 
+// The TV route's details alone, for an app that will play the video in YouTube's own player whenever it comes
+// to that route: no player script is fetched and read for streams nobody plays. (Asked like this, YouTube says
+// the page must be reloaded and gives no streams, but names the video, its channel, its length and its views.)
+async function detailsOnly(id) {
+  const info = await (await yt()).getBasicInfo(id, { client: 'TV_SIMPLY' });
+  return info.basic_info?.title ? info : null;
+}
+
 /// `avoid`: routes that already failed for this video (the app retries with the rest).
-async function video({ id, avoid = [], route: only }) {
+/// `embeds`: the app has YouTube's own player to fall back on (see `detailsOnly`).
+async function video({ id, avoid = [], route: only, embeds = false }) {
   const routes = only ? [only] : ROUTES.filter((r) => !avoid.includes(r));
   let info, route, lastError;
   // Why each route passed over was, for the app's log ("hls: no HLS manifest").
   const skipped = [];
   for (const r of routes) {
     try {
+      if (r === 'tv' && embeds && !only) {
+        const told = await detailsOnly(id).catch(() => null);
+        // (A reason that's final, such as members only, is still said. Anything else YouTube's own player may play.)
+        const reason = told?.playability_status?.status !== 'OK' && told?.playability_status?.reason;
+        if (reason && DEFINITIVE.test(reason)) throw new Error(reason);
+        if (told) { info = told; route = r; break; }
+      }
       const candidate = await infoFor(id, r);
       const status = candidate.playability_status;
       if (status?.status && status.status !== 'OK') {
@@ -488,8 +528,10 @@ function stash(feed) {
 async function more(token) {
   const feed = continuations.get(token);
   if (!feed) throw new Error('This list has expired. Reload the page.');
+  // Let go of only once it has answered: after a lost connection the same page can be asked for again.
+  const page = await feed.getContinuation();
   continuations.delete(token);
-  return feed.getContinuation();
+  return page;
 }
 
 // The sprite sheets of small preview frames (for scrubbing): the board whose frames are about 160-360 px wide.
@@ -729,8 +771,8 @@ async function replies({ token }) {
     const hasMore = thread.replies && thread.has_continuation;
     return { comments: threadComments(thread.replies), next: hasMore ? stashReplies({ page: thread }) : null };
   }
-  replySources.delete(token);
   const page = await source.page.getContinuation();
+  replySources.delete(token);
   return { comments: threadComments(page.replies), next: page.has_continuation ? stashReplies({ page }) : null };
 }
 

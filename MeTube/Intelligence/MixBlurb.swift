@@ -133,7 +133,7 @@ enum MixBlurb {
                                                    options: GenerationOptions(temperature: 0.5))
             return accepted(answer.content.text, facts: facts)
         } catch {
-            Log.intelligence.error("mix description: \(String(describing: error), privacy: .public)")
+            Log.intelligence.error("mix description: \(error.logged, privacy: .public)")
             return nil
         }
         #endif

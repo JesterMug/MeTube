@@ -47,11 +47,15 @@ struct GlassPlayer: View {
     /// The control bar is too short for everything (small window): drop the total time and PiP.
     @State private var volumeOpen = false
     @State private var barWidth: CGFloat = 1000
+    @State private var playerWidth: CGFloat = 0
     @State private var narrowBar = false
     /// The big play/pause (or ±10) symbol that pops in the middle after a click.
     @State private var flash: Flash?
     @FocusState private var focused: Bool
     @Environment(\.horizontalSizeClass) private var sizeClass
+    /// VoiceOver and Switch Control can't reach controls that have faded out: they stay up for both.
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
     /// The text size chosen in Settings, before the controls' cap: captions follow it.
     @Environment(\.dynamicTypeSize) private var chosenTypeSize
     /// Full screen, pinched out: the picture fills the screen (cropped).
@@ -60,6 +64,7 @@ struct GlassPlayer: View {
     /// The vertical drag on the video, in points (negative is up).
     @State private var dragY: CGFloat = 0
     @State private var dragVertical: Bool?
+    @GestureState private var touching = false
     /// Past the point where letting go completes it (a light tick when crossed).
     @State private var dragArmed = false
     private static let dragThreshold: CGFloat = 70
@@ -195,6 +200,8 @@ struct GlassPlayer: View {
                 // Faded-out buttons mustn't catch taps meant for the picture.
                 .allowsHitTesting(showControls && !showingChapters)
                 .animation(.easeInOut(duration: 0.25), value: showControls)
+                // (White on dark glass whatever the app's look: what's behind them is the video.)
+                .environment(\.colorScheme, .dark)
             if showingChapters {
                 ChapterPanel(session: session, compact: isCompact, insets: isFullScreen ? safeInsets : EdgeInsets(),
                              onPick: { chapter in
@@ -212,19 +219,19 @@ struct GlassPlayer: View {
                     .allowsHitTesting(false)
             }
             #endif
-            #if os(iOS)
-            if let zoomNote {
-                Text(zoomNote)
+            if let note {
+                Text(note)
                     .font(.callout.weight(.semibold))
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 14).frame(height: 34)
+                    .padding(.horizontal, 14).frame(minHeight: 34)
                     .background(.black.opacity(0.6), in: .capsule)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .padding(.top, safeInsets.top + 16)
                     .transition(.opacity.combined(with: .scale(scale: 0.9)))
                     .allowsHitTesting(false)
             }
-            #endif
+            // (Not over the chapter list, whose first chapters they would cover.)
+            Group {
             SkipNotice(session: session)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                 .padding(.bottom, showControls ? controlsHeight : 0)
@@ -236,6 +243,10 @@ struct GlassPlayer: View {
                 .padding(.bottom, showControls ? controlsHeight : 0)
                 .padding(safeInsets)
                 .animation(.smooth, value: showControls)
+            }
+            .environment(\.colorScheme, .dark)
+            .opacity(showingChapters ? 0 : 1)
+            .allowsHitTesting(!showingChapters)
         }
         .clipShape(.rect(cornerRadius: isFullScreen ? 0 : cornerRadius, style: .continuous))
         // The controls sit on the picture at a fixed scale: large text sizes mustn't push them into each other.
@@ -250,10 +261,11 @@ struct GlassPlayer: View {
         .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.6), trigger: fillsScreen)
         .simultaneousGesture(MagnifyGesture().onEnded { value in
             guard isFullScreen else { return }
-            if value.magnification > 1.1, !fillsScreen { fillsScreen = true; host.setFills(true, in: slot); flashZoom("Zoomed to Fill") }
-            else if value.magnification < 0.9, fillsScreen { fillsScreen = false; host.setFills(false, in: slot); flashZoom("Original") }
+            if value.magnification > 1.1, !fillsScreen { fillsScreen = true; host.setFills(true, in: slot); show(note: "Zoomed to Fill") }
+            else if value.magnification < 0.9, fillsScreen { fillsScreen = false; host.setFills(false, in: slot); show(note: "Original") }
         })
         .simultaneousGesture(DragGesture(minimumDistance: 10)
+            .updating($touching) { _, on, _ in on = true }
             .onChanged { value in
                 if dragVertical == nil {
                     dragVertical = abs(value.translation.height) > abs(value.translation.width) * 1.1
@@ -280,11 +292,18 @@ struct GlassPlayer: View {
                     onToggleFullScreen?()
                 }
                 withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) { dragY = 0 }
-            })
+            },
+            // The chapter list has the touches while it's up: going through it isn't dragging the video.
+            including: showingChapters ? .subviews : .all)
+        .onInterruptedDrag(touching) {
+            dragVertical = nil
+            dragArmed = false
+            if dragY != 0 { withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) { dragY = 0 } }
+        }
 
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { playerWidth = $0 }
         .sensoryFeedback(.impact(weight: .light), trigger: flash?.id)
         #endif
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { playerWidth = $0 }
         .contentShape(Rectangle())
         .focusable()
         .focusEffectDisabled()
@@ -350,7 +369,7 @@ struct GlassPlayer: View {
         #if DEBUG
         if CommandLine.arguments.contains("--demo-scrub") { return true }
         #endif
-        return controlsVisible || showingSettings || choicesOpen
+        return controlsVisible || showingSettings || choicesOpen || voiceOver || switchControl
     }
 
     private var isCompact: Bool {
@@ -361,18 +380,56 @@ struct GlassPlayer: View {
         #endif
     }
 
+    private var hasSteps: Bool { onBack != nil || onForward != nil }
+
+    /// The smallest Mac window's bar has no room for everything, and would make the player wider than the
+    /// page. Theatre Mode goes first (it's the same there), then the 10-second buttons, which have keys.
+    /// On iPad and iPhone Duo there are no keys, so there it's Back and Forward that go (the page has its own).
+    private var hasRoomForSkips: Bool {
+        #if os(macOS)
+        isFullScreen || playerWidth >= 600 || playerWidth == 0 || !(hasSteps || volumeOpen)
+        #else
+        true
+        #endif
+    }
+    private var hasRoomForSteps: Bool {
+        #if os(macOS)
+        !(volumeOpen && playerWidth < 600)
+        #else
+        isFullScreen || playerWidth >= 540 || playerWidth == 0
+        #endif
+    }
+    /// (The device has its own volume buttons, so mute gives way to captions.)
+    private var hasRoomForVolume: Bool {
+        #if os(macOS)
+        true
+        #else
+        isFullScreen || playerWidth >= 600 || playerWidth == 0 || session.captionTracks.isEmpty
+        #endif
+    }
+
     private var controlsHeight: CGFloat { isCompact ? 56 : 128 }
 
-    #if os(iOS)
-    @State private var zoomNote: String?
-    private func flashZoom(_ text: String) {
-        withAnimation(.smooth(duration: 0.2)) { zoomNote = text }
+    /// A few words at the top of the picture, for a moment.
+    @State private var note: String?
+    private func show(note text: String, for seconds: Double = 1.2) {
+        withAnimation(.smooth(duration: 0.2)) { note = text }
+        AccessibilityNotification.Announcement(text).post()
         Task { @MainActor in
-            try? await Task.sleep(for: .seconds(1.2))
-            withAnimation(.smooth(duration: 0.3)) { if zoomNote == text { zoomNote = nil } }
+            try? await Task.sleep(for: .seconds(seconds))
+            withAnimation(.smooth(duration: 0.3)) { if note == text { note = nil } }
         }
     }
-    #endif
+
+    /// Into Picture in Picture or back, or why not.
+    private func togglePictureInPicture() {
+        if session.isAudioOnly { return show(note: "Picture in Picture needs the video. Audio Only is on.", for: 3) }
+        if session.player.isExternalPlaybackActive { return show(note: "Picture in Picture isn't available during AirPlay.", for: 3) }
+        let host = host
+        Task {
+            if await !host.togglePictureInPicture() { show(note: "Picture in Picture isn't available right now.", for: 3) }
+        }
+    }
 
     private static var isPhone: Bool {
         #if os(iOS)
@@ -386,11 +443,14 @@ struct GlassPlayer: View {
 
     @ViewBuilder private var controls: some View {
         ZStack {
-            LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: .center, endPoint: .bottom)
+            // Dark by the chapter line, the first of the controls: white on a white picture is lost.
+            LinearGradient(stops: [.init(color: .clear, location: 0.3), .init(color: .black.opacity(0.6), location: 0.6), .init(color: .black.opacity(0.7), location: 1)],
+                           startPoint: .top, endPoint: .bottom)
                 .allowsHitTesting(false)
             if isFullScreen, !title.isEmpty {
                 // Keeps the title readable over bright video.
-                LinearGradient(colors: [.black.opacity(0.5), .clear], startPoint: .top, endPoint: .init(x: 0.5, y: 0.3))
+                LinearGradient(stops: [.init(color: .black.opacity(0.65), location: 0), .init(color: .black.opacity(0.5), location: 0.15), .init(color: .clear, location: 0.35)],
+                               startPoint: .top, endPoint: .bottom)
                     .allowsHitTesting(false)
             }
             if isCompact { compactControls } else { regularControls.padding(safeInsets) }
@@ -430,7 +490,7 @@ struct GlassPlayer: View {
                 Spacer(minLength: 12)
                 // The sleep timer counting down, at the top (only while one is set).
                 SleepTimerRing(session: session, size: 32, action: { showingSettings = true; revealControls() }, active: showControls)
-                    .glassEffect(.regular.interactive(), in: .circle)
+                    .glassEffect(.overVideo.interactive(), in: .circle)
                     .padding(.top, 6)
             }
             .animation(.smooth, value: SleepTimer.shared.isActive)
@@ -444,13 +504,15 @@ struct GlassPlayer: View {
                         iconButton(session.playSymbol, session.playLabel, size: 22) {
                             session.togglePlayPause()
                         }
+                        if hasRoomForSkips {
                         iconButton("gobackward.10", "Back 10 seconds", pulse: session.skipsBack) { session.skip(by: -10) }
                         iconButton("goforward.10", "Forward 10 seconds", pulse: session.skipsAhead) { session.skip(by: 10) }
+                        }
                     }
                     // Next sits with the transport, where every player keeps it. (On iPhone in full
                     // screen the transport is big in the middle, so it leads the bar instead.)
                     if let onNext { iconButton("forward.fill", "Next Video", action: onNext) }
-                    if onBack != nil || onForward != nil {
+                    if hasSteps, hasRoomForSteps {
                         // Both once there's somewhere to go; the one that can't be used dimmed.
                         iconButton("chevron.backward", "Back") { onBack?() }
                             .disabled(onBack == nil)
@@ -461,7 +523,7 @@ struct GlassPlayer: View {
                             .opacity(onForward == nil ? 0.35 : 1)
                             .accessibilityHint("Plays the video you went back from")
                     }
-                    VolumeControl(session: session, onChange: { revealControls() }, onOpen: { volumeOpen = $0 })
+                    if hasRoomForVolume { VolumeControl(session: session, onChange: { revealControls() }, onOpen: { volumeOpen = $0 }) }
                     // The volume's slider takes the time's place where there isn't room for both: the bar
                     // (and the page with it) never grows for it.
                     if !volumeOpen || barWidth > 820 {
@@ -489,9 +551,9 @@ struct GlassPlayer: View {
                     // On iPhone PiP always has room (the total time goes first); a narrow Mac window drops it.
                     if !narrowBar || isFullScreen {
                         if showsAirPlay { AirPlayButton(player: session.player, size: 44) }
-                        iconButton("pip.enter", "Picture in Picture") { host.togglePictureInPicture() }
+                        iconButton("pip.enter", "Picture in Picture") { togglePictureInPicture() }
                     }
-                    if let onToggleTheatre, !isFullScreen {
+                    if let onToggleTheatre, !isFullScreen, playerWidth >= (hasSteps ? 680 : 580) {
                         iconButton(isTheatre ? "rectangle.inset.filled" : "rectangle", isTheatre ? "Default View (T)" : "Theatre Mode (T)",
                                    action: onToggleTheatre)
                     }
@@ -500,7 +562,7 @@ struct GlassPlayer: View {
                 }
                 .padding(.horizontal, 8)
                 .frame(height: 58)
-                .glassEffect(.regular, in: .capsule)
+                .glassEffect(.overVideo, in: .capsule)
                 .onGeometryChange(for: Bool.self) { $0.size.width < 720 } action: { narrowBar = $0 }
                 .onGeometryChange(for: CGFloat.self) { ($0.size.width / 20).rounded() * 20 } action: { barWidth = $0 }
             }
@@ -533,7 +595,7 @@ struct GlassPlayer: View {
                     Spacer()
                     if showsAirPlay {
                         AirPlayButton(player: session.player)
-                            .glassEffect(.regular.interactive(), in: .circle)
+                            .glassEffect(.overVideo.interactive(), in: .circle)
                             .transition(.scale.combined(with: .opacity))
                     }
                     if !session.captionTracks.isEmpty {
@@ -544,15 +606,15 @@ struct GlassPlayer: View {
                                 .foregroundStyle(session.selectedCaption == nil ? Color.white : Color.metubeRed)
                                 .frame(width: 40, height: 40)
                                 .contentShape(Rectangle().inset(by: -2))
-                                .glassEffect(.regular, in: .circle)
+                                .glassEffect(.overVideo, in: .circle)
                         }
                     }
                     SleepTimerRing(session: session, size: 26, action: { showingSettings = true; revealControls() }, active: showControls)
-                        .glassEffect(.regular.interactive(), in: .circle)
+                        .glassEffect(.overVideo.interactive(), in: .circle)
                     settingsButton
                         .padding(.horizontal, 2)
                         .frame(height: 40)
-                        .glassEffect(.regular, in: .capsule)
+                        .glassEffect(.overVideo, in: .capsule)
                 }
                 }
                 Spacer()
@@ -782,7 +844,7 @@ struct GlassPlayer: View {
                 .frame(width: size, height: size)
         }
         .buttonStyle(.bouncy)
-        .glassEffect(.regular.interactive(), in: .circle)
+        .glassEffect(.overVideo.interactive(), in: .circle)
         .accessibilityLabel(label)
     }
 
@@ -834,8 +896,6 @@ struct GlassPlayer: View {
     }
 
     #if os(iOS)
-    @State private var playerWidth: CGFloat = 0
-
     /// Skips 10 seconds, and that side's skip button turns: in place when the controls are showing
     /// (they stay as they are), or by itself, where it sits, when they're hidden. Nothing else comes up.
     private func doubleTap(at point: CGPoint) {
@@ -940,7 +1000,7 @@ struct GlassPlayer: View {
         session.commands = PlayerCommands(
             toggleTheatre: { onToggleTheatre?() },
             toggleFullScreen: { toggleFullScreen() },
-            togglePictureInPicture: { host.togglePictureInPicture() },
+            togglePictureInPicture: { togglePictureInPicture() },
             showShortcuts: { showingShortcuts = true }
         )
     }
@@ -1132,6 +1192,7 @@ struct PlayerScrubber: View {
 
     @State private var dragTime: Double?
     @State private var hoverX: CGFloat?
+    @GestureState private var touching = false
     #if os(iOS)
     @State private var ticks = ScrubTicks()
     /// Where the video was when the finger started moving it, and whether the finger's way is sideways
@@ -1188,6 +1249,7 @@ struct PlayerScrubber: View {
             // A finger moves the video from where it is, only when it moves sideways: a touch, a tap or the
             // start of dragging the player down never jumps it to wherever the finger happened to land.
             .gesture(DragGesture(minimumDistance: 8)
+                .updating($touching) { _, on, _ in on = true }
                 .onChanged { value in
                     if dragSideways == nil { dragSideways = abs(value.translation.width) > abs(value.translation.height) }
                     guard dragSideways == true else { return }
@@ -1212,6 +1274,7 @@ struct PlayerScrubber: View {
                 })
             #else
             .gesture(DragGesture(minimumDistance: 0)
+                .updating($touching) { _, on, _ in on = true }
                 .onChanged { value in
                     let time = min(max(value.location.x / width, 0), 1) * duration
                     dragTime = time
@@ -1224,6 +1287,18 @@ struct PlayerScrubber: View {
                     dragTime = nil
                 })
             #endif
+            // Taken over by the system part-way: the video goes back to where it was, and plays on (it's
+            // paused while the bar is dragged, and would have stayed so).
+            .onInterruptedDrag(touching) {
+                guard dragTime != nil else { return }
+                #if os(iOS)
+                dragSideways = nil
+                dragFrom = nil
+                ticks.reset()
+                #endif
+                dragTime = nil
+                session.cancelScrub()
+            }
             #if os(macOS)
             .onContinuousHover { phase in
                 if case .active(let point) = phase { hoverX = point.x } else { hoverX = nil }
@@ -1307,7 +1382,7 @@ struct PlayerScrubber: View {
         }
         .padding(6)
         .frame(maxWidth: session.previewFrames == nil ? nil : bubbleSize.width)
-        .glassEffect(.regular, in: .rect(cornerRadius: 16, style: .continuous))
+        .glassEffect(.overVideo, in: .rect(cornerRadius: 16, style: .continuous))
         .fixedSize()
     }
 }
@@ -1508,7 +1583,7 @@ struct VideoStepBar: View {
                         .contentShape(Rectangle().inset(by: -4))
                 }
                 .buttonStyle(.bouncy)
-                .glassEffect(.regular.interactive(), in: .circle)
+                .glassEffect(.overVideo.interactive(), in: .circle)
                 .accessibilityLabel("Close")
             }
             if onBack != nil || onForward != nil {
@@ -1517,7 +1592,7 @@ struct VideoStepBar: View {
                     arrow("chevron.forward", "Forward", hint: "Plays the video you went back from", action: onForward)
                 }
                 .frame(height: 36)
-                .glassEffect(.regular.interactive(), in: .capsule)
+                .glassEffect(.overVideo.interactive(), in: .capsule)
                 .transition(.scale.combined(with: .opacity))
             }
         }

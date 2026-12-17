@@ -145,6 +145,43 @@ extension PlaybackSession {
     }
 }
 
+extension EmbeddedPlayback {
+    /// The keys YouTube's player has something for. The rest are left alone.
+    func handle(_ press: KeyPress, fullScreen: (() -> Void)? = nil) -> KeyPress.Result {
+        guard let shortcut = PlayerShortcut(press) else { return .ignored }
+        let goes = press.phase == .down || (press.phase == .repeat && shortcut.canBeHeld)
+        switch shortcut {
+        case .playPause: if goes { togglePlayPause() }
+        case .back10: if goes { skip(by: -10) }
+        case .forward10: if goes { skip(by: 10) }
+        case .back5: if goes { skip(by: -5) }
+        case .forward5: if goes { skip(by: 5) }
+        case .volumeUp: if goes { changeVolume(by: 10) }
+        case .volumeDown: if goes { changeVolume(by: -10) }
+        case .mute: if goes { toggleMute() }
+        case .pictureInPicture: if goes { togglePictureInPicture() }
+        case .fullScreen:
+            guard let fullScreen else { return .ignored }
+            if goes { fullScreen() }
+        default: return .ignored
+        }
+        return .handled
+    }
+}
+
+/// YouTube's player takes the page's keys from the start, as KoTube's does.
+struct TakesPlayerKeys: ViewModifier {
+    @FocusState private var focused: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .focusable()
+            .focusEffectDisabled()
+            .focused($focused)
+            .onAppear { focused = true }
+    }
+}
+
 struct ShortcutsSheet: View {
     @Environment(\.dismiss) private var dismiss
 

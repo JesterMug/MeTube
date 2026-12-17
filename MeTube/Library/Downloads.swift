@@ -111,7 +111,41 @@ final class DownloadManager: NSObject {
     private static let retries = 2
 
     /// Newest first.
-    private(set) var items: [Item] = []
+    private(set) var items: [Item] = [] {
+        didSet { updateMarks() }
+    }
+
+    /// What one video's corner mark shows. Each card follows its own: following the list, every card on the
+    /// page was drawn again with each step of a download, several times a second.
+    @MainActor @Observable
+    final class Mark {
+        fileprivate(set) var state: State?
+        fileprivate(set) var progress = 0.0
+    }
+    @ObservationIgnored private var marks: [String: Mark] = [:]
+    /// The same list, for a card to be told its state without following the rest.
+    @ObservationIgnored private var states: [String: (state: State, progress: Double)] = [:]
+
+    func mark(for id: String) -> Mark {
+        if let mark = marks[id] { return mark }
+        let mark = Mark()
+        if let now = states[id] { (mark.state, mark.progress) = (now.state, now.progress) }
+        marks[id] = mark
+        return mark
+    }
+
+    private func updateMarks() {
+        let before = states
+        states = Dictionary(items.map { ($0.id, ($0.state, $0.progress)) }, uniquingKeysWith: { first, _ in first })
+        for id in Set(before.keys).union(states.keys) {
+            guard let mark = marks[id] else { continue }
+            let now = states[id]
+            if mark.state != now?.state { mark.state = now?.state }
+            // (To the hundredth: the ring is twelve points across.)
+            let progress = ((now?.progress ?? 0) * 100).rounded() / 100
+            if mark.progress != progress { mark.progress = progress }
+        }
+    }
     /// Auto-tidy: delete a download once it has been watched to the end.
     var autoTidy: Bool = UserDefaults.standard.bool(forKey: "downloads.autoTidy") {
         didSet { UserDefaults.standard.set(autoTidy, forKey: "downloads.autoTidy") }
@@ -123,6 +157,9 @@ final class DownloadManager: NSObject {
 
     @ObservationIgnored private var session: AVAssetDownloadURLSession!
     @ObservationIgnored private var tasks: [String: AVAssetDownloadTask] = [:]
+    /// The preparing under way for each video. Cancelling or pausing takes it away, and starting again
+    /// replaces it: whatever an earlier one was still waiting for then comes to nothing.
+    @ObservationIgnored private var attempts: [String: UUID] = [:]
     /// iOS: the system's "background session finished" handler, called once our events are delivered.
     @ObservationIgnored var backgroundCompletion: (() -> Void)?
 
@@ -144,7 +181,7 @@ final class DownloadManager: NSObject {
                     self.update(id) { $0.state = task.state == .suspended ? .paused : .downloading }
                 }
                 // Anything that was "downloading" with no task left was lost (e.g. the system cleared it).
-                for item in self.items where (item.state == .downloading || item.state == .preparing) && self.tasks[item.id] == nil {
+                for item in self.items where (item.state == .downloading || item.state == .preparing) && self.tasks[item.id] == nil && self.attempts[item.id] == nil {
                     self.update(item.id) { $0.state = .failed; $0.error = "The download was interrupted." }
                 }
                 self.tidyWatched()
@@ -186,6 +223,14 @@ final class DownloadManager: NSObject {
 
     // MARK: Actions
 
+    /// Its file wouldn't play: said on the Downloads page, where it can be downloaded again.
+    func foundDamaged(_ id: String) {
+        guard item(id)?.state == .finished else { return }
+        Log.playback.error("download \(id) is damaged")
+        update(id) { $0.state = .failed; $0.error = "The file is damaged. Download it again." }
+        save()
+    }
+
     /// Starts downloading `video` at the best quality at or below `height`.
     func download(_ video: VideoSummary, height: Int) {
         if let existing = item(video.id) {
@@ -200,6 +245,10 @@ final class DownloadManager: NSObject {
     }
 
     private func start(_ video: VideoSummary, height: Int) async {
+        guard item(video.id)?.state == .preparing else { return }  // cancelled before it began
+        let attempt = UUID()
+        attempts[video.id] = attempt
+        var isCurrent: Bool { attempts[video.id] == attempt }
         do {
             async let extrasTask = try? YouTubeEngine.shared.watchExtras(video.id)
             let details = try await YouTubeEngine.shared.video(video.id, fresh: true)
@@ -209,7 +258,7 @@ final class DownloadManager: NSObject {
             if case .creativeCommons(let label) = await VideoLicense.fetch(video.id) { licenseLabel = label }
             guard let master = details.hlsManifestUrl.flatMap(URL.init(string:)) else { throw DownloadError.noStream }
             let extras = await extrasTask
-            guard item(video.id) != nil else { return }  // cancelled while preparing
+            guard isCurrent else { return }  // cancelled or paused while preparing
 
             let configuration: AVAssetDownloadConfiguration
             if height == Self.audio {
@@ -218,7 +267,7 @@ final class DownloadManager: NSObject {
                 let (data, _) = try await PrivateNetwork.session.data(from: master)
                 let original = HLSSource.preferOriginalAudio(String(decoding: data, as: UTF8.self))
                 guard let best = HLSSource.bestAudio(in: original, relativeTo: master) else { throw DownloadError.noStream }
-                guard item(video.id) != nil else { return }
+                guard isCurrent else { return }
                 configuration = AVAssetDownloadConfiguration(asset: AVURLAsset(url: best.url), title: details.title)
             } else {
                 let asset = AVURLAsset(url: master)
@@ -226,7 +275,7 @@ final class DownloadManager: NSObject {
                 // (Only streams that stay clear to the end are chosen from.)
                 let text = (try? await PrivateNetwork.session.data(from: master)).map { HLSSource.withoutLockedStreams(String(decoding: $0.0, as: UTF8.self)) } ?? ""
                 let chosen = await DownloadCodec.qualifier(of: asset, master: text, height: height)
-                guard item(video.id) != nil else { return }  // cancelled meanwhile
+                guard isCurrent else { return }  // cancelled meanwhile
                 configuration.primaryContentConfiguration.variantQualifiers = [chosen ?? AVAssetVariantQualifier(
                     predicate: AVAssetVariantQualifier.predicate(forPresentationHeight: CGFloat(height), operatorType: .lessThanOrEqualTo))]
                 // The original soundtrack, not an auto-dubbed one picked by system language.
@@ -239,6 +288,7 @@ final class DownloadManager: NSObject {
                     }
                 }
             }
+            guard isCurrent else { return }
             let task = session.makeAssetDownloadTask(downloadConfiguration: configuration)
             task.taskDescription = video.id
             tasks[video.id] = task
@@ -252,13 +302,18 @@ final class DownloadManager: NSObject {
             task.resume()
             await Self.saveSideFiles(for: details)
             await Self.keepPictures(extras, videoId: video.id)
+            // Deleted while its pictures were being saved: they go too.
+            if item(video.id) == nil { try? FileManager.default.removeItem(at: Self.sideFolder(for: video.id)) }
         } catch {
+            guard isCurrent else { return }
             update(video.id) { $0.state = .failed; $0.error = Self.plainMessage(error) }
             startNextQueued()
         }
     }
 
     func pause(_ id: String) {
+        // (Still preparing: that stops, and Resume starts it again.)
+        attempts[id] = nil
         tasks[id]?.suspend()
         update(id) { $0.state = .paused }
         startNextQueued()
@@ -286,18 +341,25 @@ final class DownloadManager: NSObject {
 
     /// Cancels a download in progress, or deletes a finished one (and its files).
     func remove(_ id: String) {
+        discard(id)
+        save()
+        startNextQueued()
+    }
+
+    private func discard(_ id: String) {
+        attempts[id] = nil
         tasks[id]?.cancel()
         tasks[id] = nil
         retried[id] = nil
         if let path = item(id)?.packagePath { try? FileManager.default.removeItem(at: Self.resolve(path)) }
         try? FileManager.default.removeItem(at: Self.sideFolder(for: id))
         items.removeAll { $0.id == id }
-        save()
-        startNextQueued()
     }
 
-    func removeAll() {
-        for item in items { remove(item.id) }
+    func remove(all ids: [String]) {
+        for id in ids { discard(id) }
+        save()
+        startNextQueued()
     }
 
     /// Downloads a list's videos (Download All on a playlist or Watch Later): one at a time, in the
@@ -440,7 +502,8 @@ final class DownloadManager: NSObject {
     #if DEBUG
     /// `--demo-downloads`: finished sample videos and songs to look at, in memory only (nothing is
     /// fetched or saved, and the real list comes back at the next launch).
-    func showDemo() {
+    func showDemo(_ shown: Bool = true) {
+        guard shown else { items = []; load(); return }
         func item(_ id: String, _ title: String, _ author: String, _ duration: String, height: Int, mb: Int64) -> Item {
             Item(summary: VideoSummary(id: id, title: title, author: author, channelId: nil, duration: duration,
                                        thumbnail: "https://i.ytimg.com/vi/\(id)/mqdefault.jpg", views: nil, published: nil),
@@ -597,7 +660,8 @@ extension DownloadManager: AVAssetDownloadDelegate {
         let cancelled = (error as? URLError)?.code == .cancelled
         let message = error.map(Self.plainMessage)
         MainActor.assumeIsolated {
-            guard let id else { return }
+            // (Only this task's own ending: one cancelled and started again has a new task under the same name.)
+            guard let id, tasks[id] == nil || tasks[id] === task else { return }
             tasks[id] = nil
             guard !cancelled else { return }  // removed by the user
             if let message {

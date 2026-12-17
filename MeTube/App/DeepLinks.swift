@@ -19,7 +19,7 @@ final class DeepLinkRouter {
     private(set) var serial = 0
 
     func open(_ link: DeepLink) {
-        if case .video(let id, _) = link { FoundBy.linked(to: id) }
+        if case .video(let id, _, _) = link { FoundBy.linked(to: id) }
         pending = link
         serial += 1
     }
@@ -81,7 +81,10 @@ extension LibraryMaintenance {
         var recent = FetchDescriptor<WatchRecord>(predicate: #Predicate { $0.profileId == profile },
                                                   sortBy: [SortDescriptor(\.lastWatched, order: .reverse)])
         recent.fetchLimit = Watched.recentForContinuing
-        let continuing = ((try? modelContext.fetch(recent)) ?? []).lazy.filter(\.isResumable).prefix(limit).map { (summary: $0.summary, progress: $0.progress) }
+        // (Songs are left out, as on Home: they're listened to, not continued.)
+        let started = ((try? modelContext.fetch(recent)) ?? []).filter(\.isResumable)
+        let music = musicVideos(among: started.map(\.videoId), profile: profile)
+        let continuing = started.lazy.filter { !music.contains($0.videoId) }.prefix(limit).map { (summary: $0.summary, progress: $0.progress) }
         return (Array(continuing), ((try? modelContext.fetch(newest)) ?? []).map(\.summary),
                 (try? modelContext.fetchCount(FetchDescriptor<PlaylistItem>(predicate: inWatchLater))) ?? 0)
     }
@@ -90,15 +93,36 @@ extension LibraryMaintenance {
     func foldImportedLikes() { modelContext.foldImportedLikes() }
 }
 
+/// When the widgets, or the Top Shelf, are told of a change. How far a bar has moved is written down each time
+/// (they read it whenever they're drawn), but while a video plays they're asked to draw again only once in a
+/// while for that alone: every half minute of playing asked all of them to.
+struct ShelfReloads {
+    static let between: TimeInterval = 600
+    private var last = Date.distantPast
+    /// Bars have moved that they haven't been told of.
+    private(set) var isBehind = false
+
+    /// `newList`: other videos, or in another order, than before. `isPlaying`: something is, so more is to come.
+    mutating func isDue(newList: Bool, isPlaying: Bool, now: Date = .now) -> Bool {
+        guard newList || !isPlaying || now.timeIntervalSince(last) >= Self.between else { isBehind = true; return false }
+        last = now
+        isBehind = false
+        return true
+    }
+}
+
 #if os(tvOS)
 /// Apple TV: Continue Watching and Watch Later for the Top Shelf (KoTube's row above its icon on the
 /// Home Screen), kept current after the library saves; the system asks for the row again only when
 /// what it shows has changed.
 @MainActor
 enum WidgetShelfWriter {
+    private static var reloads = ShelfReloads()
+    static var isBehind: Bool { reloads.isBehind }
+
     static func update() async {
         let profile = Profiles.currentId
-        let found = await LibraryMaintenance.background().widgetLists(profile: profile, limit: 10)
+        let found = await LibraryMaintenance.home().widgetLists(profile: profile, limit: 10)
         guard profile == Profiles.currentId else { return }
         var shelf = WidgetShelf.load() ?? WidgetShelf()
         // Rounded, so the position saved every few seconds while playing doesn't redo the row each time.
@@ -108,7 +132,16 @@ enum WidgetShelfWriter {
         }
         shelf.watchLater = found.saved.map { WidgetShelf.Video(id: $0.id, title: $0.displayTitle, author: $0.author, duration: $0.duration) }
         shelf.watchLaterCount = found.savedCount
-        if shelf.save() { TVTopShelfContentProvider.topShelfContentDidChange() }
+        let previous = WidgetShelf.load() ?? WidgetShelf()
+        guard shelf != previous || isBehind, shelf == previous || shelf.save() else { return }
+        let newList = shelf.withoutProgress != previous.withoutProgress
+        if reloads.isDue(newList: newList, isPlaying: PlaybackSession.anythingPlaying) { TVTopShelfContentProvider.topShelfContentDidChange() }
+    }
+
+    /// KoTube was left: they're about to be seen.
+    static func catchUp() {
+        guard isBehind, reloads.isDue(newList: true, isPlaying: false) else { return }
+        TVTopShelfContentProvider.topShelfContentDidChange()
     }
 }
 #else
@@ -123,14 +156,33 @@ enum WidgetShelfWriter {
                           progress: progress.map { ($0 * 50).rounded() / 50 }, duration: summary.duration, note: note)
     }
 
+    private static var reloads: [String: ShelfReloads] = [:]
+    /// Some show bars that have moved since (see `ShelfReloads`).
+    static var isBehind: Bool { reloads.values.contains(where: \.isBehind) }
+
+    /// Playing has stopped, or KoTube was left: those get to see where the bars are now.
+    static func catchUp() {
+        for (kind, state) in reloads where state.isBehind {
+            _ = reloads[kind]?.isDue(newList: true, isPlaying: false)
+            reload(kind)
+        }
+    }
+
+    private static func reload(_ kind: String) {
+        SpeedLog.count("widget reloads")
+        WidgetCenter.shared.reloadTimelines(ofKind: kind)
+    }
+
     /// Changes the shelf and reloads the widgets whose lists are different afterwards.
     private static func write(_ change: (inout WidgetShelf) -> Void) {
         let previous = WidgetShelf.load() ?? WidgetShelf()
         var shelf = previous
         change(&shelf)
         guard shelf != previous, shelf.save() else { return }
+        let still = (before: previous.withoutProgress, now: shelf.withoutProgress)
         for list in WidgetList.allCases where list.videos(in: shelf) != list.videos(in: previous) || list.total(in: shelf) != list.total(in: previous) {
-            WidgetCenter.shared.reloadTimelines(ofKind: list.kind)
+            let newList = list.videos(in: still.now) != list.videos(in: still.before) || list.total(in: shelf) != list.total(in: previous)
+            if reloads[list.kind, default: ShelfReloads()].isDue(newList: newList, isPlaying: PlaybackSession.anythingPlaying) { reload(list.kind) }
         }
         if shelf.recap != previous.recap { WidgetCenter.shared.reloadTimelines(ofKind: WidgetShelf.Kind.recap) }
     }
@@ -139,13 +191,14 @@ enum WidgetShelfWriter {
     /// of all while the app is starting), and only the four newest and a count, never the whole list.
     static func update() async {
         let profile = Profiles.currentId
-        let found = await LibraryMaintenance.background().widgetLists(profile: profile)
+        let found = await LibraryMaintenance.home().widgetLists(profile: profile)
         guard profile == Profiles.currentId else { return }
         write { shelf in
             shelf.continueWatching = found.continuing.map { video($0.summary, progress: $0.progress) }
             shelf.watchLater = found.saved.map { video($0) }
             shelf.watchLaterCount = found.savedCount
         }
+        if isBehind, !PlaybackSession.anythingPlaying { catchUp() }
     }
 
     /// The profile showing was emptied: the shelves that come from its feed are emptied too (the

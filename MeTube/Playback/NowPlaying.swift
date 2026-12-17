@@ -3,6 +3,32 @@ import Observation
 import SwiftData
 import SwiftUI
 
+/// What KoTube's player and YouTube's own can both be asked: for whatever acts on "the video playing"
+/// (the lock screen, the menus, Siri, the sleep timer, the mini player) without minding which has it.
+@MainActor protocol VideoTransport: AnyObject {
+    var videoId: String { get }
+    var isPlaying: Bool { get }
+    var playSymbol: String { get }
+    var playLabel: String { get }
+    var currentPosition: Double { get }
+    var duration: Double? { get }
+    /// Closed for good: another video has taken its place.
+    var isOver: Bool { get }
+    func resume()
+    func pause()
+    func togglePlayPause()
+    func skip(by delta: Double)
+    /// To a moment, not by hand (a link, another device).
+    func move(to seconds: Double)
+    func setSpeed(_ speed: Double)
+    func toggleMute()
+}
+
+extension PlaybackSession: VideoTransport {
+    var isOver: Bool { isStopped }
+    func move(to seconds: Double) { seek(to: seconds, byHand: false) }
+}
+
 /// The one video that's playing, app-wide. Watch pages attach to it; leaving a page hands it to the
 /// mini player instead of pausing (when that's the chosen behaviour), and only one video is ever alive.
 /// Also publishes the lock screen / Control Center info and answers their buttons and the media keys.
@@ -37,13 +63,19 @@ final class NowPlaying {
 
     var showsMiniPlayer: Bool { hasMiniPlayer && (visiblePages == 0 || playerCoverShown) && !isTuckedAway }
 
-    /// Something for the mini player to show: KoTube's player, or (iPhone and iPad) YouTube's own.
-    private var hasMiniPlayer: Bool {
-        #if os(iOS)
-        model?.hasPlayer == true
-        #else
-        model?.playback != nil
+    /// Something for the mini player to show: KoTube's player, or YouTube's own.
+    private var hasMiniPlayer: Bool { model?.hasPlayer == true }
+
+    /// The video playing (or paused), in whichever player has it.
+    var playing: (any VideoTransport)? {
+        #if !os(tvOS)
+        if let embedded = model?.embedded, !embedded.isClosed { return embedded }
         #endif
+        if let session = PlaybackSession.current { return session }
+        #if !os(tvOS)
+        if let embedded = EmbeddedPlayback.current, !embedded.isClosed { return embedded }
+        #endif
+        return nil
     }
 
     // MARK: Pages
@@ -161,9 +193,10 @@ final class NowPlaying {
     private(set) var changedOutsidePages = 0
 
     /// Plays `video` in the now-playing slot (mini player Next, remote Next, autoplay while minimised).
-    func play(_ video: VideoSummary) {
+    /// `stepping`: back to one played before, which keeps its own lists.
+    func play(_ video: VideoSummary, stepping: Bool = false) {
         changedOutsidePages += 1
-        if let current = model?.shareSummary { played(from: current, to: video) }
+        if !stepping, let current = model?.shareSummary { played(from: current, to: video) }
         let new = WatchModel(summary: video)
         new.isVisible = true  // it should start playing even with no page on screen
         // Playing in Picture in Picture: the next video takes over its window.
@@ -190,6 +223,52 @@ final class NowPlaying {
         guard let next = model?.upNext else { return }
         model?.carryUpNext(to: next)
         play(next)
+    }
+
+    /// Into a video by more than this, Previous goes to its start first, as in any music player.
+    private static let restartsAfter = 5.0
+
+    /// The lock screen's and media keys' Previous: the start of this one, or (just begun) the one before
+    /// it, in the playlist being played or among the videos played.
+    @discardableResult
+    func playPrevious() -> Bool {
+        guard let model else { return false }
+        if let playing, playing.currentPosition > Self.restartsAfter { playing.move(to: 0); return true }
+        let current = model.shareSummary
+        let listed = PlayQueue.shared.previous(before: current.id)
+        if let before = backVideos.last, listed == nil || listed?.id == before.id {
+            guard let video = takeBack(from: current) else { return false }
+            PlaybackSession.comesInTurn(video.id)
+            play(video, stepping: true)
+        } else if let listed {
+            play(listed)
+        } else if let playing {
+            playing.move(to: 0)
+        } else {
+            return false
+        }
+        return true
+    }
+
+    /// Play, pressed on the lock screen for a video that couldn't play: tried again.
+    private func tryAgain() -> Bool {
+        guard let model, !model.hasPlayer, model.problem?.canRetry == true, let context else { return false }
+        model.prepareRetry()
+        refreshInfo()
+        #if os(iOS)
+        let time = BackgroundTime("Try again")
+        #endif
+        Task {
+            await model.load(context: context, autoplay: true)
+            if self.model === model {
+                attachCallbacks()
+                refreshInfo()
+            }
+            #if os(iOS)
+            time.end()
+            #endif
+        }
+        return true
     }
 
     /// The mini player's close: stop and forget.
@@ -256,11 +335,26 @@ final class NowPlaying {
     /// Title, channel, artwork, position and rate for the system's Now Playing.
     func refreshInfo() {
         installCommands()
+        if let model { showCommands(for: model) }
         if let model, let embedded = model.embedded {
             refreshInfo(model, embedded)
             return
         }
-        guard let model, let session = model.playback else { return }
+        guard let model else { return }
+        guard let session = model.playback else {
+            // On its way, or it can't play: this one all the same, not the one before it still playing.
+            var info: [String: Any] = [
+                MPMediaItemPropertyTitle: model.title,
+                MPMediaItemPropertyArtist: model.problem?.title ?? model.author,
+                MPNowPlayingInfoPropertyPlaybackRate: 0.0,
+                MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.video.rawValue,
+            ]
+            if artworkFor == model.summary.id, let artwork { info[MPMediaItemPropertyArtwork] = artwork }
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+            MPNowPlayingInfoCenter.default().playbackState = .paused
+            loadArtwork(for: model.summary.id)
+            return
+        }
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: model.title,
             MPMediaItemPropertyArtist: model.author,
@@ -277,14 +371,14 @@ final class NowPlaying {
         loadArtwork(for: model.summary.id)
     }
 
-    /// YouTube's own player's: what it reports (no speeds or live streams of its own).
+    /// YouTube's own player's: what it reports (no live streams).
     private func refreshInfo(_ model: WatchModel, _ embedded: EmbeddedPlayback) {
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: model.title,
             MPMediaItemPropertyArtist: model.author,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: embedded.time,
-            MPNowPlayingInfoPropertyPlaybackRate: embedded.isPlaying ? 1.0 : 0.0,
-            MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
+            MPNowPlayingInfoPropertyPlaybackRate: embedded.isPlaying ? embedded.speed : 0.0,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: embedded.speed,
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.video.rawValue,
         ]
         if let duration = embedded.duration { info[MPMediaItemPropertyPlaybackDuration] = duration }
@@ -334,9 +428,9 @@ final class NowPlaying {
                 return MainActor.assumeIsolated { guard let self else { return .commandFailed }; return action(self) ? .success : .noActionableNowPlayingItem }
             }
         }
-        handle(center.playCommand) { $0.player.map { $0.session?.resume(); $0.embedded?.play(); return true } ?? false }
+        handle(center.playCommand) { $0.player.map { $0.session?.resume(); $0.embedded?.play(); return true } ?? $0.tryAgain() }
         handle(center.pauseCommand) { $0.player.map { $0.session?.pause(); $0.embedded?.pause(); return true } ?? false }
-        handle(center.togglePlayPauseCommand) { $0.player.map { $0.session?.togglePlayPause(); $0.embedded?.togglePlayPause(); return true } ?? false }
+        handle(center.togglePlayPauseCommand) { $0.player.map { $0.session?.togglePlayPause(); $0.embedded?.togglePlayPause(); return true } ?? $0.tryAgain() }
         handle(center.nextTrackCommand) { now in
             guard now.model?.upNext != nil else { return false }
             now.playNext()
@@ -364,7 +458,20 @@ final class NowPlaying {
                 return .success
             }
         }
-        center.previousTrackCommand.isEnabled = false
+        handle(center.previousTrackCommand) { $0.playPrevious() }
+    }
+
+    /// A song has Previous and Next on the lock screen, as in any music player. A video has Back and
+    /// Forward 10 Seconds (there's only room for one pair, so the other is switched off).
+    private func showCommands(for model: WatchModel) {
+        let summary = model.shareSummary
+        let song = PlaybackSession.isSong(id: summary.id, title: summary.title, channelId: summary.channelId, author: summary.author,
+                                          length: model.miniTransport?.duration.map { Int($0) } ?? summary.duration.flatMap(parseDuration))
+        let center = MPRemoteCommandCenter.shared()
+        guard center.previousTrackCommand.isEnabled != song || center.skipForwardCommand.isEnabled == song else { return }
+        center.previousTrackCommand.isEnabled = song
+        center.skipForwardCommand.isEnabled = !song
+        center.skipBackwardCommand.isEnabled = !song
     }
     #else
     func refreshInfo() {}

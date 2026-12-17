@@ -107,7 +107,7 @@ final class DownloadActivity {
             shown = state
             shownAt = .now
         } catch {
-            Log.downloads.error("live activity: \(error.localizedDescription, privacy: .public)")
+            Log.downloads.error("live activity: \(error.logged, privacy: .public)")
         }
     }
 

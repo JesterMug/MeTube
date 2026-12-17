@@ -16,6 +16,7 @@ import SwiftData
 ///   --demo-downloads       sample finished downloads (videos and songs) on the Downloads page, nothing saved
 ///   --demo-offline         act as if there were no connection (saved comments shown at once)
 ///   --demo-playlist <id>   open a playlist's page (music-mix: the mix)
+///   --demo-play            play that playlist from its start, instead of opening its page
 ///   --demo-about <text>    the seeded playlist's description (with --demo-playlist id,id,…)
 ///   --demo-edit-about      the seeded playlist's description editor, open
 ///   --demo-mix             a sample music mix, kept as it is (its description written as on any device)
@@ -32,6 +33,11 @@ import SwiftData
 ///   --demo-controls-wait <s> the player's controls stay that long after the last use (checks driven slowly)
 ///   --demo-no-english-captions  act as if videos had no English captions (going back shows translated ones)
 ///   --hang-log             print every time the main thread stalls for over a quarter of a second
+///   --hang-least 0.1       …or for over this long
+///   --demo-slow <s>        with --demo-sample: every answer takes this long
+///   --demo-sample          every video is Apple's sample stream with made-up details, chapters and Up Next:
+///                          the engine asks YouTube for nothing (pictures and channel feeds still load)
+///   --demo-captions        …with captions to choose (none of their words arrive)
 ///   --demo-embedded        play every video in YouTube's embedded player (normally only ones KoTube can't finish)
 ///   --demo-avoid <routes>  skip these stream routes (comma-separated), as when YouTube refuses them
 ///   --demo-picture-outage <s> pictures fail for that many seconds after launch (placeholders, recovery)
@@ -47,16 +53,17 @@ enum DemoLaunch {
     static func logHangs() {
         let thread = Thread {
             var worst = 0.0, count = 0
+            let began = Date.now, least = value("--hang-least").flatMap(Double.init) ?? 0.25
             while true {
                 let asked = Date.now
                 let answered = DispatchSemaphore(value: 0)
                 DispatchQueue.main.async { answered.signal() }
                 answered.wait()
                 let stall = Date.now.timeIntervalSince(asked)
-                if stall > 0.25 {
+                if stall > least {
                     count += 1
                     worst = max(worst, stall)
-                    let line = String(format: "HANG %.2f s (number %d, worst %.2f s)\n", stall, count, worst)
+                    let line = String(format: "HANG %.2f s (number %d, worst %.2f s) from %.2f s\n", stall, count, worst, asked.timeIntervalSince(began))
                     // To the file named after the flag when there is one (a simulator's output isn't easy to get at).
                     if let path = value("--hang-log"), path.hasPrefix("/"), let handle = FileHandle(forWritingAtPath: path) ?? {
                         FileManager.default.createFile(atPath: path, contents: nil)
@@ -70,7 +77,7 @@ enum DemoLaunch {
                         fflush(stdout)
                     }
                 }
-                Thread.sleep(forTimeInterval: 0.05)
+                Thread.sleep(forTimeInterval: 0.02)
             }
         }
         thread.start()
@@ -414,5 +421,46 @@ enum DemoLaunch {
         for (id, name) in samples { context.insert(Subscription(channelId: id, name: name)) }
         context.saveOrLog()
     }
+}
+
+/// `--demo-sample`: videos that need nothing from YouTube, for trying the player, its queue and every
+/// page around it without adding to the requests this connection makes.
+enum DemoSample {
+    static let isOn = CommandLine.arguments.contains("--demo-sample")
+    static let stream = URL(string: "https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_ts/master.m3u8")!
+    /// The sample stream's own length.
+    static let length = 600
+
+    /// What the engine would have said. Anything there's no sample of fails, as with no connection.
+    static func answer(to function: String, _ args: [String: Any]) throws -> Data? {
+        guard isOn else { return nil }
+        let id = args["id"] as? String ?? "sample"
+        switch function {
+        case "video":
+            return try JSONSerialization.data(withJSONObject: [
+                "id": id, "title": "Sample \(id)", "author": "Sample Channel", "channelId": "UCsample", "description": "0:00 Opening",
+                "lengthSeconds": length, "viewCount": 1234, "isLive": false, "hlsManifestUrl": stream.absoluteString,
+                "captions": CommandLine.arguments.contains("--demo-captions") ? [["url": "https://example.invalid/captions", "language": "en", "name": "English", "isAuto": false] as [String: Any]] : [],
+                "formats": [], "route": "hls"] as [String: Any])
+        case "watchExtras":
+            return try JSONSerialization.data(withJSONObject: [
+                "description": CommandLine.arguments.contains("--demo-comments")
+                    ? (1...14).map { "Paragraph \($0) of a long description, with enough words in it to run over more than one line on a television across the room, as many real ones do." }.joined(separator: "\n\n")
+                    : "A sample video.", "published": "Dec 1, 2026", "subscriberCount": "1K subscribers",
+                "related": (1...6).map { ["id": "sample0000\($0)", "title": "Next Sample \($0)", "author": "Sample Channel", "duration": "10:00"] },
+                "chapters": (0..<8).map { ["title": "Chapter \($0 + 1)", "start": Double($0 * 75)] as [String: Any] }] as [String: Any])
+        case "comments" where CommandLine.arguments.contains("--demo-comments"):
+            // A page that arrives, a second that fails the first time it's asked for, then arrives.
+            let more = args["token"] as? String != nil
+            if more, !refusedComments { refusedComments = true; throw URLError(.networkConnectionLost) }
+            return try JSONSerialization.data(withJSONObject: [
+                "count": "9",
+                "comments": (more ? 7...9 : 1...6).map { ["id": "c\($0)", "author": "@viewer\($0)", "text": $0 == 2 ? "The good part starts at ۲:۱۵ and again at 3:30" : "Sample comment \($0)", "isPinned": false, "isOwner": false] as [String: Any] },
+                "next": more ? NSNull() : "more" as Any] as [String: Any])
+        default:
+            throw URLError(.notConnectedToInternet)
+        }
+    }
+    private nonisolated(unsafe) static var refusedComments = false
 }
 #endif

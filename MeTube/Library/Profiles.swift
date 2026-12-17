@@ -243,11 +243,13 @@ extension ModelContext {
             try save()
         } catch {
             // Not gone from the library: what this device keeps beside it stays too, so the two still agree.
-            Log.library.error("profile not erased: \(error.localizedDescription, privacy: .public)")
+            Log.library.error("profile not erased: \(error.logged, privacy: .public)")
             rollback()
             return
         }
-        Interests.forget(profile: id)
+        NotificationCenter.default.post(name: NotificationCenter.historyEmptied, object: nil)
+        if profile != nil { Task { @MainActor in SharedPlaylists.shared.profileDeleted(id) } }
+        TasteSync.forgetMade(id)
         TasteProfile.erase(id)
         #if !os(tvOS)
         TakeoutImporter.Snapshot.forget(profile: id)

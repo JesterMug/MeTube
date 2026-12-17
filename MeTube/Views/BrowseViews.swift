@@ -46,7 +46,7 @@ final class BrowseModel {
 
     /// Rebuilds when the profile or the feed has changed since the last time.
     func refresh(feed: [VideoSummary], progress: [String: Double]) async {
-        let key = (Profiles.currentId, feed.count)
+        let key = (Profiles.currentId, feed.map(\.id).hashValue)
         if let builtFor, builtFor == key, Date.now.timeIntervalSince(builtAt) < Self.maxAge { return }
         // Another profile: its tiles must never show the previous profile's.
         if profileShown != key.0 {
@@ -159,7 +159,9 @@ struct BrowseTileView: View {
                             .blendMode(.luminosity)
                             .opacity(0.9)
                     }
-                    LinearGradient(colors: [.clear, .black.opacity(0.5)], startPoint: .center, endPoint: .bottom)
+                    // Dark enough under the name for any picture, busy or white.
+                    LinearGradient(stops: [.init(color: .clear, location: 0.25), .init(color: .black.opacity(0.55), location: 0.62),
+                                           .init(color: .black.opacity(0.82), location: 1)], startPoint: .top, endPoint: .bottom)
                 }
                 .compositingGroup()
             }
@@ -169,7 +171,7 @@ struct BrowseTileView: View {
                     .foregroundStyle(.white)
                     .lineLimit(2)
                     .minimumScaleFactor(0.75)
-                    .shadow(color: .black.opacity(0.25), radius: 4, y: 1)
+                    .shadow(color: .black.opacity(0.6), radius: 5, y: 1)
                     .padding(Self.padding)
             }
             .clipShape(.rect(cornerRadius: 18, style: .continuous))
@@ -183,7 +185,7 @@ struct BrowseTileView: View {
     private static let titleFont = Font.title2.weight(.bold)
     private static let padding: CGFloat = 22
     #else
-    private static let titleFont = Font.system(size: 20, weight: .bold)
+    private static let titleFont = Font.title3.weight(.bold)
     private static let padding: CGFloat = 14
     #endif
 }
@@ -369,7 +371,7 @@ struct BrowseHome: View {
         }
         .navigationTitle("Browse")
         .navigationSubtitle("Picked by what you watch")
-        .task(id: feed.videos.count) { await model.refresh(feed: feed.videos, progress: progress) }
+        .task(id: feed.contents) { await model.refresh(feed: feed.videos, progress: progress) }
     }
 }
 #endif

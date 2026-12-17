@@ -186,7 +186,7 @@ struct OpenYouTubeLinkIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult {
         guard let id = DeepLink.youTubeVideoId(in: link.absoluteString) else { throw ShortcutError.notAVideoLink }
-        DeepLinkRouter.shared.open(.video(id: id, title: nil))
+        DeepLinkRouter.shared.open(.video(id: id, title: nil, at: DeepLink.startTime(in: link.absoluteString)))
         return .result()
     }
 }
@@ -371,13 +371,14 @@ struct OpenRecapIntent: AppIntent {
     }
 }
 
-/// The video that's playing, for the actions about "this video".
-@MainActor private func playingVideo() throws -> (session: PlaybackSession, summary: VideoSummary) {
-    guard let session = PlaybackSession.current else { throw ShortcutError.nothingPlaying }
-    let summary = LibraryStore.shared.mainContext.knownSummary(for: session.videoId)
-        ?? VideoSummary(id: session.videoId, title: session.details.title, author: session.details.author, channelId: session.details.channelId, duration: nil,
-                        thumbnail: thumbnailURL(for: session.videoId), views: nil, published: nil)
-    return (session, summary)
+/// The video that's playing, in KoTube's player or YouTube's, for the actions about "this video".
+@MainActor private func playingVideo() throws -> (player: any VideoTransport, summary: VideoSummary) {
+    guard let player = NowPlaying.shared.playing else { throw ShortcutError.nothingPlaying }
+    if let known = LibraryStore.shared.mainContext.knownSummary(for: player.videoId) { return (player, known) }
+    if let model = NowPlaying.shared.model, model.summary.id == player.videoId { return (player, model.shareSummary) }
+    let details = (player as? PlaybackSession)?.details
+    return (player, VideoSummary(id: player.videoId, title: details?.title ?? "", author: details?.author, channelId: details?.channelId, duration: nil,
+                                 thumbnail: thumbnailURL(for: player.videoId), views: nil, published: nil))
 }
 
 struct WhatIsPlayingIntent: AppIntent {
@@ -389,10 +390,7 @@ struct WhatIsPlayingIntent: AppIntent {
     @MainActor func perform() async throws -> some IntentResult & ProvidesDialog & ShowsSnippetView {
         let playing = try playingVideo()
         let by = playing.summary.author.map { " by \($0)" } ?? ""
-        let session = PlaybackSession.current
-        let place = session.flatMap { session in
-            session.duration.map { "\(formatDuration(Int(session.currentPosition))) of \(formatDuration(Int($0)))" }
-        }
+        let place = playing.player.duration.map { "\(formatDuration(Int(playing.player.currentPosition))) of \(formatDuration(Int($0)))" }
         return .result(dialog: "\(playing.summary.title)\(by).",
                        view: SiriCard(symbol: "play.tv.fill", headline: playing.summary.title, detail: playing.summary.author, footnote: place))
     }
@@ -431,7 +429,7 @@ struct PlayPauseIntent: AppIntent {
     static let description = IntentDescription("Pauses the video in KoTube, or carries on playing it.")
 
     @MainActor func perform() async throws -> some IntentResult {
-        try playingVideo().session.togglePlayPause()
+        try playingVideo().player.togglePlayPause()
         return .result()
     }
 }
@@ -445,7 +443,7 @@ struct SkipIntent: AppIntent {
     static var parameterSummary: some ParameterSummary { Summary("Skip \(\.$seconds) seconds") }
 
     @MainActor func perform() async throws -> some IntentResult {
-        try playingVideo().session.skip(by: Double(seconds))
+        try playingVideo().player.skip(by: Double(seconds))
         return .result()
     }
 }
@@ -459,7 +457,7 @@ struct SetSpeedIntent: AppIntent {
     static var parameterSummary: some ParameterSummary { Summary("Play at \(\.$speed)×") }
 
     @MainActor func perform() async throws -> some IntentResult {
-        try playingVideo().session.setSpeed(speed)
+        try playingVideo().player.setSpeed(speed)
         return .result()
     }
 }

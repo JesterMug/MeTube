@@ -338,6 +338,19 @@ extension ModelContext {
         saveOrLog()
     }
 
+    /// Moves a video within its playlist: to the top, or a number of places down (up when negative).
+    func move(_ videoId: String, in playlistId: String, by places: Int?) {
+        let order = items(in: playlistId)
+        guard let from = order.firstIndex(where: { $0.videoId == videoId }) else { return }
+        let to = places.map { min(max(from + $0, 0), order.count - 1) } ?? 0
+        guard to != from else { return }
+        var rest = order
+        let item = rest.remove(at: from)
+        PlaylistOrder.place([item], at: to, among: rest)
+        playlist(playlistId)?.updatedAt = .now
+        saveOrLog()
+    }
+
     func toggleWatchLater(_ video: VideoSummary) {
         let list = watchLater()
         if contains(video.id, in: list.playlistId) { remove(video.id, from: list.playlistId) } else { add(video, to: list) }

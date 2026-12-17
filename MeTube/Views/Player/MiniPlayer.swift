@@ -19,31 +19,42 @@ struct MacMiniPlayerBar: View {
     private let nowPlaying = NowPlaying.shared
 
     var body: some View {
-        if let model = nowPlaying.model, let session = model.playback {
+        if let model = nowPlaying.model, let video = model.miniTransport {
             HStack(spacing: 14) {
-                MiniVideo(session: session)
-                    .frame(width: 142, height: 80)
+                Group {
+                    if let embedded = model.embedded {
+                        EmbeddedTileVideo(playback: embedded)
+                    } else if let session = model.playback {
+                        MiniVideo(session: session)
+                    }
+                }
+                .frame(width: 142, height: 80)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(model.title).font(.system(size: 13.5, weight: .semibold)).lineLimit(1)
                     Text(model.author).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
                 }
                 .frame(maxWidth: 360, alignment: .leading)
-                barButton(session.playSymbol, session.playLabel) {
-                    session.togglePlayPause()
+                barButton(video.playSymbol, video.playLabel) {
+                    video.togglePlayPause()
                 }
                 if model.upNext != nil {
                     barButton("forward.fill", "Next video") { nowPlaying.playNext() }
                 }
                 Group {
-                    if session.isLive {
-                        Text("LIVE").font(.caption.weight(.heavy)).foregroundStyle(Color.metubeRed)
-                    } else {
-                        MiniTime(session: session)
+                    if let embedded = model.embedded {
+                        EmbeddedTimeLabel(playback: embedded).foregroundStyle(.secondary)
+                    } else if let session = model.playback {
+                        if session.isLive {
+                            Text("LIVE").font(.caption.weight(.heavy)).foregroundStyle(Color.metubeRed)
+                        } else {
+                            MiniTime(session: session)
+                        }
                     }
                 }
                 .fixedSize()
                 Spacer(minLength: 8)
-                VolumeControl(session: session)
+                // (YouTube's player has its own volume, on the video's page.)
+                if model.embedded == nil, let session = model.playback { VolumeControl(session: session) }
                 Button(action: onOpen) {
                     Label("Open", systemImage: "arrow.up.left.and.arrow.down.right")
                 }
@@ -56,8 +67,14 @@ struct MacMiniPlayerBar: View {
             .frame(height: 80)
             .clipShape(.rect(cornerRadius: 18, style: .continuous))
             .overlay(alignment: .bottom) {
-                PlaybackLine(session: session)
-                    .padding(.horizontal, 18)
+                Group {
+                    if let embedded = model.embedded {
+                        EmbeddedLine(playback: embedded)
+                    } else if let session = model.playback {
+                        PlaybackLine(session: session)
+                    }
+                }
+                .padding(.horizontal, 18)
             }
             .glassEffect(.regular, in: .rect(cornerRadius: 18, style: .continuous))
             .contentShape(Rectangle())
@@ -81,6 +98,32 @@ struct MacMiniPlayerBar: View {
     }
 }
 #endif
+
+extension View {
+    /// Runs `reset` when a drag stops without ending: the system took the touch over, and the gesture's
+    /// own `onEnded` is never called. `touching` is the drag's `GestureState`, which is always put back.
+    /// `reset` runs a moment after, so that a drag that did end has had its say (it has nothing left to undo).
+    func onInterruptedDrag(_ touching: Bool, reset: @escaping @MainActor () -> Void) -> some View {
+        modifier(InterruptedDrag(touching: touching, reset: reset))
+    }
+}
+
+private struct InterruptedDrag: ViewModifier {
+    let touching: Bool
+    let reset: @MainActor () -> Void
+    @State private var wait: Task<Void, Never>?
+
+    func body(content: Content) -> some View {
+        content.onChange(of: touching) { _, on in
+            wait?.cancel()
+            guard !on else { return }
+            wait = Task {
+                try? await Task.sleep(for: .milliseconds(60))
+                if !Task.isCancelled { reset() }
+            }
+        }
+    }
+}
 
 /// A small live view of the player: a second layer on the same AVPlayer, with its own Picture in
 /// Picture, so going home with a video minimised carries on in PiP, and expanding PiP comes back.
@@ -179,7 +222,7 @@ struct MiniPlayerAccessory: View {
         }
     }
 
-    private func bar(_ model: WatchModel, _ session: any MiniTransport) -> some View {
+    private func bar(_ model: WatchModel, _ session: any VideoTransport) -> some View {
         HStack(spacing: 12) {
             if !isInline {
                 RemoteImage(url: URL(string: thumbnailURL(for: session.videoId)), maxPixels: 120, trimsBars: true) { Color.secondary.opacity(0.2) }
@@ -250,9 +293,10 @@ private struct NowPlayingMenu: View {
 struct FloatingVideo: View {
     let onOpen: () -> Void
     private let nowPlaying = NowPlaying.shared
-    @AppStorage("floatingVideo.corner") private var corner = Corner.bottomTrailing
+    @AppStorage(Self.cornerKey) private var corner = Corner.bottomTrailing
     /// Where the tile's middle is while a finger moves it, and as it settles (nil: in its corner).
     @State private var dragged: CGPoint?
+    @GestureState private var touching = false
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.videoTransition) private var transition
@@ -269,8 +313,10 @@ struct FloatingVideo: View {
         var name: String { (isTop ? "Top " : "Bottom ") + (isLeading ? "Left" : "Right") }
     }
 
-    private var width: CGFloat { sizeClass == .regular ? 320 : 184 }
-    private var height: CGFloat { width * 9 / 16 }
+    static let cornerKey = "floatingVideo.corner"
+    static func size(compact: Bool) -> CGSize { compact ? CGSize(width: 184, height: 103.5) : CGSize(width: 320, height: 180) }
+    private var width: CGFloat { Self.size(compact: sizeClass != .regular).width }
+    private var height: CGFloat { Self.size(compact: sizeClass != .regular).height }
     private static let radius: CGFloat = 16
     /// In line with the player bar's ends, and just above it.
     private static let side: CGFloat = 20
@@ -287,6 +333,9 @@ struct FloatingVideo: View {
                     .frame(width: width, height: height)
                     .position(dragged ?? point(of: corner, in: area.size))
                     .simultaneousGesture(move(in: area.size))
+                    // A drag the system took over (a notification pulled down, the app switcher) says
+                    // nothing of ending: it settles where it was, not left in the middle of the page.
+                    .onInterruptedDrag(touching) { if dragged != nil { settle(at: corner) } }
             }
             .padding(.top, Self.topClearance)
             .padding(.horizontal, Self.side)
@@ -343,6 +392,7 @@ struct FloatingVideo: View {
     /// moving off at the flick's own speed.
     private func move(in area: CGSize) -> some Gesture {
         DragGesture(minimumDistance: 6)
+            .updating($touching) { _, on, _ in on = true }
             .onChanged { value in
                 let start = point(of: corner, in: area)
                 var moved = Transaction()

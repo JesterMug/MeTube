@@ -20,6 +20,10 @@ final class CommentsFeed {
     private(set) var isLoading = false
     private(set) var loaded = false
     private(set) var failed = false
+    /// A later page didn't arrive: what's here stays, with Try Again under it.
+    private(set) var moreFailed = false
+    /// The engine started afresh and no longer knows this list: only starting over gets the rest.
+    private var listExpired = false
     /// The uploader turned comments off for this video: said so, with nothing to try again.
     private(set) var turnedOff = false
     private(set) var threads: [String: ReplyThread] = [:]
@@ -40,7 +44,7 @@ final class CommentsFeed {
     }
     private static weak var showing: CommentsFeed?
 
-    var canLoadMore: Bool { next != nil && !isLoading && !failed }
+    var canLoadMore: Bool { next != nil && !isLoading && !failed && !moreFailed }
 
     func loadFirst() async {
         guard !loaded, !isLoading else { return }
@@ -57,6 +61,14 @@ final class CommentsFeed {
     func loadMore() async {
         guard canLoadMore else { return }
         await load()
+    }
+
+    fileprivate func startOver() {
+        comments = []
+        threads = [:]
+        next = nil
+        loaded = false
+        listExpired = false
     }
 
     private func load() async {
@@ -79,6 +91,7 @@ final class CommentsFeed {
             if page.turnedOff == true { turnedOff = true }
             next = page.next
             failed = false
+            moreFailed = false
             #if !os(tvOS)
             if isFirst { SavedComments.refresh(videoId, with: page) }
             #endif
@@ -87,7 +100,8 @@ final class CommentsFeed {
             if isFirst, await showSaved() { return }
             #endif
             failed = comments.isEmpty
-            if !comments.isEmpty { next = nil }
+            moreFailed = !comments.isEmpty
+            listExpired = error.localizedDescription.contains("expired")
         }
     }
 
@@ -99,9 +113,9 @@ final class CommentsFeed {
         for comment in saved.comments {
             if let replies = saved.replies[comment.id] {
                 threads[comment.id] = ReplyThread(saved: replies.map(\.undated))
-            } else if let token = comment.repliesToken {
-                threads[comment.id] = ReplyThread(token: token, videoId: videoId, commentId: comment.id)
             }
+            // (Replies that weren't saved can't be fetched: what would ask for them was only good while
+            // the app was open then.)
         }
         comments = saved.comments.map(\.undated)
         count = saved.count
@@ -114,14 +128,20 @@ final class CommentsFeed {
 }
 
 extension CommentsFeed {
-    /// "Try Again" after the first page failed.
+    /// "Try Again" after a page failed.
     func loadMore(retry: Bool) async {
         if comments.isEmpty {
             loaded = false
             failed = false
             await loadFirst()
         } else {
-            await loadMore()
+            moreFailed = false
+            if listExpired {
+                startOver()
+                await loadFirst()
+            } else {
+                await loadMore()
+            }
         }
     }
 }
@@ -364,7 +384,10 @@ private struct CommentThreadView: View {
             .foregroundStyle(.tint)
             .padding(.vertical, 6)
             .padding(.horizontal, 12)
-            .contentShape(.capsule)
+            #if os(iOS)
+            .frame(minHeight: 44)
+            #endif
+            .contentShape(.rect)
         }
         .buttonStyle(.borderless)
         .hoverLift()
@@ -437,6 +460,14 @@ private struct CommentsList: View {
             Label("Saved with the download on \(savedAt.formatted(.dateTime.day().month(.wide)))", systemImage: "arrow.down.circle")
                 .font(.footnote)
                 .foregroundStyle(.muted)
+        } else if feed.moreFailed {
+            VStack(spacing: 10) {
+                Text("More comments couldn't be loaded.").font(.subheadline).foregroundStyle(.muted)
+                Button("Try Again") { Task { await feed.loadMore(retry: true) } }
+                    .buttonStyle(.bordered)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
         } else if feed.next != nil {
             if loadsMoreOnScroll {
                 ProgressView()
@@ -669,6 +700,9 @@ struct TVCommentsShelf: View {
                         }
                         if feed.isLoading {
                             ProgressView().frame(width: 200, height: 260)
+                        } else if feed.moreFailed {
+                            Button("Couldn't load more. Try Again") { Task { await feed.loadMore(retry: true) } }
+                                .frame(height: 260)
                         }
                     }
                     .padding(.vertical, inPlayer ? 34 : 30)

@@ -2,6 +2,19 @@
 
 What each version of KoTube brought, as told in the app's What's New. Fixes and smaller changes are in the commit history.
 
+## 0.44.0
+
+- **Everything that's up next.** Scroll through your whole queue or playlist while it plays.
+- **Quick with a big library.** Home and History open sooner, however much you've watched.
+- **Alerts on the devices you choose.** Turn new video alerts off on the ones that should stay quiet.
+- **Your library in the sidebar.** On iPad, playlists and channels are a tap away, from any page.
+- **The whole description.** On Apple TV, open a long description to read all of it, on videos, playlists and mixes.
+
+## 0.43.2
+
+- **Data Saver your way.** Choose the highest quality it plays, and whether comments wait until you open them.
+- **Ready offline.** With no connection, Home shows what you've downloaded. Videos and music each open to a page with Play and Shuffle.
+
 ## 0.43.1
 
 - **Your quality stays.** Pick a quality once and the next videos play at it too. Pick Auto to go back.

@@ -90,7 +90,7 @@ enum AppleIntelligence {
     /// enough (`isCoolEnough`), and not in Low Power Mode.
     @MainActor static var mayWorkNow: Bool {
         let process = ProcessInfo.processInfo
-        return PlaybackSession.current?.isPlaying != true && !process.isLowPowerModeEnabled && isCoolEnough
+        return !PlaybackSession.anythingPlaying && !process.isLowPowerModeEnabled && isCoolEnough
     }
 
     /// Cool enough for the model's work. A phone or iPad only while it's cool: going on once it's

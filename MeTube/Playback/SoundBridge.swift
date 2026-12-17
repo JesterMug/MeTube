@@ -122,6 +122,8 @@ final class SoundBridge {
         // In step: a quick cross, too short to hear as two. Not in step: straight over, with no overlap
         // (a tiny jump is less noticeable than an echo).
         guard await align(main, to: bridge) else {
+            // (Ended meanwhile, by the volume being changed say: the sound is already as it should be.)
+            guard !Task.isCancelled else { return }
             main.volume = heldVolume
             bridge.volume = 0
             return

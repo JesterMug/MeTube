@@ -449,7 +449,7 @@ final class MusicMixModel {
         #endif
     }
 
-    private static func file(_ profile: String, other: Bool = false) -> URL {
+    private nonisolated static func file(_ profile: String, other: Bool = false) -> URL {
         URL.cachesDirectory.appending(path: "MeTube/music-mix-v2\(other ? "-other" : "")\(profile.isEmpty ? "" : "-\(profile)").json")
     }
 
@@ -475,7 +475,7 @@ final class MusicMixModel {
         // Taken in turn from each radio, so neither has it to itself.
         var radios: [[VideoSummary]] = []
         for seed in MusicMix.seeds(choice, count: count) {
-            guard let tracks = try? await YouTubeEngine.shared.musicRadio(seed.id).tracks.dropFirst().prefix(20) else { continue }
+            guard let tracks = try? await YouTubeEngine.shared.quietly({ try await $0.musicRadio(seed.id) }).tracks.dropFirst().prefix(20) else { continue }
             radios.append(Array(tracks))
             for track in tracks where radio[track.id] == nil { radio[track.id] = MusicMix.credit(seed).artist }
         }
@@ -560,6 +560,8 @@ final class MusicMixModel {
             return
         }
         if let mine {
+            describe(MusicMix.id)
+            describe(MusicMix.otherId)
             // The other made beside it on another device, or as changed there (a song taken out).
             // (Not this device's own change on its way out: only another mix, fewer songs or newly kept.)
             if let synced = await library.syncedOtherMix(beside: mine, profile: current),
@@ -604,7 +606,8 @@ final class MusicMixModel {
     /// and sent on with it, so the other devices (Apple TV among them) show the same. Meanwhile, and
     /// without Apple Intelligence, the page shows the plain lines.
     func describe(_ mixId: String) {
-        guard AppleIntelligence.isReady, let mix = mix(for: mixId), mix.blurb == nil, !describing.contains(mixId) else { return }
+        // (Nobody waits on it: never beside a video or a song. Asked again as the mixes are next looked at.)
+        guard AppleIntelligence.isReady, AppleIntelligence.mayWorkNow, let mix = mix(for: mixId), mix.blurb == nil, !describing.contains(mixId) else { return }
         describing.insert(mixId)
         let profile = profile
         Task {
@@ -704,11 +707,16 @@ final class MusicMixModel {
         Set(removed(profile).filter { Date.now.timeIntervalSince($0.value) < leftOut }.keys)
     }
 
+    /// What's kept of a profile's mixes, whichever profile is showing.
+    nonisolated static func forgetKept(_ profile: String) {
+        forgetRemoved(profile: profile)
+        for other in [false, true] { try? FileManager.default.removeItem(at: file(profile, other: other)) }
+        MixNames.forget(profile)
+    }
+
     /// With Clear History, or when what's known is erased.
     func forget() {
-        UserDefaults.standard.removeObject(forKey: Self.removedKey(profile))
-        try? FileManager.default.removeItem(at: Self.file(profile))
-        MixNames.forget(profile)
+        Self.forgetKept(profile)
         show(nil)
         setOther(nil)
     }
@@ -787,7 +795,7 @@ enum LibraryFinds {
     /// by the artist's "Topic" channel, when the first search had only others'.
     static func look(for favourite: AppleMusicLibrary.Favourite) async -> VideoSummary? {
         func matching(_ query: String) async -> (own: VideoSummary?, other: VideoSummary?) {
-            guard let results = try? await YouTubeEngine.shared.search(query) else { return (nil, nil) }
+            guard let results = try? await YouTubeEngine.shared.quietly({ try await $0.search(query) }) else { return (nil, nil) }
             var own: VideoSummary?, other: VideoSummary?
             for video in results.videos.prefix(8) {
                 let credit = MusicMix.credit(video), length = video.duration.flatMap(parseDuration)

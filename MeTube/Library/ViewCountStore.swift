@@ -73,7 +73,7 @@ final class ViewCountStore {
             inFlight.insert(id)
             running += 1
             Task {
-                let answer = try? await YouTubeEngine.shared.lengthAndViews(id)
+                let answer = try? await YouTubeEngine.shared.quietly({ try await $0.lengthAndViews(id) })
                 inFlight.remove(id)
                 running -= 1
                 if let views = answer?.views { learned(id, views: views) }

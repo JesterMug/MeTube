@@ -138,7 +138,7 @@ struct RecapStoryView: View {
     @AppStorage(RecapSoundtrack.enabledKey) private var soundtrackOn = true
     /// KoTube videos that were playing when the story opened: paused for it, and carried on when it
     /// closes (unless a video was picked from it, which plays instead).
-    @State private var heldVideos: [PlaybackSession] = []
+    @State private var heldVideos: [any VideoTransport] = []
     /// The room below the card's words (see `RecapPictureRoom`).
     @State private var pictureRoom: CGFloat?
     /// A video or channel picked on a card, open over the story.
@@ -250,7 +250,21 @@ struct RecapStoryView: View {
             if nowPaused { current.elapsed += Date.now.timeIntervalSince(current.runStart) } else { current.runStart = .now }
             timing = current
         }
+        // Three fingers turn the cards, and the new card is what's read next.
+        .accessibilityScrollAction { edge in
+            switch edge {
+            case .leading, .top: previous()
+            case .trailing, .bottom: next()
+            }
+        }
         .onChange(of: index) {
+            if voiceOver {
+                Task {
+                    // (Once the card before has gone.)
+                    try? await Task.sleep(for: .milliseconds(600))
+                    AccessibilityNotification.ScreenChanged().post()
+                }
+            }
             timing = CardTiming(index: index, elapsed: 0, runStart: .now)
         }
         .storyHaptics(index: index, held: held)
@@ -273,7 +287,7 @@ struct RecapStoryView: View {
         .onChange(of: pausedByUser, initial: true) { _, resting in StayAwake.shared.set(!resting, for: soundtrack) }
         .onDisappear {
             StayAwake.shared.set(false, for: soundtrack)
-            let carryOn = heldVideos.filter { !$0.isStopped }
+            let carryOn = heldVideos.filter { !$0.isOver }
             heldVideos = []
             if carryOn.isEmpty {
                 soundtrack.stop()
@@ -334,6 +348,17 @@ struct RecapStoryView: View {
             if cards.count > 1, recap?.hasEnough == true {
                 TimelineView(.animation(minimumInterval: 1 / 30, paused: paused)) { context in
                     StoryProgress(count: cards.count, index: index, fraction: fraction(at: context.date))
+                }
+                // VoiceOver's way through the story: swipe up or down on it, like any other adjustable thing.
+                .accessibilityElement()
+                .accessibilityLabel("Recap Card")
+                .accessibilityValue("\(index + 1) of \(cards.count)")
+                .accessibilityAdjustableAction { direction in
+                    switch direction {
+                    case .increment: next()
+                    case .decrement: previous()
+                    @unknown default: break
+                    }
                 }
             }
             #if !os(tvOS)
@@ -656,8 +681,6 @@ private struct StoryProgress: View {
             }
         }
         .frame(height: RecapMetrics.progressHeight)
-        .accessibilityElement()
-        .accessibilityLabel("Card \(index + 1) of \(count)")
     }
 
     private func fill(_ segment: Int) -> Double {

@@ -16,6 +16,7 @@ struct SettingsView: View {
     @AppStorage(PlaybackPreferences.deArrowKey) private var deArrow = false
     @AppStorage(AppleMusic.enabledKey) private var appleMusic = true
     @Query(filter: ChannelSettings.inProfile) private var channelSettings: [ChannelSettings]
+    @State private var confirmResetSpeeds = false
     @Environment(\.modelContext) private var context
     @Environment(AppState.self) private var appState
     #if !os(tvOS)
@@ -132,7 +133,7 @@ struct SettingsView: View {
                     DataSaverSection()
                     DownloadsSettingsSection()
                 }
-                settingsLink("Appearance and Content", "circle.lefthalf.filled", Color.orange) {
+                settingsLink("Home and Appearance", "circle.lefthalf.filled", Color.orange) {
                     appearanceSection
                     contentSection
                 }
@@ -232,13 +233,17 @@ struct SettingsView: View {
             }
             LabeledContent("Channel Speeds") {
                 HStack {
-                    Text(channelSettings.isEmpty ? "None" : "\(channelSettings.count) channel\(channelSettings.count == 1 ? "" : "s")")
+                    // (The same records keep each channel's bell: only those with a speed of their own count.)
+                    let count = Set(channelSettings.filter { $0.speed != 1 }.map(\.channelId)).count
+                    Text(count == 0 ? "None" : "\(count) channel\(count == 1 ? "" : "s")")
                         .foregroundStyle(.muted)
-                    if !channelSettings.isEmpty {
-                        Button("Reset") {
-                            channelSettings.forEach(context.delete)
-                            context.saveOrLog()
-                        }
+                    if count > 0 {
+                        Button("Reset") { confirmResetSpeeds = true }
+                            .confirmationDialog("Reset channel speeds?", isPresented: $confirmResetSpeeds, titleVisibility: .visible) {
+                                Button("Reset Speeds", role: .destructive) { withAnimation(.smooth) { context.resetChannelSpeeds() } }
+                            } message: {
+                                Text("Every channel plays at your default speed again, on all your devices. Notifications stay as they are.")
+                            }
                     }
                 }
             }
@@ -278,8 +283,23 @@ struct SettingsView: View {
             #endif
     }
 
-    /// Shorts, Apple Music, Continue Watching's picture, titles and counts.
+    /// Home's own rows, then Shorts, Apple Music, titles and counts.
     @ViewBuilder private var contentSection: some View {
+        Section {
+            homeRowToggle("Top Picks for You", \.topPicks)
+            homeRowToggle("Continue Watching", \.continueWatching)
+            if HomeRows.shared.continueWatching {
+                ChoiceSetting("Continue Watching Shows", value: continueStill ? "Where You Left Off" : "Thumbnail", selection: $continueStill) {
+                    Text("Thumbnail").tag(false)
+                    Text("Where You Left Off").tag(true)
+                }
+            }
+            #if !os(tvOS)
+            homeRowToggle("Continue Listening", \.continueListening)
+            #endif
+        } header: {
+            Text("Home")
+        }
         Section {
             Toggle("Show Shorts", isOn: $showShorts)
                 #if !os(tvOS)
@@ -292,17 +312,6 @@ struct SettingsView: View {
                 }
             #if !os(tvOS)
             Toggle("Found on Apple Music", isOn: $appleMusic).tint(.metubeRed)
-            #endif
-            homeRowToggle("Top Picks for You", \.topPicks)
-            homeRowToggle("Continue Watching", \.continueWatching)
-            if HomeRows.shared.continueWatching {
-                ChoiceSetting("Continue Watching Shows", value: continueStill ? "Where You Left Off" : "Thumbnail", selection: $continueStill) {
-                    Text("Thumbnail").tag(false)
-                    Text("Where You Left Off").tag(true)
-                }
-            }
-            #if !os(tvOS)
-            homeRowToggle("Continue Listening", \.continueListening)
             #endif
             Toggle("Better Titles and Thumbnails", isOn: $deArrow)
                 #if !os(tvOS)
@@ -747,7 +756,7 @@ private struct DownloadsSettingsSection: View {
             Button("Delete All Downloads…", role: .destructive) { confirmDeleteAll = true }
                 .disabled(downloads.items.isEmpty)
                 .confirmationDialog("Delete all downloads?", isPresented: $confirmDeleteAll, titleVisibility: .visible) {
-                    Button("Delete \(formatBytes(downloads.totalBytes))", role: .destructive) { downloads.removeAll() }
+                    Button("Delete \(formatBytes(downloads.totalBytes))", role: .destructive) { downloads.remove(all: downloads.items.map(\.id)) }
                 } message: {
                     Text("They're removed from this device only.")
                 }
@@ -773,7 +782,22 @@ private struct NotificationsSection: View {
         _belled = Query(filter: #Predicate<ChannelSettings> { $0.notifies && $0.profileId == profile })
     }
 
+    @AppStorage(UploadNotifier.thisDeviceKey) private var onThisDevice = true
+
+    private static var deviceName: String {
+        #if os(macOS)
+        "This Mac"
+        #else
+        UIDevice.current.userInterfaceIdiom == .pad ? "This iPad" : "This iPhone"
+        #endif
+    }
+
     var body: some View {
+        Section {
+            Toggle("Notify on \(Self.deviceName)", isOn: $onThisDevice)
+        } footer: {
+            Text("The channels you choose are the same on all your devices. Turn this off on the ones that should stay quiet.")
+        }
         Section {
             Toggle("All Subscriptions", isOn: Binding(get: { allChannels }, set: { on in
                 guard on else { allChannels = false; return }
@@ -799,6 +823,7 @@ private struct NotificationsSection: View {
         } header: {
             Text("New Video Notifications")
         }
+        .disabled(!onThisDevice)
     }
 }
 #endif

@@ -237,7 +237,13 @@ struct VideoThumbnail: View {
     #if os(tvOS)
     static let fullWidth = 1000
     #elseif os(iOS)
-    static let fullWidth = 1100  // a full-width card on iPhone, at 3× (Retina)
+    /// A full-width card on iPhone, at 3×. On iPad, where they sit side by side at 2×, as wide as one gets there:
+    /// about 385 points on most, 485 on the largest held upright.
+    static let fullWidth: Int = {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { return 1100 }
+        let screen = UIApplication.shared.connectedScenes.lazy.compactMap { $0 as? UIWindowScene }.first?.screen.bounds.size
+        return min(screen?.width ?? 1024, screen?.height ?? 1024) < 1000 ? 800 : 980
+    }()
     #else
     static let fullWidth = 720
     #endif
@@ -516,10 +522,11 @@ struct VideoContextMenu: View {
     @Environment(AppState.self) private var appState
 
     var body: some View {
+        let _ = SpeedLog.count("video menus built")
         // In a playlist or mix, opening a video plays the list from it: this plays it by itself.
         if PlayQueue.shared.opensWithList(video.id) {
             Button("Play Just This", systemImage: "play") {
-                PlayQueue.shared.openAlone(video.id)
+                PlayQueue.shared.openAlone(video.id, playing: NowPlaying.shared.model?.summary.id)
                 DeepLinkRouter.shared.open(.video(id: video.id, title: video.title))
             }
         }

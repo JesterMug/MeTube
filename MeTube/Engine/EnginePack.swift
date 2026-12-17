@@ -83,7 +83,7 @@ enum EnginePack {
 
     /// The pack's engine failed to load: never tried again (a newer revision will be).
     static func reject(_ revision: Int, reason: String) {
-        Log.engine.error("engine pack \(revision, privacy: .public) failed to load (\(reason, privacy: .public)); using the built-in engine")
+        Log.engine.error("engine pack \(revision, privacy: .public) failed to load (\(Log.clean(reason), privacy: .public)); using the built-in engine")
         var rejected = UserDefaults.standard.array(forKey: rejectedKey) as? [Int] ?? []
         guard !rejected.contains(revision) else { return }
         rejected.append(revision)
@@ -108,6 +108,8 @@ enum EnginePack {
         UserDefaults.standard.set(now + 3600, forKey: nextCheckKey)
         Task.detached(priority: .background) {
             try? await Task.sleep(for: .seconds(15))
+            // (Not over mobile data or in Low Data Mode: the next launch on Wi-Fi, or the system, brings it.)
+            guard await !Connection.shared.isMobile, await !Connection.shared.isLowData else { return }
             _ = await fetchLatest()
         }
     }
@@ -135,7 +137,7 @@ enum EnginePack {
         } catch {
             // None published yet, offline, or a build that can't use Apple-hosted packs: the
             // built-in engine carries on.
-            Log.engine.notice("engine pack not updated: \(error.localizedDescription, privacy: .public)")
+            Log.engine.notice("engine pack not updated: \(error.logged, privacy: .public)")
             return nil
         }
     }

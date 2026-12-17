@@ -75,7 +75,10 @@ final class PlaybackSession {
     }
     static func startsOver(id: String, title: String, channelId: String?, author: String?, length: Int?) -> Bool {
         guard let nextInTurn, nextInTurn.videoId == id, Date.now.timeIntervalSince(nextInTurn.at) < 300 else { return false }
-        return VideoKinds.tag(for: id) == WatchKind.music
+        return isSong(id: id, title: title, channelId: channelId, author: author, length: length)
+    }
+    static func isSong(id: String, title: String, channelId: String?, author: String?, length: Int?) -> Bool {
+        VideoKinds.tag(for: id) == WatchKind.music
             || WatchKind.looksLikeSong(WatchKind.Viewing(videoId: id, title: title, channelId: channelId, channelName: author, length: length, tagged: nil))
     }
     /// Holds the session (and its PiP layer) while PiP runs after its page has closed.
@@ -112,6 +115,9 @@ final class PlaybackSession {
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var rateObservation: NSKeyValueObservation?
     @ObservationIgnored private var endObserver: NSObjectProtocol?
+    /// A download that stops part-way: its file is damaged.
+    @ObservationIgnored private var fileObserver: NSObjectProtocol?
+    @ObservationIgnored private var externalObservation: NSKeyValueObservation?
     /// Told when the video ends (not when looping), and when play state, rate or position jump changes.
     @ObservationIgnored var onFinished: (() -> Void)?
     /// The stream itself failed (YouTube refused it): the page reloads the video on another route.
@@ -229,16 +235,12 @@ final class PlaybackSession {
         record.channelId = details.channelId ?? record.channelId
         self.record = record
         wroteAt = record.lastWatched
-        // Saved under a name that isn't its channel's (read wrongly from a list): put right.
-        if let author = details.author {
-            let id = details.id
-            for item in (try? context.fetch(FetchDescriptor<PlaylistItem>(predicate: #Predicate { $0.videoId == id }))) ?? []
-            where item.author != author && item.playlistId != Playlist.musicLibraryId {
-                item.author = author
-                if item.channelId == nil { item.channelId = details.channelId }
-            }
+        // Written down once the picture is on its way: a save goes to disk, to iCloud and through every page
+        // that shows the library, and the video waited for it. (Left or paused before then, it's saved there.)
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.5))
+            Self.keepOpening(details, in: context)
         }
-        context.saveOrLog()
 
         // Resume automatically, without asking (HIG: Playing video), unless it was nearly finished.
         if !followsGroup, let start = Self.start(for: details.id) {
@@ -258,6 +260,16 @@ final class PlaybackSession {
             let rate = Double(player.rate)
             Task { @MainActor in self?.rateChanged(rate) }
         }
+        #if os(iOS)
+        // On to a TV over AirPlay, or back: Auto asks for what suits the screen it's on.
+        externalObservation = player.observe(\.isExternalPlaybackActive, options: [.new]) { [weak self] _, _ in
+            Task { @MainActor in
+                guard let self, !self.isStopped else { return }
+                self.setBehindScreen(self.isAppInBackground)
+                self.applyAutoCap()
+            }
+        }
+        #endif
         setInfo(description: details.description)
         if autoplay {
             // Whatever was playing (the page this one was opened from, say) stops first: one video at a time.
@@ -338,7 +350,12 @@ final class PlaybackSession {
             streamWatch = watch
         }
         // (A download plays from its file: nothing to fetch again.)
+        streamWatch?.isFile = source.localPackage != nil
         if source.localPackage == nil { streamWatch?.follow(item) }
+        if let fileObserver { NotificationCenter.default.removeObserver(fileObserver) }
+        fileObserver = source.localPackage == nil ? nil : NotificationCenter.default.addObserver(forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: item, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.streamWatch?.report(.failed) }
+        }
         itemStatusObservation?.invalidate()
         itemStatusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
             #if os(tvOS)
@@ -346,7 +363,7 @@ final class PlaybackSession {
             if item.status == .readyToPlay { Task { @MainActor in self?.refreshProposal() } }
             #endif
             guard item.status == .failed else { return }
-            Log.playback.error("stream failed: \(item.error?.localizedDescription ?? "?", privacy: .public) \((item.error as NSError?)?.userInfo.description ?? "")")
+            Log.playback.error("stream failed: \(item.error?.logged ?? "?", privacy: .public) \((item.error as NSError?)?.userInfo.description ?? "")")
             Task { @MainActor in self?.streamWatch?.report(.of(item.error)) }
         }
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
@@ -443,7 +460,7 @@ final class PlaybackSession {
     func replay() {
         TasteSignals.note(.restarted, videoId: videoId, text: details.title)
         restartedHere = true
-        watchTime.write(into: context)
+        watchTime.write(into: context, now: true)
         watchTime.startNewSitting()
         restart()
     }
@@ -626,11 +643,12 @@ final class PlaybackSession {
         // (Never stopped: closed with its page.)
         heatTasks.forEach { $0.cancel() }
         if let timeObserver { player.removeTimeObserver(timeObserver) }
-        for observer in [endObserver, backgroundObserver, importObserver].compactMap(\.self) { NotificationCenter.default.removeObserver(observer) }
+        for observer in [endObserver, fileObserver, backgroundObserver, importObserver].compactMap(\.self) { NotificationCenter.default.removeObserver(observer) }
         #if !os(macOS)
         if let foregroundObserver { NotificationCenter.default.removeObserver(foregroundObserver) }
         #endif
         rateObservation?.invalidate()
+        externalObservation?.invalidate()
         itemStatusObservation?.invalidate()
         streamWatch?.stop()
     }
@@ -713,6 +731,10 @@ final class PlaybackSession {
         #endif
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         endObserver = nil
+        if let fileObserver { NotificationCenter.default.removeObserver(fileObserver) }
+        fileObserver = nil
+        externalObservation?.invalidate()
+        externalObservation = nil
         if let backgroundObserver { NotificationCenter.default.removeObserver(backgroundObserver) }
         backgroundObserver = nil
         if let importObserver { NotificationCenter.default.removeObserver(importObserver) }
@@ -874,6 +896,19 @@ final class PlaybackSession {
         }
     }
 
+    private static func keepOpening(_ details: VideoDetails, in context: ModelContext) {
+        // Saved under a name that isn't its channel's (read wrongly from a list): put right.
+        if let author = details.author {
+            let id = details.id
+            for item in (try? context.fetch(FetchDescriptor<PlaylistItem>(predicate: #Predicate { $0.videoId == id }))) ?? []
+            where item.author != author && item.playlistId != Playlist.musicLibraryId {
+                item.author = author
+                if item.channelId == nil { item.channelId = details.channelId }
+            }
+        }
+        context.saveOrLog()
+    }
+
     /// Its place wasn't saved: the video had been taken out of History.
     @ObservationIgnored private var heldBack = false
 
@@ -912,7 +947,7 @@ final class PlaybackSession {
         record.lastWatched = .now
         wroteAt = record.lastWatched
         movedSinceSave = false
-        watchTime.write(into: context)
+        watchTime.write(into: context, now: force)
         context.saveOrLog()
         if tellsOthers {
             NowWatching.shared.note(.init(videoId: record.videoId, profile: record.profileId, title: record.title, author: record.author,
@@ -995,7 +1030,8 @@ final class PlaybackSession {
     /// - Data Saver: the highest chosen for full screen and for the rest (720p and 480p unless chosen).
     /// - A device that's already hot, or in Low Power Mode: 720p at most.
     private var autoHeight: Int {
-        let fullScreen = isShownFullScreen && !isInPictureInPicture
+        // (On a TV over AirPlay it fills that screen, whatever size it is here.)
+        let fullScreen = (isShownFullScreen && !isInPictureInPicture) || player.isExternalPlaybackActive
         #if os(iOS)
         if isBehindScreen { return 240 }
         var height = DataSaver.isActive ? (fullScreen ? DataSaver.fullScreenHeight : DataSaver.pageHeight) : (fullScreen ? 1080 : 720)
@@ -1351,7 +1387,7 @@ final class PlaybackSession {
             } catch is CancellationError {
             } catch {
                 guard let self, let selected = self.selectedCaption, DeviceCaptions.isDeviceTrack(selected) else { return }
-                Log.playback.error("device captions: \(error.localizedDescription, privacy: .public)")
+                Log.playback.error("device captions: \(error.logged, privacy: .public)")
                 let message = (error as? DeviceCaptions.Failure)?.errorDescription ?? DeviceCaptions.Failure.noAudio.errorDescription
                 self.captionStatus = message
                 try? await Task.sleep(for: .seconds(4))
@@ -1523,6 +1559,15 @@ final class PlaybackSession {
         let target = CMTime(seconds: max(0, min(seconds, (duration ?? seconds) - 1)), preferredTimescale: 600)
         let tolerance = CMTime(seconds: 1.5, preferredTimescale: 600)  // nearest keyframe: fast enough to follow a finger
         player.seek(to: target, toleranceBefore: tolerance, toleranceAfter: tolerance)
+    }
+
+    /// The drag was taken over (an alert, a system gesture): back where it was, playing on if it was.
+    func cancelScrub() {
+        guard isScrubbing else { return }
+        isScrubbing = false
+        seek(to: scrubStart, byHand: false)
+        if resumeAfterScrub && !followsGroup { player.play() }
+        resumeAfterScrub = false
     }
 
     func endScrub(at seconds: Double) {
@@ -1846,16 +1891,19 @@ final class PlaybackSession {
         let timer = SleepTimer.shared
         // (The menu ticks its own choice: the bar isn't rebuilt under the open menu, which closed it and
         // left Back to leave the video. The time left is the ring in the corner.)
-        let sleepActions = [UIAction(title: "Off", state: timer.mode == .off ? .on : .off) { [weak self] _ in self?.chose(); timer.set(.off) }]
+        let sleepActions = [UIAction(title: "Off", state: timer.mode == .off ? .on : .off) { [weak self] _ in self?.chose(); timer.set(.off); self?.refreshProposal() }]
             + SleepTimer.choices.map { minutes in
                 UIAction(title: "\(minutes) Minutes", state: timer.mode == .minutes(minutes) ? .on : .off) { [weak self] _ in
                     self?.chose()
                     timer.set(.minutes(minutes))
+                    self?.refreshProposal()
                 }
             }
             + [UIAction(title: "End of Video", state: timer.mode == .endOfVideo ? .on : .off) { [weak self] _ in
                 self?.chose()
                 timer.set(.endOfVideo)
+                // (What's next was already lined up on the player: it's taken off, or it would count down and play.)
+                self?.refreshProposal()
             }]
         items.append(UIMenu(title: "Sleep Timer", image: UIImage(systemName: "moon.zzz"),
                             options: .singleSelection, children: sleepActions))
@@ -1904,13 +1952,29 @@ extension PlaybackSession {
         return found
     }
 
-    /// A KoTube video is playing somewhere.
-    static var anythingPlaying: Bool { everyOpen.contains { $0.player.rate != 0 } }
+    /// A KoTube video is playing somewhere, in either player.
+    static var anythingPlaying: Bool {
+        #if !os(tvOS)
+        if embeddedPlaying != nil { return true }
+        #endif
+        return everyOpen.contains { $0.player.rate != 0 }
+    }
+
+    #if !os(tvOS)
+    /// The video playing in YouTube's own player, if one is.
+    private static var embeddedPlaying: EmbeddedPlayback? {
+        [NowPlaying.shared.model?.embedded, EmbeddedPlayback.pictureInPicture, EmbeddedPlayback.current]
+            .lazy.compactMap(\.self).first { !$0.isClosed && $0.isPlaying }
+    }
+    #endif
 
     /// Pauses every KoTube video that's playing, and says which, so they can carry on later (Recap's
     /// story is opening: it has the stage, and its own sound).
-    static func pauseEverything() -> [PlaybackSession] {
-        let playing = everyOpen.filter { $0.player.rate != 0 }
+    static func pauseEverything() -> [any VideoTransport] {
+        var playing: [any VideoTransport] = everyOpen.filter { $0.player.rate != 0 }
+        #if !os(tvOS)
+        if let embeddedPlaying { playing.append(embeddedPlaying) }
+        #endif
         playing.forEach { $0.pause() }
         return playing
     }

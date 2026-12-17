@@ -58,6 +58,12 @@ extension View {
                     #else
                     DownloadsView()
                     #endif
+                case .downloadsOf(let music):
+                    #if os(tvOS)
+                    EmptyView()
+                    #else
+                    DownloadsView(music: music)
+                    #endif
                 }
             }
             .returnsOnCollapse()

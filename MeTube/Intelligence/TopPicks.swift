@@ -119,10 +119,10 @@ enum TopPicks {
     static func outside(interests: [Interest], taste: Taste, subscribed: Set<String>, limit: Int = 3) async -> [TopPick] {
         var candidates: [(video: VideoSummary, interest: Interest?, source: String?)] = []
         for interest in interests.prefix(3) {
-            guard let results = try? await YouTubeEngine.shared.search(interest.searchQuery).videos else { continue }
+            guard let results = try? await YouTubeEngine.shared.quietly({ try await $0.search(interest.searchQuery) }).videos else { continue }
             candidates += results.map { ($0, interest, nil) }
         }
-        if let last = taste.recentVideos.first, let related = try? await YouTubeEngine.shared.watchExtras(last.id).related {
+        if let last = taste.recentVideos.first, let related = try? await YouTubeEngine.shared.quietly({ try await $0.watchExtras(last.id) }).related {
             candidates += related.map { ($0, nil, last.title) }
         }
         // And one from next to what's watched: a subject near a favourite, not yet in the record.
@@ -130,7 +130,7 @@ enum TopPicks {
         #if !os(tvOS)
         // (Named ahead of time, with the day's record: nothing here waits for the model.)
         for subject in (TasteNearby.known(Profiles.currentId) ?? []).prefix(2) {
-            guard let results = try? await YouTubeEngine.shared.search(subject.name).videos else { continue }
+            guard let results = try? await YouTubeEngine.shared.quietly({ try await $0.search(subject.name) }).videos else { continue }
             nearby += results.prefix(12).map { ($0, subject) }
         }
         #endif

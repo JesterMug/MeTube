@@ -5,10 +5,23 @@ import Observation
 /// upload dates). Each feed holds a channel's ~15 latest uploads.
 @MainActor @Observable
 final class FeedModel {
-    private(set) var videos: [VideoSummary] = []
+    private(set) var videos: [VideoSummary] = [] {
+        didSet {
+            revision += 1
+            let ids = videos.map(\.id).hashValue
+            if ids != contents { contents = ids }
+        }
+    }
+    /// Moves with any change to the feed, view counts included.
+    private(set) var revision = 0
+    /// Moves when the feed holds other videos than before. (Their number says nothing: a channel's feed
+    /// keeps its newest 15, so one coming in pushes one out.)
+    private(set) var contents = 0
     private(set) var isLoading = false
     private(set) var lastRefresh: Date?
-    private(set) var failedChannels: [String] = []
+    /// The channels that couldn't be reached at the last refresh.
+    private var failed: [(id: String, name: String)] = []
+    var failedChannels: [String] { failed.map(\.name) }
     /// When the feed shown from the disk cache was saved (until the first refresh of this launch).
     private(set) var cachedAt: Date?
 
@@ -32,7 +45,7 @@ final class FeedModel {
     /// The profile the feed shown belongs to.
     private var profileId = Profiles.currentId
 
-    init() { loadSaved() }
+    init() { SpeedLog.timed("saved feed read") { loadSaved() } }
 
     private func loadSaved() {
         if let data = try? Data(contentsOf: Self.cacheFile),
@@ -67,7 +80,7 @@ final class FeedModel {
         videos = []
         cachedAt = nil
         lastRefresh = nil
-        failedChannels = []
+        failed = []
         isLoading = false
         loadSaved()
     }
@@ -84,70 +97,107 @@ final class FeedModel {
 
     /// Refreshes if the feed is older than `maxAge` (or never loaded).
     func refreshIfStale(channels: [(id: String, name: String)], maxAge: TimeInterval = 15 * 60) async {
-        guard !channels.isEmpty else { return }
+        guard !channels.isEmpty, Connection.isUp else { return }
         if let lastRefresh, Date.now.timeIntervalSince(lastRefresh) < maxAge, !videos.isEmpty { return }
         await refresh(channels: channels)
     }
 
+    /// The connection is back: the channels that couldn't be reached without it are asked again, or all
+    /// of them when the feed is old.
+    func connectionReturned(channels: [(id: String, name: String)]) async {
+        // (A network that has just come up takes a moment to answer.)
+        try? await Task.sleep(for: .seconds(1))
+        guard !Task.isCancelled else { return }
+        await refreshIfStale(channels: channels)
+        await retryFailed()
+    }
+
+    /// Asks again for only the channels that couldn't be reached.
+    func retryFailed() async {
+        guard !failed.isEmpty else { return }
+        await run(retrying: true) { await self.load(channels: self.failed, retrying: true) }
+    }
+
     private var refreshTask: Task<Void, Never>?
+    /// The one under way asks only for the channels that failed.
+    private var isRetrying = false
 
     /// Runs in its own unstructured task so SwiftUI cancelling a view's `.task` (which happens as
     /// queries settle) can't cancel the network requests halfway. Concurrent callers share one run.
     func refresh(channels: [(id: String, name: String)]) async {
-        if let refreshTask { return await refreshTask.value }
-        let task = Task { await performRefresh(channels: channels) }
-        refreshTask = task
-        await task.value
-        refreshTask = nil
-    }
-
-    private func performRefresh(channels: [(id: String, name: String)]) async {
-        isLoading = true
-        defer { isLoading = false }
-        // Right at launch the network can still be coming up; if every channel fails, try once more.
-        for attempt in 0..<2 {
-            await load(channels: channels)
-            guard attempt == 0, !channels.isEmpty, failedChannels.count == channels.count else { break }
-            try? await Task.sleep(for: .seconds(2))
+        await run {
+            // Right at launch the network can still be coming up; if every channel fails, try once more.
+            for attempt in 0..<2 {
+                await self.load(channels: channels)
+                guard attempt == 0, !channels.isEmpty, self.failed.count == channels.count else { break }
+                try? await Task.sleep(for: .seconds(2))
+            }
         }
     }
 
-    private func load(channels: [(id: String, name: String)]) async {
+    private func run(retrying: Bool = false, _ work: @escaping @MainActor () async -> Void) async {
+        // With no connection every channel would fail, slowly, and be listed as if something were wrong with it.
+        guard Connection.isUp else { return }
+        let profile = profileId
+        while let underWay = refreshTask {
+            let wasRetrying = isRetrying
+            await underWay.value
+            if refreshTask == underWay { refreshTask = nil }
+            // Everything was asked for, and only some of it fetched: the rest follows. (Not for another profile.)
+            guard wasRetrying, !retrying, profile == profileId else { return }
+        }
+        isRetrying = retrying
+        let task = Task {
+            isLoading = true
+            defer { isLoading = false }
+            await work()
+        }
+        refreshTask = task
+        await task.value
+        if refreshTask == task { refreshTask = nil }
+    }
+
+    /// The feed with what has just been fetched in it. A channel that couldn't be reached keeps the videos
+    /// it had, rather than vanishing, and so does one that wasn't asked when only some were (`retrying`).
+    static func merged(fetched: [VideoSummary], old: [VideoSummary], asked: Set<String>, retrying: Bool) -> [VideoSummary] {
+        let reached = Set(fetched.compactMap(\.channelId))
+        let kept = old.filter { video in
+            guard let channel = video.channelId else { return false }
+            return !reached.contains(channel) && (retrying || asked.contains(channel))
+        }
+        return (fetched + kept).sorted { ($0.publishedDate ?? .distantPast) > ($1.publishedDate ?? .distantPast) }
+    }
+
+    private func load(channels: [(id: String, name: String)], retrying: Bool = false) async {
         let profile = profileId
 
         var collected: [VideoSummary] = []
-        var failed: [String] = []
-        await withTaskGroup(of: (String, [VideoSummary]?).self) { group in
+        var failed: [(id: String, name: String)] = []
+        await withTaskGroup(of: ((id: String, name: String), [VideoSummary]?).self) { group in
             var iterator = channels.makeIterator()
             func addNext() {
                 guard let channel = iterator.next() else { return }
-                group.addTask { (channel.name, try? await RSSFeed.fetch(channelId: channel.id)) }
+                group.addTask { (channel, try? await RSSFeed.fetch(channelId: channel.id)) }
             }
             for _ in 0..<8 { addNext() }  // at most 8 requests in flight
-            for await (name, result) in group {
-                if let result { collected += result } else { failed.append(name) }
+            for await (channel, result) in group {
+                if let result { collected += result } else { failed.append(channel) }
                 addNext()
-            }
-        }
-        // A channel that couldn't be reached this time keeps the videos it had, rather than vanishing.
-        if !failed.isEmpty {
-            let reached = Set(collected.compactMap(\.channelId))
-            let requested = Set(channels.map(\.id))
-            collected += videos.filter { video in
-                guard let channel = video.channelId else { return false }
-                return requested.contains(channel) && !reached.contains(channel)
             }
         }
         // The profile changed while this ran: these are someone else's channels.
         guard profile == profileId else { return }
-        var sorted = collected.sorted { ($0.publishedDate ?? .distantPast) > ($1.publishedDate ?? .distantPast) }
+        // The connection went meanwhile: nothing is known about the channels, and the feed is as old as it was.
+        guard failed.count < channels.count || Connection.isUp else { return }
+        self.failed = failed.sorted { $0.name < $1.name }
+        guard failed.count < channels.count || channels.isEmpty else { return }
+        var sorted = Self.merged(fetched: collected, old: videos, asked: Set(channels.map(\.id)), retrying: retrying)
         #if DEBUG
         // (`--demo-feed-behind`: the first refresh is kept behind too; Refresh brings the new ones in.)
         if let behind = DemoLaunch.value("--demo-feed-behind").flatMap(Int.init), lastRefresh == nil { sorted = Array(sorted.dropFirst(behind)) }
         #endif
         if sorted != videos { videos = sorted }
-        failedChannels = failed.sorted()
-        lastRefresh = .now
+        if !retrying || lastRefresh == nil { lastRefresh = .now }
         save()
         #if !os(tvOS)
         // Seen here, so not announced later by a background check.
@@ -181,7 +231,7 @@ enum RSSFeed {
                 lastError = error
             }
         }
-        Log.feed.error("\(channelId, privacy: .public) failed after \(attempts) attempts: \(lastError.localizedDescription, privacy: .public)")
+        Log.feed.error("\(channelId) failed after \(attempts) attempts: \(lastError.logged, privacy: .public)")
         throw lastError
     }
 }

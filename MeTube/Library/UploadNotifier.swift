@@ -1,6 +1,7 @@
 #if !os(tvOS)
 import Foundation
 import SwiftData
+import SwiftUI
 import UserNotifications
 #if os(iOS)
 import BackgroundTasks
@@ -121,15 +122,36 @@ final class UploadNotifier: NSObject {
 
     // MARK: Checking
 
+    /// Whether this device says when there's a new video. The bells are the same on all your devices, so
+    /// without it every one of them said so.
+    static let thisDeviceKey = "notify.thisDevice"
+    static var isOnHere: Bool { UserDefaults.standard.object(forKey: thisDeviceKey) as? Bool ?? true }
+
+    /// Takes back the alerts for these videos.
+    func forget(_ videoIds: [String]) {
+        guard !videoIds.isEmpty else { return }
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: videoIds.map { "upload-\($0)" })
+    }
+
+    /// Takes back the alerts for videos that have been opened since, on this device or another.
+    func clearWatched() async {
+        let ids = await UNUserNotificationCenter.current().deliveredNotifications()
+            .map(\.request.identifier).filter { $0.hasPrefix("upload-") }.map { String($0.dropFirst("upload-".count)) }
+        guard !ids.isEmpty else { return }
+        forget(Array(await LibraryMaintenance.background().opened(among: Set(ids), profile: Profiles.currentId)))
+    }
+
     /// Fetches the watched channels' feeds and announces what's new since the last check.
     func check() async {
         guard !isChecking else { return }
         isChecking = true
         defer { isChecking = false }
+        await clearWatched()
+        // (Not while it's off here: what comes meanwhile isn't announced in a heap when it's turned on.)
         let channels = await watchedChannels()
         guard !channels.isEmpty else { return }
         let settings = await UNUserNotificationCenter.current().notificationSettings()
-        let mayNotify = settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional
+        let mayNotify = Self.isOnHere && (settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional)
 
         var results: [(channel: (id: String, name: String), videos: [VideoSummary])] = []
         await withTaskGroup(of: ((id: String, name: String), [VideoSummary]?).self) { group in
@@ -145,6 +167,8 @@ final class UploadNotifier: NSObject {
             }
         }
 
+        // Already opened on another device: nothing to say.
+        let opened = await LibraryMaintenance.background().opened(among: Set(results.flatMap { $0.videos.map(\.id) }), profile: Profiles.currentId)
         var seen = seen
         for (channel, videos) in results {
             let dated = videos.compactMap { video in video.publishedDate.map { (video, $0) } }
@@ -152,7 +176,7 @@ final class UploadNotifier: NSObject {
             defer { seen[channel.id] = max(seen[channel.id] ?? 0, newest.timeIntervalSince1970) }
             // First look at this channel: just remember where it is.
             guard let last = seen[channel.id] else { continue }
-            let fresh = dated.filter { $0.1.timeIntervalSince1970 > last }
+            let fresh = dated.filter { $0.1.timeIntervalSince1970 > last && !opened.contains($0.0.id) }
                 .sorted { $0.1 < $1.1 }
                 .map(\.0)
             guard mayNotify, !fresh.isEmpty else { continue }
@@ -257,6 +281,13 @@ extension UploadNotifier: UNUserNotificationCenterDelegate {
     }
 }
 extension LibraryMaintenance {
+    /// Which of these videos have been opened (they're in History).
+    func opened(among ids: Set<String>, profile: String) -> Set<String> {
+        guard !ids.isEmpty else { return [] }
+        let records = (try? modelContext.fetch(FetchDescriptor<WatchRecord>(predicate: #Predicate { ids.contains($0.videoId) && $0.profileId == profile }))) ?? []
+        return Set(records.map(\.videoId))
+    }
+
     /// The channels to check for new uploads: every subscription, or only the ones with the bell on.
     func watchedChannels(profile: String, all: Bool) -> [(id: String, name: String)] {
         let subscriptions = (try? modelContext.fetch(FetchDescriptor<Subscription>(predicate: #Predicate { $0.profileId == profile }))) ?? []
@@ -264,6 +295,20 @@ extension LibraryMaintenance {
         let settings = (try? modelContext.fetch(FetchDescriptor<ChannelSettings>(predicate: #Predicate { $0.profileId == profile }))) ?? []
         let belled = Set(settings.filter(\.notifies).map(\.channelId))
         return subscriptions.filter { belled.contains($0.channelId) }.map { ($0.channelId, $0.name) }
+    }
+}
+
+/// An upload alert has done its job once the video has been opened, here or on another device.
+struct UploadAlertTidying: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: NowPlaying.shared.model?.summary.id) { _, id in
+                if let id { UploadNotifier.shared.forget([id]) }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: CloudSync.didImport).debounce(for: .seconds(5), scheduler: RunLoop.main)) { _ in
+                Task { await UploadNotifier.shared.clearWatched() }
+            }
+            .task { await UploadNotifier.shared.clearWatched() }
     }
 }
 #endif

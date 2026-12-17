@@ -17,14 +17,30 @@ struct SavedComments: Codable, Sendable {
     /// One page of comments and the replies to the first few with any: at most six requests, once, when
     /// a download finishes.
     static func fetch(_ videoId: String) async -> SavedComments? {
-        guard let page = try? await YouTubeEngine.shared.comments(videoId), page.turnedOff != true else { return nil }
+        guard let page = try? await YouTubeEngine.shared.quietly({ try await $0.comments(videoId) }), page.turnedOff != true else { return nil }
         var replies: [String: [Comment]] = [:]
         for comment in page.comments.filter({ $0.repliesToken != nil }).prefix(threads) {
             guard !Task.isCancelled, let token = comment.repliesToken,
-                  let answer = try? await YouTubeEngine.shared.replies(continuation: token) else { continue }
+                  let answer = try? await YouTubeEngine.shared.quietly({ try await $0.replies(continuation: token) }) else { continue }
             replies[comment.id] = answer.comments
         }
         return SavedComments(comments: page.comments, count: page.count, replies: replies, savedAt: .now)
+    }
+
+    /// A reply's own ID starts with the ID of the comment it answers.
+    static func isReply(_ reply: Comment, to commentId: String) -> Bool { reply.id.hasPrefix(commentId + ".") }
+
+    /// Ready to keep, or to show from what was kept. The engine's names for replies it hasn't fetched are
+    /// good only while the app is open (the same name means another comment's replies next time), so they
+    /// aren't kept, and any replies saved under the wrong comment because of it go.
+    var cleaned: SavedComments {
+        var clean = self
+        clean.comments = comments.map(\.withoutRepliesToken)
+        clean.replies = replies.reduce(into: [:]) { kept, entry in
+            let own = entry.value.filter { Self.isReply($0, to: entry.key) }.map(\.withoutRepliesToken)
+            if !own.isEmpty { kept[entry.key] = own }
+        }
+        return clean
     }
 
     // MARK: Files
@@ -40,7 +56,7 @@ struct SavedComments: Codable, Sendable {
         let url = file(videoId)
         return await withCheckedContinuation { done in
             queue.async {
-                let saved = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(SavedComments.self, from: $0) }
+                let saved = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(SavedComments.self, from: $0).cleaned }
                 done.resume(returning: saved)
             }
         }
@@ -49,7 +65,7 @@ struct SavedComments: Codable, Sendable {
     /// Written off the main thread, in order. Only into a download's folder that's still there.
     static func save(_ saved: SavedComments, for videoId: String) {
         let folder = DownloadManager.sideFolder(for: videoId), url = file(videoId)
-        guard let data = try? JSONEncoder().encode(saved) else { return }
+        guard let data = try? JSONEncoder().encode(saved.cleaned) else { return }
         queue.async {
             guard FileManager.default.fileExists(atPath: folder.path) else { return }
             try? data.write(to: url, options: .atomic)
@@ -76,6 +92,13 @@ struct SavedComments: Codable, Sendable {
             saved.replies[commentId] = replies
             save(saved, for: videoId)
         }
+    }
+}
+
+private extension Comment {
+    var withoutRepliesToken: Comment {
+        Comment(id: id, author: author, authorId: authorId, avatar: avatar, text: text, published: published, likes: likes, replies: replies,
+                isPinned: isPinned, isOwner: isOwner, repliesToken: nil, image: image)
     }
 }
 #endif

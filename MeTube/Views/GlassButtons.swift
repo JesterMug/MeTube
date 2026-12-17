@@ -43,6 +43,12 @@ extension Animation {
     }
 }
 
+extension Glass {
+    /// Glass for white controls over a video, whose picture can be anything: dark enough that they still
+    /// show over a white one. (Plain glass turns light there, in light mode, and white on it is lost.)
+    static var overVideo: Glass { .regular.tint(.black.opacity(0.6)) }
+}
+
 extension View {
     /// A capsule of interactive Liquid Glass (it squashes and shimmers under your finger), optionally
     /// tinted. Because it is one glass shape whose tint and width change with state, a state change

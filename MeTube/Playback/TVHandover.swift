@@ -151,7 +151,6 @@ final class TVHandover {
 #if !os(tvOS)
 /// "Playing on Apple TV · Continue Here", along the bottom.
 struct TVHandoverPill: View {
-    let clearance: CGFloat
     let onContinue: (TVHandover.Playing) -> Void
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var scheme
@@ -162,7 +161,7 @@ struct TVHandoverPill: View {
             // Looked at again as it ages, while one is up.
             TimelineView(.periodic(from: .now, by: 30)) { _ in
                 if let playing = handover.offer {
-                    pill(playing).transition(.move(edge: .bottom).combined(with: .opacity))
+                    pill(playing).arrivesAsNotice()
                 }
             }
         }
@@ -191,16 +190,15 @@ struct TVHandoverPill: View {
                 .font(.footnote.weight(.bold))
                 .foregroundStyle(.muted)
                 .buttonStyle(.plain)
-                .frame(width: 32, height: 44)
+                .frame(width: 44, height: 44)
                 .contentShape(.rect)
         }
         .padding(.leading, 16)
-        .padding(.trailing, 8)
+        .padding(.trailing, 4)
         .padding(.vertical, 8)
         .frame(maxWidth: 520)
         .glassEffect(.regular.tint(scheme == .dark ? .black.opacity(0.55) : .white.opacity(0.55)), in: .rect(cornerRadius: 26, style: .continuous))
         .padding(.horizontal, 16)
-        .padding(.bottom, clearance)
     }
 }
 #endif

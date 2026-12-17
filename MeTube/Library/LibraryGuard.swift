@@ -51,7 +51,7 @@ enum LibraryGuard {
             UserDefaults.standard.set(now.timeIntervalSince1970, forKey: backedUpKey)
             Log.library.info("automatic backup made")
         } catch {
-            Log.library.error("automatic backup not made: \(String(describing: error), privacy: .public)")
+            Log.library.error("automatic backup not made: \(error.logged, privacy: .public)")
         }
         #endif
     }
@@ -105,7 +105,7 @@ enum LibraryGuard {
             _ = try await checkUp()
             UserDefaults.standard.set(Date.now.timeIntervalSince1970, forKey: checkedKey)
         } catch {
-            Log.sync.error("iCloud check-up didn't run: \(String(describing: error), privacy: .public)")
+            Log.sync.error("iCloud check-up didn't run: \(error.logged, privacy: .public)")
         }
     }
 
@@ -229,22 +229,35 @@ enum LibraryGuard {
             for (_, result) in page.modificationResultsByID {
                 guard let record = try? result.get().record, wanted.contains(record.recordType),
                       let kind = kinds.first(where: { "CD_" + $0.type == record.recordType }) else { continue }
-                let parts = kind.fields.map { field in
-                    (record.encryptedValues["CD_" + field] as? String) ?? (record["CD_" + field] as? String) ?? ""
-                }
-                // Its own fields unreadable (only a profile, or nothing): iCloud has it, but which it is
-                // can't be told. Nothing of that kind is sent again (see `unreadable`).
-                let own = zip(kind.fields, parts).filter { $0.0 != "profileId" && $0.0 != "channelId" || kind.type != "SealedGroupMember" && $0.0 != "profileId" }
-                if own.allSatisfy({ $0.1.isEmpty }) {
+                guard let key = key(ofType: kind.type, fields: kind.fields, value: { field in
+                    (record.encryptedValues["CD_" + field] as? String) ?? (record["CD_" + field] as? String)
+                }) else {
                     keys[unreadable + kind.type, default: []].insert("")
                     continue
                 }
-                keys[kind.type, default: []].insert(parts.joined(separator: "/"))
+                keys[kind.type, default: []].insert(key)
             }
             token = page.changeToken
             more = page.moreComing
         }
         return keys
+    }
+
+    /// A record's key, from its fields as iCloud has them. Nil when its own fields can't be read (only its
+    /// profile, or nothing): iCloud has it, but which it is can't be told, and nothing of that kind is sent
+    /// again (see `unreadable`). A profile's own field is its ID, which is empty for the main one and never
+    /// encrypted: always readable.
+    static func key(ofType type: String, fields: [String], value: (String) -> String?) -> String? {
+        let parts = fields.map { value($0) ?? "" }
+        let own = zip(fields, parts).filter { field, _ in
+            switch type {
+            case "SealedProfile": false
+            case "SealedGroupMember": field == "groupId"
+            default: field != "profileId"
+            }
+        }
+        if !own.isEmpty, own.allSatisfy({ $0.1.isEmpty }) { return nil }
+        return parts.joined(separator: "/")
     }
 
     /// Marks, in the remote keys, a kind with records whose keys couldn't be read.

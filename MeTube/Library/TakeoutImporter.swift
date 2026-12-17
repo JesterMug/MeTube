@@ -706,7 +706,7 @@ extension TakeoutImporter.Snapshot {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try JSONEncoder().encode(self).write(to: url, options: .atomic)
         } catch {
-            Log.library.error("Couldn't keep the import snapshot: \(error.localizedDescription, privacy: .public)")
+            Log.library.error("Couldn't keep the import snapshot: \(error.logged, privacy: .public)")
         }
     }
 
@@ -775,7 +775,7 @@ enum TakeoutBackfill {
                 guard !Task.isCancelled else { break }
                 guard !sub.isDeleted, sub.modelContext != nil else { continue }
                 let id = sub.channelId
-                if let page = try? await YouTubeEngine.shared.channel(id), !sub.isDeleted, sub.modelContext != nil {
+                if let page = try? await YouTubeEngine.shared.quietly({ try await $0.channel(id) }), !sub.isDeleted, sub.modelContext != nil {
                     sub.avatarURL = page.avatar
                     if sub.name.isEmpty { sub.name = page.name }
                 }

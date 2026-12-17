@@ -151,17 +151,18 @@ struct DownloadedBadge: View {
     let id: String
 
     var body: some View {
-        let item = DownloadManager.shared.item(id)
-        switch item?.state {
+        let _ = SpeedLog.count("download badges drawn")
+        let item = DownloadManager.shared.mark(for: id)
+        switch item.state {
         case .queued?:
             mark("clock.fill", label: "Waiting to Download")
         case .preparing?, .downloading?, .paused?:
-            ProgressRing(progress: item?.progress ?? 0, paused: item?.state == .paused, size: 12)
+            ProgressRing(progress: item.progress, paused: item.state == .paused, size: 12)
                 .padding(4)
                 .background(.black.opacity(0.55), in: .circle)
                 .padding(6)
                 .accessibilityElement()
-                .accessibilityLabel(item?.state == .paused ? "Download Paused" : "Downloading")
+                .accessibilityLabel(item.state == .paused ? "Download Paused" : "Downloading")
         case .finished?:
             mark("arrow.down.circle.fill", label: "Downloaded")
         default:
@@ -188,6 +189,9 @@ struct DownloadsView: View {
     private let downloads = DownloadManager.shared
     @State private var confirmDeleteAll = false
     @State private var query = ""
+    @ScaledMetric(relativeTo: .headline) private var textScale: CGFloat = 1
+    private var iconScale: CGFloat { min(max(1, textScale), 1.6) }
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private var pageItems: [DownloadManager.Item] {
         guard let music else { return downloads.items }
@@ -239,16 +243,19 @@ struct DownloadsView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
-                    Toggle("Remove When Watched", isOn: Binding(get: { downloads.autoTidy }, set: { downloads.autoTidy = $0 }))
-                    Button("Delete All Downloads…", systemImage: "trash", role: .destructive) { confirmDeleteAll = true }
-                        .disabled(downloads.items.isEmpty)
+                    Toggle("Remove Watched Downloads", isOn: Binding(get: { downloads.autoTidy }, set: { downloads.autoTidy = $0 }))
+                    Button(music == true ? "Delete All Music…" : music == false ? "Delete All Videos…" : "Delete All Downloads…",
+                           systemImage: "trash", role: .destructive) { confirmDeleteAll = true }
+                        .disabled(pageItems.isEmpty)
                 } label: {
                     Label("Download Options", systemImage: "ellipsis")
                 }
                 // On the button that asked, not the page.
-                .confirmationDialog("Delete all downloads?", isPresented: $confirmDeleteAll, titleVisibility: .visible) {
-                    Button("Delete \(formatBytes(downloads.totalBytes))", role: .destructive) {
-                        withAnimation(.smooth) { downloads.removeAll() }
+                .confirmationDialog(music == true ? "Delete all downloaded music?" : music == false ? "Delete all downloaded videos?" : "Delete all downloads?",
+                                    isPresented: $confirmDeleteAll, titleVisibility: .visible) {
+                    // (Only what this page lists: Music leaves the videos alone, and the reverse.)
+                    Button("Delete \(formatBytes(pageItems.reduce(0) { $0 + $1.bytes }))", role: .destructive) {
+                        withAnimation(.smooth) { downloads.remove(all: pageItems.map(\.id)) }
                     }
                 } message: {
                     Text("They're removed from this device only.")
@@ -263,6 +270,8 @@ struct DownloadsView: View {
             Section {
                 ForEach(items) { item in
                     row(item)
+                        // (Clear, or a tapped row would stay grey behind the player: see History.)
+                        .listRowBackground(Color.clear)
                         .swipeActions {
                             Button(item.state == .finished ? "Delete" : "Cancel",
                                    systemImage: item.state == .finished ? "trash" : "xmark") {
@@ -311,14 +320,13 @@ struct DownloadsView: View {
 
     /// Videos or Music, with how many and their size, opening to its own page.
     private func kindLink(music: Bool, _ items: [DownloadManager.Item]) -> some View {
-        NavigationLink {
-            DownloadsView(music: music)
-        } label: {
+        NavigationLink(value: Route.downloadsOf(music: music)) {
             HStack(spacing: 14) {
                 Image(systemName: music ? "music.note" : "play.rectangle.fill")
-                    .font(.title3.weight(.semibold))
+                    // (Grows with the text beside it, its square with it.)
+                    .font(.system(size: 20 * iconScale, weight: .semibold))
                     .foregroundStyle(.white)
-                    .frame(width: 44, height: 44)
+                    .frame(width: 44 * iconScale, height: 44 * iconScale)
                     .background(music ? Color.pink.gradient : Color.metubeRed.gradient, in: .rect(cornerRadius: 10, style: .continuous))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(music ? "Music" : "Videos").font(.headline)
@@ -363,19 +371,21 @@ struct DownloadsView: View {
     }
 
     private func row(_ item: DownloadManager.Item) -> some View {
-        NavigationLink(value: Route.video(item.summary)) {
-            HStack(spacing: 14) {
+        // The picture above the words at the largest text sizes, which need the row's width.
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(spacing: 14))
+        return NavigationLink(value: Route.video(item.summary)) {
+            layout {
                 thumbnail(item)
                     .frame(width: 128, height: 72)
                     .clipShape(.rect(cornerRadius: 10, style: .continuous))
                 VStack(alignment: .leading, spacing: 4) {
                     Text(item.summary.title.isEmpty ? (item.details?.title ?? "") : item.summary.title)
-                        .font(.system(size: 15, weight: .semibold)).lineLimit(3)
+                        .font(.subheadline.weight(.semibold)).lineLimit(3)
                     // The channel, then the download's state on its own line.
                     if let channel = channel(item) {
-                        Text(channel).font(.system(size: 12.5)).foregroundStyle(.muted).lineLimit(1)
+                        Text(channel).font(.caption).foregroundStyle(.muted).lineLimit(1)
                     }
-                    Text(detail(item)).font(.system(size: 12.5)).foregroundStyle(.muted).lineLimit(2)
+                    Text(detail(item)).font(.caption).foregroundStyle(.muted).lineLimit(2)
                     if item.state != .finished {
                         ProgressView(value: item.progress)
                             .tint(item.state == .downloading ? Color.metubeRed : .secondary)
@@ -434,7 +444,7 @@ struct DownloadedShelf: View {
         let items = items
         if !items.isEmpty {
             VStack(alignment: .leading, spacing: 14) {
-                NavigationLink { DownloadsView(music: music) } label: {
+                NavigationLink(value: Route.downloadsOf(music: music)) {
                     HStack(spacing: 4) {
                         Text(music ? "Downloaded Music" : "Downloaded Videos").font(.title2.weight(.bold))
                         Image(systemName: "chevron.forward").font(.title3.weight(.semibold)).foregroundStyle(.muted)

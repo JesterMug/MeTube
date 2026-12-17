@@ -437,6 +437,8 @@ private struct TVGroupForm: View {
     @State private var name: String
     @State private var chosen: Set<String>
 
+    @State private var confirmDelete = false
+
     init(editing: ChannelGroup? = nil, onCancel: @escaping () -> Void,
          onSave: @escaping (_ name: String, _ channelIds: [String]) -> Void) {
         self.editing = editing
@@ -464,16 +466,21 @@ private struct TVGroupForm: View {
                 .disabled(trimmed.isEmpty)
                 Button("Cancel", role: .cancel) { editing == nil ? onCancel() : dismiss() }
                 if let editing {
-                    Button("Delete Group", role: .destructive) {
-                        let doomed = editing
-                        dismiss()
-                        Task {
-                            try? await Task.sleep(for: .milliseconds(500))
-                            guard !doomed.isDeleted, doomed.modelContext != nil else { return }
-                            context.deleteGroup(doomed)
-                            context.saveOrLog()
+                    Button("Delete Group", role: .destructive) { confirmDelete = true }
+                        .confirmationDialog("Delete “\(editing.name)”?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                            Button("Delete Group", role: .destructive) {
+                                let doomed = editing
+                                dismiss()
+                                Task {
+                                    try? await Task.sleep(for: .milliseconds(500))
+                                    guard !doomed.isDeleted, doomed.modelContext != nil else { return }
+                                    context.deleteGroup(doomed)
+                                    context.saveOrLog()
+                                }
+                            }
+                        } message: {
+                            Text("Its channels stay subscribed. It's deleted on all your devices.")
                         }
-                    }
                 }
             }
             .frame(width: 520, alignment: .leading)

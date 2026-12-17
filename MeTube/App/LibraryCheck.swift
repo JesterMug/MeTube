@@ -1,6 +1,7 @@
 #if DEBUG && !os(tvOS)
 import Combine
 import CoreGraphics
+import AVFoundation
 import Foundation
 import KoTubeUnderstanding
 import SwiftData
@@ -16,15 +17,25 @@ extension EngineCheck {
             print("usage: --library-check <scratch folder>"); exit(2)
         }
         let root = URL(fileURLWithPath: args[index + 1], isDirectory: true)
-        var failures = 0
-        var finished = false
+        Task { @MainActor in
+            let failed = await libraryCheck(in: root)
+            print(failed.isEmpty ? "All library checks passed." : "\(failed.count) library check(s) failed.")
+            exit(failed.isEmpty ? 0 : 1)
+        }
+        while true { RunLoop.main.run(until: .now + 0.1) }
+    }
+
+    /// The same checks, for the tests (`Tests/`): what failed, in words.
+    @MainActor
+    static func libraryCheck(in root: URL) async -> [String] {
+        var failed: [String] = []
         func expect(_ name: String, _ actual: some Equatable, _ wanted: some Equatable) {
             let passed = "\(actual)" == "\(wanted)"
-            if !passed { failures += 1 }
+            if !passed { failed.append("\(name): \(actual) (wanted \(wanted))") }
             print("\(passed ? "✓" : "✗") \(name): \(actual)\(passed ? "" : " (wanted \(wanted))")")
         }
 
-        Task { @MainActor in
+        let checks = Task { @MainActor in
             do {
                 let profile = Profiles.currentId
                 let day: TimeInterval = 86_400
@@ -635,11 +646,13 @@ extension EngineCheck {
                 #endif
                 // Captions for a moment after going back: English made by people, then English made automatically, then translated into English.
                 let track = { (language: String, auto: Bool) in CaptionTrack(url: "https://www.youtube.com/api/timedtext?v=x&lang=\(language)", language: language, name: language, isAuto: auto) }
-                expect("brief captions: English", [PlaybackSession.englishCaptions(among: [track("ja", false), track("en", true), track("en-GB", false)])?.language ?? "",
-                                                   PlaybackSession.englishCaptions(among: [track("ja", false), track("en", true)]).map { "\($0.language) \($0.isAuto)" } ?? "",
-                                                   PlaybackSession.englishCaptions(among: [track("ja", true), track("ko", false)]).map { "\($0.language) \($0.url.contains("lang=ko") && $0.url.contains("tlang=en"))" } ?? "",
-                                                   PlaybackSession.englishCaptions(among: []).map(\.language) ?? "none"],
-                       ["en-GB", "en true", "en true", "none"])
+                let made = PlaybackSession.englishCaptions(among: [track("ja", false), track("en", true), track("en-GB", false)])
+                let automatic = PlaybackSession.englishCaptions(among: [track("ja", false), track("en", true)])
+                let translated = PlaybackSession.englishCaptions(among: [track("ja", true), track("ko", false)])
+                let isTranslated = translated.map { $0.url.contains("lang=ko") && $0.url.contains("tlang=en") } ?? false
+                let brief: [String] = [made?.language ?? "", "\(automatic?.language ?? "") \(automatic?.isAuto ?? false)",
+                                       "\(translated?.language ?? "") \(isTranslated)", PlaybackSession.englishCaptions(among: [])?.language ?? "none"]
+                expect("brief captions: English", brief, ["en-GB", "en true", "en true", "none"])
                 #if !os(tvOS)
                 var partNotes = tasteNotes
                 for id in ["p1", "p2"] { partNotes[id] = VideoNote(kind: "history", topics: [], moods: [], energy: 1, seriousness: 1, isDark: false, outline: [["castle"], ["volcano"]]) }
@@ -1321,8 +1334,8 @@ extension EngineCheck {
                        [WhatsNew.isDue(seen: nil), WhatsNew.isDue(seen: "0.3.3"), WhatsNew.isDue(seen: "0.3.4"), WhatsNew.isDue(seen: "0.3.5"),
                         WhatsNew.isDue(seen: "0.30.6"), WhatsNew.isDue(seen: "0.30.7"), WhatsNew.isDue(seen: "0.31.0"),
                         WhatsNew.isDue(seen: "0.40.0"), WhatsNew.isDue(seen: "0.41.0"), WhatsNew.isDue(seen: "0.42.1"), WhatsNew.isDue(seen: "0.43.0"),
-                        WhatsNew.isDue(seen: "0.43.1"), WhatsNew.isDue(seen: "0.43.2")],
-                       [true, true, true, true, true, true, true, true, true, true, true, true, false])
+                        WhatsNew.isDue(seen: "0.43.1"), WhatsNew.isDue(seen: "0.43.2"), WhatsNew.isDue(seen: "0.44.0")],
+                       [true, true, true, true, true, true, true, true, true, true, true, true, true, false])
 
                 // Moving videos in a playlist by hand: the new order is the order of their dates.
                 func orderCheck(_ dates: [TimeInterval], moving: [String], at index: Int) -> [String] {
@@ -1518,6 +1531,147 @@ extension EngineCheck {
                 context.delete(moving)
                 try context.save()
 
+                // Recap: what counts as finished, and how much of the watching was in KoTube.
+                let doneBox = try ModelContainer(for: LibraryStore.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+                let doneLibrary = LibraryMaintenance(modelContainer: doneBox)
+                let doneDay = Calendar.current.date(from: DateComponents(year: 2018, month: 3, day: 6, hour: 12)) ?? .now
+                @MainActor func sat(_ id: String, _ seconds: Double, of length: Int?, after hours: Double = 0, source: String = WatchSession.measured) {
+                    let session = WatchSession(videoId: id, title: id, channelId: "UCdone", channelName: "Done", startedAt: doneDay.addingTimeInterval(hours * 3600),
+                                               seconds: seconds, lengthSeconds: length, source: source)
+                    session.profileId = profile
+                    doneBox.mainContext.insert(session)
+                }
+                @MainActor func leftOff(_ id: String, at position: Double, of length: Int) {
+                    let record = WatchRecord(videoId: id, title: id, author: "Done", channelId: "UCdone", lengthSeconds: length, position: position, lastWatched: doneDay)
+                    record.profileId = profile
+                    doneBox.mainContext.insert(record)
+                }
+                // Twice the speed to its end; skipped through to its end; given up on; and a long one over four sittings.
+                sat("fastaaaaaaa", 600, of: 1200); leftOff("fastaaaaaaa", at: 1195, of: 1200)
+                sat("skipaaaaaaa", 500, of: 1200); leftOff("skipaaaaaaa", at: 1200, of: 1200)
+                sat("quitaaaaaaa", 300, of: 1200); leftOff("quitaaaaaaa", at: 300, of: 1200)
+                for part in 0..<4 { sat("longaaaaaaa", 3500, of: 14_000, after: Double(part) * 24) }
+                // From YouTube's history, which doesn't say how far: four videos.
+                for index in 0..<4 { sat("imp\(index)aaaaaaa", 0, of: 900, after: 1, source: "takeout") }
+                try doneBox.mainContext.save()
+                let doneYear = await doneLibrary.recap(for: .year(2018), profile: profile)
+                expect("recap: sped up and skipped through to the end is finished, and imports have no say", doneYear.finishRate, Optional(0.75))
+                expect("recap: a long video over four sittings is one watch in KoTube's share", doneYear.appShare, 0.5)
+
+                // Erased here, then another device that hadn't heard sends what it still has.
+                let wipeProfile = "wipecheck"
+                TasteSignals.remove("old subject", profile: wipeProfile)
+                let stale = TasteSignals.load(wipeProfile)
+                TasteSignals.erase(wipeProfile)
+                expect("erased: a name taken out before it isn't brought back by another device", TasteSignals.merge(stale, profile: wipeProfile).removed.sorted(), [String]())
+                TasteSignals.remove("new subject", profile: wipeProfile)
+                expect("erased: one taken out since stays out", TasteSignals.merge(stale, profile: wipeProfile).removed.sorted(), ["new subject"])
+                try? FileManager.default.removeItem(at: TasteProfile.folder.appending(path: "signals-\(wipeProfile).json"))
+                TasteSignals.reread(wipeProfile)
+
+                // History: made off the main thread, and the quick way round to the same list as the long one.
+                let listBox = try ModelContainer(for: LibraryStore.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+                let listLibrary = LibraryMaintenance(modelContainer: listBox)
+                let listContext = ModelContext(listBox)
+                let noon = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: doneDay) ?? doneDay
+                var listed: [WatchRecord] = []
+                for index in 0..<40 {
+                    let at = noon.addingTimeInterval(-Double(index) * 9 * 3600)
+                    let record = WatchRecord(videoId: "row\(index)", title: index % 4 == 0 ? "Chess \(index)" : "Row \(index)", author: "Rows", channelId: nil, lengthSeconds: 600, position: 60, lastWatched: at)
+                    record.profileId = profile
+                    listContext.insert(record)
+                    listed.append(record)
+                    for earlier in 0..<(index % 3) {
+                        let session = WatchSession(videoId: "row\(index)", title: "Row", channelId: nil, channelName: "Rows", startedAt: at.addingTimeInterval(-Double(earlier) * 2 * 86_400), seconds: 120, lengthSeconds: 600)
+                        session.profileId = profile
+                        listContext.insert(session)
+                    }
+                }
+                // (Two devices' copies of one video: one row a day all the same.)
+                let copy = WatchRecord(videoId: "row3", title: "Row 3", author: "Rows", channelId: nil, lengthSeconds: 600, position: 5, lastWatched: noon.addingTimeInterval(-40 * 3600))
+                copy.profileId = profile
+                listContext.insert(copy)
+                try listContext.save()
+                var quickList = await listLibrary.historyList(profile: profile)
+                let rows = quickList.days.flatMap(\.entries)
+                expect("history list: every video once as its latest, every row once, newest first",
+                       [quickList.videoCount, Set(rows.map(\.id)).count - rows.count, zip(rows, rows.dropFirst()).filter { $0.at < $1.at }.count, quickList.days.filter { $0.entries.isEmpty }.count], [40, 0, 0, 0])
+                // (Twelve records, two of them one video.)
+                let opening = await listLibrary.historyStart(profile: profile, limit: 12)
+                expect("history list: opened with its newest, the same rows the whole list begins with",
+                       [opening.days.flatMap(\.entries) == Array(rows.prefix(opening.days.flatMap(\.entries).count)), opening.videoCount == 11, await listLibrary.historyStart(profile: profile) == quickList], [true, true, true])
+                var agreed: [Bool] = []
+                for index in [0, 17, 39, 5, 3, 17] {
+                    let was = quickList
+                    listed[index].lastWatched = noon.addingTimeInterval(Double(index) * 60 + 3600)
+                    listed[index].position = 600
+                    let sitting = WatchSession(videoId: "row\(index)", title: "Row", channelId: nil, channelName: "Rows", startedAt: noon.addingTimeInterval(Double(index) * 60 + 1800), seconds: 300, lengthSeconds: 600)
+                    sitting.profileId = profile
+                    listContext.insert(sitting)
+                    try listContext.save()
+                    let (videos, entries) = await listLibrary.historyEntries(changed: [listed[index].persistentModelID], profile: profile)
+                    quickList.replace(videos, with: entries)
+                    let whole = await listLibrary.historyList(profile: profile)
+                    agreed.append(quickList == whole && quickList != was)
+                }
+                expect("history list: one video brought up to date gives the list reading it all does", agreed, Array(repeating: true, count: 6))
+                expect("history list: searched by name", quickList.matching("chess").videoCount, 10)
+                quickList.remove { $0.videoId == "row0" }
+                expect("history list: rows taken out, and their video counted out", [quickList.videoCount, quickList.days.flatMap(\.entries).filter { $0.videoId == "row0" }.count], [39, 0])
+
+                // iCloud check-up: which records can be told apart (a profile by its ID alone, empty for the main one).
+                func iCloudKey(_ type: String, _ fields: [String], _ values: [String: String]) -> String { LibraryGuard.key(ofType: type, fields: fields) { values[$0] } ?? "unreadable" }
+                expect("iCloud check-up: profiles are told apart, so one that's missing is sent again",
+                       [iCloudKey("SealedProfile", ["profileId"], ["profileId": "kid"]), iCloudKey("SealedProfile", ["profileId"], ["profileId": ""]),
+                        iCloudKey("SealedSubscription", ["profileId", "channelId"], ["profileId": "kid"]), iCloudKey("SealedSubscription", ["profileId", "channelId"], ["profileId": "", "channelId": "UC1"]),
+                        iCloudKey("SealedGroupMember", ["profileId", "groupId", "channelId"], ["profileId": "", "channelId": "UC1"]),
+                        iCloudKey("SealedGroupMember", ["profileId", "groupId", "channelId"], ["profileId": "", "groupId": "g"])],
+                       ["kid", "", "unreadable", "/UC1", "unreadable", "/g/"])
+
+                // Engine updates: when they're looked for, what's held against one, and when one is given up.
+                let hour = 3600.0
+                for check in try await efficiencyChecks(in: root) { expect(check.name, check.actual, check.wanted) }
+                expect("engine: updates wait for Wi-Fi for a week, and for Low Data Mode to end",
+                       [EngineUpdater.isDue(since: 13 * hour, wanted: 0, isMobile: false, isLowData: false), EngineUpdater.isDue(since: 2 * hour, wanted: 0, isMobile: false, isLowData: false),
+                        EngineUpdater.isDue(since: nil, wanted: 0, isMobile: false, isLowData: false), EngineUpdater.isDue(since: 13 * hour, wanted: 900 * hour, isMobile: true, isLowData: false),
+                        EngineUpdater.isDue(since: 200 * hour, wanted: 0, isMobile: true, isLowData: false), EngineUpdater.isDue(since: nil, wanted: 1 * hour, isMobile: true, isLowData: false),
+                        EngineUpdater.isDue(since: nil, wanted: 200 * hour, isMobile: true, isLowData: false), EngineUpdater.isDue(since: 900 * hour, wanted: 900 * hour, isMobile: false, isLowData: true)],
+                       [true, false, true, false, true, false, true, false])
+                func cannot(_ parts: String...) -> [EngineSelfTest.Failure] { parts.map { EngineSelfTest.Failure(part: $0, why: "x") } }
+                expect("engine: only what the version before can still do is held against a newer one",
+                       [EngineSelfTest.broken(by: cannot("comments", "playlist"), before: cannot("comments")).map(\.part), EngineSelfTest.broken(by: cannot("comments"), before: cannot("comments", "channel")).map(\.part),
+                        EngineSelfTest.broken(by: cannot("comments"), before: cannot("search")).map(\.part), EngineSelfTest.broken(by: cannot("playback"), before: []).map(\.part)],
+                       [["playlist"], [], [], ["playback"]])
+                var health = EngineHealth.Tally()
+                for _ in 0..<3 { health.failed("comments") }
+                let threeFailed = health.looksBroken
+                health.worked("comments")
+                for part in ["comments", "video", "channel", "comments", "video", "comments"] { health.failed(part) }
+                let mixedFailed = health.looksBroken
+                health.failed("comments")
+                expect("engine: the same part failing four times in a row looks broken, a mix of failures doesn't", [threeFailed, mixedFailed, health.looksBroken], [false, false, true])
+
+                expect("engine: what's wrong with one video, an old list or this connection isn't held against it",
+                       ["This video is private", "Video unavailable", "This video has been removed by the uploader", "Join this channel to get access to members-only content",
+                        "This list has expired. Reload the page.", "Sign in to confirm you're not a bot", "undefined is not an object", "No playable streams"]
+                           .map { EngineHealth.isEngines(YouTubeEngine.EngineError.js($0)) }, [false, false, false, false, false, false, true, true])
+
+                // The system log: no addresses, no videos, no names.
+                expect("log: addresses and videos' IDs left out",
+                       Log.clean("hls: This video is unavailable (dQw4w9WgXcQ) at https://rr1.example.com/videoplayback?id=abc&ip=1.2.3.4 Unavailable read-timeout, 403"),
+                       "hls: This video is unavailable ((video)) at (address) Unavailable read-timeout, 403")
+                let webRefusal = NSError(domain: NSURLErrorDomain, code: -1001, userInfo: [NSLocalizedDescriptionKey: "secret title", NSURLErrorFailingURLErrorKey: "https://example.com/secret"])
+                expect("log: an error by its kind and number, not its words", [webRefusal.logged, "\(YouTubeEngine.EngineError.js("secret title").logged.contains("secret"))", "\(URLError(.timedOut).logged.contains("-1001"))"],
+                       ["NSURLErrorDomain -1001", "false", "true"])
+
+                // Shazam: a song it couldn't name isn't listened to again at the next launch.
+                let unheard = "unheard0001"
+                await AppleMusic.shared.couldNotName(unheard)
+                expect("Shazam: not asked again for a while about a song it couldn't name",
+                       [await AppleMusic.shared.wasUnnamed(unheard), await AppleMusic.shared.wasUnnamed("other000001"), await AppleMusic.shared.wasUnnamed(unheard, now: .now.addingTimeInterval(70 * 86_400))], [true, false, false])
+                await AppleMusic.shared.forgetAll()
+                expect("Shazam: forgotten with Clear History", await AppleMusic.shared.wasUnnamed(unheard), false)
+
                 // More like this, taken back: gone, and not brought back by another device that still has it.
                 let sayProfile = "saycheck"
                 let askedVideo = VideoSummary(id: "saycheck001", title: "Asked", author: "Someone", channelId: nil, duration: nil, thumbnail: nil, views: nil, published: nil)
@@ -1688,9 +1842,56 @@ extension EngineCheck {
                                PlaybackPreferences.deArrowKey, HeroPicture.stillKey, AppleMusic.enabledKey, WatchLog.enabledKey, RecapSoundtrack.enabledKey,
                                AppleIntelligence.enabledKey, DataSaver.key, DownloadShrinker.enabledKey, UploadNotifier.allChannelsKeyForProfile, "notify.urgent",
                                TasteProfile.enabledKey, PrivateCloud.enabledKey, AppleMusicLibrary.enabledKey, EncryptedDNS.providerKey, "autoplay", "downloads.autoTidy",
-                               "pickForMe.minutes", "feed.hideWatched"]
+                               "pickForMe.minutes", "feed.hideWatched", "home.topPicks", "home.continueWatching", "home.continueListening"]
                 expect("every setting is backed up", choices.filter { !LibraryBackup.isBackedUpSetting($0) }, [String]())
-                expect("a device's own state isn't", ["playback.volume", "recap.window.corner", "taste.trail", "profile.current", "whatsNew.seenVersion"].filter(LibraryBackup.isBackedUpSetting), [String]())
+                expect("a device's own state isn't", ["playback.volume", "recap.window.corner", "taste.trail", "profile.current", "whatsNew.seenVersion", UploadNotifier.thisDeviceKey].filter(LibraryBackup.isBackedUpSetting), [String]())
+                // The feed: a channel that couldn't be reached keeps its videos, and one unsubscribed from goes.
+                func upload(_ id: String, _ channel: String, _ day: Double) -> VideoSummary {
+                    VideoSummary(id: id, title: id, author: channel, channelId: channel, duration: nil, thumbnail: nil, views: nil, published: nil,
+                                 publishedDate: Date(timeIntervalSince1970: day * 86_400))
+                }
+                let feedBefore = [upload("a1", "A", 3), upload("b1", "B", 2), upload("c1", "C", 1)]
+                expect("feed: an unreachable channel keeps its videos",
+                       FeedModel.merged(fetched: [upload("a2", "A", 4)], old: feedBefore, asked: ["A", "B"], retrying: false).map(\.id), ["a2", "b1"])
+                expect("feed: asking only the failed ones leaves the rest",
+                       FeedModel.merged(fetched: [upload("b2", "B", 5)], old: feedBefore, asked: ["B"], retrying: true).map(\.id), ["b2", "a1", "c1"])
+                // Times in any script's digits.
+                expect("times: in Persian and Hindi digits", [RichText.seconds(in: "۲:۱۵"), RichText.seconds(in: "१:०२:०३"), RichText.seconds(in: "2:15"), RichText.seconds(in: "x:1")],
+                       [135, 3723, 135, nil])
+                expect("initials: an @handle's first letter", ["@someone", "Alpha", "_9lives", "@", ""].map(InitialCircle.initial), ["S", "A", "9", "@", ""])
+                #if !os(tvOS)
+                // Saved comments: replies under the wrong comment go, and so do the names that would fetch them.
+                func comment(_ id: String, token: String? = nil) -> Comment {
+                    Comment(id: id, author: "@a", authorId: nil, avatar: nil, text: id, published: nil, likes: nil, replies: "2", isPinned: false, isOwner: false, repliesToken: token)
+                }
+                let tidy = SavedComments(comments: [comment("one", token: "r1"), comment("two", token: "r2")], count: nil,
+                                         replies: ["one": [comment("one.x"), comment("two.y")], "two": [comment("one.z")]], savedAt: .now).cleaned
+                expect("saved comments: only a comment's own replies", [tidy.replies["one"]?.map(\.id), tidy.replies["two"]?.map(\.id)], [["one.x"], nil])
+                expect("saved comments: nothing that only worked then", tidy.comments.compactMap(\.repliesToken), [String]())
+                // Upload alerts: a video opened on any device has been seen.
+                let alerts = ModelContext(try ModelContainer(for: LibraryStore.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true)))
+                alerts.insert(WatchRecord(videoId: "seen1", title: "", author: nil, channelId: nil, lengthSeconds: nil))
+                try alerts.save()
+                let opened = await LibraryMaintenance(modelContainer: alerts.container).opened(among: ["seen1", "new1"], profile: Profiles.currentId)
+                expect("alerts: opened videos are known", opened, ["seen1"])
+                #endif
+                // Moving a video in a playlist by its menu.
+                let reordered = ModelContext(try ModelContainer(for: LibraryStore.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true)))
+                let orderList = Playlist(name: "Order")
+                reordered.insert(orderList)
+                for (offset, id) in ["p1", "p2", "p3", "p4"].enumerated() {
+                    let item = PlaylistItem(playlistId: orderList.playlistId, video: upload(id, "A", 1), lengthSeconds: nil)
+                    item.addedAt = Date(timeIntervalSince1970: 1_000 - Double(offset))
+                    reordered.insert(item)
+                }
+                try reordered.save()
+                var orders: [[String]] = []
+                func noted() { orders.append(reordered.items(in: orderList.playlistId).map(\.videoId)) }
+                reordered.move("p3", in: orderList.playlistId, by: nil); noted()
+                reordered.move("p3", in: orderList.playlistId, by: 1); noted()
+                reordered.move("p4", in: orderList.playlistId, by: 5); noted()
+                expect("playlist: to the top, later, and no further than the end", orders,
+                       [["p3", "p1", "p2", "p4"], ["p1", "p3", "p2", "p4"], ["p1", "p3", "p2", "p4"]])
                 let unnamed = Profile(profileId: "", name: Profiles.mainDefaultName, colorIndex: 0)
                 let jo = Profile(profileId: "", name: "Jo", colorIndex: 3)
                 expect("a new device's profile takes the backup's name", [unnamed.merge(jo.backup), unnamed.name == "Jo", jo.merge(unnamed.backup)], [true, true, false])
@@ -1720,6 +1921,7 @@ extension EngineCheck {
                 expect("FreeTube: history only leaves subscriptions out", [onlyHistory.subscriptionsAdded, withSubscriptions.subscriptionsAdded], [0, 1])
                 expect("FreeTube: an empty folder is refused", (try? FreeTubeImporter.run(into: tubeContainer.mainContext, from: root.appending(path: "nothing-here"))) == nil, true)
                 // (`--freetube <folder>`: the same with a real FreeTube folder, counts only.)
+                let args = CommandLine.arguments
                 if let at = args.firstIndex(of: "--freetube"), at + 1 < args.count {
                     let real = try ModelContainer(for: LibraryStore.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
                     let found = try FreeTubeImporter.run(into: real.mainContext, from: URL(fileURLWithPath: args[at + 1], isDirectory: true))
@@ -1727,15 +1929,186 @@ extension EngineCheck {
                     print("FreeTube folder: \(found.summary)  Again: \(again.historyAdded) history, \(again.subscriptionsAdded) subscriptions, \(again.playlistVideosAdded) playlist videos added.")
                 }
                 #endif
+
+                // Channel speeds reset: bells stay, on records with a speed and without.
+                let channels = try ModelContainer(for: LibraryStore.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+                let bells = channels.mainContext
+                for (id, speed, rings) in [("UCfast", 1.5, false), ("UCfastbell", 2.0, true), ("UCbell", 1.0, true)] {
+                    let settings = ChannelSettings(channelId: id, speed: speed)
+                    settings.notifies = rings
+                    bells.insert(settings)
+                }
+                try bells.save()
+                bells.resetChannelSpeeds()
+                expect("resetting channel speeds keeps every bell",
+                       try bells.fetch(FetchDescriptor<ChannelSettings>()).map { "\($0.channelId) \($0.speed) \($0.notifies)" }.sorted(),
+                       ["UCbell 1.0 true", "UCfastbell 1.0 true"])
+
+                // Songs on Home: one started on another device (in History, not yet in the log), and a cover
+                // YouTube files under Entertainment, are songs; an ordinary video is neither.
+                let home = try ModelContainer(for: LibraryStore.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+                for (id, title) in [("coverelse00", "サラマンダー - Somebody（Cover） / Alpha"), ("coverhere00", "A Song (Cover)"), ("chessvideo0", "A Long Game of Chess")] {
+                    home.mainContext.insert(WatchRecord(videoId: id, title: title, author: "Alpha", channelId: "UC\(id)", lengthSeconds: 156, position: 78))
+                }
+                home.mainContext.insert(WatchSession(videoId: "coverhere00", title: "A Song (Cover)", channelId: "UCcoverhere00", channelName: "Alpha", startedAt: .now, seconds: 78, lengthSeconds: 156))
+                try home.mainContext.save()
+                let sorter = LibraryMaintenance(modelContainer: home)
+                let onHome = ["coverelse00", "coverhere00", "chessvideo0"]
+                expect("songs are told from videos before their log arrives, whatever YouTube files them under",
+                       await sorter.musicVideos(among: onHome, learned: ["coverhere00": "yt:Entertainment", "chessvideo0": "yt:Gaming"], profile: profile).sorted(),
+                       ["coverelse00", "coverhere00"])
+                expect("the widgets' Continue Watching has no songs", await sorter.widgetLists(profile: profile).continuing.map(\.summary.id), ["chessvideo0"])
+
+                // Links to a moment in a video.
+                let momentLinks = ["https://youtu.be/dQw4w9WgXcQ?t=90", "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=1m30s", "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=1h2m3s",
+                                   "https://www.youtube.com/embed/dQw4w9WgXcQ?start=45", "https://youtu.be/dQw4w9WgXcQ#t=12", "https://youtu.be/dQw4w9WgXcQ", "https://youtu.be/dQw4w9WgXcQ?t=soon", "https://youtu.be/dQw4w9WgXcQ?t=0"]
+                expect("links: the moment one starts at", momentLinks.map { Int(DeepLink.startTime(in: $0) ?? -1) }, [90, 90, 3723, 45, 12, -1, -1, -1])
+                let momentLink = DeepLink.video(id: "dQw4w9WgXcQ", title: "A title", at: 90)
+                expect("links: the moment survives KoTube's own link", DeepLink(url: momentLink.url) == momentLink, true)
+
+                // Play Just This, and Audio Only going on only to what follows.
+                let aloneQueue = PlayQueue()
+                let aloneVideos = (0..<3).map { VideoSummary(id: "alone\($0)", title: "\($0)", author: nil, channelId: nil, duration: nil, thumbnail: nil, views: nil, published: nil) }
+                aloneQueue.play(list: "alonelist", name: "List", videos: aloneVideos)
+                aloneQueue.opening("alone1")
+                aloneQueue.openAlone("alone1", playing: "alone1")
+                expect("play just this: on the video playing, the playlist stops there at once", aloneQueue.list == nil, true)
+                aloneQueue.play(list: "alonelist", name: "List", videos: aloneVideos)
+                aloneQueue.openAlone("alone2", playing: "alone1")
+                aloneQueue.opening("alone0")
+                aloneQueue.opening("alone2")
+                expect("play just this: forgotten once another video is opened instead", aloneQueue.list?.videos.count ?? 0, 3)
+                aloneQueue.opening("alone1")
+                expect("audio only: a video from elsewhere isn't one of the playlist's", [aloneQueue.isInList("alone2"), aloneQueue.isInList("elsewhere")], [true, false])
+
+                // Subtitles for Apple TV's player.
+                let awkward = HLSSource.webVTT([HLSSource.Cue(start: 1000, end: 2000, text: "I <3 you & me\n\nstill"), HLSSource.Cue(start: 3000, end: 4000, text: " \n ")])
+                expect("subtitles: signs kept, and no empty line to end a cue early", awkward, "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nI &lt;3 you &amp; me\nstill\n\n")
+
+                #if !os(tvOS)
+                // Captions made here: each piece of sound is as long as its place in the video.
+                if let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: true), let short = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8_000) {
+                    short.frameLength = 8_000
+                    for index in 0..<8_000 { short.int16ChannelData?[0][index] = 7 }
+                    let filled = DeviceCaptions.filledOut(short, to: 2, format: format), silent = DeviceCaptions.filledOut(nil, to: 1.5, format: format)
+                    expect("device captions: a short piece is filled out with silence, and an empty one is all silence",
+                           [Int(filled?.frameLength ?? 0), Int(filled?.int16ChannelData?[0][7_999] ?? -1), Int(filled?.int16ChannelData?[0][8_000] ?? -1), Int(silent?.frameLength ?? 0), Int(silent?.int16ChannelData?[0][100] ?? -1)],
+                           [32_000, 7, 0, 24_000, 0])
+                }
+                #endif
+
+                // Progress bars after a save: only what changed is read, and it always agrees with reading everything.
+                let bars = try ModelContainer(for: LibraryStore.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+                let barReader = LibraryMaintenance(modelContainer: bars)
+                var barChange = NotificationCenter.HistoryChange.none
+                let barWatch = NotificationCenter.historyChanged.sink { barChange = barChange.and($0) }
+                var shownBars: [String: Double] = [:], barReads: [String] = []
+                /// What the window does after a save.
+                func catchUpBars() async {
+                    try? await Task.sleep(for: .milliseconds(150))
+                    let change = barChange
+                    barChange = .none
+                    switch change {
+                    case .none: barReads.append("none")
+                    case .all:
+                        barReads.append("all")
+                        shownBars = await barReader.progressByVideo(profile: profile)
+                    case .entries(let entries):
+                        barReads.append("\(entries.count)")
+                        for (id, value) in await barReader.progress(ofEntries: entries, profile: profile) { shownBars[id] = value }
+                    }
+                }
+                func agrees() async -> Bool { await barReader.progressByVideo(profile: profile) == shownBars }
+                let barred = (0..<5).map { WatchRecord(videoId: "barvideo\($0)", title: "Bar \($0)", author: nil, channelId: nil, lengthSeconds: 1000, position: Double($0) * 100) }
+                for record in barred { bars.mainContext.insert(record) }
+                try bars.mainContext.save()
+                await catchUpBars()
+                var barsAgreed = [await agrees()]
+                barred[1].position = 500
+                try bars.mainContext.save()
+                await catchUpBars()
+                barsAgreed.append(await agrees())
+                expect("progress bars: a place moved on reads that video alone", [barReads.last ?? "", "\(shownBars["barvideo1"] ?? 0)"], ["1", "0.5"])
+                barred[1].position = 990
+                let barCopy = WatchRecord(videoId: "barvideo2", title: "Bar 2 again", author: nil, channelId: nil, lengthSeconds: 1000, position: 600)
+                bars.mainContext.insert(barCopy)
+                let elsewhere = WatchRecord(videoId: "barvideo3", title: "Another profile's", author: nil, channelId: nil, lengthSeconds: 1000, position: 900)
+                elsewhere.profileId = "other"
+                bars.mainContext.insert(elsewhere)
+                try bars.mainContext.save()
+                await catchUpBars()
+                barsAgreed.append(await agrees())
+                expect("progress bars: finished, and the furthest of two copies; another profile's stays out",
+                       [shownBars["barvideo1"] ?? 0, shownBars["barvideo2"] ?? 0, shownBars["barvideo3"] ?? 0], [1, 0.6, 0.3])
+                bars.mainContext.insert(Playlist(playlistId: "barlist", name: "List"))
+                try bars.mainContext.save()
+                await catchUpBars()
+                expect("progress bars: a playlist made reads no History", barReads.last ?? "", "none")
+                bars.mainContext.delete(barred[4])
+                try bars.mainContext.save()
+                await catchUpBars()
+                barsAgreed.append(await agrees())
+                expect("progress bars: one removed from History loses its bar", [barReads.last ?? "", "\(shownBars["barvideo4"] == nil)"], ["all", "true"])
+                // As Clear History does it: all at once, naming nothing.
+                try bars.mainContext.delete(model: WatchRecord.self, where: #Predicate { $0.profileId == profile })
+                NotificationCenter.default.post(name: NotificationCenter.historyEmptied, object: nil)
+                bars.mainContext.insert(WatchSession(videoId: "barvideo0", title: "Bar 0", channelId: nil, channelName: nil, startedAt: .now, seconds: 50, lengthSeconds: 1000))
+                try bars.mainContext.save()
+                await catchUpBars()
+                barsAgreed.append(await agrees())
+                expect("progress bars: History cleared leaves none", shownBars.count, 0)
+                expect("progress bars: the same as reading everything, every time", barsAgreed, [true, true, true, true, true])
+                barWatch.cancel()
+
+                // Shared playlists: each profile sees its own, and the ones kept for everyone.
+                let sharedLists = ["shared-a", "shared-b", "shared-c"].map { SharedPlaylist(zoneName: $0, ownerName: "me", name: $0, isOwner: true, canEdit: true) }
+                let belonging = ["shared-a": Profiles.mainId, "shared-b": "other"]
+                expect("the main profile's shared playlists", SharedPlaylists.shown(sharedLists, belonging: belonging, to: Profiles.mainId).map(\.name), ["shared-a", "shared-c"])
+                expect("another profile's shared playlists", SharedPlaylists.shown(sharedLists, belonging: belonging, to: "other").map(\.name), ["shared-b", "shared-c"])
+
+                // A library that won't open: set aside whole or left whole, never deleted.
+                let shelf = root.appending(path: "set-aside-\(UUID().uuidString)", directoryHint: .isDirectory)
+                let store = shelf.appending(path: "Library.store")
+                func storeFiles(in folder: URL) -> [String] { ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).filter { $0.hasPrefix("Library.store") }.sorted() }
+                for suffix in ["", "-wal", "-shm"] { try write(shelf, "Library.store" + suffix, "not a library") }
+                expect("a library file that's there and readable can be at fault", LibraryStore.fileIsAtFault(store), true)
+                expect("one that isn't there can't", LibraryStore.fileIsAtFault(shelf.appending(path: "None.store")), false)
+                try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: store.path)
+                expect("one that can't be read just now isn't", LibraryStore.fileIsAtFault(store), false)
+                try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: store.path)
+                let stuck = shelf.appending(path: "Library.store-wal").path
+                try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: stuck)
+                expect("part of it can't be moved: none of it is", LibraryStore.setAside(store, in: shelf) == nil, true)
+                expect("and all of it is still there", storeFiles(in: shelf), ["Library.store", "Library.store-shm", "Library.store-wal"])
+                try FileManager.default.setAttributes([.immutable: false], ofItemAtPath: stuck)
+                let aside = LibraryStore.setAside(store, in: shelf)
+                let keptFiles: [String] = aside.map { storeFiles(in: $0) } ?? []
+                expect("set aside whole", keptFiles, ["Library.store", "Library.store-shm", "Library.store-wal"])
+                expect("leaving nothing behind", storeFiles(in: shelf).count, 0)
+                try? FileManager.default.removeItem(at: shelf)
+
+                // `--demo-sample --demo-slow 1`: a download paused or cancelled while it prepares stays so.
+                if DemoSample.isOn {
+                    let downloads = DownloadManager.shared
+                    func sample(_ id: String) -> VideoSummary { VideoSummary(id: id, title: id, author: nil, channelId: nil, duration: nil, thumbnail: nil, views: nil, published: nil) }
+                    let ids = ["checkpause0", "checkcancel"]
+                    downloads.remove(all: ids)
+                    for id in ids { downloads.download(sample(id), height: 360) }
+                    try await Task.sleep(for: .milliseconds(300))
+                    downloads.pause(ids[0])
+                    downloads.remove(ids[1])
+                    try await Task.sleep(for: .seconds(6))
+                    expect("a download paused while preparing stays paused", downloads.item(ids[0]).map { "\($0.state)" } ?? "gone", "paused")
+                    expect("one cancelled while preparing stays gone", downloads.item(ids[1]) == nil, true)
+                    downloads.remove(all: ids)
+                }
             } catch {
-                failures += 1
+                failed.append("error: \(error)")
                 print("✗ error: \(error)")
             }
-            finished = true
         }
-        while !finished { RunLoop.main.run(until: .now + 0.1) }
-        print(failures == 0 ? "All library checks passed." : "\(failures) library check(s) failed.")
-        exit(failures == 0 ? 0 : 1)
+        await checks.value
+        return failed
     }
 
     private static func write(_ folder: URL, _ path: String, _ text: String) throws {

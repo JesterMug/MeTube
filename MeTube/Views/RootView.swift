@@ -24,6 +24,8 @@ enum Route: Hashable {
     /// A playlist from the top: the first video plays and the rest wait in the queue.
     case playAll(playlistId: String, shuffled: Bool)
     case downloads
+    /// Downloads' Music page, or its Videos page.
+    case downloadsOf(music: Bool)
     case recap
     /// A browse tile on the Search page.
     case browse(BrowseDestination)
@@ -47,10 +49,10 @@ struct RootView: View {
     @Environment(\.openURL) private var openURL
     @Query(filter: Subscription.inProfile, sort: \Subscription.name) private var subscriptions: [Subscription]
     @Query private var profiles: [Profile]
-    /// How far through each watched video you are, for progress bars everywhere. Kept in state and
-    /// refreshed when the library saves, so switching tabs never re-reads the whole history.
-    @State private var progressByVideo: [String: Double] = [:]
-    @State private var progressRefresh: Task<Void, Never>?
+    #if os(iOS)
+    @Query(filter: Playlist.inProfile, sort: \Playlist.name) private var playlists: [Playlist]
+    @State private var sidebarPictures = PadSidebarPictures()
+    #endif
     @State private var selection: AppTab = .feed
     /// Each tab's symbol bounces when the tab is picked.
     @State private var tabBounces: [AppTab: Int] = [:]
@@ -60,9 +62,12 @@ struct RootView: View {
     @State private var libraryPath: [Route] = []
     @State private var channelsPath: [Route] = []
     @State private var searchPath: [Route] = []
+    #if !os(macOS)
+    /// The stacks of the sidebar's other pages (Apple TV and iPad).
+    @State private var sidebarPaths: [AppTab: [Route]] = [:]
+    #endif
     #if os(tvOS)
     @State private var askingWhoIsWatching = false
-    @State private var tvPaths: [AppTab: [Route]] = [:]
     #endif
     #if os(macOS)
     @Environment(\.openSettings) private var openSettings
@@ -87,17 +92,12 @@ struct RootView: View {
         @Bindable var appState = appState
         navigationRoot
         #if !os(tvOS)
-        .overlay(alignment: .bottom) { LibraryWorkPill() }
-        .overlay(alignment: .bottom) { TVHandoverPill(clearance: pillClearance, onContinue: continueFromTV) }
-        .overlay(alignment: .bottom) { OfflinePill(clearance: pillClearance) }
+        .overlay(alignment: .bottom) { BottomNotices(onContinue: continueFromTV) }
         #else
-        .overlay(alignment: .bottom) { DoneNotice() }
-        .overlay(alignment: .bottom) { OfflinePill(clearance: 60) }
+        .overlay(alignment: .bottom) { BottomNotices() }
         #endif
         .firstLaunchWelcome()
-        .onReceive(NotificationCenter.libraryChanged) { scheduleProgressRefresh() }
         .onReceive(NotificationCenter.libraryShapeChanged) {
-            shapeChanged = true
             KoTubeShortcuts.namesMayHaveChanged()
             // The playlist being played follows its own changes (a video added or removed, a rename,
             // the playlist deleted), whether or not its page is open.
@@ -106,7 +106,8 @@ struct RootView: View {
                 PlayQueue.shared.follow(playlistId: playing.playlistId, name: playlist.name, videos: playlist.videos)
             }
         }
-        .task { await refreshProgress() }
+        // (And the widgets' lists, and on Apple TV the Top Shelf's.)
+        .task { await WatchProgress.shared.open() }
         // What the profile likes, once a day, when the launch has settled.
         .task(id: ProfileState.shared.currentId) {
             try? await Task.sleep(for: .seconds(25))
@@ -131,6 +132,7 @@ struct RootView: View {
         }
         #endif
         #if !os(tvOS)
+        .modifier(UploadAlertTidying())
         .task { LibraryIndex.refreshIfStale() }
         .task {
             try? await Task.sleep(for: .seconds(20))
@@ -151,28 +153,26 @@ struct RootView: View {
             #elseif DEBUG
             if let id = DemoLaunch.value("--demo-tv-playing") { TVHandover.shared.pretend(id) }
             #endif
-            // The widgets' lists, and on Apple TV the Top Shelf's.
-            Task { await WidgetShelfWriter.update() }
             NowPlaying.shared.context = context
             Connection.shared.start()
             // Off the main thread: nothing at launch should wait on the library being read.
             Task { await LibraryMaintenance.background().foldImportedLikes() }
             #if !os(tvOS)
-            // Reattach to downloads still running, and tidy any watched while the app was closed.
-            DownloadManager.shared.tidyWatched(progress: progressByVideo)
+            // Reattach to downloads still running.
+            _ = DownloadManager.shared
             #endif
             #if os(iOS)
             if minimizeAction == nil { minimizeAction = MinimizeVideoAction(run: minimizeVideo) }
             NowPlaying.shared.restoreFromPictureInPicture = { openNowPlaying() }
             #elseif os(tvOS)
-            // Full screen from Picture in Picture: the video's page again, on Home.
+            // Full screen from Picture in Picture: the video's page again, over whatever is showing.
             NowPlaying.shared.restoreFromPictureInPicture = {
                 if let model = NowPlaying.shared.pictureInPictureModel { show(.video(model.summary)) }
             }
             #endif
         }
         .environment(\.channelAvatars, avatarsByChannel)
-        .environment(\.watchProgress, progressByVideo)
+        .environment(\.watchProgress, WatchProgress.shared.byVideo)
         #if os(iOS)
         .environment(\.minimizeVideo, minimizeAction)
         #endif
@@ -189,8 +189,8 @@ struct RootView: View {
         #endif
         .onChange(of: SharePlayModel.shared.openRequests) {
             // Someone in the SharePlay session picked a video: open it here too.
-            guard let video = SharePlayModel.shared.sharedVideo else { return }
-            if case .video(let current) = feedPath.last, current.id == video.id { return }
+            guard !isBehind, let video = SharePlayModel.shared.sharedVideo else { return }
+            if case .video(let current) = frontRoute, current.id == video.id { return }
             #if os(iOS)
             if coverOpen, coverVideo?.id == video.id { return }
             #endif
@@ -276,14 +276,11 @@ struct RootView: View {
     private func carryOn(id: String, title: String?, author: String?, channelId: String?, length: Int?, position: Double) {
         guard DeepLink.isVideoId(id) else { return }
         let title = title.map { String($0.prefix(200)) }
-        #if os(iOS)
         // Already playing here: it just moves to that moment.
-        if let playing = NowPlaying.shared.model, playing.summary.id == id, let session = playing.playback {
-            if position >= 5 { session.seek(to: position, byHand: false) }
-            DeepLinkRouter.shared.open(.video(id: id, title: title))
+        if NowPlaying.shared.playing?.videoId == id {
+            DeepLinkRouter.shared.open(.video(id: id, title: title, at: position >= 5 ? position : nil))
             return
         }
-        #endif
         if position >= 5 {
             let record = context.watchRecord(for: id) ?? {
                 let new = WatchRecord(videoId: id, title: title ?? "", author: author, channelId: channelId, lengthSeconds: length)
@@ -299,26 +296,34 @@ struct RootView: View {
     #endif
 
     #if !os(tvOS)
-    /// Clear of the tab bar on iPhone, and of the mini player when one is up.
-    private var pillClearance: CGFloat {
-        let playing: CGFloat = NowPlaying.shared.model == nil ? 0 : 64
-        #if os(iOS)
-        return (UIDevice.current.userInterfaceIdiom == .phone ? 62 : 14) + playing
-        #else
-        return 14 + playing
-        #endif
-    }
-
     private func continueFromTV(_ playing: TVHandover.Playing) {
         carryOn(id: playing.videoId, title: playing.title, author: playing.author, channelId: playing.channelId,
                 length: playing.length, position: playing.positionNow)
     }
     #endif
 
+    /// Another window is in front: it answers instead.
+    private var isBehind: Bool { AppState.front.map { $0 !== appState } ?? false }
+
     private func handleDeepLink() {
+        guard !isBehind else { return }
         guard let link = DeepLinkRouter.shared.take() else { return }
         switch link {
-        case .video(let id, let title):
+        case .video(let id, let title, let start):
+            // Playing already: it moves to that moment, and a page that's showing it isn't opened again.
+            if let playing = NowPlaying.shared.playing, playing.videoId == id {
+                if let start {
+                    playing.move(to: start)
+                    playing.resume()
+                }
+                #if os(tvOS)
+                if PlaybackSession.current?.isInPictureInPicture == false { return }
+                #else
+                if NowPlaying.shared.visiblePages > 0, NowPlaying.shared.model?.summary.id == id { return }
+                #endif
+            } else if let start {
+                PlaybackSession.nextStart = (id, start, .now)
+            }
             let summary = context.knownSummary(for: id)
                 ?? VideoSummary(id: id, title: title ?? "", author: nil, channelId: nil, duration: nil,
                                 thumbnail: thumbnailURL(for: id), views: nil, published: nil)
@@ -346,10 +351,8 @@ struct RootView: View {
             revealPages()
             DeepLinkRouter.shared.requestPickForMe()
             // Watch Later already in front: Pick for Me opens over it, rather than a second copy.
-            if feedPath.last == .playlist(Playlist.watchLaterId) {
-                #if !os(macOS)
-                selection = .feed
-                #endif
+            if frontRoute == .playlist(Playlist.watchLaterId) || (selection == .watchLater && frontRoute == nil) {
+                // (Its page answers the request.)
             } else {
                 show(.playlist(Playlist.watchLaterId))
             }
@@ -473,6 +476,16 @@ struct RootView: View {
     }
 
     #if os(iOS)
+    private var userPlaylists: [Playlist] { playlists.filter { !$0.isBuiltIn } }
+
+    private func leaveMissingPage() {
+        switch selection {
+        case .playlist(let id) where !playlists.contains { $0.playlistId == id }: selection = .feed
+        case .channel(let id) where !subscriptions.contains { $0.channelId == id }: selection = .feed
+        default: break
+        }
+    }
+
     private var tabView: some View {
         TabView(selection: Binding(get: { selection }, set: { new in
             // Picking Search shows the page (recent searches and the browse tiles); the keyboard waits
@@ -492,6 +505,23 @@ struct RootView: View {
             Tab(value: AppTab.search, role: Self.searchRole) {
                 NavigationStack(path: stack($searchPath)) { SearchView(initialQuery: demoSearch).withRoutes() }.floatingVideo(open: openNowPlaying).tint(.primary)
             } label: { tabLabel("Search", "magnifyingglass", .search) }
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                PadSidebarTabs(playlists: userPlaylists, shared: SharedPlaylists.shared.shown, channels: subscriptions,
+                               pictures: sidebarPictures, path: { stack(sidebarPath($0)) }, openNowPlaying: openNowPlaying)
+            }
+        }
+        .task(id: subscriptions.count) {
+            guard UIDevice.current.userInterfaceIdiom == .pad else { return }
+            // (After the launch: the sidebar's names are there meanwhile.)
+            try? await Task.sleep(for: .seconds(2))
+            await sidebarPictures.load(subscriptions.map { ($0.channelId, $0.avatarURL) })
+        }
+        // The page in the sidebar is gone (deleted, or unsubscribed): on to Home.
+        .onChange(of: userPlaylists.map(\.playlistId)) { leaveMissingPage() }
+        .onChange(of: subscriptions.map(\.channelId)) { leaveMissingPage() }
+        // (Only one that was there and went: a playlist just joined is opened before its list arrives.)
+        .onChange(of: SharedPlaylists.shared.shown.map(\.id)) { before, now in
+            if case .sharedPlaylist(let id) = selection, before.contains(id), !now.contains(id) { selection = .feed }
         }
         #if os(iOS)
         .tint(.metubeRed)  // the selected tab; each tab's own page is neutral (see above)
@@ -506,6 +536,7 @@ struct RootView: View {
             }
         })
         .fullScreenCover(isPresented: $coverOpen, onDismiss: {
+            TitleBarFix.layOutAgain()
             NowPlaying.shared.playerCoverShown = false
             coverPath = []
         }) {
@@ -568,16 +599,16 @@ struct RootView: View {
             } label: { Label("Channels", systemImage: "person.2.fill") }
             TabSection("Library") {
                 Tab(value: AppTab.watchLater) {
-                    NavigationStack(path: tvPath(.watchLater)) { PlaylistView(playlistId: Playlist.watchLaterId).withRoutes() }
+                    NavigationStack(path: sidebarPath(.watchLater)) { PlaylistView(playlistId: Playlist.watchLaterId).withRoutes() }
                 } label: { Label("Watch Later", systemImage: "clock.fill") }
                 Tab(value: AppTab.liked) {
-                    NavigationStack(path: tvPath(.liked)) { PlaylistView(playlistId: Playlist.likedId).withRoutes() }
+                    NavigationStack(path: sidebarPath(.liked)) { PlaylistView(playlistId: Playlist.likedId).withRoutes() }
                 } label: { Label("Liked", systemImage: "hand.thumbsup.fill") }
                 Tab(value: AppTab.history) {
-                    NavigationStack(path: tvPath(.history)) { HistoryView().withRoutes() }
+                    NavigationStack(path: sidebarPath(.history)) { HistoryView().withRoutes() }
                 } label: { Label("History", systemImage: "clock.arrow.circlepath") }
                 Tab(value: AppTab.recap) {
-                    NavigationStack(path: tvPath(.recap)) { RecapHubView().withRoutes() }
+                    NavigationStack(path: sidebarPath(.recap)) { RecapHubView().withRoutes() }
                 } label: { Label("Recap", systemImage: "sparkles") }
                 Tab(value: AppTab.library) {
                     NavigationStack(path: $libraryPath) { LibraryView().withRoutes() }
@@ -587,7 +618,7 @@ struct RootView: View {
             // way to pin a tab to the sidebar's foot: hidden tabs and a bottom bar aren't available there.
             TabSection {
                 Tab(value: AppTab.settings) {
-                    NavigationStack(path: tvPath(.settings)) { SettingsView().withRoutes() }
+                    NavigationStack(path: sidebarPath(.settings)) { SettingsView().withRoutes() }
                 } label: { Label("Settings", systemImage: "gearshape.fill") }
             }
         }
@@ -605,41 +636,15 @@ struct RootView: View {
         return (0, 1, 3)
     }
 
-    /// The stacks of the sidebar's library pages and Settings.
-    private func tvPath(_ tab: AppTab) -> Binding<[Route]> {
-        Binding(get: { tvPaths[tab, default: []] }, set: { tvPaths[tab] = $0 })
+    #endif
+
+    #if !os(macOS)
+    private func sidebarPath(_ tab: AppTab) -> Binding<[Route]> {
+        Binding(get: { sidebarPaths[tab, default: []] }, set: { sidebarPaths[tab] = $0 })
     }
     #endif
 
 
-
-    /// Read on the background worker: history can be thousands of videos, and this runs after saves
-    /// (every 15 s while playing).
-    @discardableResult
-    private func refreshProgress() async -> Bool {
-        let progress = await LibraryMaintenance.background().progressByVideo(profile: Profiles.currentId)
-        guard progress != progressByVideo else { return false }
-        progressByVideo = progress
-        return true
-    }
-
-    /// Saves come in bursts (and every few seconds while playing): coalesce them.
-    @State private var shapeChanged = true
-
-    private func scheduleProgressRefresh() {
-        progressRefresh?.cancel()
-        progressRefresh = Task {
-            // Long enough to take a burst of saves as one, short enough that bars move at once.
-            try? await Task.sleep(for: .milliseconds(200))
-            guard !Task.isCancelled else { return }
-            // The widgets' lists: only when a bar moved, or something was added or removed.
-            let moved = await refreshProgress()
-            if moved || shapeChanged {
-                shapeChanged = false
-                await WidgetShelfWriter.update()
-            }
-        }
-    }
 
     private var avatarsByChannel: [String: String] {
         ChannelAvatars.shared.known.merging(subscriptions.compactMap { sub in sub.avatarURL.map { (sub.channelId, $0) } }, uniquingKeysWith: { _, followed in followed })
@@ -667,16 +672,32 @@ struct RootView: View {
     }
     #endif
 
-    /// Opens a page. The Mac's detail column is one stack, so it pushes onto whatever is showing;
-    /// elsewhere it goes on the Home tab.
+    /// Opens a page over whatever is showing, so Back returns there: on the Mac's one stack, or the
+    /// stack of the tab that's open.
     private func show(_ route: Route) {
         #if os(iOS)
         if Self.zoomsWatchPage, present(route) { return }
         #endif
-        #if !os(macOS)
-        selection = .feed
-        #endif
+        #if os(macOS)
         feedPath.append(route)
+        #else
+        push(route)
+        #endif
+    }
+
+    /// The page on top of the stack that's showing.
+    private var frontRoute: Route? {
+        #if os(macOS)
+        feedPath.last
+        #else
+        switch selection {
+        case .feed: feedPath.last
+        case .library: libraryPath.last
+        case .channels: channelsPath.last
+        case .search: searchPath.last
+        default: sidebarPaths[selection]?.last
+        }
+        #endif
     }
 
     #if os(iOS)
@@ -697,7 +718,8 @@ struct RootView: View {
         case .library: libraryPath = trimmed(libraryPath)
         case .channels: channelsPath = trimmed(channelsPath)
         case .search: searchPath = trimmed(searchPath)
-        default: feedPath = trimmed(feedPath)
+        case .feed: feedPath = trimmed(feedPath)
+        default: sidebarPaths[selection] = trimmed(sidebarPaths[selection, default: []])
         }
     }
 
@@ -799,12 +821,8 @@ struct RootView: View {
         case .library: libraryPath.append(route)
         case .channels: channelsPath.append(route)
         case .search: searchPath.append(route)
-        #if os(tvOS)
-        case .watchLater, .liked, .history, .recap, .settings: tvPaths[selection, default: []].append(route)
-        #endif
-        default:
-            selection = .feed
-            feedPath.append(route)
+        case .feed: feedPath.append(route)
+        default: sidebarPaths[selection, default: []].append(route)
         }
     }
     #endif
@@ -927,7 +945,9 @@ struct RootView: View {
             #endif
         }
         if let id = DemoLaunch.value("--demo-channel") { show(.channel(id: id, name: nil)) }
-        if let id = DemoLaunch.value("--demo-playlist") { show(.playlist(id)) }
+        if let id = DemoLaunch.value("--demo-playlist") {
+            show(CommandLine.arguments.contains("--demo-play") ? .playAll(playlistId: id, shuffled: false) : .playlist(id))
+        }
         // `--demo-sleep <minutes>`: the sleep timer already set (its ring in the player's controls).
         if let minutes = DemoLaunch.value("--demo-sleep").flatMap(Int.init) { SleepTimer.shared.set(.minutes(minutes)) }
         if let id = DemoLaunch.value("--demo-video") {
@@ -1137,130 +1157,28 @@ private struct TabBarTapWatcher: UIViewRepresentable {
 }
 #endif
 
-#if !os(tvOS)
-/// What the library is busy with, wherever you are in the app: an import under way (with how far
-/// along it is), then the titles being fetched for what came in. Small, and never in the way of a tap.
-private struct LibraryWorkPill: View {
-    @Environment(AppState.self) private var appState
 
-    var body: some View {
-        ZStack {
-            if let notice = appState.notice {
-                done(notice)
-            } else if let work = appState.libraryWork {
-                pill(work, fraction: appState.libraryProgress)
-            } else if let titles = appState.titlesWork {
-                pill("Fetching titles: \(titles.done.formatted()) of \(titles.total.formatted())",
-                     fraction: Double(titles.done) / Double(max(titles.total, 1)))
+#if os(iOS)
+/// The page under a video page can measure the space at its top part-way through the zoom back to it, and
+/// keep that: its title was left under the clock until something moved it. Measured again once it's back.
+@MainActor private enum TitleBarFix {
+    static func layOutAgain() {
+        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+        for window in windows { if let root = window.rootViewController { look(at: root, in: window) } }
+    }
+
+    private static func look(at controller: UIViewController, in window: UIWindow) {
+        guard let view = controller.viewIfLoaded, view.window === window else { return }
+        if view.convert(view.bounds, to: nil).minY == 0, view.safeAreaInsets.top < window.safeAreaInsets.top {
+            let frame = view.frame
+            UIView.performWithoutAnimation {
+                view.frame = frame.offsetBy(dx: 0, dy: 1)
+                view.layoutIfNeeded()
+                view.frame = frame
+                view.layoutIfNeeded()
             }
         }
-        .animation(.smooth(duration: 0.3), value: appState.libraryWork == nil && appState.titlesWork == nil)
-        .animation(.smooth(duration: 0.3), value: appState.notice)
-        .sensoryFeedback(.success, trigger: appState.notice) { _, now in now != nil }
-        .allowsHitTesting(false)
-    }
-
-    #if os(iOS)
-    @Environment(\.horizontalSizeClass) private var sizeClass
-    #endif
-
-    /// Clear of what lives at the bottom: the tab bar on iPhone, and the mini player when one is up.
-    /// (At the bottom because the top is where every page's title and buttons are.)
-    private var clearance: CGFloat {
-        let playing: CGFloat = NowPlaying.shared.model == nil ? 0 : 64
-        #if os(iOS)
-        return (sizeClass == .compact ? 62 : 14) + playing
-        #else
-        return 14 + playing + (NowPlaying.shared.model == nil ? 0 : 24)
-        #endif
-    }
-
-    /// Something finished: a tick and what it was.
-    private func done(_ label: String) -> some View {
-        Label(label, systemImage: "checkmark.circle.fill")
-            .font(.footnote.weight(.semibold))
-            .lineLimit(1)
-            .padding(.horizontal, 14)
-            .frame(height: 36)
-            .glassCapsule(interactive: false)
-            .padding(.bottom, clearance)
-            .transition(.move(edge: .bottom).combined(with: .opacity))
-    }
-
-    private func pill(_ label: String, fraction: Double?) -> some View {
-        HStack(spacing: 10) {
-            if let fraction {
-                ProgressView(value: min(max(fraction, 0), 1)).progressViewStyle(.circular).controlSize(.small)
-            } else {
-                ProgressView().controlSize(.small)
-            }
-            Text(label).font(.footnote.weight(.semibold)).monospacedDigit().lineLimit(1)
-        }
-        .padding(.horizontal, 14)
-        .frame(height: 36)
-        .glassCapsule(interactive: false)
-        .padding(.bottom, clearance)
-        .transition(.move(edge: .bottom).combined(with: .opacity))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(label)
-        .accessibilityValue(fraction.map { "\(Int($0 * 100)) percent" } ?? "")
-    }
-}
-#endif
-
-/// "No Connection", at the foot of the main tabs while there's none (not over a video's page).
-private struct OfflinePill: View {
-    let clearance: CGFloat
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private var shows: Bool {
-        let playing = NowPlaying.shared
-        return !Connection.shared.isConnected && playing.visiblePages == 0 && !playing.playerCoverShown
-    }
-
-    var body: some View {
-        GlassEffectContainer {
-            if shows {
-                Label("No Connection", systemImage: "wifi.slash")
-                    #if os(tvOS)
-                    .font(.headline)
-                    .padding(.horizontal, 32)
-                    .frame(height: 64)
-                    #else
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 16)
-                    .frame(height: 40)
-                    #endif
-                    .glassEffect(.regular, in: .capsule)
-                    .glassEffectTransition(.materialize)
-                    .accessibilityAddTraits(.isStaticText)
-            }
-        }
-        .padding(.bottom, clearance)
-        .animation(reduceMotion ? nil : .smooth(duration: 0.35), value: shows)
-        .allowsHitTesting(false)
-    }
-}
-
-#if os(tvOS)
-/// Something just finished ("Profile Reset"), said at the bottom of the screen for a few seconds.
-private struct DoneNotice: View {
-    @Environment(AppState.self) private var appState
-
-    var body: some View {
-        ZStack {
-            if let notice = appState.notice {
-                Label(notice, systemImage: "checkmark.circle.fill")
-                    .font(.headline)
-                    .padding(.horizontal, 32)
-                    .frame(height: 72)
-                    .glassEffect(.regular, in: .capsule)
-                    .padding(.bottom, 60)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-        }
-        .animation(.smooth(duration: 0.3), value: appState.notice)
-        .allowsHitTesting(false)
+        controller.children.forEach { look(at: $0, in: window) }
     }
 }
 #endif

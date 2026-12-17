@@ -82,14 +82,31 @@ struct FeedView: View {
     private var inProgress: [WatchRecord] {
         guard musicKnown, HomeRows.shared.continueWatching else { return [] }
         _ = ShortVideos.Changes.shared.serial
+        #if os(tvOS)
         return Array(records.lazy.filter { $0.isResumable && !musicIds.contains($0.videoId) }.prefix(8))
+        #else
+        // Not the one playing now, which the mini player has. With no connection, only what can play.
+        let playing = NowPlaying.shared.model?.summary.id
+        let offline = !Connection.shared.isConnected
+        return Array(records.lazy.filter {
+            $0.isResumable && !musicIds.contains($0.videoId) && $0.videoId != playing
+                && (!offline || DownloadManager.shared.isDownloaded($0.videoId))
+        }.prefix(8))
+        #endif
     }
 
     /// The music played most recently, finished or not: a song is picked up again more often than
     /// it's resumed.
     private var listening: [WatchRecord] {
         _ = ShortVideos.Changes.shared.serial
+        #if os(tvOS)
         return Array(records.lazy.filter { musicIds.contains($0.videoId) && !$0.isShort }.prefix(12))
+        #else
+        let offline = !Connection.shared.isConnected
+        return Array(records.lazy.filter {
+            musicIds.contains($0.videoId) && !$0.isShort && (!offline || DownloadManager.shared.isDownloaded($0.videoId))
+        }.prefix(12))
+        #endif
     }
 
     #if !os(tvOS)
@@ -110,7 +127,12 @@ struct FeedView: View {
         let all = heldVideos ?? feed.videos
         #endif
         let watched = hideWatched ? watchedIds : []
-        let stamp = "\(all.count)|\(all.first?.id ?? "")|\(all.last?.id ?? "")|\(activeGroup?.groupId ?? "")|\(activeGroup?.channelIds.hashValue ?? 0)|\(hideWatched)|\(watched.hashValue)"
+        #if os(tvOS)
+        let version = "\(feed.revision)"
+        #else
+        let version = heldVideos == nil ? "\(feed.revision)" : "held \(all.count) \(all.first?.id ?? "")"
+        #endif
+        let stamp = "\(version)|\(activeGroup?.groupId ?? "")|\(activeGroup?.channelIds.hashValue ?? 0)|\(hideWatched)|\(watched.hashValue)"
         if memo.visibleStamp == stamp { return memo.visible }
         var videos = all
         if let group = activeGroup {
@@ -185,26 +207,30 @@ struct FeedView: View {
         .sensoryFeedback(.selection, trigger: hideWatched)
         #endif
         .task(id: subscriptions.count) { await feed.refreshIfStale(channels: channels) }
+        .onChange(of: Connection.shared.isConnected) { _, isBack in
+            if isBack { Task { await feed.connectionReturned(channels: channels) } }
+        }
         .onReceive(NotificationCenter.default.publisher(for: VideoKinds.learnedKind)) { _ in kindsLearned += 1 }
+        // Another device's log has arrived: it may say what a video already listed here is.
+        .onReceive(NotificationCenter.default.publisher(for: CloudSync.didSettle)) { _ in kindsLearned += 1 }
         .task(id: records.map(\.videoId) + ["\(kindsLearned)"]) {
             let ids = records.map(\.videoId)
-            var found = await LibraryMaintenance.background().musicVideos(among: ids, profile: Profiles.currentId)
+            // (What the watch page has just learned goes through the same rules: a cover YouTube files under
+            // Entertainment is still a song.)
+            let learned = Dictionary(ids.compactMap { id in VideoKinds.tag(for: id).map { (id, $0) } }, uniquingKeysWith: { first, _ in first })
+            let found = await LibraryMaintenance.home().musicVideos(among: ids, learned: learned, profile: Profiles.currentId)
             guard !Task.isCancelled else { return }
-            // What the watch page has just learned comes first: the log may not have it yet.
-            for id in ids {
-                guard let tag = VideoKinds.tag(for: id) else { continue }
-                if tag == WatchKind.music { found.insert(id) } else { found.remove(id) }
-            }
             FeedView.remember(music: found)
             if !musicKnown {
                 // The first answer: the rows simply appear, as they are.
                 musicIds = found
                 musicKnown = true
+                SpeedLog.note("Home: songs told apart")
             } else if found != musicIds {
                 withAnimation(.smooth) { musicIds = found }
             }
         }
-        .task(id: feed.videos.count) {
+        .task(id: feed.contents) {
             #if !os(tvOS)
             WidgetShelfWriter.setLatest(feed.videos, progress: progress)
             #endif
@@ -399,7 +425,9 @@ struct FeedView: View {
             ContinueListeningRow(records: listening, mixes: [MusicMixModel.shared.mix, MusicMixModel.shared.other].compactMap(\.self))
         }
         #endif
-        if visibleVideos.isEmpty {
+        if visibleVideos.isEmpty, !hideWatched, activeGroup == nil, !Connection.shared.isConnected {
+            ContentUnavailableView("No Connection", systemImage: "wifi.slash", description: Text("New videos show up here when you're back online."))
+        } else if visibleVideos.isEmpty {
             ContentUnavailableView(hideWatched ? "All Caught Up" : "No Videos",
                                    systemImage: hideWatched ? "checkmark.circle" : "folder",
                                    description: Text(activeGroup.map { "Nothing new from \($0.name)." } ?? "Nothing to show with these filters."))
@@ -410,9 +438,22 @@ struct FeedView: View {
             }
         }
         if !feed.failedChannels.isEmpty {
-            Label("Couldn't load \(feed.failedChannels.count) channel(s): \(feed.failedChannels.prefix(3).joined(separator: ", "))",
-                  systemImage: "exclamationmark.triangle")
+            failedChannelsNote
+        }
+    }
+
+    /// The channels that couldn't be reached, at the foot of the feed, with a way to ask them again.
+    private var failedChannelsNote: some View {
+        let names = feed.failedChannels
+        let shown = names.prefix(3).joined(separator: ", ") + (names.count > 3 ? " and \(names.count - 3) more" : "")
+        return HStack(spacing: 12) {
+            Label("Couldn't load new videos from \(shown).", systemImage: "exclamationmark.triangle")
                 .font(.callout).foregroundStyle(.muted)
+            Button("Try Again") { Task { await feed.retryFailed() } }
+                .disabled(feed.isLoading)
+                #if !os(tvOS)
+                .buttonStyle(.bordered)
+                #endif
         }
     }
 
@@ -422,8 +463,9 @@ struct FeedView: View {
         #if os(macOS)
         if !inProgress.isEmpty { MacContinueHero(records: inProgress) }
         #endif
-        if showsListening {
-            ContinueListeningRow(records: listening, mixes: [MusicMixModel.shared.mix, MusicMixModel.shared.other].compactMap(\.self))
+        // (A mix is made of songs to stream.)
+        if HomeRows.shared.continueListening && !listening.isEmpty {
+            ContinueListeningRow(records: listening)
         }
         DownloadedShelf(music: false)
         DownloadedShelf(music: true)
@@ -711,6 +753,8 @@ struct ContinueListeningRow: View {
 struct ContinueWatchingHero: View {
     let records: [WatchRecord]
     @State private var shown: String?
+    /// What the system keeps at the sides (iPhone Duo's controls, an iPad's sidebar).
+    @State private var sides = EdgeInsets()
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     private var height: CGFloat { sizeClass == .regular ? 520 : 480 }
@@ -719,7 +763,7 @@ struct ContinueWatchingHero: View {
         ScrollView(.horizontal) {
             LazyHStack(spacing: 0) {
                 ForEach(records) { record in
-                    HeroPage(record: record)
+                    HeroPage(record: record, sides: sides)
                         .containerRelativeFrame(.horizontal)
                         .id(record.videoId)
                 }
@@ -737,7 +781,10 @@ struct ContinueWatchingHero: View {
         .scrollIndicators(.hidden)
         // The picture stretches up past the hero's top when Home is pulled down.
         .shelfScrolling()
+        // Each picture runs the whole width, behind whatever is at the sides, or the next one showed there.
+        .ignoresSafeArea(.container, edges: .horizontal)
         .frame(height: height)
+        .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { sides = $0 }
         .overlay(alignment: .bottom) {
             if records.count > 1 { dots.padding(.bottom, 14) }
         }
@@ -763,6 +810,7 @@ struct ContinueWatchingHero: View {
 /// One video of the hero: its picture under the title and the words over a darkened foot.
 private struct HeroPage: View {
     let record: WatchRecord
+    let sides: EdgeInsets
     @Environment(\.channelAvatars) private var avatars
     @Environment(\.modelContext) private var context
     /// The page's own appearance (the hero itself is always dark).
@@ -805,6 +853,8 @@ private struct HeroPage: View {
             .overlay(alignment: .bottomLeading) {
                 words
                     .padding(.horizontal, Layout.pagePadding)
+                    .padding(.leading, sides.leading)
+                    .padding(.trailing, sides.trailing)
                     .padding(.bottom, 40)
             }
         .environment(\.colorScheme, .dark)  // white words on the darkened picture, in either appearance
@@ -1025,13 +1075,17 @@ struct MacContinueHero: View {
                 }
                 HStack(spacing: 10) {
                     NavigationLink(value: Route.video(record.summary)) {
-                        Label("Resume", systemImage: "play.fill").padding(.horizontal, 6)
+                        Label("Resume", systemImage: "play.fill").lineLimit(1).fixedSize().padding(.horizontal, 6)
                     }
                     .simultaneousGesture(TapGesture().onEnded { SiriLearning.continuedWatching() })
                     .buttonStyle(.glassProminent)
                     .tint(.metubeRed)
-                    WatchLaterButton(video: record.summary)
-                        .buttonStyle(.glass)
+                    // (Its symbol alone where the card is too narrow for the words.)
+                    ViewThatFits(in: .horizontal) {
+                        WatchLaterButton(video: record.summary).fixedSize()
+                        WatchLaterButton(video: record.summary).labelStyle(.iconOnly).fixedSize()
+                    }
+                    .buttonStyle(.glass)
                 }
                 .controlSize(.large)
                 .padding(.top, 8)
@@ -1348,5 +1402,12 @@ final class HomeRows {
     }
     var continueListening = UserDefaults.standard.object(forKey: "home.continueListening") as? Bool ?? true {
         didSet { UserDefaults.standard.set(continueListening, forKey: "home.continueListening") }
+    }
+
+    /// Read again after a backup's settings were put back.
+    func reload() {
+        topPicks = UserDefaults.standard.object(forKey: "home.topPicks") as? Bool ?? true
+        continueWatching = UserDefaults.standard.object(forKey: "home.continueWatching") as? Bool ?? true
+        continueListening = UserDefaults.standard.object(forKey: "home.continueListening") as? Bool ?? true
     }
 }

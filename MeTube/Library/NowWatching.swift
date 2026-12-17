@@ -111,7 +111,7 @@ final class NowWatching {
                         if outbox[key] == place { outbox[key] = nil }
                     case .failure(let error):
                         if (error as? CKError)?.code == .zoneNotFound || (error as? CKError)?.code == .userDeletedZone { zoneGone = true }
-                        Log.sync.info("watching notes: one not sent: \(String(describing: error), privacy: .public)")
+                        Log.sync.info("watching notes: one not sent: \(error.logged, privacy: .public)")
                     case nil: break
                     }
                 }
@@ -122,7 +122,7 @@ final class NowWatching {
                 Self.forgetZone(keepingOutbox: true)
             } catch {
                 // (Kept, and sent with the next note or look.)
-                Log.sync.info("watching notes: not sent: \(String(describing: error), privacy: .public)")
+                Log.sync.info("watching notes: not sent: \(error.logged, privacy: .public)")
                 return
             }
         }
@@ -205,7 +205,7 @@ final class NowWatching {
             Self.forgetZone(keepingOutbox: true)
             return false
         } catch {
-            Log.sync.info("watching notes: not read: \(String(describing: error), privacy: .public)")
+            Log.sync.info("watching notes: not read: \(error.logged, privacy: .public)")
             return false
         }
     }
@@ -248,7 +248,7 @@ final class NowWatching {
             let failed = deleted.values.filter { if case .failure = $0 { true } else { false } }.count
             if failed > 0 { Log.sync.info("watching notes: \(failed, privacy: .public) old ones not tidied") }
         } catch {
-            Log.sync.info("watching notes: not tidied: \(String(describing: error), privacy: .public)")
+            Log.sync.info("watching notes: not tidied: \(error.logged, privacy: .public)")
         }
     }
 
@@ -271,7 +271,7 @@ final class NowWatching {
                 copies = try context.fetch(FetchDescriptor<WatchRecord>(predicate: #Predicate { $0.videoId == id && $0.profileId == profile }))
             } catch {
                 // (Not known whether it's there: left for the next look rather than added twice.)
-                Log.sync.error("watching notes: History not read: \(String(describing: error), privacy: .public)")
+                Log.sync.error("watching notes: History not read: \(error.logged, privacy: .public)")
                 continue
             }
             if let newest = copies.max(by: { $0.lastWatched < $1.lastWatched }) {
@@ -322,7 +322,7 @@ final class NowWatching {
                 _ = try await database.modifySubscriptions(saving: [subscription], deleting: [])
                 UserDefaults.standard.set(true, forKey: key)
             } catch {
-                Log.sync.info("watching notes: couldn't ask to be told of changes: \(String(describing: error), privacy: .public)")
+                Log.sync.info("watching notes: couldn't ask to be told of changes: \(error.logged, privacy: .public)")
             }
         }
     }

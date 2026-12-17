@@ -11,7 +11,8 @@ Follow **Building** in the [README](README.md). Debug builds take launch argumen
 - **Zero warnings** on every platform. CI builds macOS, iOS and tvOS.
 - **Looked at on every platform it touches**: iPhone, iPad, Mac with a narrow and a wide window, and Apple TV. Check wrapping, truncation, contrast and placement.
 - **Checks pass:**
-  - `--library-check <folder>` in an unsigned Mac build.
+  - `scripts/check.sh`: the library, sync, taste, Recap and import checks, in a throwaway Mac copy. Every upload runs it first.
+  - The same checks as tests: `xcodebuild test -scheme MeTube` on an iPhone simulator.
   - `swift test` in `Packages/KoTubeUnderstanding`.
   - `npm test` in `engine/` if the engine changed. It talks to live YouTube, so run it sparingly.
 - **Finished end to end.** You can find the action, it asks before anything destructive, and it shows when it's done. Sibling actions get the same treatment.

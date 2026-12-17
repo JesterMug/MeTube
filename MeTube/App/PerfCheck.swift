@@ -58,6 +58,60 @@ extension EngineCheck {
         timed("what's said in an hour", 2) { _ = VideoInside.said(cues, length: 3_600, replayed: 0.5) }
         let tallied = Dictionary(uniqueKeysWithValues: (0..<3_000).map { ("v\($0)", LibraryMaintenance.VideoTally(title: "t", channel: nil, length: 600, weight: 100)) })
         timed("Recap's subjects", 2) { _ = LibraryMaintenance.interests(in: tallied, note: { notes[$0] }) }
+        // After each save while a video plays, with 50,000 videos in History and as many sittings.
+        let shelf = URL.temporaryDirectory.appending(path: "KoTubePerf-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try? FileManager.default.createDirectory(at: shelf, withIntermediateDirectories: true)
+        let done = DispatchSemaphore(value: 0)
+        Task.detached {
+            defer { done.signal() }
+            guard let container = try? ModelContainer(for: LibraryStore.schema, configurations: ModelConfiguration(url: shelf.appending(path: "Perf.store"), cloudKitDatabase: .none)) else { return print("no store") }
+            let filling = ModelContext(container), profile = Profiles.currentId
+            var playing: WatchRecord?
+            for index in 0..<50_000 {
+                let at = now.addingTimeInterval(-Double(index) * 900)
+                let record = WatchRecord(videoId: "v\(index)", title: "A title about number \(index)", author: "Channel \(index % 300)", channelId: "UC\(index % 300)", lengthSeconds: 600, position: Double(index % 600), lastWatched: at)
+                filling.insert(record)
+                filling.insert(WatchSession(videoId: "v\(index)", title: "A title about number \(index)", channelId: "UC\(index % 300)", channelName: "Channel \(index % 300)", startedAt: at, seconds: 300, lengthSeconds: 600))
+                if index == 0 { playing = record }
+            }
+            try? filling.save()
+            guard let entry = playing?.persistentModelID else { return }
+            let worker = LibraryMaintenance(modelContainer: container)
+            func timed(_ name: String, _ body: () async -> Void) async {
+                var took: [Double] = []
+                for _ in 0..<5 {
+                    let start = ContinuousClock.now
+                    await body()
+                    took.append(start.duration(to: .now) / .milliseconds(1))
+                }
+                print(String(format: "%8.2f ms  %@", took.sorted()[2], name))
+            }
+            await timed("progress bars, all of History (as after every save before)") { _ = await worker.progressByVideo(profile: profile) }
+            await timed("progress bars, the one playing") { _ = await worker.progress(ofEntries: [entry], profile: profile) }
+            // History as the page read it: every entry, and how it then worked out its rows. (Here on this
+            // worker; the page did it on the interface's own thread, after every save.)
+            for round in 0..<3 {
+                let context = ModelContext(container)
+                for again in 0..<2 {
+                    let start = ContinuousClock.now
+                    let all = (try? context.fetch(FetchDescriptor<WatchRecord>(predicate: #Predicate { $0.profileId == profile }, sortBy: [SortDescriptor(\.lastWatched, order: .reverse)]))) ?? []
+                    var rows = 0, seen = Set<String>()
+                    for record in all where seen.insert(record.videoId).inserted { rows += record.lastWatched > .distantPast ? 1 : 0 }
+                    print(String(format: "%8.2f ms  History, every entry read (%@, %d rows, round %d)", start.duration(to: .now) / .milliseconds(1), again == 0 ? "opened" : "after a save", rows, round + 1))
+                }
+            }
+            await timed("History, the whole list made in the background") { _ = await worker.historyList(profile: profile) }
+            await timed("History, its newest to open the page with") { _ = await worker.historyStart(profile: profile) }
+            let whole = await worker.historyList(profile: profile)
+            await timed("History, the one playing brought up to date") {
+                let (videos, entries) = await worker.historyEntries(changed: [entry], profile: profile)
+                var list = whole
+                list.replace(videos, with: entries)
+            }
+            await timed("the widgets' lists") { _ = await worker.widgetLists(profile: profile) }
+        }
+        done.wait()
+        try? FileManager.default.removeItem(at: shelf)
         let perf = "perf-check"
         timed("one small sign noted (file)", 5) { TasteSignals.say(more: true, videos[Int.random(in: 0..<1500)], profile: perf) }
         timed("a pick shown, noted", 5) { TastePassedOver.note("v\(Int.random(in: 0..<9999))", profile: perf, now: now) }

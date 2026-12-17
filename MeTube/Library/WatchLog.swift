@@ -181,6 +181,9 @@ final class WatchTimeTracker {
     private var watched: Double = 0
     private var skipped: Double = 0
     private var lastTick: ContinuousClock.Instant?
+    /// How much had been watched when the entry was last written.
+    private var written: Double = 0
+    static let writtenEvery: Double = 120
     private var startedAt = Date.now
 
     init(videoId: String, title: String, channelId: String?, channelName: String?, lengthSeconds: Int?) {
@@ -195,6 +198,10 @@ final class WatchTimeTracker {
         self.init(videoId: details.id, title: details.title, channelId: details.channelId, channelName: details.author,
                   lengthSeconds: details.lengthSeconds)
     }
+
+    #if DEBUG
+    func pretend(watched seconds: Double) { watched = seconds }
+    #endif
 
     /// Watched so far in this sitting, in seconds.
     var watchedSeconds: Double { watched }
@@ -213,6 +220,7 @@ final class WatchTimeTracker {
     /// logged apart from the one just finished.
     func startNewSitting() {
         entry = nil
+        written = 0
         watched = 0
         skipped = 0
         lastTick = nil
@@ -226,10 +234,15 @@ final class WatchTimeTracker {
 
     /// Brings the log entry up to date (the caller saves). Nothing is written for a sitting under
     /// `WatchLog.minimumSeconds`, with recording turned off, or once another profile is showing.
-    func write(into context: ModelContext) {
+    /// `now`: whatever was written last (a pause, a close, the end). While it just plays, every two minutes is
+    /// enough: each writing goes to iCloud and out to every device, beside the place you're at, which goes as often
+    /// as before.
+    func write(into context: ModelContext, now: Bool) {
         guard WatchLog.isEnabled, watched >= WatchLog.minimumSeconds, profileId == Profiles.currentId else { return }
         // History cleared (or the entry merged away by iCloud) mid-video: start a fresh one.
         if let current = entry, current.isDeleted || current.modelContext == nil { entry = nil }
+        guard now || entry == nil || watched - written >= Self.writtenEvery else { return }
+        written = watched
         let entry = entry ?? {
             let new = WatchSession(videoId: videoId, title: title, channelId: channelId,
                                    channelName: channelName, startedAt: startedAt, lengthSeconds: lengthSeconds)
@@ -254,9 +267,10 @@ struct HistoryDay: Sendable, Equatable {
 }
 
 extension LibraryMaintenance {
-    /// For History: the days each video was watched on, newest first.
-    func historyDays(profile: String) -> [String: [HistoryDay]] {
+    /// For History: the days each video (or each of `videos`) was watched on, newest first.
+    func historyDays(profile: String, videos: Set<String>? = nil) -> [String: [HistoryDay]] {
         var descriptor = FetchDescriptor<WatchSession>(predicate: #Predicate { $0.profileId == profile }, sortBy: [SortDescriptor(\.startedAt, order: .reverse)])
+        if let videos { descriptor.predicate = #Predicate { videos.contains($0.videoId) && $0.profileId == profile } }
         descriptor.propertiesToFetch = [\.sessionId, \.copyId, \.videoId, \.startedAt, \.seconds, \.source]
         let calendar = Calendar.current
         var found: [String: [HistoryDay]] = [:]

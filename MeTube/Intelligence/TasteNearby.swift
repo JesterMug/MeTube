@@ -59,6 +59,8 @@ enum TasteNearby {
         let already = record.topics.prefix(25).map(\.name).joined(separator: ", ")
         var found: [Subject] = []
         for topic in watched {
+            // (A video started meanwhile: nothing half-done is kept, and it's asked again later.)
+            guard await AppleIntelligence.mayWorkNow else { return [] }
             let field = topic.area.map { " (\(TasteProfile.areaName($0).lowercased()))" } ?? ""
             let prompt = "Subject: \(topic.name)\(field)\nThey already watch: \(already)"
             guard let answer = try? await LanguageModelSession(instructions: instructions)

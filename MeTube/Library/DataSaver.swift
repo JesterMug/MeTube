@@ -19,10 +19,14 @@ final class Connection {
     nonisolated static var isUp: Bool {
         #if DEBUG
         // `--demo-offline`: acts as if there were no connection (what's saved is shown first).
-        if CommandLine.arguments.contains("--demo-offline") { return false }
+        // `--demo-back-online <seconds>`: until then.
+        if CommandLine.arguments.contains("--demo-offline"), Date.now < demoReturns { return false }
         #endif
         return up.withLock { $0 }
     }
+    #if DEBUG
+    private nonisolated static let demoReturns = DemoLaunch.value("--demo-back-online").flatMap(Double.init).map { Date.now.addingTimeInterval($0) } ?? .distantFuture
+    #endif
     private nonisolated static let up = OSAllocatedUnfairLock(initialState: true)
 
     @ObservationIgnored private let monitor = NWPathMonitor()
@@ -51,6 +55,15 @@ final class Connection {
                 DataSaver.refresh()
             }
         }
+        #if DEBUG
+        if DemoLaunch.value("--demo-back-online") != nil {
+            _ = Connection.isUp
+            Task {
+                while !Connection.isUp { try? await Task.sleep(for: .milliseconds(200)) }
+                isConnected = true
+            }
+        }
+        #endif
         monitor.start(queue: DispatchQueue(label: "dev.metube.connection", qos: .utility))
     }
 }

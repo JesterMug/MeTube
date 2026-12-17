@@ -146,7 +146,10 @@ final class PlayQueue {
 
     /// The video about to open plays by itself (Play Just This), not as part of the playlist it's in.
     private var opensAlone: String?
-    func openAlone(_ id: String) { opensAlone = id }
+    /// `playing`: the video playing now. Chosen for that one, it plays on, and the playlist stops here.
+    func openAlone(_ id: String, playing: String? = nil) {
+        if id == playing { leaveList() } else { opensAlone = id }
+    }
 
     func leaveList() {
         guard list != nil else { return }
@@ -211,6 +214,9 @@ final class PlayQueue {
         return (index, list.videos.count)
     }
 
+    /// One of the list being played's own videos.
+    func isInList(_ id: String) -> Bool { list?.videos.contains { $0.id == id } == true }
+
     /// The video before `current` in the list being played.
     func previous(before current: String) -> VideoSummary? {
         guard let list, let index = list.videos.firstIndex(where: { $0.id == current }), index > 0 else { return nil }
@@ -255,8 +261,10 @@ final class PlayQueue {
     /// is no longer what's playing.
     func opening(_ id: String) {
         let before = (list, listCursor)
-        if opensAlone == id {
-            opensAlone = nil
+        // (Only for the next video opened: another one opened instead forgets it.)
+        let alone = opensAlone == id
+        opensAlone = nil
+        if alone {
             list = nil
             listCursor = nil
             listCursorIndex = 0

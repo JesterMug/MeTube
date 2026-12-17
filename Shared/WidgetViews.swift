@@ -303,7 +303,8 @@ struct ShelfWidgetBody: View {
                 Label(content.list.shortTitle, systemImage: "play.fill")
                     .font(.system(size: 12, weight: .semibold))
                     .widgetAccentable()
-                Text(video.title).font(.system(size: 13)).lineLimit(2)
+                // (Hidden while the device is locked, as a message's text is.)
+                Text(video.title).font(.system(size: 13)).lineLimit(2).privacySensitive()
                 if let progress = video.progress {
                     ProgressView(value: progress).progressViewStyle(.linear)
                 }
@@ -335,7 +336,7 @@ struct ShelfWidgetBody: View {
     // Above the clock: one line.
     @ViewBuilder private var inline: some View {
         if let video = first {
-            Label(video.title, systemImage: "play.fill").widgetURL(DeepLink.video(id: video.id, title: video.title).url)
+            Label(video.title, systemImage: "play.fill").privacySensitive().widgetURL(DeepLink.video(id: video.id, title: video.title).url)
         } else {
             Label(content.list.emptyTitle, systemImage: content.list.symbol)
         }

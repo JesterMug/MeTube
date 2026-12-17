@@ -471,18 +471,22 @@ extension YouTubeEngine {
     ///   - avoid: routes that already failed for this video.
     ///   - route: only this route (debugging).
     ///   - fresh: asked again whatever is held (a download, which needs its links for a long while).
-    func video(_ id: String, avoid: [String] = [], route: String? = nil, fresh: Bool = false) async throws -> VideoDetails {
+    ///   - embeds: YouTube's own player is there to fall back on, so the last route's streams aren't worked out
+    ///     (over two seconds the first time, with everything else waiting): its answer has none.
+    func video(_ id: String, avoid: [String] = [], route: String? = nil, fresh: Bool = false, embeds: Bool = false) async throws -> VideoDetails {
         // After a refused stream (`avoid`), or one route only: always afresh.
         if !avoid.isEmpty || route != nil || fresh {
-            if isShared { RequestCache.shared.forget("video|\(id)") }
-            return try await fetchVideo(id, avoid: avoid, route: route)
+            if isShared { for kind in ["video", "page"] { RequestCache.shared.forget("\(kind)|\(id)") } }
+            return try await fetchVideo(id, avoid: avoid, route: route, embeds: embeds)
         }
-        return try await cached("video|\(id)", lasting: 180, keepIf: { !$0.isLive }) { try await self.fetchVideo(id, avoid: [], route: nil) }
+        // (One without streams is kept only for who asked so.)
+        return try await cached(embeds ? "page|\(id)" : "video|\(id)", lasting: 180, keepIf: { !$0.isLive }) { try await self.fetchVideo(id, avoid: [], route: nil, embeds: embeds) }
     }
 
-    private func fetchVideo(_ id: String, avoid: [String], route: String?) async throws -> VideoDetails {
+    private func fetchVideo(_ id: String, avoid: [String], route: String?, embeds: Bool) async throws -> VideoDetails {
         var args: [String: Any] = ["id": id, "avoid": avoid]
         if let route { args["route"] = route }
+        if embeds { args["embeds"] = true }
         return try await call("video", args)
     }
 
@@ -509,7 +513,10 @@ extension YouTubeEngine {
     private func cached<Value: Sendable>(_ key: String, lasting seconds: TimeInterval, keepIf: @escaping @Sendable (Value) -> Bool = { _ in true },
                                          fetch: @escaping @Sendable () async throws -> Value) async throws -> Value {
         guard isShared else { return try await fetch() }
-        return try await RequestCache.shared.value(key, lasting: seconds, keepIf: keepIf, fetch: fetch)
+        // (Its turn is waited for before it's entered as being fetched: someone opening the same video meanwhile
+        // asks for themselves, rather than joining one that's waiting for them.)
+        guard EngineTurns.current == .quiet else { return try await RequestCache.shared.value(key, lasting: seconds, keepIf: keepIf, fetch: fetch) }
+        return try await turns.take { try await RequestCache.shared.value(key, lasting: seconds, keepIf: keepIf, fetch: fetch) }
     }
 
     private var isShared: Bool { self === YouTubeEngine.shared }

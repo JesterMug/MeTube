@@ -244,7 +244,7 @@ final class RecapSoundtrack {
                     if cued, player.status == .readyToPlay, player.currentItem?.status == .readyToPlay { _ = await player.preroll(atRate: 1) }
                 }
             } catch {
-                Log.playback.info("recap soundtrack: a stream wasn't available: \(String(describing: error), privacy: .public)")
+                Log.playback.info("recap soundtrack: a stream wasn't available: \(error.logged, privacy: .public)")
             }
         }
     }

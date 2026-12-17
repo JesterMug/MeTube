@@ -65,7 +65,7 @@ enum CloudSharing {
         var title = ""
         func itemTitle(for csc: UICloudSharingController) -> String? { title }
         func cloudSharingController(_ csc: UICloudSharingController, failedToSaveShareWithError error: Error) {
-            Log.library.error("shared playlists: the sharing sheet couldn't save: \(error.localizedDescription, privacy: .public)")
+            Log.library.error("shared playlists: the sharing sheet couldn't save: \(error.logged, privacy: .public)")
         }
         func cloudSharingControllerDidSaveShare(_ csc: UICloudSharingController) { Task { await SharedPlaylists.shared.refresh(fresh: true) } }
         func cloudSharingControllerDidStopSharing(_ csc: UICloudSharingController) { Task { await SharedPlaylists.shared.refresh(fresh: true) } }
@@ -129,8 +129,12 @@ struct SharedPlaylistView: View {
     @State private var sharingFailed = false
     @Environment(\.scenePhase) private var scenePhase
     @State private var renaming = false
+    /// In front, not under another page.
+    @State private var isShowing = false
     @State private var newName = ""
     @State private var confirmingDelete = false
+    @Environment(AppState.self) private var appState
+    @Query private var profiles: [Profile]
 
     private var list: SharedPlaylist? { store.list(id) }
 
@@ -161,15 +165,15 @@ struct SharedPlaylistView: View {
         .environment(\.sharedPlaylistContext, list?.canEdit == true ? id : nil)
         // Up to date on arrival, and kept so while the page is open: other people's changes show
         // within a few seconds, without anyone refreshing.
-        // Only while the app is in front, and less often when iCloud isn't answering.
-        .task(id: scenePhase) {
-            guard scenePhase == .active else { return }
+        // Only while the page is in front (not under another, or a video) and less often when iCloud isn't answering.
+        .task(id: scenePhase == .active && isShowing) {
+            guard scenePhase == .active, isShowing else { return }
             var wait = 15.0
             while !Task.isCancelled {
                 // (Each look asks only what changed: a small question, so it goes on beside a video, less often.
                 // iCloud's own notices usually bring a change sooner.)
                 await store.refresh()
-                let playing = PlaybackSession.current?.isPlaying == true
+                let playing = PlaybackSession.anythingPlaying
                 wait = store.problem == nil ? (playing ? 30 : 15) : min(wait * 2, 120)
                 try? await Task.sleep(for: .seconds(wait))
             }
@@ -177,6 +181,7 @@ struct SharedPlaylistView: View {
         // A video opened from this page plays the playlist from there. Just made by sharing one of
         // your playlists: straight to inviting people.
         .onPageShowing { showing in
+            isShowing = showing
             guard showing else { return PlayQueue.shared.stopBrowsing(id) }
             browse()
             if store.inviteOnOpen == id {
@@ -280,6 +285,12 @@ struct SharedPlaylistView: View {
                 if list.canEdit {
                     Button("Rename…", systemImage: "pencil") { newName = list.name; renaming = true }
                 }
+                if profiles.count > 1 {
+                    Toggle("Show in All Profiles", systemImage: "person.2", isOn: Binding(get: { store.isForEveryone(id) }, set: { everyone in
+                        store.keep(id, to: everyone ? nil : Profiles.currentId)
+                        appState.announce(everyone ? "Shown in All Profiles" : "Shown in This Profile Only")
+                    }))
+                }
                 Divider()
                 Button(list.isOwner ? "Delete for Everyone" : "Leave Playlist", systemImage: list.isOwner ? "trash" : "rectangle.portrait.and.arrow.right",
                        role: .destructive) { confirmingDelete = true }
@@ -330,7 +341,7 @@ struct SharedPlaylistMenuItems: View {
     private let store = SharedPlaylists.shared
 
     var body: some View {
-        let editable = store.isAvailable ? store.lists.filter(\.canEdit) : []
+        let editable = store.isAvailable ? store.shown.filter(\.canEdit) : []
         if !editable.isEmpty {
             Menu("Add to Shared Playlist", systemImage: "person.2.badge.plus") {
                 ForEach(editable) { list in
@@ -353,10 +364,10 @@ struct SharedPlaylistRows: View {
     private let store = SharedPlaylists.shared
 
     var body: some View {
-        if !store.lists.isEmpty {
+        if !store.shown.isEmpty {
             VStack(alignment: .leading, spacing: 14) {
                 Text("Shared Playlists").font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
-                ForEach(store.lists) { list in
+                ForEach(store.shown) { list in
                     NavigationLink(value: Route.sharedPlaylist(list.id)) {
                         HStack(spacing: 14) {
                             Group {

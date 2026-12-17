@@ -28,6 +28,7 @@ final class YouTubeEngine: @unchecked Sendable {
         }
     }
 
+    let turns = EngineTurns()
     private let queue = DispatchQueue(label: "metube.engine", qos: .userInitiated)
     private var context: JSContext?
     /// Contexts replaced by `reload`, kept until their in-flight calls have had time to finish.
@@ -39,6 +40,8 @@ final class YouTubeEngine: @unchecked Sendable {
     private let fallbackAllowed: Bool
     /// The engine pack's engine.js failed to load this launch: the built-in one is used.
     private var packFailed = false
+    /// The engine takes answers as text (one from an engine pack made before that takes only base64).
+    private var takesText = false
     private var calls: [Int: CheckedContinuation<String, Error>] = [:]
     private var nextCallId = 1
     private let session: URLSession = {
@@ -91,9 +94,38 @@ final class YouTubeEngine: @unchecked Sendable {
 
     /// Calls `engine[function](args)` and decodes the JSON it returns.
     func call<T: Decodable>(_ function: String, _ args: [String: Any] = [:], as type: T.Type = T.self) async throws -> T {
+        #if DEBUG
+        if DemoSample.isOn, let wait = DemoLaunch.value("--demo-slow").flatMap(Double.init) { try await Task.sleep(for: .seconds(wait)) }
+        if let sample = try DemoSample.answer(to: function, args) { return try JSONDecoder().decode(T.self, from: sample) }
+        // (`--demo-offline`: nothing from YouTube either.)
+        if !Connection.isUp, CommandLine.arguments.contains("--demo-offline") { throw URLError(.notConnectedToInternet) }
+        #endif
         let argsJSON = String(decoding: try JSONSerialization.data(withJSONObject: args), as: UTF8.self)
-        let json: String = try await withCheckedThrowingContinuation { continuation in
+        // (Only the app's own engine, not one being tried out.)
+        let isApps = fallbackAllowed
+        let json: String
+        do {
+            json = try await turns.take { try await answer(to: function, argsJSON) }
+        } catch {
+            if isApps, error is EngineError, EngineHealth.isEngines(error) { EngineHealth.shared.failed(function) }
+            throw error
+        }
+        do {
+            let value = try SpeedLog.timed("engine result of \(json.utf8.count / 1024) KB decoded") { try JSONDecoder().decode(T.self, from: Data(json.utf8)) }
+            if isApps { EngineHealth.shared.worked(function) }
+            return value
+        } catch {
+            if isApps { EngineHealth.shared.failed(function) }
+            throw EngineError.badResult
+        }
+    }
+
+    private func answer(to function: String, _ argsJSON: String) async throws -> String {
+        let asked = ContinuousClock.now
+        defer { SpeedLog.note(String(format: "engine %@ took %.0f ms", function, asked.duration(to: .now) / .milliseconds(1))) }
+        return try await withCheckedThrowingContinuation { continuation in
             queue.async {
+                SpeedLog.note(String(format: "engine %@ waited %.1f ms to begin", function, asked.duration(to: .now) / .milliseconds(1)))
                 do {
                     let context = try self.loadContext()
                     let id = self.nextCallId
@@ -106,11 +138,6 @@ final class YouTubeEngine: @unchecked Sendable {
                     continuation.resume(throwing: error)
                 }
             }
-        }
-        do {
-            return try JSONDecoder().decode(T.self, from: Data(json.utf8))
-        } catch {
-            throw EngineError.badResult
         }
     }
 
@@ -137,7 +164,7 @@ final class YouTubeEngine: @unchecked Sendable {
         } catch {
             // A downloaded library that won't load is set aside; the built-in copy always works.
             guard fallbackAllowed, let fallback = EngineLibrary.builtIn, preferred != fallback else { throw error }
-            Log.engine.error("youtubei.js \(preferred?.version ?? "?", privacy: .public) failed to load (\(error.localizedDescription, privacy: .public)); using built-in \(fallback.version, privacy: .public)")
+            Log.engine.error("youtubei.js \(preferred?.version ?? "?", privacy: .public) failed to load (\(error.logged, privacy: .public)); using built-in \(fallback.version, privacy: .public)")
             if let bad = preferred, !bad.isBuiltIn, !bad.isPack { EngineUpdater.State.reject(bad.version, reason: error.localizedDescription) }
             return try makeContext(with: fallback)
         }
@@ -188,6 +215,11 @@ final class YouTubeEngine: @unchecked Sendable {
         context.setObject(done, forKeyedSubscript: "__hostDone" as NSString)
         context.setObject(fail, forKeyedSubscript: "__hostError" as NSString)
 
+        let kept: @convention(block) (String) -> String? = { EngineKept.read($0) }
+        let keep: @convention(block) (String, JSValue) -> Void = { key, value in EngineKept.keep(value.isString ? value.toString() : nil, for: key) }
+        context.setObject(kept, forKeyedSubscript: "__hostKept" as NSString)
+        context.setObject(keep, forKeyedSubscript: "__hostKeep" as NSString)
+
         context.evaluateScript(source, withSourceURL: url)
         guard context.objectForKeyedSubscript("__engineCall")?.isObject == true else {
             throw EngineError.js("engine.js failed to load")
@@ -199,6 +231,7 @@ final class YouTubeEngine: @unchecked Sendable {
         // Shorts stay out unless turned on in Settings (re-applied whenever the engine is reloaded).
         context.evaluateScript("engine.configure({ shorts: \(PlaybackPreferences.showShorts) })")
         self.context = context
+        takesText = context.objectForKeyedSubscript("__engineTakesText")?.toBool() ?? false
         loaded = library
         Log.engine.notice("engine \(packEngine == nil ? "built in" : "from pack \(EnginePack.current?.revision ?? 0)", privacy: .public), youtubei.js \(library.version, privacy: .public)")
         return context
@@ -219,35 +252,44 @@ final class YouTubeEngine: @unchecked Sendable {
     private static let droppedRequestHeaders: Set<String> = ["accept-encoding", "content-length", "host", "connection"]
     private static let droppedResponseHeaders: Set<String> = ["content-encoding", "content-length", "transfer-encoding"]
 
+    /// (On `queue`.)
     private func handlePost(id: Int, json: String, context: JSContext?) {
+        let takesText = takesText
         Task {
-            let reply: (String, String)
+            let name: String, arguments: [Any]
             do {
-                let response = try await perform(json)
+                var response = try await perform(json)
+                let body = response.removeValue(forKey: "bytes") as? Data ?? Data()
+                // Text is handed over as it is, and only anything else packed into the message (see `engine.js`).
+                let text = takesText ? String(validating: body, as: UTF8.self) : nil
+                if text == nil { response["body"] = body.base64EncodedString() }
                 let data = try JSONSerialization.data(withJSONObject: response)
-                reply = ("__hostReply", String(decoding: data, as: UTF8.self))
+                let message = String(decoding: data, as: UTF8.self)
+                (name, arguments) = ("__hostReply", text.map { [id, message, $0] } ?? [id, message])
             } catch {
-                reply = ("__hostFail", error.localizedDescription)
+                (name, arguments) = ("__hostFail", [id, error.localizedDescription])
             }
             queue.async {
-                context?.objectForKeyedSubscript(reply.0).call(withArguments: [id, reply.1])
+                SpeedLog.timed("engine reads an answer of \(arguments.compactMap { ($0 as? String)?.utf8.count }.reduce(0, +) / 1024) KB") {
+                    _ = context?.objectForKeyedSubscript(name).call(withArguments: arguments)
+                }
             }
         }
     }
 
     private func mintToken(_ message: [String: Any], url: String) async -> [String: Any] {
         #if os(tvOS)
-        return ["status": 501, "url": url, "headers": [String: String](), "body": ""]
+        return ["status": 501, "url": url, "headers": [String: String]()]
         #else
         do {
             guard let body = message["body"] as? String, let data = Data(base64Encoded: body) else { throw URLError(.badURL) }
             let challenge = try JSONDecoder().decode(PoTokenProvider.Challenge.self, from: data)
             let token = try await PoTokenProvider.shared.token(for: challenge)
             Log.engine.debug("proof-of-origin token minted (\(token.count) characters)")
-            return ["status": 200, "url": url, "headers": ["content-type": "text/plain"], "body": Data(token.utf8).base64EncodedString()]
+            return ["status": 200, "url": url, "headers": ["content-type": "text/plain"], "bytes": Data(token.utf8)]
         } catch {
-            Log.engine.error("proof-of-origin token failed: \(error.localizedDescription, privacy: .public)")
-            return ["status": 503, "url": url, "headers": [String: String](), "body": ""]
+            Log.engine.error("proof-of-origin token failed: \(error.logged, privacy: .public)")
+            return ["status": 503, "url": url, "headers": [String: String]()]
         }
         #endif
     }
@@ -277,7 +319,13 @@ final class YouTubeEngine: @unchecked Sendable {
         if let body = message["body"] as? String, let data = Data(base64Encoded: body) {
             request.httpBody = data
         }
+        #if DEBUG
+        if let kept = EngineReplay.answer(to: url) { return ["status": 200, "url": urlString, "headers": ["content-type": kept.type], "bytes": kept.body] }
+        #endif
         let (data, response) = try await PrivateNetwork.data(for: request, using: session)
+        #if DEBUG
+        EngineReplay.keep(data, (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type"), for: url)
+        #endif
         let http = response as? HTTPURLResponse
         var headers: [String: String] = [:]
         for (key, value) in http?.allHeaderFields ?? [:] {
@@ -288,7 +336,7 @@ final class YouTubeEngine: @unchecked Sendable {
             "status": http?.statusCode ?? 200,
             "url": response.url?.absoluteString ?? urlString,
             "headers": headers,
-            "body": data.base64EncodedString(),
+            "bytes": data,
         ]
     }
 }

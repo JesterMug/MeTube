@@ -767,6 +767,13 @@ extension ModelContext {
             PlayQueue.shared.reset()
         }
         resetProfile(profile)
+        // What KoTube made of the watching goes from iCloud too, and the other devices are told to forget
+        // theirs: without that, one of them sent it all back.
+        let id = profile.profileId
+        Task {
+            await GetToKnow.shared.erase(id)
+            TasteChanges.shared.changed()
+        }
         if isCurrent {
             // Everything built from the library that's gone, on this device, goes with it; and every
             // page is rebuilt (they hold rows that no longer exist).

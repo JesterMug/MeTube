@@ -36,8 +36,15 @@ struct ProfilePhotoCropper: View {
                     .shadow(color: .black.opacity(0.35), radius: 20, y: 10)
                     .contentShape(Rectangle())
                     .gesture(drag.simultaneously(with: pinch))
+                    .accessibilityElement()
+                    .accessibilityAddTraits(.isImage)
                     .accessibilityLabel("Photo")
-                    .accessibilityHint("Drag to move, pinch to zoom")
+                    .accessibilityValue(placeDescription)
+                    .accessibilityHint("Use the actions to move it, and the slider to zoom")
+                    .accessibilityAction(named: "Move Left") { nudge(-1, 0) }
+                    .accessibilityAction(named: "Move Right") { nudge(1, 0) }
+                    .accessibilityAction(named: "Move Up") { nudge(0, -1) }
+                    .accessibilityAction(named: "Move Down") { nudge(0, 1) }
                 HStack(spacing: 12) {
                     Image(systemName: "minus.magnifyingglass")
                     Slider(value: Binding(get: { zoom }, set: { setZoom($0) }), in: 1...Self.maxZoom)
@@ -96,6 +103,26 @@ struct ProfilePhotoCropper: View {
     private func setZoom(_ new: CGFloat) {
         zoom = min(max(new, 1), Self.maxZoom)
         offset = clamped(offset, zoom: zoom)
+    }
+
+    /// A step for VoiceOver and Switch Control, which can't drag: a tenth of the circle.
+    private func nudge(_ x: CGFloat, _ y: CGFloat) {
+        let step = Self.side / 10
+        let moved = clamped(CGSize(width: offset.width + x * step, height: offset.height + y * step), zoom: zoom)
+        let stuck = moved == offset
+        offset = moved
+        AccessibilityNotification.Announcement(stuck ? "At the edge. Zoom in to move it further." : placeDescription).post()
+    }
+
+    /// Where the photo is, as a share of how far it goes each way.
+    private var placeDescription: String {
+        let limit = clamped(CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude), zoom: zoom)
+        func part(_ value: CGFloat, _ most: CGFloat, _ less: String, _ more: String) -> String? {
+            guard most > 0.5, abs(value) > 0.5 else { return nil }
+            return "\(Int((abs(value) / most * 100).rounded())) percent \(value < 0 ? less : more)"
+        }
+        let parts = [part(offset.width, limit.width, "left", "right"), part(offset.height, limit.height, "up", "down")].compactMap(\.self)
+        return parts.isEmpty ? "Centred" : parts.joined(separator: ", ")
     }
 
     /// As far as the photo can move without uncovering any of the circle.

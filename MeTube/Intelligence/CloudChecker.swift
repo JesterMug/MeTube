@@ -254,7 +254,8 @@ enum CloudChecker {
         var learned = false, size = CloudCheck.batch
 
         // (A session each: one batch's answers aren't carried into the next's question.)
-        while asked < videoBatchesADay, !videos.isEmpty, !Task.isCancelled, profile == Profiles.currentId, let session = cloudSession() {
+        // (Nor beside a video: what's left is asked another day.)
+        while asked < videoBatchesADay, !videos.isEmpty, !Task.isCancelled, profile == Profiles.currentId, AppleIntelligence.mayWorkNow, let session = cloudSession() {
             let batch = Array(videos.prefix(size))
             videos.removeFirst(batch.count)
             asked += 1
@@ -275,13 +276,13 @@ enum CloudChecker {
                 asked -= 1
                 UserDefaults.standard.set(asked, forKey: countKey)
             } catch {
-                Log.intelligence.notice("cloud check: \(String(describing: error).prefix(200), privacy: .public)")
+                Log.intelligence.notice("cloud check: \(error.logged, privacy: .public)")
                 break
             }
         }
 
         // Then how subjects relate, among those known now.
-        guard !Task.isCancelled else { return learned }
+        guard !Task.isCancelled, AppleIntelligence.mayWorkNow else { return learned }
         let linksKey = "cloudCheck.links.\(profile)"
         guard UserDefaults.standard.integer(forKey: linksKey) != today else { return learned }
         let subjects = Set(TasteProfile.saved(profile).topics.map { Topic.key($0.name) })
@@ -295,7 +296,7 @@ enum CloudChecker {
             CloudChecks.add([:], verdicts: verdicts, era: era)
             learned = learned || !verdicts.isEmpty
         } catch {
-            Log.intelligence.notice("cloud check links: \(String(describing: error).prefix(200), privacy: .public)")
+            Log.intelligence.notice("cloud check links: \(error.logged, privacy: .public)")
         }
         return learned
     }

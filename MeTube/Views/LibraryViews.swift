@@ -48,14 +48,17 @@ struct VideoSections<Card: View, Item: Identifiable>: View {
     private static var rowSpacing: CGFloat { Layout.gridSpacing * 1.4 }
     #if os(tvOS)
     private static var tvCardWidth: CGFloat { 500 }
+    /// How many shelves are made: the next few are always there to move down to, and more are added as they
+    /// come near. (All of them at once was a shelf for every day of a long History.)
+    @State private var made = 8
     #endif
 
     var body: some View {
         #if os(tvOS)
-        // Apple TV: a shelf per section (Today, Yesterday…), each scrolling sideways. Every shelf is laid out, so the remote always has a next one to move down to: in one
+        // Apple TV: a shelf per section (Today, Yesterday…), each scrolling sideways. The next shelves are laid out before they're reached, so the remote always has one to move down to: in one
         // tall grid the next section didn't exist yet, and focus couldn't leave the first.
         VStack(alignment: .leading, spacing: Layout.sectionSpacing) {
-            ForEach(Array(sections.enumerated()), id: \.element.title) { index, section in
+            ForEach(Array(sections.prefix(made).enumerated()), id: \.element.title) { index, section in
                 VStack(alignment: .leading, spacing: 18) {
                     header(section.title, index: index)
                     ScrollView(.horizontal) {
@@ -74,6 +77,12 @@ struct VideoSections<Card: View, Item: Identifiable>: View {
                     .scrollIndicators(.hidden)
                 }
                 .focusSection()
+                .onScrollVisibilityChange(threshold: 0.01) { visible in
+                    if visible, index + 5 > made, made < sections.count {
+                        made += 8
+                        SpeedLog.note("shelves: \(min(made, sections.count)) of \(sections.count) made")
+                    }
+                }
             }
         }
         #elseif os(macOS)
@@ -139,63 +148,35 @@ private struct ClearHistoryConfirmation: ViewModifier {
     }
 }
 
-/// A video on one of the days it was watched.
-struct HistoryEntry: Identifiable {
-    let record: WatchRecord
-    let day: Date
-    /// When, that day (the last time).
-    let at: Date
-    /// Time spent on it that day, where it was measured.
-    let seconds: Double
-    /// The latest day: where it was left belongs to this one.
-    let isLatest: Bool
-
-    var id: String { "\(record.videoId)@\(Int(day.timeIntervalSince1970))" }
-    var videoId: String { record.videoId }
-    var title: String { record.title }
-    var summary: VideoSummary { record.summary }
-
-    /// "12 min", "1 hr 5 min"; nil under a minute or unmeasured.
-    var spentText: String? {
-        guard seconds >= 60 else { return nil }
-        let minutes = Int(seconds / 60)
-        return minutes < 60 ? "\(minutes) min" : minutes % 60 == 0 ? "\(minutes / 60) hr" : "\(minutes / 60) hr \(minutes % 60) min"
-    }
-
-    /// The same, said in full: "1 hour, 5 minutes".
-    var spentSpoken: String? {
-        guard seconds >= 60 else { return nil }
-        return Duration.seconds(Int(seconds / 60) * 60).formatted(.units(allowed: [.hours, .minutes], width: .wide))
-    }
-
-    /// "Watched 12 min"; nil under a minute or unmeasured.
-    var watchedText: String? { spentText.map { "Watched \($0)" } }
-}
-
 /// Watch history grouped by day: a video watched on several days is under each. Mac and iPhone add search, a Select mode for removing several
 /// videos at once, and a menu to clear today or everything; every card can be removed on its own.
 struct HistoryView: View {
     @Environment(\.modelContext) private var context
-    @Query(filter: WatchRecord.inProfile, sort: \WatchRecord.lastWatched, order: .reverse, animation: .smooth) private var records: [WatchRecord]
+    private let history = HistoryModel.shared
+    @State private var pageId = UUID()
     @State private var confirmClear = false
+    @State private var confirmClearToday = false
+    @Environment(AppState.self) private var appState
     #if !os(tvOS)
     @State private var query = ""
+    /// What the search found, and what for (worked out off the main thread).
+    @State private var found: (query: String, list: HistoryList)?
     @State private var isSelecting = false
     @State private var selection: Set<String> = []
     #endif
     /// Bumped on every removal, to play a light haptic on iPhone.
     @State private var removals = 0
-    /// The days each video was watched on, from the log.
-    @State private var days: [String: [HistoryDay]] = [:]
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
     #endif
 
     var body: some View {
-        // Worked out once per pass, not once for every place it's read.
-        let groups = groupedByDay
+        let groups = shown.days
         Group {
-            if records.isEmpty {
+            if !history.isLoaded {
+                // (A moment, for all but the longest history.)
+                Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if history.list.isEmpty {
                 ContentUnavailableView("No History Yet", systemImage: "clock.arrow.circlepath",
                                        description: Text("Videos you watch show up here, and pick up where you left off."))
             } else if groups.isEmpty {
@@ -215,22 +196,20 @@ struct HistoryView: View {
             }
         }
         .navigationTitle("History")
-        .onReceive(NotificationCenter.libraryShapeChanged) { listStamp += 1 }
-        .onReceive(NotificationCenter.default.publisher(for: CloudSync.didSettle)) { _ in listStamp += 1 }
-        .onReceive(NotificationCenter.libraryChanged) { savedStamp += 1 }
-        // The log is read off the main thread, when a video joins or leaves History.
-        // (And when iCloud brings anything in: another device's sittings come with it.)
-        .task(id: "\(records.count)|\(records.first?.videoId ?? "")|\(removals)|\(listStamp)") {
-            // (An import changes the count again and again: read once it's settled.)
-            if !days.isEmpty { try? await Task.sleep(for: .milliseconds(400)) }
+        .onPageShowing { history.page(pageId, isShowing: $0) }
+        #if !os(tvOS)
+        // Searched off the main thread: History can be thousands long.
+        .task(id: "\(query)|\(history.serial)") {
+            guard !query.isEmpty else { found = nil; return }
+            let query = query, list = history.list
+            let matches = await Task.detached(priority: .userInitiated) { list.matching(query) }.value
             guard !Task.isCancelled else { return }
-            let found = await LibraryMaintenance.background().historyDays(profile: Profiles.currentId)
-            guard !Task.isCancelled, found != days else { return }
-            days = found
-            daysStamp += 1
+            found = (query, matches)
+            selection = selection.intersection(matches.days.flatMap { $0.entries.map(\.id) })
         }
+        #endif
         #if os(macOS)
-        .navigationSubtitle(videoCount(records.count))
+        .navigationSubtitle(history.isWhole ? videoCount(history.list.videoCount) : "")
         #endif
         #if os(tvOS)
         .toolbar(.hidden, for: .navigationBar)
@@ -251,12 +230,11 @@ struct HistoryView: View {
         }
         // Coming back to the page still selecting (a video was opened over it): tucked away again.
         .onPageShowing { NowPlaying.shared.isTuckedAway = $0 && isSelecting }
-        .onChange(of: records.isEmpty) { _, empty in if empty { endSelecting() } }
+        .onChange(of: history.list.isEmpty) { _, empty in if empty { endSelecting() } }
         #if os(iOS)
         // While selecting, the tab bar steps aside so the selection bar takes its place (like Photos).
         .toolbar(isSelecting ? .hidden : .visible, for: .tabBar)
         #endif
-        .onChange(of: query) { selection = selection.intersection(visibleRecords.map(\.id)) }
         #endif
         #if os(iOS)
         .sensoryFeedback(.impact(weight: .light), trigger: removals)
@@ -268,7 +246,7 @@ struct HistoryView: View {
         #endif
     }
 
-    private func grid(_ groups: [(day: Date, records: [HistoryEntry])]) -> some View {
+    private func grid(_ groups: [HistoryList.Day]) -> some View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: Layout.sectionSpacing) {
                         #if os(tvOS)
@@ -285,7 +263,7 @@ struct HistoryView: View {
                         // iPad: this week's watching heads the page, as on iPhone.
                         if query.isEmpty, !isSelecting, WatchLog.isEnabled { HistoryWeekCard() }
                         #endif
-                        VideoSections(sections: groups.map { (dayTitle($0.day), $0.records) }) { record in
+                        VideoSections(sections: groups.map { (dayTitle($0.day), $0.entries) }) { record in
                             card(record)
                         }
                     }
@@ -296,7 +274,7 @@ struct HistoryView: View {
     #if os(iOS)
     /// iPhone: this week's watching, then the days as sections of rows (with the time each was watched),
     /// each swiped away on its own or picked in Select.
-    private func phoneList(_ groups: [(day: Date, records: [HistoryEntry])]) -> some View {
+    private func phoneList(_ groups: [HistoryList.Day]) -> some View {
         List(selection: $selection) {
             if query.isEmpty, !isSelecting, WatchLog.isEnabled {
                 HistoryWeekCard()
@@ -306,11 +284,14 @@ struct HistoryView: View {
             }
             ForEach(groups, id: \.day) { group in
                 Section {
-                    ForEach(group.records) { record in
+                    ForEach(group.entries) { record in
                         HistoryRow(entry: record, isSelecting: isSelecting) { remove([record]) }
                             .tag(record.id)
                             .listRowInsets(EdgeInsets(top: 6, leading: Layout.pagePadding, bottom: 6, trailing: Layout.pagePadding))
                             .listRowSeparator(.hidden)
+                            // (The player opens over the page, not as the next one, so the list never learns that
+                            // the tapped row can let go of its grey.)
+                            .listRowBackground(isSelecting ? nil : Color.clear)
                             .swipeActions(edge: .trailing) {
                                 Button("Remove", systemImage: "trash", role: .destructive) { remove([record]) }
                                     .tint(.red)
@@ -341,13 +322,13 @@ struct HistoryView: View {
     /// The days as rows (with the time each was watched; click to select, double-click or Return to
     /// play, Delete to remove, right-click for the video's menu or to remove several), and
     /// beside them, when the window is wide enough, this week's watching and what was left unfinished.
-    private func macPage(_ groups: [(day: Date, records: [HistoryEntry])]) -> some View {
+    private func macPage(_ groups: [HistoryList.Day]) -> some View {
         let showsSide = pageWidth > 920 && query.isEmpty && !isSelecting
         return HStack(alignment: .top, spacing: 0) {
             List(selection: $selection) {
                 ForEach(groups, id: \.day) { group in
                     Section {
-                        ForEach(group.records) { record in
+                        ForEach(group.entries) { record in
                             // Plain rows, so a click selects (a link in each took the click and opened the video).
                             // In Select, each has a tick circle and a click adds or takes away that row.
                             HStack(spacing: 10) {
@@ -414,11 +395,11 @@ struct HistoryView: View {
     }
 
     /// Started this week and not finished, newest first (Shorts left out).
-    private var unfinishedThisWeek: [WatchRecord] {
+    private var unfinishedThisWeek: [HistoryEntry] {
         let start = Calendar.current.dateInterval(of: .weekOfYear, for: .now)?.start ?? .now.addingTimeInterval(-7 * 86_400)
         _ = ShortVideos.Changes.shared.serial
         // Newest first: stop at the start of the week instead of reading the whole history.
-        return Array(records.prefix { $0.lastWatched >= start }.lazy.filter(\.isResumable).prefix(50))
+        return Array(history.list.days.prefix { $0.day >= start }.lazy.flatMap(\.entries).filter { $0.isLatest && $0.isResumable }.prefix(50))
     }
     #endif
 
@@ -435,91 +416,17 @@ struct HistoryView: View {
 
     // MARK: Filtering and grouping
 
-    /// Each day a video was watched, newest first: the days in the log, and the day History has for it.
-    /// Worked out once for each state of the list, however often it's asked for in a pass.
-    private var entries: [HistoryEntry] {
-        // (`savedStamp`: any save or import. One watched again on another device moves up from the middle
-        // of the list, which the first and last alone never showed: it stayed under its old day.)
-        let stamp = "\(records.count)|\(records.first?.videoId ?? "")|\(savedStamp)|\(daysStamp)|\(listStamp)"
-        if cache.stamp == stamp { return cache.entries }
-        let calendar = Calendar.current
-        var all: [HistoryEntry] = []
-        all.reserveCapacity(records.count)
-        var sorted = true
-        // (One row a video and day, even while two devices' copies of it haven't been made one.)
-        var seen = Set<String>()
-        for record in records where seen.insert(record.videoId).inserted {
-            let logged = days[record.videoId] ?? []
-            // The later of History's time and the log's newest sitting: from another device the sitting can
-            // arrive before History's own copy is brought up to date, and that day mustn't go missing.
-            let at = max(record.lastWatched, logged.first?.at ?? .distantPast)
-            let latest = calendar.startOfDay(for: at)
-            let today = logged.first { $0.day == latest }
-            // (The list itself can be a little out of order until its next save.)
-            if let last = all.last, last.at < at { sorted = false }
-            all.append(HistoryEntry(record: record, day: latest, at: at, seconds: today?.seconds ?? 0, isLatest: true))
-            for earlier in logged where earlier.day < latest {
-                all.append(HistoryEntry(record: record, day: earlier.day, at: earlier.at, seconds: earlier.seconds, isLatest: false))
-                sorted = false
-            }
-        }
-        cache.stamp = stamp
-        cache.entries = sorted ? all : all.sorted { $0.at > $1.at }
-        return cache.entries
-    }
-
-    /// (Not observed: filling it doesn't redraw anything.)
-    private final class EntryCache {
-        var stamp = ""
-        var entries: [HistoryEntry] = []
-    }
-    @State private var cache = EntryCache()
-    /// Bumped whenever `days` changes.
-    @State private var daysStamp = 0
-    /// Bumped by every save and import: a record can change anywhere in the list.
-    @State private var savedStamp = 0
-    /// Bumped when the library changes shape (a merge can swap one record for another and leave the count as it was).
-    @State private var listStamp = 0
-
-    /// The last search's results, for as long as the search and the list stay the same.
-    private final class SearchMemo {
-        var key = ""
-        var found: [HistoryEntry] = []
-        func value(for key: String, _ make: () -> [HistoryEntry]) -> [HistoryEntry] {
-            if key != self.key { found = make(); self.key = key }
-            return found
-        }
-    }
-    @State private var searchMemo = SearchMemo()
-
-    private var visibleRecords: [HistoryEntry] {
+    /// The days as listed: all of them, or those with something the search found. (While one is being
+    /// looked for, the last one's results stay.)
+    private var shown: HistoryList {
         #if os(tvOS)
-        return entries
+        return history.list
         #else
-        let entries = entries
-        guard !query.isEmpty else { return entries }
-        // (Kept: the page is drawn many times for one search, and History can be thousands long.)
-        return searchMemo.value(for: "\(query)|\(listStamp)|\(entries.count)") { entries.filter { ListSearch.matches(query, title: $0.title, author: $0.record.author) } }
+        return query.isEmpty ? history.list : found?.list ?? history.list
         #endif
     }
 
-    /// The days, newest first. The records come newest first, so one pass does it, working out where
-    /// a day starts once per day rather than once per record (a long history redraws while a video
-    /// saves its place).
-    private var groupedByDay: [(day: Date, records: [HistoryEntry])] {
-        let calendar = Calendar.current
-        var groups: [(day: Date, records: [HistoryEntry])] = []
-        var dayStart = Date.distantFuture
-        for record in visibleRecords {
-            if record.at < dayStart || groups.isEmpty {
-                dayStart = calendar.startOfDay(for: record.at)
-                groups.append((dayStart, [record]))
-            } else {
-                groups[groups.count - 1].records.append(record)
-            }
-        }
-        return groups
-    }
+    private var visibleRecords: [HistoryEntry] { shown.days.flatMap(\.entries) }
 
     private func dayTitle(_ day: Date) -> String {
         let calendar = Calendar.current
@@ -538,8 +445,21 @@ struct HistoryView: View {
     /// other days too stays in History under the latest of them.
     private func remove(_ items: [HistoryEntry]) {
         guard !items.isEmpty else { return }
-        let all = Dictionary(grouping: entries, by: \.videoId)
-        let byVideo = Dictionary(grouping: records, by: \.videoId)
+        let profile = Profiles.currentId
+        guard history.isWhole else {
+            // (Opened a moment ago, and the rest of a long history is still being read.)
+            Task {
+                await history.whole()
+                if history.isWhole, profile == Profiles.currentId { remove(items) }
+            }
+            return
+        }
+        let videos = Set(items.map(\.videoId)), all = history.days(of: videos)
+        // (A whole history picked: read once rather than asked for by thousands of names.)
+        let few = videos.count <= 400
+        let records = (try? context.fetch(FetchDescriptor<WatchRecord>(predicate: few ? #Predicate { videos.contains($0.videoId) && $0.profileId == profile }
+                                                                                     : #Predicate { $0.profileId == profile }))) ?? []
+        let byVideo = Dictionary(grouping: records.lazy.filter { videos.contains($0.videoId) }, by: \.videoId)
         var forgotten: [(id: String, days: Set<Date>?)] = []
         withAnimation(.smooth) {
             for gone in Dictionary(grouping: items, by: \.videoId).values {
@@ -551,7 +471,6 @@ struct HistoryView: View {
                 if left.isEmpty || gone.contains(where: \.isLatest) { WatchLog.leave([id]) }
                 if let latest = left.max(by: { $0.at < $1.at }) {
                     WatchLog.forget(videoId: id, days: goneDays, in: context)
-                    days[id]?.removeAll { goneDays.contains($0.day) }
                     if gone.contains(where: \.isLatest) {
                         // Where it was left belonged to the day that's gone.
                         for record in copies { record.lastWatched = latest.at; record.position = 0 }
@@ -559,17 +478,15 @@ struct HistoryView: View {
                 } else {
                     // The last of it: everything in the log goes, seen here yet or not.
                     WatchLog.forget(videoIds: [id], in: context)
-                    days[id] = nil
                     copies.forEach(context.delete)
                 }
                 forgotten.append((id, left.isEmpty ? nil : goneDays))
                 // Its quick note to the other devices goes too, and a late one can't put it back.
-                if left.isEmpty || gone.contains(where: \.isLatest) { NowWatching.shared.removed([id], profile: Profiles.currentId) }
+                if left.isEmpty || gone.contains(where: \.isLatest) { NowWatching.shared.removed([id], profile: profile) }
             }
-            daysStamp += 1
+            history.remove(Set(items.map(\.id)))
             context.saveOrLog()
         }
-        let profile = Profiles.currentId
         Task {
             // Its signs first, then the record made again without them.
             for item in forgotten { await TasteSignals.forget(item.id, days: item.days, profile: profile) }
@@ -583,14 +500,16 @@ struct HistoryView: View {
 
     private func clearAll() {
         withAnimation(.smooth) {
-            WatchLog.leave(records.prefix(200).map(\.videoId))
+            WatchLog.leave(history.list.days.lazy.flatMap(\.entries).filter(\.isLatest).prefix(200).map(\.videoId))
             NowWatching.shared.removedAll(profile: Profiles.currentId)
             do {
                 try context.delete(model: WatchRecord.self, where: WatchRecord.inProfile)
+                NotificationCenter.default.post(name: NotificationCenter.historyEmptied, object: nil)
             } catch {
-                Log.library.error("History not cleared: \(String(describing: error), privacy: .public)")
+                Log.library.error("History not cleared: \(error.logged, privacy: .public)")
             }
             WatchLog.forget(videoIds: nil, in: context)
+            history.clear()
             Task {
                 await AppleMusic.shared.forgetAll()
                 await HeroFraming.shared.forgetAll()
@@ -609,7 +528,7 @@ struct HistoryView: View {
     }
 
     #if !os(tvOS)
-    private var todayRecords: [HistoryEntry] { entries.filter { Calendar.current.isDateInToday($0.at) } }
+    private var todayRecords: [HistoryEntry] { history.list.days.first.flatMap { Calendar.current.isDateInToday($0.day) ? $0.entries : nil } ?? [] }
     private var selectedRecords: [HistoryEntry] { visibleRecords.filter { selection.contains($0.id) } }
     private var allSelected: Bool { !visibleRecords.isEmpty && selectedRecords.count == visibleRecords.count }
 
@@ -634,14 +553,14 @@ struct HistoryView: View {
         } else {
             ToolbarItem(placement: .primaryAction) {
                 Button("Select") { withAnimation(.smooth) { isSelecting = true } }
-                    .disabled(records.isEmpty)
+                    .disabled(history.list.isEmpty)
             }
             ToolbarItem(placement: .primaryAction) {
                 Menu {
-                    Button("Clear Today", systemImage: "calendar.badge.minus") { remove(todayRecords) }
+                    Button("Clear Today…", systemImage: "calendar.badge.minus", role: .destructive) { confirmClearToday = true }
                         .disabled(todayRecords.isEmpty)
                     Button("Clear All History…", systemImage: "trash", role: .destructive) { confirmClear = true }
-                        .disabled(records.isEmpty)
+                        .disabled(history.list.isEmpty)
                 } label: {
                     Label("More", systemImage: "ellipsis")
                 }
@@ -649,6 +568,14 @@ struct HistoryView: View {
                 // On the button that asked: attached to the page, the question appeared at the bottom
                 // of the screen, pointing at nothing.
                 .modifier(ClearHistoryConfirmation(isPresented: $confirmClear, clear: clearAll))
+                .confirmationDialog("Clear today's history?", isPresented: $confirmClearToday, titleVisibility: .visible) {
+                    Button("Clear Today", role: .destructive) {
+                        remove(todayRecords)
+                        appState.announce("Today's History Cleared")
+                    }
+                } message: {
+                    Text("What you watched today is removed from History on all your devices.")
+                }
             }
         }
     }
@@ -691,7 +618,7 @@ struct HistoryView: View {
 /// title, and how much is left (or that it's been watched).
 private struct HistoryRow: View {
     let entry: HistoryEntry
-    private var record: WatchRecord { entry.record }
+    private var record: HistoryEntry { entry }
     /// In Select, a tap picks the row (the list's own selection) instead of opening the video.
     var isSelecting = false
     let remove: () -> Void
@@ -885,7 +812,7 @@ private struct HistoryWeekCard: View {
 /// Beside the Mac's History: the videos started this week and not finished, the first few one click
 /// from picking up again.
 private struct HistoryUnfinishedCard: View {
-    let records: [WatchRecord]
+    let records: [HistoryEntry]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -939,7 +866,7 @@ private struct HistoryUnfinishedCard: View {
         .background(Color.primary.opacity(0.06), in: .rect(cornerRadius: 18, style: .continuous))
     }
 
-    private func remaining(_ record: WatchRecord) -> String? {
+    private func remaining(_ record: HistoryEntry) -> String? {
         guard let length = record.lengthSeconds, length > 0 else { return nil }
         return "\(max(1, Int((Double(length) - record.position) / 60))) min left"
     }
@@ -950,7 +877,7 @@ private struct HistoryUnfinishedCard: View {
 /// in its context menu, and (Mac/iPhone) a checkmark while History is in Select mode.
 private struct HistoryCard: View {
     let entry: HistoryEntry
-    private var record: WatchRecord { entry.record }
+    private var record: HistoryEntry { entry }
     var isSelecting = false
     var isSelected = false
     var toggle: () -> Void = {}
@@ -1067,14 +994,24 @@ private struct HistoryCard: View {
                 #else
                 .font(.headline)
                 #endif
+                #if os(tvOS)
+                // (A shelf is as tall as its first card: with one height for all, a long title further along
+                // doesn't take the room from its own picture.)
+                .lineLimit(2, reservesSpace: true)
+                #else
                 .lineLimit(3)
+                #endif
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
             // The channel on its own line, then how far it got and when.
             if let author = record.author, !author.isEmpty {
                 detailText(author).lineLimit(1)
             }
+            #if os(tvOS)
+            detailText(metadata).lineLimit(2, reservesSpace: true)
+            #else
             detailText(metadata).lineLimit(2)
+            #endif
         }
         .asksForViewCount(record.videoId)
     }
@@ -1143,8 +1080,17 @@ struct ChannelView: View {
     /// Lists already loaded this visit, by tab and sort, so switching back is instant.
     @State private var loaded: [String: (videos: [VideoSummary], next: String?)] = [:]
     @State private var isSwitching = false
+    /// The tab and sort the videos on the page belong to: what the picker goes back to when another
+    /// couldn't be loaded, so its label never names a list that isn't there.
+    @State private var shownList = ListChoice(shorts: false, sort: .latest)
+    /// The choice that couldn't be loaded.
+    @State private var failedList: ListChoice?
     /// A saved copy of the channel is showing while the fresh one loads.
     @State private var isRefreshing = false
+    private struct ListChoice: Equatable {
+        var shorts: Bool
+        var sort: ChannelSort
+    }
     private static let shortsSetting = WatchedSetting(PlaybackPreferences.showShortsKey, default: false)
     private var shortsEnabled: Bool { Self.shortsSetting.value }
 
@@ -1156,6 +1102,7 @@ struct ChannelView: View {
                         hero(page)
                         VStack(alignment: .leading, spacing: 16) {
                             listHeader
+                            if let failedList { failedListNote(failedList) }
                             Group {
                                 if showingShorts {
                                     ShortsGrid(videos: videos) { Task { await loadMore() } }
@@ -1439,22 +1386,52 @@ struct ChannelView: View {
         #endif
     }
 
+    private func failedListNote(_ choice: ListChoice) -> some View {
+        HStack(spacing: 12) {
+            Label("Couldn't load \(choice.sort.label)\(choice.shorts ? " Shorts" : " videos").", systemImage: "exclamationmark.triangle")
+                .font(.callout).foregroundStyle(.muted)
+            Button("Try Again") {
+                sort = choice.sort
+                showingShorts = choice.shorts
+            }
+            #if !os(tvOS)
+            .buttonStyle(.bordered)
+            #endif
+        }
+        .transition(.opacity)
+    }
+
     /// Shows the chosen tab and sort: from this visit's cache if seen, otherwise loaded (the current list
     /// stays, dimmed, until the new one arrives).
     private func switchList() async {
-        let key = listKey
+        let key = listKey, chosen = ListChoice(shorts: showingShorts, sort: sort)
+        guard chosen != shownList else { isSwitching = false; return }
+        if failedList != nil { withAnimation(.smooth(duration: 0.25)) { failedList = nil } }
         // Keep what's showing for when we come back to it.
         if let page, loaded["false|Latest"] == nil { loaded["false|Latest"] = (page.videos, page.next) }
         if let cached = loaded[key] {
             withAnimation(.smooth(duration: 0.25)) { videos = cached.videos }
             next = cached.next
+            shownList = chosen
+            isSwitching = false
             return
         }
         isSwitching = true
         defer { if listKey == key { isSwitching = false } }
-        guard let result = try? await YouTubeEngine.shared.channelTab(channelId, shorts: showingShorts, sort: sort),
-              listKey == key else { return }
+        let result = try? await YouTubeEngine.shared.channelTab(channelId, shorts: chosen.shorts, sort: chosen.sort)
+        guard listKey == key else { return }
+        guard let result else {
+            // Back to the list that's showing, with a word about the other.
+            isSwitching = false
+            withAnimation(.smooth(duration: 0.25)) {
+                failedList = chosen
+                sort = shownList.sort
+                showingShorts = shownList.shorts
+            }
+            return
+        }
         loaded[key] = (result.videos, result.next)
+        shownList = chosen
         withAnimation(.smooth(duration: 0.25)) { videos = result.videos }
         next = result.next
     }

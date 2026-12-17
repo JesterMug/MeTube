@@ -6,6 +6,13 @@ import Foundation
 final class NextVideo {
     static let shared = NextVideo()
 
+    /// Whether a video KoTube's player can't have goes to YouTube's own (Apple TV has no web view for it).
+    #if os(tvOS)
+    static let embeds = false
+    #else
+    static let embeds = true
+    #endif
+
     private var held: (id: String, details: VideoDetails, at: Date)?
     private var loading: (id: String, task: Task<Void, Never>)?
 
@@ -17,7 +24,7 @@ final class NextVideo {
         #endif
         loading?.task.cancel()
         loading = (id, Task {
-            let details = try? await YouTubeEngine.shared.video(id)
+            let details = try? await YouTubeEngine.shared.video(id, embeds: Self.embeds)
             guard !Task.isCancelled else { return }
             if let details { held = (id, details, .now) }
             loading = nil

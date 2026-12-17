@@ -117,6 +117,8 @@ final class EmbeddedPlayback {
         Self.current = self
         #if os(iOS)
         watchAppState()
+        // Started with the app already in the background (the next video, or one whose stream was cut off).
+        if autoplay, UIApplication.shared.applicationState == .background { playingWhenLeft = true }
         #endif
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(20))
@@ -132,6 +134,9 @@ final class EmbeddedPlayback {
         guard !isClosed else { return }
         switch message["type"] as? String {
         case "tick":
+            #if os(iOS)
+            if !heard, playingWhenLeft, UIApplication.shared.applicationState == .background { carryOnInBackground() }
+            #endif
             heard = true
             let state = message["state"] as? Int ?? -1
             let playing = state == 1
@@ -166,6 +171,11 @@ final class EmbeddedPlayback {
             if let length = duration { time = length }
             StayAwake.shared.set(false, for: self)
             save(force: true)
+            // Sleep timer set to the end of this video: nothing follows it.
+            if SleepTimer.shared.stopsAtEndOfVideo() {
+                onStateChange?()
+                return
+            }
             endedCount += 1
             onStateChange?()
             onEnded?()
@@ -245,6 +255,21 @@ final class EmbeddedPlayback {
     func skip(by delta: Double) {
         if delta < 0 { skipsBack += 1 } else { skipsAhead += 1 }
         seek(to: time + delta)
+    }
+
+    /// As last asked for (YouTube's player goes up to 2×).
+    private(set) var speed = 1.0
+
+    func setSpeed(_ speed: Double) {
+        self.speed = min(max(speed, 0.25), 2)
+        run("player.setPlaybackRate(\(self.speed))")
+        onStateChange?()
+    }
+
+    func toggleMute() { run("player.isMuted()?player.unMute():player.mute()") }
+
+    func changeVolume(by percent: Int) {
+        run("player.unMute();player.setVolume(Math.max(0,Math.min(100,player.getVolume()+\(percent))))")
     }
 
     /// Into its Picture in Picture window, or back.
@@ -327,7 +352,7 @@ final class EmbeddedPlayback {
         }
         record.position = position
         record.lastWatched = .now
-        watchTime.write(into: context)
+        watchTime.write(into: context, now: force)
         context.saveOrLog()
     }
 
@@ -487,6 +512,13 @@ final class EmbeddedPlayback {
             }
         }
     }
+}
+
+extension EmbeddedPlayback: VideoTransport {
+    var currentPosition: Double { position }
+    var isOver: Bool { isClosed }
+    func resume() { play() }
+    func move(to seconds: Double) { seek(to: seconds) }
 }
 
 /// A place the embedded player's web view can be shown (see `EmbeddedPlayback.entered`).

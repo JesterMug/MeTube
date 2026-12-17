@@ -18,7 +18,7 @@ struct SkipNotice: View {
                     .contentShape(.capsule)
             }
             .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: .capsule)
+            .glassEffect(.overVideo.interactive(), in: .capsule)
             .padding(14)
             .transition(.move(edge: .bottom).combined(with: .opacity))
         } else if let skip = session.lastSkip {
@@ -31,7 +31,7 @@ struct SkipNotice: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
-            .glassEffect(.regular, in: .capsule)
+            .glassEffect(.overVideo, in: .capsule)
             .padding(14)
             .transition(.move(edge: .bottom).combined(with: .opacity))
             .accessibilityElement(children: .combine)
@@ -57,7 +57,7 @@ struct TastePrompt: View {
             }
             .padding(.horizontal, 8)
             .frame(height: compact ? 38 : 44)
-            .glassEffect(.regular, in: .capsule)
+            .glassEffect(.overVideo, in: .capsule)
             .padding(compact ? 10 : 14)
             .transition(.move(edge: .leading).combined(with: .opacity))
             .accessibilityElement(children: .contain)
@@ -305,7 +305,42 @@ struct UpNextOverlay: View {
 
 // MARK: - Queue
 
-/// The queue above Up Next on the watch page: reorderable, removable, with Clear.
+/// A list of videos inside the watch page. A few are simply there. More scroll up and down in a space of
+/// their own, so a long playlist doesn't bury the rest of the page, with the one playing kept in view.
+private struct ScrollingVideoRows<Follow: Equatable, Rows: View>: View {
+    let count: Int
+    /// The row to keep in view: on opening, and whenever `follow` changes.
+    var current: String?
+    let follow: Follow
+    @ViewBuilder let rows: Rows
+
+    /// Five and a half rows: the half says there's more.
+    private static var height: CGFloat { 400 }
+    private static var most: Int { 5 }
+
+    var body: some View {
+        if count <= Self.most {
+            VStack(alignment: .leading, spacing: 12) { rows }
+        } else {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    // (Made as they're scrolled to: each carries a picture, and a playlist can hold thousands.)
+                    LazyVStack(alignment: .leading, spacing: 12) { rows }
+                }
+                .frame(height: Self.height)
+                .clipShape(.rect(cornerRadius: 12, style: .continuous))
+                .onAppear { show(with: proxy) }
+                .onChange(of: follow) { withAnimation(.smooth) { show(with: proxy) } }
+            }
+        }
+    }
+
+    /// A little below the top, so the one before it shows too.
+    private func show(with proxy: ScrollViewProxy) {
+        if let current { proxy.scrollTo(current, anchor: UnitPoint(x: 0.5, y: 0.2)) }
+    }
+}
+
 /// The playlist being played, on the watch page: its name, where you are in it, shuffle and repeat,
 /// and its videos (the one playing marked), each a tap away.
 struct PlayingListSection: View {
@@ -313,15 +348,10 @@ struct PlayingListSection: View {
     let onPlay: (VideoSummary) -> Void
     @Environment(\.modelContext) private var context
     private let queue = PlayQueue.shared
-    @State private var showsAll = false
 
     var body: some View {
         if let list = queue.list {
             let position = queue.position(of: current)
-            // A window around the one playing, so a long playlist doesn't bury the rest of the page.
-            let start = showsAll ? 0 : max(0, (position?.index ?? 0) - 1)
-            // "Show All" stops at 200: every row carries a thumbnail.
-            let shown = showsAll ? list.videos.prefix(200) : list.videos[min(start, list.videos.count - 1)...].prefix(6)
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -337,58 +367,55 @@ struct PlayingListSection: View {
                     }
                     toggle("repeat", "Repeat", isOn: queue.repeatsList) { queue.repeatsList.toggle() }
                 }
-                ForEach(Array(shown.enumerated()), id: \.element.id) { offset, video in
-                    let isCurrent = video.id == current
-                    Button { if !isCurrent { onPlay(video) } } label: {
-                        HStack(spacing: 12) {
-                            Group {
-                                if isCurrent {
-                                    Image(systemName: "speaker.wave.2.fill").foregroundStyle(Color.metubeRed)
-                                } else {
-                                    Text("\(start + offset + 1)").foregroundStyle(.muted)
+                ScrollingVideoRows(count: list.videos.count, current: current, follow: "\(current)|\(list.isShuffled)") {
+                    ForEach(Array(list.videos.enumerated()), id: \.element.id) { offset, video in
+                        let isCurrent = video.id == current
+                        Button { if !isCurrent { onPlay(video) } } label: {
+                            HStack(spacing: 12) {
+                                Group {
+                                    if isCurrent {
+                                        Image(systemName: "speaker.wave.2.fill").foregroundStyle(Color.metubeRed)
+                                    } else {
+                                        Text("\(offset + 1)").foregroundStyle(.muted)
+                                    }
                                 }
-                            }
-                            .font(.caption.monospacedDigit().weight(.semibold))
-                            .frame(width: 22)
-                            VideoThumbnail(video: video, cornerRadius: 10, showsDuration: false, maxPixels: 320).frame(width: 96)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(video.displayTitle).font(.system(size: 13.5, weight: .semibold)).lineLimit(3)
-                                if let author = video.author {
-                                    Text(author).font(.system(size: 12)).foregroundStyle(.muted).lineLimit(2)
+                                .font(.caption.monospacedDigit().weight(.semibold))
+                                .lineLimit(1).minimumScaleFactor(0.5)
+                                .frame(width: 22)
+                                VideoThumbnail(video: video, cornerRadius: 10, showsDuration: false, maxPixels: 320).frame(width: 96)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(video.displayTitle).font(.system(size: 13.5, weight: .semibold)).lineLimit(3)
+                                    if let author = video.author {
+                                        Text(author).font(.system(size: 12)).foregroundStyle(.muted).lineLimit(2)
+                                    }
                                 }
+                                Spacer(minLength: 0)
                             }
-                            Spacer(minLength: 0)
+                            .padding(.vertical, 4)
+                            .padding(.horizontal, 6)
+                            .background(isCurrent ? AnyShapeStyle(.primary.opacity(0.08)) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 12, style: .continuous))
+                            .contentShape(Rectangle())
                         }
-                        .padding(.vertical, 4)
-                        .padding(.horizontal, 6)
-                        .background(isCurrent ? AnyShapeStyle(.primary.opacity(0.08)) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 12, style: .continuous))
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.bouncy)
-                    .accessibilityAddTraits(isCurrent ? .isSelected : [])
-                    .accessibilityRemoveTraits(isCurrent ? .isButton : [])
-                    .videoMenu(video) {
-                        // A mix playing: a song can be taken out of it as it plays.
-                        if MusicMix.isMix(list.playlistId) {
-                            Button("Remove from Mix", systemImage: "minus.circle") {
-                                // The one playing: the next song starts in its place.
-                                let next = isCurrent ? list.videos.drop { $0.id != video.id }.dropFirst().first : nil
-                                MusicMixModel.shared.remove(video.id, from: list.playlistId)
-                                if let next { onPlay(next) }
+                        .buttonStyle(.bouncy)
+                        .accessibilityAddTraits(isCurrent ? .isSelected : [])
+                        .accessibilityRemoveTraits(isCurrent ? .isButton : [])
+                        .videoMenu(video) {
+                            // A mix playing: a song can be taken out of it as it plays.
+                            if MusicMix.isMix(list.playlistId) {
+                                Button("Remove from Mix", systemImage: "minus.circle") {
+                                    // The one playing: the next song starts in its place.
+                                    let next = isCurrent ? list.videos.drop { $0.id != video.id }.dropFirst().first : nil
+                                    MusicMixModel.shared.remove(video.id, from: list.playlistId)
+                                    if let next { onPlay(next) }
+                                }
+                                Divider()
                             }
-                            Divider()
                         }
                     }
-                }
-                if list.videos.count > shown.count || showsAll {
-                    Button(showsAll ? "Show Less" : "Show All \(list.videos.count)") { withAnimation(.smooth) { showsAll.toggle() } }
-                        .buttonStyle(.borderless)
-                        .font(.callout.weight(.semibold))
                 }
             }
             .padding(14)
             .background(.primary.opacity(0.05), in: .rect(cornerRadius: 20, style: .continuous))
-            .collapsesInPlace(isOpen: showsAll)
             .animation(.smooth, value: queue.revision)
         }
     }
@@ -399,7 +426,7 @@ struct PlayingListSection: View {
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(isOn ? AnyShapeStyle(Color.metubeRed) : AnyShapeStyle(.secondary))
                 .frame(width: 36, height: 36)
-                .contentShape(.circle)
+                .contentShape(Rectangle().inset(by: -4))
         }
         .buttonStyle(.bouncy)
         .accessibilityLabel(label)
@@ -408,11 +435,10 @@ struct PlayingListSection: View {
     }
 }
 
+/// The queue above Up Next on the watch page: reorderable, removable, with Clear.
 struct QueueSection: View {
     let onPlay: (VideoSummary) -> Void
     private let queue = PlayQueue.shared
-    @State private var showsAll = false
-    private var shown: ArraySlice<VideoSummary> { showsAll ? queue.items.prefix(200) : queue.items.prefix(10) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -426,52 +452,50 @@ struct QueueSection: View {
                     .font(.callout.weight(.semibold))
             }
             .accessibilityAddTraits(.isHeader)
-            ForEach(Array(shown.enumerated()), id: \.element.id) { index, video in
-                HStack(spacing: 12) {
-                    Text("\(index + 1)").font(.caption.monospacedDigit().weight(.semibold))
-                        .foregroundStyle(.muted).frame(width: 16)
-                    Button { onPlay(video) } label: {
-                        HStack(spacing: 12) {
-                            VideoThumbnail(video: video, cornerRadius: 10, showsDuration: false, maxPixels: 320).frame(width: 96)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(video.displayTitle).font(.system(size: 13.5, weight: .semibold)).lineLimit(3)
-                                if let author = video.author {
-                                    Text(author).font(.system(size: 12)).foregroundStyle(.muted).lineLimit(2)
+            ScrollingVideoRows(count: queue.items.count, follow: 0) {
+                ForEach(Array(queue.items.enumerated()), id: \.element.id) { index, video in
+                    HStack(spacing: 12) {
+                        Text("\(index + 1)").font(.caption.monospacedDigit().weight(.semibold))
+                            .lineLimit(1).minimumScaleFactor(0.5)
+                            .foregroundStyle(.muted).frame(width: 22)
+                        Button { onPlay(video) } label: {
+                            HStack(spacing: 12) {
+                                VideoThumbnail(video: video, cornerRadius: 10, showsDuration: false, maxPixels: 320).frame(width: 96)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(video.displayTitle).font(.system(size: 13.5, weight: .semibold)).lineLimit(3)
+                                    if let author = video.author {
+                                        Text(author).font(.system(size: 12)).foregroundStyle(.muted).lineLimit(2)
+                                    }
                                 }
+                                Spacer(minLength: 0)
                             }
-                            Spacer(minLength: 0)
+                            .contentShape(Rectangle())
                         }
-                        .contentShape(Rectangle())
+                        .buttonStyle(.bouncy)
+                        Button { withAnimation(.smooth) { queue.remove(video.id) } } label: {
+                            Image(systemName: "xmark").font(.caption.weight(.bold)).frame(width: 28, height: 28)
+                                .contentShape(Rectangle().inset(by: -8))
+                        }
+                        .buttonStyle(.bouncy)
+                        .foregroundStyle(.muted)
+                        .accessibilityLabel("Remove from Queue")
                     }
-                    .buttonStyle(.bouncy)
-                    Button { withAnimation(.smooth) { queue.remove(video.id) } } label: {
-                        Image(systemName: "xmark").font(.caption.weight(.bold)).frame(width: 28, height: 28)
-                    }
-                    .buttonStyle(.bouncy)
-                    .foregroundStyle(.muted)
-                    .accessibilityLabel("Remove from Queue")
-                }
-                .transition(.asymmetric(insertion: .move(edge: .top).combined(with: .opacity), removal: .opacity))
-                .contextMenu {
-                    if index > 0 {
-                        Button("Move to Top", systemImage: "arrow.up.to.line") {
-                            withAnimation(.smooth) { queue.playNext(video) }
+                    .transition(.asymmetric(insertion: .move(edge: .top).combined(with: .opacity), removal: .opacity))
+                    .contextMenu {
+                        if index > 0 {
+                            Button("Move to Top", systemImage: "arrow.up.to.line") {
+                                withAnimation(.smooth) { queue.playNext(video) }
+                            }
+                        }
+                        Button("Remove from Queue", systemImage: "minus.circle", role: .destructive) {
+                            withAnimation(.smooth) { queue.remove(video.id) }
                         }
                     }
-                    Button("Remove from Queue", systemImage: "minus.circle", role: .destructive) {
-                        withAnimation(.smooth) { queue.remove(video.id) }
-                    }
                 }
-            }
-            if queue.items.count > 10 {
-                Button(showsAll ? "Show Less" : "Show All \(queue.items.count)") { withAnimation(.smooth) { showsAll.toggle() } }
-                    .buttonStyle(.borderless)
-                    .font(.callout.weight(.semibold))
             }
         }
         .padding(14)
         .background(.quaternary.opacity(0.55), in: .rect(cornerRadius: 18, style: .continuous))
-        .collapsesInPlace(isOpen: showsAll)
     }
 }
 

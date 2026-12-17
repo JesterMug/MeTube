@@ -9,6 +9,9 @@ struct DescriptionText: View {
     @State private var expanded = false
     @State private var fullHeight: CGFloat = 0
     @State private var shortHeight: CGFloat = 0
+    #if os(tvOS)
+    @State private var readingAll = false
+    #endif
     /// More than the few lines hold.
     private var isCut: Bool { fullHeight > shortHeight + 1 }
 
@@ -36,7 +39,14 @@ struct DescriptionText: View {
                     .hidden()
                     .accessibilityHidden(true)
                 }
-            #if !os(tvOS)
+            #if os(tvOS)
+            if isCut {
+                Button("More") { readingAll = true }
+                    .font(.subheadline.weight(.semibold))
+                    .accessibilityHidden(true)
+                    .fullScreenCover(isPresented: $readingAll) { TVReadingPage(text: text) }
+            }
+            #else
             if isCut {
                 Button(expanded ? "Less" : "More") {
                     withAnimation(.smooth(duration: 0.25)) { expanded.toggle() }
@@ -51,3 +61,41 @@ struct DescriptionText: View {
         }
     }
 }
+
+#if os(tvOS)
+/// A long text over the whole screen. Each paragraph takes focus, so the remote scrolls through it.
+struct TVReadingPage: View {
+    let text: String
+
+    private var paragraphs: [String] {
+        text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(Array(paragraphs.enumerated()), id: \.offset) { _, paragraph in Paragraph(text: paragraph) }
+            }
+            .frame(maxWidth: 1200)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 80)
+        }
+        .background(.ultraThickMaterial)
+    }
+
+    private struct Paragraph: View {
+        let text: String
+        @FocusState private var focused: Bool
+
+        var body: some View {
+            Text(text)
+                .font(.body)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(20)
+                .background(.quaternary.opacity(focused ? 0.8 : 0), in: .rect(cornerRadius: 20, style: .continuous))
+                .focusable()
+                .focused($focused)
+        }
+    }
+}
+#endif

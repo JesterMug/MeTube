@@ -34,8 +34,11 @@ actor AppleMusic {
         /// When it was looked up: the oldest go first when the file is full, and "not there" is asked
         /// again after a while (songs do arrive on Apple Music).
         var date = Date.now
+        /// When it was listened to (see `SongFinder`) and Shazam couldn't name it either.
+        var unnamed: Date?
     }
     private static let notFoundLasts: TimeInterval = 30 * 86_400
+    private static let unnamedLasts: TimeInterval = 60 * 86_400
     private var known: [String: Entry]?
     /// Lookups under way. Their value is nil when the request failed, and `.some(nil)` when Apple
     /// answered and nothing matched.
@@ -44,29 +47,29 @@ actor AppleMusic {
 
     private static var file: URL { URL.cachesDirectory.appending(path: "MeTube/apple-music-5.json") }
 
-    /// The song for a video, or nil. `title` and `channel` are the video's; `length` its seconds.
+    private func loadIfNeeded() {
+        guard known == nil else { return }
+        // The file the earlier matching kept: its "not there" answers no longer hold.
+        try? FileManager.default.removeItem(at: URL.cachesDirectory.appending(path: "MeTube/apple-music.json"))
+        known = (try? JSONDecoder().decode([String: Entry].self, from: Data(contentsOf: Self.file)))
+        guard known == nil else { return }
+        // The last matching's answers: what it found stands, what it didn't is looked for again.
+        let last = URL.cachesDirectory.appending(path: "MeTube/apple-music-4.json")
+        known = ((try? JSONDecoder().decode([String: Entry].self, from: Data(contentsOf: last))) ?? [:]).filter { $0.value.song != nil }
+        try? FileManager.default.removeItem(at: last)
+        save()
+    }
+
     /// Forgets every lookup (with Clear History: the file is, in effect, a list of songs watched).
     func forgetAll() {
         known = [:]
         try? FileManager.default.removeItem(at: Self.file)
     }
 
+    /// The song for a video, or nil. `title` and `channel` are the video's; `length` its seconds.
     func song(videoId: String, title: String, channel: String?, length: Int?, credits: [SongCredit] = []) async -> AppleMusicSong? {
         guard Self.isEnabled, !videoId.isEmpty else { return nil }
-        if known == nil {
-            // The file the earlier matching kept: its "not there" answers no longer hold.
-            try? FileManager.default.removeItem(at: URL.cachesDirectory.appending(path: "MeTube/apple-music.json"))
-        }
-        if known == nil {
-            known = (try? JSONDecoder().decode([String: Entry].self, from: Data(contentsOf: Self.file)))
-            if known == nil {
-                // The last matching's answers: what it found stands, what it didn't is looked for again.
-                let last = URL.cachesDirectory.appending(path: "MeTube/apple-music-4.json")
-                known = ((try? JSONDecoder().decode([String: Entry].self, from: Data(contentsOf: last))) ?? [:]).filter { $0.value.song != nil }
-                try? FileManager.default.removeItem(at: last)
-                save()
-            }
-        }
+        loadIfNeeded()
         if let entry = known?[videoId], entry.song != nil || Date.now.timeIntervalSince(entry.date) < Self.notFoundLasts { return entry.song }
         if let task = looking[videoId] { return await task.value ?? nil }
         let task = Task { await Self.find(title: title, channel: channel, length: length, credits: credits) }
@@ -75,7 +78,7 @@ actor AppleMusic {
         looking[videoId] = nil
         // A failed request (offline) isn't remembered; "looked for and not there" is.
         guard let result = answer else { return nil }
-        known?[videoId] = Entry(song: result)
+        known?[videoId] = Entry(song: result, unnamed: known?[videoId]?.unnamed)
         save()
         return result
     }
@@ -84,6 +87,19 @@ actor AppleMusic {
     func remember(_ song: AppleMusicSong, for videoId: String) {
         known?[videoId] = Entry(song: song)
         save()
+    }
+
+    /// Listened to, and nothing recognised it: not listened to again for a while, in this launch or the next.
+    func couldNotName(_ videoId: String, now: Date = .now) {
+        loadIfNeeded()
+        // (Not an answer from Apple Music: where that failed, it's asked again.)
+        known?[videoId, default: Entry(date: .distantPast)].unnamed = now
+        save()
+    }
+
+    func wasUnnamed(_ videoId: String, now: Date = .now) -> Bool {
+        loadIfNeeded()
+        return known?[videoId]?.unnamed.map { now.timeIntervalSince($0) < Self.unnamedLasts } ?? false
     }
 
     private func save() {

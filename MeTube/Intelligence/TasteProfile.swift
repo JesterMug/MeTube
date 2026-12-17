@@ -596,19 +596,24 @@ enum TasteSignals {
         change(profile) { store in
             guard let theirs else { return }
             let erased = [store.erased, theirs.erased].compactMap { $0 }.max()
-            // Erased on the other device: what was here before that goes too.
-            let erasedThere = theirs.erased.map { cut in store.erased.map { $0 < cut } ?? true } ?? false
-            if erasedThere { store.removed = []; store.ignored = [] }
+            // Erased on one device: what the other took out before that goes too, whichever it was (one that
+            // hadn't heard of it yet sends what it still has). What was taken out since stays out.
+            func since(_ names: Set<String>, in side: Store) -> Set<String> {
+                guard let erased, side.erased != erased else { return names }
+                return names.filter { (side.removedAt[$0] ?? .distantPast) > erased }
+            }
+            let removed = since(store.removed, in: store).union(since(theirs.removed, in: theirs))
+            let ignored = since(store.ignored, in: store).union(since(theirs.ignored, in: theirs))
             store.erased = erased
             var words: [String: Said] = [:]
             for said in (store.said + theirs.said).sorted(by: { $0.at < $1.at }) { words[said.videoId] = said }
             store.said = Array(words.values)
-            store.removed.formUnion(theirs.removed)
+            store.removed = removed
             for sign in theirs.signs where !store.signs.contains(sign) { store.signs.append(sign) }
             for play in theirs.plays where !store.plays.contains(play) { store.plays.append(play) }
             for way in theirs.found where !store.found.contains(way) { store.found.append(way) }
             for span in theirs.forgotten where !store.forgotten.contains(span) { store.forgotten.append(span) }
-            store.ignored.formUnion(theirs.ignored)
+            store.ignored = ignored
             store.removedAt.merge(theirs.removedAt) { max($0, $1) }
             store.restoredAt.merge(theirs.restoredAt) { max($0, $1) }
             if let erased { store.removedAt = store.removedAt.filter { $0.value > erased }; store.restoredAt = store.restoredAt.filter { $0.value > erased } }

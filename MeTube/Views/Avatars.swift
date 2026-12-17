@@ -72,12 +72,17 @@ struct ThumbnailPlaceholder: View {
 struct InitialCircle: View {
     let name: String
 
+    /// The first letter or digit: a comment's author is an @handle, and all of those start the same.
+    static func initial(of name: String) -> String {
+        (name.first { $0.isLetter || $0.isNumber } ?? name.first).map { String($0).uppercased() } ?? ""
+    }
+
     var body: some View {
         GeometryReader { geo in
             Circle()
                 .fill(Self.color(for: name).gradient)
                 .overlay {
-                    Text(name.first.map { String($0).uppercased() } ?? "")
+                    Text(Self.initial(of: name))
                         .font(.system(size: geo.size.width * 0.42, weight: .bold, design: .rounded))
                         .foregroundStyle(.white)
                 }

@@ -89,9 +89,7 @@ final class SleepTimer {
         task = nil
         firedAt = .now
         // (A video playing in YouTube's own player has no sound of ours to fade: it's paused.)
-        #if !os(tvOS)
-        EmbeddedPlayback.current?.pause()
-        #endif
+        if let video = NowPlaying.shared.playing, !(video is PlaybackSession) { return video.pause() }
         guard let session = NowPlaying.shared.model?.playback ?? PlaybackSession.current else { return }
         session.noteAsleep()
         let start = session.player.volume

@@ -130,9 +130,11 @@ final class RecapWriter {
     /// The Recap page opening: this year's reading starts before the story is played.
     func prepare(_ period: RecapPeriod, profile: String) {
         // Not while a video is playing: writing works the chip hard, and the story asks again when opened.
-        guard AppleIntelligence.isReady, PlaybackSession.current?.isPlaying != true else { return }
+        guard AppleIntelligence.isReady, !PlaybackSession.anythingPlaying else { return }
         Task {
             let recap = await LibraryMaintenance.background().recap(for: period, profile: profile)
+            // (A video started while the figures were added up.)
+            guard !PlaybackSession.anythingPlaying else { return }
             _ = await captions(for: recap, profile: profile)
         }
     }
@@ -212,7 +214,7 @@ final class RecapWriter {
             }
             return reading.isEmpty ? nil : reading
         } catch {
-            Log.intelligence.error("recap reading: \(String(describing: error), privacy: .public)")
+            Log.intelligence.error("recap reading: \(error.logged, privacy: .public)")
             return nil
         }
     }

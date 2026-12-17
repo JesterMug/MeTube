@@ -88,7 +88,7 @@ final class CloudSync {
             Log.sync.info("\(kind, privacy: .public) done in \(seconds, format: .fixed(precision: 1), privacy: .public)s")
         } else {
             let error = event.error as NSError?
-            Log.sync.error("\(kind, privacy: .public) failed: \(error?.domain ?? "?", privacy: .public) \(error?.code ?? 0, privacy: .public) \(error?.localizedDescription ?? "", privacy: .public)")
+            Log.sync.error("\(kind, privacy: .public) failed: \(error?.domain ?? "?", privacy: .public) \(error?.code ?? 0, privacy: .public)")
         }
     }
 
@@ -138,6 +138,50 @@ extension NotificationCenter {
             .eraseToAnyPublisher()
     }
 
+
+    /// Posted after History was emptied in one go: such a deletion names nothing it took, so a save just
+    /// after it says only what was added.
+    static let historyEmptied = Notification.Name("Library.historyEmptied")
+
+    /// What a change to the library means for how far through each video you are.
+    enum HistoryChange: Equatable, Sendable {
+        /// Nothing in History.
+        case none
+        /// These entries, added or edited.
+        case entries(Set<PersistentIdentifier>)
+        /// Anything: entries were removed, iCloud brought something in, or it isn't known.
+        case all
+
+        /// Past this many at once (an import), reading everything is no slower.
+        static let most = 200
+
+        init(_ note: Notification) {
+            func ids(_ key: ModelContext.NotificationKey) -> [PersistentIdentifier] { note.userInfo?[key.rawValue] as? [PersistentIdentifier] ?? [] }
+            let written = ids(.insertedIdentifiers) + ids(.updatedIdentifiers), deleted = ids(.deletedIdentifiers)
+            let history = "SealedWatchRecord"
+            guard !(written.isEmpty && deleted.isEmpty), !deleted.contains(where: { $0.entityName == history }) else { self = .all; return }
+            let entries = Set(written.filter { $0.entityName == history })
+            self = entries.isEmpty ? .none : entries.count > Self.most ? .all : .entries(entries)
+        }
+
+        /// Both, when one follows the other before either was acted on.
+        func and(_ other: HistoryChange) -> HistoryChange {
+            switch (self, other) {
+            case (.all, _), (_, .all): .all
+            case (.none, let change), (let change, .none): change
+            case (.entries(let first), .entries(let second)): first.union(second).count > Self.most ? .all : .entries(first.union(second))
+            }
+        }
+    }
+
+    /// `libraryChanged`, saying what it did to History.
+    static var historyChanged: AnyPublisher<HistoryChange, Never> {
+        Publishers.Merge3(NotificationCenter.default.publisher(for: ModelContext.didSave).map(HistoryChange.init),
+                          NotificationCenter.default.publisher(for: CloudSync.didImport).map { _ in HistoryChange.all },
+                          NotificationCenter.default.publisher(for: historyEmptied).map { _ in HistoryChange.all })
+            .receive(on: DispatchQueue.main)
+            .eraseToAnyPublisher()
+    }
 
     /// The library changed: saved on this device, or brought in from another one by iCloud. What's
     /// worked out from the library (progress bars, counts, the sidebar's dots) follows both; views

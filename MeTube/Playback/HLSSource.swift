@@ -124,6 +124,7 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
         // YouTube turns this machine away.
         if let at = CommandLine.arguments.firstIndex(of: "--demo-stream"), at + 1 < CommandLine.arguments.count,
            let url = URL(string: CommandLine.arguments[at + 1]) { return AVPlayerItem(url: url) }
+        if DemoSample.isOn { return AVPlayerItem(url: DemoSample.stream) }
         #endif
         let playlist = audioOnly ? "audio.m3u8" : "master.m3u8"
         // Built from parts, so an unusual video ID can't produce an invalid address.
@@ -333,7 +334,8 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
     }
 
     private func subtitlePlaylist(index: Int) -> Data {
-        let duration = max(details.lengthSeconds ?? 0, 1)
+        // (Length not known: longer than any video, rather than a second.)
+        let duration = max(details.lengthSeconds ?? 86_400, 1)
         let lines = [
             "#EXTM3U", "#EXT-X-VERSION:3", "#EXT-X-TARGETDURATION:\(duration)", "#EXT-X-MEDIA-SEQUENCE:0",
             "#EXT-X-PLAYLIST-TYPE:VOD", "#EXTINF:\(duration).0,", "\(Self.scheme)://\(details.id)/subs/\(index).vtt", "#EXT-X-ENDLIST",
@@ -344,7 +346,12 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
     private func subtitleFile(index: Int) async throws -> Data {
         guard details.captions.indices.contains(index) else { throw URLError(.fileDoesNotExist) }
         let cues = try await Self.captionCues(for: details.captions[index])
-        let start = await streamStartTimestamp()
+        // (Without it the subtitles are off the video's timeline, and it isn't asked for again: worth another try.)
+        var start = await streamStartTimestamp()
+        for _ in 0..<2 where start == nil && manifestURL != nil {
+            try? await Task.sleep(for: .milliseconds(500))
+            start = await streamStartTimestamp()
+        }
         return Data(Self.webVTT(cues, mpegtsStart: start).utf8)
     }
 
@@ -463,7 +470,11 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
         if let mpegtsStart { out += "X-TIMESTAMP-MAP=MPEGTS:\(mpegtsStart),LOCAL:00:00:00.000\n" }
         out += "\n"
         for cue in cues {
-            out += "\(stamp(cue.start)) --> \(stamp(cue.end))\n\(cue.text)\n\n"
+            // "<" starts a tag and "&" a name in WebVTT, and an empty line ends the cue.
+            let text = cue.text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
+                .components(separatedBy: .newlines).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.joined(separator: "\n")
+            guard !text.isEmpty else { continue }
+            out += "\(stamp(cue.start)) --> \(stamp(cue.end))\n\(text)\n\n"
         }
         return out
     }

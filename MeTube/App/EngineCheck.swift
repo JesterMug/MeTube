@@ -6,11 +6,12 @@ import SwiftData
 /// HLS index, related, comments, channel) and exits. Used after engine updates and in CI-style runs.
 enum EngineCheck {
     static var isRequested: Bool {
-        ["--engine-check", "--feed-check", "--engine-update", "--takeout-check", "--library-check", "--data-check", "--hls-dump", "--download-test", "--find-in-info", "--license-check", "--recap-write-check", "--search-check", "--autoplay-check", "--widget-render", "--cloud-schema", "--shared-playlist-check", "--intelligence-bench", "--mood-bench", "--thumbnail-check", "--subtitle-check", "--dns-check", "--route-check", "--music-check", "--framing-check", "--notes-check", "--notes-bench", "--shazam-check", "--themes-check", "--slow-check", "--stream-check", "--perf-check", "--sync-report", "--library-find"].contains { CommandLine.arguments.contains($0) }
+        ["--engine-check", "--engine-self-test", "--feed-check", "--engine-update", "--takeout-check", "--library-check", "--data-check", "--hls-dump", "--download-test", "--find-in-info", "--license-check", "--recap-write-check", "--search-check", "--autoplay-check", "--widget-render", "--cloud-schema", "--shared-playlist-check", "--intelligence-bench", "--mood-bench", "--thumbnail-check", "--subtitle-check", "--dns-check", "--route-check", "--music-check", "--framing-check", "--notes-check", "--notes-bench", "--shazam-check", "--themes-check", "--slow-check", "--stream-check", "--perf-check", "--sync-report", "--library-find"].contains { CommandLine.arguments.contains($0) }
     }
 
     static func runAndExit() -> Never {
         if CommandLine.arguments.contains("--feed-check") { feedCheckAndExit() }
+        if CommandLine.arguments.contains("--engine-self-test") { engineSelfTestAndExit() }
         #if DEBUG
         if CommandLine.arguments.contains("--sync-report") { MainActor.assumeIsolated { syncReportAndExit() } }
         // `--library-find "Artist|Title|seconds"`: an Apple Music library song looked for on YouTube, as mixes do.
@@ -223,6 +224,18 @@ enum EngineCheck {
             exit(feed.failedChannels.isEmpty ? 0 : 1)
         }
         dispatchMain()
+    }
+
+    /// `MeTube --engine-self-test`: the checks a new youtubei.js release must pass, run on the built-in one
+    /// (about ten requests to YouTube), and exit.
+    static func engineSelfTestAndExit() -> Never {
+        Task { @MainActor in
+            guard let library = EngineLibrary.builtIn else { print("no built-in engine"); exit(2) }
+            let failures = await EngineSelfTest.run(YouTubeEngine(library: library), expecting: library.version)
+            print(failures.isEmpty ? "youtubei.js \(library.version) passed" : failures.map { "✗ \($0)" }.joined(separator: "\n"))
+            exit(failures.isEmpty ? 0 : 1)
+        }
+        while true { RunLoop.main.run(until: .now + 0.1) }
     }
 
     /// `MeTube --engine-update [version]`: run the in-app updater once (optionally for a specific

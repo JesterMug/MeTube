@@ -77,7 +77,7 @@ final class DurationStore {
             Task {
                 // An answer of "no length" is remembered; no answer at all (offline, a timeout) isn't,
                 // or one dropped connection would leave every card that asked blank for a day.
-                let answer = try? await YouTubeEngine.shared.duration(id)
+                let answer = try? await YouTubeEngine.shared.quietly({ try await $0.duration(id) })
                 running -= 1
                 inFlight.remove(id)
                 if let value = answer ?? nil, value > 0 {

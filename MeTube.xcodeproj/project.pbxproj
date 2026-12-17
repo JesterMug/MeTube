@@ -35,6 +35,13 @@
 			remoteGlobalIDString = 7E0000000000000000000044;
 			remoteInfo = KoTubeTopShelf;
 		};
+		7E0000000000000000000078 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 7E000000000000000000000A /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 7E0000000000000000000007;
+			remoteInfo = MeTube;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -68,6 +75,7 @@
 		7E0000000000000000000012 /* KoTubeWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = KoTubeWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		7E0000000000000000000040 /* KoTubeTopShelf.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = KoTubeTopShelf.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		7E0000000000000000000030 /* KoTubeEngineDownloader.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.extensionkit-extension"; includeInIndex = 0; path = KoTubeEngineDownloader.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		7E0000000000000000000070 /* KoTubeTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = KoTubeTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -99,6 +107,11 @@
 		7E0000000000000000000048 /* TopShelf */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = TopShelf;
+			sourceTree = "<group>";
+		};
+		7E0000000000000000000071 /* Tests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Tests;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -133,6 +146,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		7E0000000000000000000072 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -144,6 +164,7 @@
 				7E0000000000000000000013 /* Widgets */,
 				7E0000000000000000000035 /* EngineDownloader */,
 				7E0000000000000000000048 /* TopShelf */,
+				7E0000000000000000000071 /* Tests */,
 				7E0000000000000000000003 /* Config */,
 				7E0000000000000000000006 /* Products */,
 			);
@@ -156,6 +177,7 @@
 				7E0000000000000000000012 /* KoTubeWidgets.appex */,
 				7E0000000000000000000030 /* KoTubeEngineDownloader.appex */,
 				7E0000000000000000000040 /* KoTubeTopShelf.appex */,
+				7E0000000000000000000070 /* KoTubeTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -260,6 +282,29 @@
 			productReference = 7E0000000000000000000040 /* KoTubeTopShelf.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		7E0000000000000000000075 /* KoTubeTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 7E0000000000000000000076 /* Build configuration list for PBXNativeTarget "KoTubeTests" */;
+			buildPhases = (
+				7E0000000000000000000074 /* Sources */,
+				7E0000000000000000000072 /* Frameworks */,
+				7E0000000000000000000073 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				7E0000000000000000000079 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				7E0000000000000000000071 /* Tests */,
+			);
+			name = KoTubeTests;
+			packageProductDependencies = (
+			);
+			productName = KoTubeTests;
+			productReference = 7E0000000000000000000070 /* KoTubeTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -278,6 +323,10 @@
 					};
 					7E0000000000000000000036 = {
 						CreatedOnToolsVersion = 27.2;
+					};
+					7E0000000000000000000075 = {
+						CreatedOnToolsVersion = 27.3;
+						TestTargetID = 7E0000000000000000000007;
 					};
 				};
 			};
@@ -302,6 +351,7 @@
 				7E0000000000000000000014 /* KoTubeWidgets */,
 				7E0000000000000000000036 /* KoTubeEngineDownloader */,
 				7E0000000000000000000044 /* KoTubeTopShelf */,
+				7E0000000000000000000075 /* KoTubeTests */,
 			);
 		};
 /* End PBXProject section */
@@ -329,6 +379,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		7E0000000000000000000047 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		7E0000000000000000000073 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -366,6 +423,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		7E0000000000000000000074 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -390,6 +454,11 @@
 			);
 			target = 7E0000000000000000000044 /* KoTubeTopShelf */;
 			targetProxy = 7E0000000000000000000042 /* PBXContainerItemProxy */;
+		};
+		7E0000000000000000000079 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 7E0000000000000000000007 /* MeTube */;
+			targetProxy = 7E0000000000000000000078 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -465,7 +534,7 @@
 				"KOTUBE_APP_GROUP[sdk=macosx*]" = U9WPST4RF7.dev.metube.app;
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
-				MARKETING_VERSION = 0.43.2;
+				MARKETING_VERSION = 0.44.0;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.metube.app;
 				PRODUCT_NAME = KoTube;
 				SDKROOT = auto;
@@ -503,7 +572,7 @@
 				"KOTUBE_APP_GROUP[sdk=macosx*]" = U9WPST4RF7.dev.metube.app;
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
-				MARKETING_VERSION = 0.43.2;
+				MARKETING_VERSION = 0.44.0;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.metube.app;
 				PRODUCT_NAME = KoTube;
 				SDKROOT = auto;
@@ -539,7 +608,7 @@
 					"@executable_path/../Frameworks",
 					"@executable_path/../../../../Frameworks",
 				);
-				MARKETING_VERSION = 0.43.2;
+				MARKETING_VERSION = 0.44.0;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.metube.app.widgets;
 				PRODUCT_NAME = KoTubeWidgets;
 				SDKROOT = auto;
@@ -576,7 +645,7 @@
 					"@executable_path/../Frameworks",
 					"@executable_path/../../../../Frameworks",
 				);
-				MARKETING_VERSION = 0.43.2;
+				MARKETING_VERSION = 0.44.0;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.metube.app.widgets;
 				PRODUCT_NAME = KoTubeWidgets;
 				SDKROOT = auto;
@@ -615,7 +684,7 @@
 					"@executable_path/../Frameworks",
 					"@executable_path/../../../../Frameworks",
 				);
-				MARKETING_VERSION = 0.43.2;
+				MARKETING_VERSION = 0.44.0;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.metube.app.enginedownloader;
 				PRODUCT_NAME = KoTubeEngineDownloader;
 				SDKROOT = auto;
@@ -654,7 +723,7 @@
 					"@executable_path/../Frameworks",
 					"@executable_path/../../../../Frameworks",
 				);
-				MARKETING_VERSION = 0.43.2;
+				MARKETING_VERSION = 0.44.0;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.metube.app.enginedownloader;
 				PRODUCT_NAME = KoTubeEngineDownloader;
 				SDKROOT = auto;
@@ -684,7 +753,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 0.43.2;
+				MARKETING_VERSION = 0.44.0;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.metube.app.topshelf;
 				PRODUCT_NAME = KoTubeTopShelf;
 				SDKROOT = appletvos;
@@ -711,7 +780,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 0.43.2;
+				MARKETING_VERSION = 0.44.0;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.metube.app.topshelf;
 				PRODUCT_NAME = KoTubeTopShelf;
 				SDKROOT = appletvos;
@@ -720,6 +789,44 @@
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 3;
+			};
+			name = Release;
+		};
+		7E000000000000000000007A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = U9WPST4RF7;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 0.44.0;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.metube.app.tests;
+				PRODUCT_NAME = KoTubeTests;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = iphonesimulator;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/KoTube.app/KoTube";
+			};
+			name = Debug;
+		};
+		7E000000000000000000007B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = U9WPST4RF7;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 0.44.0;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.metube.app.tests;
+				PRODUCT_NAME = KoTubeTests;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = iphonesimulator;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/KoTube.app/KoTube";
 			};
 			name = Release;
 		};
@@ -767,6 +874,15 @@
 			buildConfigurations = (
 				7E000000000000000000004A /* Debug */,
 				7E000000000000000000004B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		7E0000000000000000000076 /* Build configuration list for PBXNativeTarget "KoTubeTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7E000000000000000000007A /* Debug */,
+				7E000000000000000000007B /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

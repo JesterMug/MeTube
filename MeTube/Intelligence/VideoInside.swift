@@ -23,7 +23,7 @@ enum VideoInside {
     static func said(_ id: String, title: String, length: Int?, replayed: Double?) async -> Said? {
         if let heard = VideoNotes.heard(id) { return heard }
         guard CaptionReading.mayRead(.catchingUp) else { return nil }
-        guard let tracks = try? await YouTubeEngine.shared.captionTracks(id), let track = track(among: tracks, title: title),
+        guard let tracks = try? await YouTubeEngine.shared.quietly({ try await $0.captionTracks(id) }), let track = track(among: tracks, title: title),
               let data = try? await HLSSource.captionData(for: track), !Task.isCancelled else { return nil }
         let cues = HLSSource.cues(fromJSON3: data).map { (at: Double($0.start) / 1000, text: $0.text) }
         return Self.said(cues, length: Double(length ?? 0), replayed: replayed)
@@ -48,15 +48,55 @@ enum VideoInside {
             // (A little while in, so nothing's spent on a video that's left at once.)
             try? await Task.sleep(for: .seconds(30))
             // (As things are now, half a minute on: not as they were when it started.)
-            guard let manifest, VideoNotes.heard(details.id) == nil, TasteProfile.isEnabled,
-                  await MainActor.run(body: { Listening.mayListenNow && PlaybackSession.current?.videoId == details.id }),
-                  Listening.take() else { return }
-            guard let heard = try? await DeviceCaptions.samples(manifest: manifest, count: sections, seconds: 20),
-                  let said = said(heard, length: Double(length), replayed: nil) else { return }
-            Log.intelligence.notice("heard \(heard.count, privacy: .public) lines of a video by ear")
-            VideoNotes.hear(said, for: details.id, since: era)
-            VideoNotes.save()
-            await GetToKnow.shared.heardSomething()
+            guard let manifest, VideoNotes.heard(details.id) == nil, TasteProfile.isEnabled else { return }
+            await MainActor.run {
+                guard DeviceCaptions.track != nil, PlaybackSession.current?.videoId == details.id else { return }
+                listenLater(Waiting(id: details.id, manifest: manifest, length: Double(length), era: era))
+            }
+        }
+    }
+
+    /// A video to be listened to once nothing is playing.
+    private struct Waiting {
+        var id: String
+        var manifest: URL
+        var length: Double
+        var era: Int
+        var since = Date.now
+    }
+
+    @MainActor private static var waiting: [Waiting] = []
+    @MainActor private static var listener: Task<Void, Never>?
+    /// The last few: after a long run of videos, the rest aren't worth the wait. Their links last a few hours.
+    private static let mostWaiting = 4, linksLast: TimeInterval = 4 * 3600
+
+    /// Writing down sound works the chip hard: never beside the video itself, or the next one. It waits for
+    /// a pause, and stops between two parts when something starts playing.
+    @MainActor private static func listenLater(_ video: Waiting) {
+        waiting.removeAll { $0.id == video.id }
+        waiting = (waiting + [video]).suffix(mostWaiting)
+        guard listener == nil else { return }
+        listener = Task(priority: .utility) {
+            defer { listener = nil }
+            while !waiting.isEmpty {
+                try? await Task.sleep(for: .seconds(15))
+                waiting.removeAll { Date.now.timeIntervalSince($0.since) > linksLast || VideoNotes.heard($0.id) != nil }
+                guard !PlaybackSession.anythingPlaying, Listening.mayListenNow, let video = waiting.last else { continue }
+                guard TasteProfile.isEnabled, !Connection.shared.isMobile, !Connection.shared.isLowData, Listening.take() else { waiting = []; return }
+                do {
+                    let heard = try await DeviceCaptions.samples(manifest: video.manifest, count: sections, seconds: 20) { await !PlaybackSession.anythingPlaying }
+                    waiting.removeAll { $0.id == video.id }
+                    guard let said = said(heard, length: video.length, replayed: nil) else { continue }
+                    Log.intelligence.notice("heard \(heard.count, privacy: .public) lines of a video by ear")
+                    VideoNotes.hear(said, for: video.id, since: video.era)
+                    VideoNotes.save()
+                    GetToKnow.shared.heardSomething()
+                } catch is CancellationError {
+                    continue
+                } catch {
+                    waiting.removeAll { $0.id == video.id }
+                }
+            }
         }
     }
 

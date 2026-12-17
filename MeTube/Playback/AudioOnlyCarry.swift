@@ -41,7 +41,7 @@ final class AudioOnlyCarry {
         guard from != id else { return true }
         chain.formUnion(offered[from] ?? [])
         let queue = PlayQueue.shared
-        guard chain.contains(id) || queue.contains(id) || queue.position(of: id) != nil else {
+        guard chain.contains(id) || queue.contains(id) || queue.isInList(id) else {
             current = nil
             return false
         }

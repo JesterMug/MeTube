@@ -36,7 +36,7 @@ final class ChannelAvatars {
             let pictured = record.channelId.map { followed[$0] != nil || known[$0] != nil } ?? false
             let complete = record.author?.isEmpty == false && !record.title.isEmpty && record.lengthSeconds != nil && pictured
             guard !complete, asked.insert(record.videoId).inserted else { continue }
-            guard let found = try? await YouTubeEngine.shared.videoKind(record.videoId) else { continue }
+            guard let found = try? await YouTubeEngine.shared.quietly({ try await $0.videoKind(record.videoId) }) else { continue }
             guard !Task.isCancelled, !record.isDeleted, record.modelContext != nil else { return }
             if record.author?.isEmpty != false, let author = found.author { record.author = author }
             if record.channelId == nil, let channel = found.channelId { record.channelId = channel }

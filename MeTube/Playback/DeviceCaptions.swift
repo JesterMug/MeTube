@@ -169,7 +169,9 @@ enum DeviceCaptions {
             var adts = Data()
             for segment in chunk { adts.append(TransportStream.adtsAudio(in: try await PrivateNetwork.session.data(from: segment.url).0)) }
             let start = chunk[0].start, length = chunk.reduce(0) { $0 + $1.duration }
-            guard let buffer = try decode(adts, to: format, lasting: length) else { continue }
+            // (Exactly as long as its place in the video, filled out with silence: the pieces follow on from
+            // each other, so one that came up short, or empty, would bring every line after it forward.)
+            guard let buffer = filledOut(try decode(adts, to: format, lasting: length), to: length, format: format) else { continue }
             // Only the first piece is given its time: the rest follow on, each cut to its playlist
             // length, so the timing doesn't drift over a long video.
             feed.yield(AnalyzerInput(buffer: buffer, bufferStartTime: fedThrough == nil ? CMTime(seconds: start, preferredTimescale: 1000) : nil))
@@ -245,6 +247,23 @@ enum DeviceCaptions {
         return trimmed
     }
 
+    /// `sound` with silence after it up to `seconds` (all silence when there's none).
+    static func filledOut(_ sound: AVAudioPCMBuffer?, to seconds: Double, format: AVAudioFormat) -> AVAudioPCMBuffer? {
+        let wanted = AVAudioFrameCount(max(seconds, 0) * format.sampleRate), have = sound?.frameLength ?? 0
+        if let sound, have >= wanted { return sound }
+        guard wanted > 0, let whole = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: wanted) else { return sound }
+        whole.frameLength = wanted
+        let bytesPerFrame = Int(format.streamDescription.pointee.mBytesPerFrame)
+        let target = UnsafeMutableAudioBufferListPointer(whole.mutableAudioBufferList)
+        let source = sound.map { UnsafeMutableAudioBufferListPointer($0.mutableAudioBufferList) }
+        for index in target.indices {
+            guard let data = target[index].mData else { continue }
+            memset(data, 0, Int(wanted) * bytesPerFrame)
+            if let source, source.indices.contains(index), let from = source[index].mData { memcpy(data, from, Int(have) * bytesPerFrame) }
+        }
+        return whole
+    }
+
     /// A few seconds of a video's sound, for naming a song by it (`SongFinder`).
     /// `start`: where in the video it really begins (a piece of the stream's own).
     static func sample(manifest: URL, at position: Double, seconds: Double) async throws -> (sound: AVAudioPCMBuffer, start: Double)? {
@@ -265,7 +284,8 @@ enum DeviceCaptions {
     /// What's said at a few moments of a video, written down here: a short stretch from the middle of each of
     /// `count` equal parts. For knowing what it's about, not for showing: about two minutes of sound in all
     /// (under a megabyte), a few seconds' work.
-    static func samples(manifest: URL, count: Int, seconds: Double) async throws -> [(at: Double, text: String)] {
+    /// `mayGoOn` is asked before each part: stopped there when it says no.
+    static func samples(manifest: URL, count: Int, seconds: Double, mayGoOn: @Sendable () async -> Bool = { true }) async throws -> [(at: Double, text: String)] {
         let master = String(decoding: try await PrivateNetwork.session.data(from: manifest).0, as: UTF8.self)
         guard let audio = HLSSource.speechAudio(in: master, relativeTo: manifest) else { throw Failure.noAudio }
         let spoken = Locale(identifier: audio.language ?? Locale.current.language.languageCode?.identifier ?? "en")
@@ -279,6 +299,7 @@ enum DeviceCaptions {
         var heard: [(at: Double, text: String)] = []
         for part in 0..<count {
             try Task.checkCancellation()
+            guard await mayGoOn() else { throw CancellationError() }
             let from = end * (Double(part) + 0.5) / Double(count) - seconds / 2
             guard let first = segments.lastIndex(where: { $0.start <= from }) else { continue }
             var run: [(url: URL, start: Double, duration: Double)] = [], length = 0.0

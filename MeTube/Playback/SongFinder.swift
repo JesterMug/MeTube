@@ -14,10 +14,14 @@ enum SongFinder {
 
     @MainActor static func song(videoId: String, manifest: URL?, length: Int) async -> AppleMusicSong? {
         guard let manifest, length > 60, asked.insert(videoId).inserted else { return nil }
+        // (Listened to before, in an earlier launch, and not recognised.)
+        guard await !AppleMusic.shared.wasUnnamed(videoId) else { return nil }
         let answer = await Task.detached(priority: .utility) { await find(manifest, length: Double(length)) }.value
         switch answer {
         case .song(let song): return song
-        case .none: return nil
+        case .none:
+            await AppleMusic.shared.couldNotName(videoId)
+            return nil
         // Not answered: asked again in a while (`isUnanswered`), or another time.
         case .unanswered: asked.remove(videoId); return nil
         }
@@ -74,7 +78,7 @@ enum SongFinder {
                 return .match(AppleMusicSong(title: title, artist: artist, url: url, artwork: item.artworkURL), Heard(id: id, offset: item.matchOffset, at: sample.start))
             case .noMatch: return .none
             case .error(let error, _):
-                Log.playback.notice("shazam: \(String(describing: error), privacy: .public)")
+                Log.playback.notice("shazam: \(error.logged, privacy: .public)")
                 if attempt < 2 { try? await Task.sleep(for: .seconds(4)) }
             }
         }

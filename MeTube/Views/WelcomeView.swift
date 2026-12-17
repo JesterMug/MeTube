@@ -275,8 +275,32 @@ struct WelcomeView: View {
         newest.append(Feature(symbol: "iphone", color: .blue, title: "Continue on iPhone",
                               detail: "What's playing here can carry on on your iPhone, iPad or Mac.", since: "0.41.0"))
         #endif
+        newest.insert(contentsOf: inThisUpdate, at: 0)
         list.insert(contentsOf: newest, at: 0)
         return list
+    }
+
+    private static var inThisUpdate: [Feature] {
+        var brought = [
+            Feature(symbol: "bolt.fill", color: .green, title: "Quick with a big library",
+                    detail: "Home and History open sooner, however much you've watched.", since: "0.44.0"),
+        ]
+        #if os(tvOS)
+        brought.append(Feature(symbol: "text.alignleft", color: .blue, title: "The whole description",
+                               detail: "Open a long description to read all of it, on videos, playlists and mixes.", since: "0.44.0"))
+        #else
+        brought.insert(Feature(symbol: "list.bullet", color: .orange, title: "Everything that's up next",
+                               detail: "Scroll through your whole queue or playlist while it plays.", since: "0.44.0"), at: 0)
+        brought.append(Feature(symbol: "bell.badge.fill", color: .metubeRed, title: "Alerts on the devices you choose",
+                               detail: "Turn new video alerts off on the ones that should stay quiet.", since: "0.44.0"))
+        #endif
+        #if os(iOS)
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            brought.insert(Feature(symbol: "sidebar.left", color: .blue, title: "Your library in the sidebar",
+                                   detail: "Playlists and channels are a tap away, from any page.", since: "0.44.0"), at: 0)
+        }
+        #endif
+        return brought
     }
 
     /// What's new to someone whose last list was for version `seen` (nil: never saw one).
@@ -586,7 +610,7 @@ extension View {
 enum WhatsNew {
     static let seenKey = "whatsNew.seenVersion"
     /// The last version with something to tell (the newest `since` in the list).
-    static let introducedIn = "0.43.2"
+    static let introducedIn = "0.44.0"
     static var current: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? introducedIn }
 
     /// Not seen yet: an earlier version's (or no) record of it.

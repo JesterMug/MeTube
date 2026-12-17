@@ -15,15 +15,25 @@ extension EngineCheck {
             print("usage: --data-check <scratch folder>"); exit(2)
         }
         let root = URL(fileURLWithPath: args[index + 1], isDirectory: true)
-        var failures = 0
-        var finished = false
+        Task { @MainActor in
+            let failed = await dataCheck(in: root)
+            print(failed.isEmpty ? "All data checks passed." : "\(failed.count) data check(s) failed.")
+            exit(failed.isEmpty ? 0 : 1)
+        }
+        while true { RunLoop.main.run(until: .now + 0.1) }
+    }
+
+    /// The same checks, for the tests (`Tests/`): what failed, in words.
+    @MainActor
+    static func dataCheck(in root: URL) async -> [String] {
+        var failed: [String] = []
         func expect(_ name: String, _ actual: some Equatable, _ wanted: some Equatable) {
             let passed = "\(actual)" == "\(wanted)"
-            if !passed { failures += 1 }
+            if !passed { failed.append("\(name): \(actual) (wanted \(wanted))") }
             print("\(passed ? "✓" : "✗") \(name): \(actual)\(passed ? "" : " (wanted \(wanted))")")
         }
 
-        Task { @MainActor in
+        let checks = Task { @MainActor in
             do {
                 try? FileManager.default.removeItem(at: root.appending(path: "data-check"))
                 let base = root.appending(path: "data-check")
@@ -280,14 +290,12 @@ extension EngineCheck {
                 expect("added on two devices: once, where it was first added, with the title either knew",
                        kept.map { "\($0.copyId) \($0.addedAt == t0.addingTimeInterval(60)) \($0.title)" }, ["A true Titled"])
             } catch {
-                failures += 1
+                failed.append("error: \(error)")
                 print("✗ error: \(error)")
             }
-            finished = true
         }
-        while !finished { RunLoop.main.run(until: .now + 0.1) }
-        print(failures == 0 ? "All data checks passed." : "\(failures) data check(s) failed.")
-        exit(failures == 0 ? 0 : 1)
+        await checks.value
+        return failed
     }
 
     private static func put(_ folder: URL, _ path: String, _ text: String) throws {

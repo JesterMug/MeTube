@@ -428,6 +428,7 @@ private struct RecapTile: View {
 /// The year's card: its time, videos and channels, and Play Your Recap. Tall on iPhone and iPad;
 /// across the width on the Mac, the year on the left and the figures on the right.
 private struct RecapYearCard: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let entry: RecapAvailability
     let isCurrent: Bool
 
@@ -507,7 +508,9 @@ private struct RecapYearCard: View {
                 Text("So far this year").font(.subheadline.weight(.semibold)).opacity(0.85)
             }
             Spacer(minLength: 32)
-            HStack(spacing: 8) {
+            // One under another at the largest text sizes, where three across had no room.
+            let figures = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
+            figures {
                 stat(time.value.formatted(.number.precision(.fractionLength(time.digits))), "\(time.unit) watched")
                 stat(entry.videos.formatted(), entry.videos == 1 ? "video" : "videos")
                 if entry.channels > 0 { stat(entry.channels.formatted(), entry.channels == 1 ? "channel" : "channels") }
@@ -544,6 +547,8 @@ private struct RecapYearCard: View {
 
 /// A month under the year: its time, and the channel it was mostly.
 private struct RecapMonthCard: View {
+    /// The card grows with its words.
+    @ScaledMetric(relativeTo: .title3) private var textScale: CGFloat = 1
     let entry: RecapAvailability
 
     var body: some View {
@@ -564,7 +569,7 @@ private struct RecapMonthCard: View {
         #if os(macOS)
         .frame(maxWidth: .infinity, minHeight: 150, maxHeight: 150, alignment: .leading)
         #else
-        .frame(width: 156, height: 168, alignment: .leading)
+        .frame(width: min(156 * max(1, textScale), 300), height: min(168 * max(1, textScale), 320), alignment: .leading)
         #endif
         .background(RecapTile.theme(for: entry.period).linear, in: .rect(cornerRadius: 22, style: .continuous))
         .accessibilityElement(children: .combine)

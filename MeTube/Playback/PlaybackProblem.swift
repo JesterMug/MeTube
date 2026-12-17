@@ -15,6 +15,8 @@ enum PlaybackProblem: Equatable, Sendable {
     case stoppedPartWay
     /// YouTube wouldn't serve it to KoTube (the bot check, a refused stream), or anything else.
     case refused
+    /// The downloaded file can't be played, and there's no connection to stream it instead.
+    case damagedDownload
 
     init(_ error: Error, afterStreamFailure: Bool) {
         if let error = error as? URLError, [.notConnectedToInternet, .networkConnectionLost, .dataNotAllowed].contains(error.code) {
@@ -49,6 +51,7 @@ enum PlaybackProblem: Equatable, Sendable {
         case .notStarted: "Not Started Yet"
         case .offline: "You're Offline"
         case .stoppedPartWay, .refused: "Can't Play This Video"
+        case .damagedDownload: "Download Is Damaged"
         }
     }
 
@@ -62,6 +65,7 @@ enum PlaybackProblem: Equatable, Sendable {
         case .offline: "Connect to the internet to watch it."
         case .stoppedPartWay: "YouTube stopped this video part way. Some videos, like ones made for children, only play in full on YouTube."
         case .refused: "YouTube isn't letting KoTube play this video right now."
+        case .damagedDownload: "Connect to the internet to watch it, then download it again."
         }
     }
 
@@ -73,15 +77,15 @@ enum PlaybackProblem: Equatable, Sendable {
         case .membersOnly: "star.circle.fill"
         case .notStarted: "clock.fill"
         case .offline: "wifi.slash"
-        case .stoppedPartWay, .refused: "exclamationmark.triangle.fill"
+        case .stoppedPartWay, .refused, .damagedDownload: "exclamationmark.triangle.fill"
         }
     }
 
     /// Worth asking again (it may play in a moment).
-    var canRetry: Bool { [.notStarted, .offline, .stoppedPartWay, .refused].contains(self) }
+    var canRetry: Bool { [.notStarted, .offline, .stoppedPartWay, .refused, .damagedDownload].contains(self) }
 
     /// YouTube itself may play it (signed in, a member, or simply its own player).
-    var opensOnYouTube: Bool { self != .unavailable && self != .offline }
+    var opensOnYouTube: Bool { ![.unavailable, .offline, .damagedDownload].contains(self) }
 
     /// YouTube's embedded player is tried before saying anything.
     var triesYouTubePlayer: Bool { self == .stoppedPartWay || self == .refused }

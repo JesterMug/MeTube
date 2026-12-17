@@ -133,7 +133,7 @@ enum Legacy {
                 moved += try model.seal(in: context)
             } catch {
                 context.rollback()
-                Log.library.error("moving old \(String(describing: model), privacy: .public) records failed: \(error.localizedDescription, privacy: .public)")
+                Log.library.error("moving old \(String(describing: model), privacy: .public) records failed: \(error.logged, privacy: .public)")
             }
         }
         if moved > 0 {

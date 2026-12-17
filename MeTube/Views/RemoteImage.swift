@@ -71,7 +71,12 @@ final class ImageCache: @unchecked Sendable {
 
     private let memory: NSCache<NSString, CGImage> = {
         let cache = NSCache<NSString, CGImage>()
-        cache.totalCostLimit = 160 * 1024 * 1024  // decoded bytes
+        // Decoded bytes. (Apple TV has far less memory than a Mac, and about a dozen pictures on screen.)
+        #if os(tvOS)
+        cache.totalCostLimit = 96 * 1024 * 1024
+        #else
+        cache.totalCostLimit = 160 * 1024 * 1024
+        #endif
         return cache
     }()
     private let lock = NSLock()
@@ -92,7 +97,12 @@ final class ImageCache: @unchecked Sendable {
     private var probing = false
 
     private init() {
-        urlCache = URLCache(memoryCapacity: 32 * 1024 * 1024, diskCapacity: 512 * 1024 * 1024)
+        #if os(tvOS)
+        let held = 8
+        #else
+        let held = 32
+        #endif
+        urlCache = URLCache(memoryCapacity: held * 1024 * 1024, diskCapacity: 512 * 1024 * 1024)
         // Pictures are kept on disk (scrolling back is instant), but with no cookies.
         let config = PrivateNetwork.configuration(.default)
         config.urlCache = urlCache

@@ -105,7 +105,7 @@ struct SearchView: View {
             .sensoryFeedback(.selection, trigger: filters)
             #endif
             // The browse tiles, worked out again when the feed changes.
-            .task(id: feed.videos.count) { await BrowseModel.shared.refresh(feed: feed.videos, progress: progress) }
+            .task(id: feed.contents) { await BrowseModel.shared.refresh(feed: feed.videos, progress: progress) }
     }
 
     /// Filter chips with the results. iPhone and iPad: the chips float over the results with nothing
@@ -338,8 +338,11 @@ struct SearchView: View {
             HStack(alignment: .firstTextBaseline) {
                 Text("Recent").font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
                 Spacer()
-                Button("Clear") { withAnimation(.smooth) { recents.clear() } }
+                ClearSearchesButton()
                     .font(.body.weight(.medium))
+                    #if os(iOS)
+                    .contentShape(Rectangle().inset(by: -11))
+                    #endif
                     .accessibilityLabel("Clear recent searches")
             }
             ScrollView(.horizontal) {
@@ -401,7 +404,7 @@ struct SearchView: View {
             HStack {
                 Text("Recent Searches")
                 Spacer()
-                Button("Clear") { withAnimation(.smooth) { recents.clear() } }
+                ClearSearchesButton()
                     #if os(macOS)
                     .buttonStyle(.link)
                     #endif
@@ -679,5 +682,19 @@ final class RecentSearches {
     private func save(_ list: [String]) {
         items = Array(list.prefix(12))
         UserDefaults.standard.set(items, forKey: Self.key)
+    }
+}
+
+/// "Clear", beside the recent searches: asks first.
+private struct ClearSearchesButton: View {
+    @State private var asking = false
+
+    var body: some View {
+        Button("Clear") { asking = true }
+            .confirmationDialog("Clear recent searches?", isPresented: $asking, titleVisibility: .visible) {
+                Button("Clear Recent Searches", role: .destructive) { withAnimation(.smooth) { RecentSearches.shared.clear() } }
+            } message: {
+                Text("They're removed from this device.")
+            }
     }
 }

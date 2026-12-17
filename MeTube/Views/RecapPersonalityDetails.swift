@@ -83,7 +83,7 @@ struct RecapPersonalityDetails: View {
                     .font(.system(size: 15, weight: .bold))
                     .frame(width: 38, height: 38)
                     .background(.white.opacity(0.2), in: .circle)
-                    .contentShape(.circle)
+                    .contentShape(Rectangle().inset(by: -3))
             }
             .buttonStyle(.plain)
             .keyboardShortcut(.cancelAction)

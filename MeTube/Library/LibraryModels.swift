@@ -81,6 +81,15 @@ final class SealedWatchRecord: LibraryCopy {
         return min(max(position / Double(length), 0), 1)
     }
 
+    /// As progress bars show it. A finished video (by the one rule, `Watched`) reads as 1, and an unfinished
+    /// one never as more than 94%: so "watched" asked of this alone (`Watched.isFinished(progress:length: nil)`,
+    /// which without a length means 95%) agrees with History and Continue Watching.
+    /// In steps of a fiftieth: the place saved while a video plays then seldom changes it, and what's drawn
+    /// from it (every bar, all of Home) isn't drawn again for nothing.
+    var shownProgress: Double? {
+        progress.map { isFinished ? 1 : min(max(0.02, ($0 * 50).rounded() / 50), 0.94) }
+    }
+
     var summary: VideoSummary {
         VideoSummary(id: videoId, title: title, author: author, channelId: channelId,
                      duration: lengthSeconds.map(formatDuration), thumbnail: thumbnailURL(for: videoId),
@@ -119,10 +128,10 @@ extension ModelContext {
     func saveOrLog(file: StaticString = #fileID, line: UInt = #line) -> Bool {
         guard hasChanges else { return true }
         do {
-            try save()
+            try SpeedLog.timed("save at \(file):\(line)") { try save() }
             return true
         } catch {
-            Log.sync.error("save refused at \(file, privacy: .public):\(line, privacy: .public): \(String(describing: error), privacy: .public)")
+            Log.sync.error("save refused at \(file, privacy: .public):\(line, privacy: .public): \(error.logged, privacy: .public)")
             return false
         }
     }
@@ -174,37 +183,43 @@ enum LibraryStore {
             Legacy.seal(in: ModelContext(container))
             return container
         }
-        // In order: with iCloud; the same file without it; then, if the file itself can't be opened
-        // (damaged, or left by a newer version), it's set aside and a new one started, which iCloud
-        // fills again. The app always opens: stopping here would stop it at every launch.
-        if wantsCloud {
+        // In order: with iCloud; the same file without it; both once more a moment later (a file can be
+        // busy or still locked just after a restart). Then, only if the file itself is at fault (damaged,
+        // or left by a newer version), it's set aside and a new one started, which iCloud fills again.
+        for attempt in 0..<2 {
+            if attempt > 0 { Thread.sleep(forTimeInterval: 0.4) }
+            if wantsCloud {
+                do {
+                    let container = try open(at: url, cloud: true)
+                    isSyncing = true
+                    return container
+                } catch {
+                    Log.library.error("iCloud store failed (\(error.logged, privacy: .public)); opening locally")
+                }
+            }
             do {
-                let container = try open(at: url, cloud: true)
-                isSyncing = true
-                return container
+                return try open(at: url, cloud: false)
             } catch {
-                Log.library.error("iCloud store failed (\(error.localizedDescription, privacy: .public)); opening locally")
+                Log.library.error("Library store failed to open (\(error.logged, privacy: .public))")
             }
         }
-        do {
-            return try open(at: url, cloud: false)
-        } catch {
-            Log.library.error("Library store failed to open (\(error.localizedDescription, privacy: .public)); setting it aside")
+        if fileIsAtFault(url), let kept = setAside(url, in: directory) {
+            Log.library.error("Library store set aside")
+            if wantsCloud, let container = try? open(at: url, cloud: true) {
+                isSyncing = true
+                openProblem = .startedFresh(kept: kept, syncing: true)
+                return container
+            }
+            if let container = try? open(at: url, cloud: false) {
+                openProblem = .startedFresh(kept: kept, syncing: false)
+                return container
+            }
         }
-        let kept = setAside(url, in: directory)
-        if wantsCloud, let container = try? open(at: url, cloud: true) {
-            isSyncing = true
-            openProblem = .startedFresh(kept: kept, syncing: true)
-            return container
-        }
-        if let container = try? open(at: url, cloud: false) {
-            openProblem = .startedFresh(kept: kept, syncing: false)
-            return container
-        }
-        // Nowhere to write at all (no space, no permission): a library in memory for this run.
+        // Nowhere to write, or the library can't be read just now (no space, no permission, still locked):
+        // it's left exactly as it is, with one in memory for this run.
         openProblem = .temporary
         do {
-            return try ModelContainer(for: schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+            return try ModelContainer(for: schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none))
         } catch {
             // The schema itself is invalid: a programming error no user data can cause.
             fatalError("The library schema is invalid: \(error)")
@@ -232,7 +247,7 @@ enum LibraryStore {
                     + (syncing ? "Your subscriptions, history and playlists will return from iCloud." : "Restore a backup in Settings to bring it back.")
                     + " The old file was kept."
             case .temporary:
-                "KoTube couldn't open or create its library on this device (the storage may be full). You can keep watching, but nothing will be remembered until this is fixed."
+                "KoTube couldn't open its library on this device. Quit KoTube and open it again. If this keeps happening, the storage may be full. You can keep watching, but nothing will be remembered until then."
             }
         }
     }
@@ -246,20 +261,41 @@ enum LibraryStore {
         set { opening.withLock { $0.problem = newValue } }
     }
 
-    /// Moves the store and its companion files into a dated folder beside it; returns the folder.
-    private static func setAside(_ store: URL, in directory: URL) -> URL? {
+    /// Whether a library that won't open is itself the reason: it's there and can be read, and there's room
+    /// to write. Otherwise the trouble is around it, and it may well open next time.
+    static func fileIsAtFault(_ store: URL) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: store) else { return false }
+        defer { try? handle.close() }
+        guard (try? handle.read(upToCount: 16)) != nil else { return false }
+        guard FileManager.default.isWritableFile(atPath: store.path) else { return false }
+        let free = try? store.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity
+        return (free ?? .max) > 20_000_000
+    }
+
+    /// Moves the store and its companion files into a dated folder beside it; returns the folder. All of
+    /// them or none: nil when one couldn't be moved, with everything back where it was. Nothing is deleted.
+    static func setAside(_ store: URL, in directory: URL) -> URL? {
         let stamp = Date.now.formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false).timeSeparator(.omitted))
         let folder = directory.appending(path: "Unreadable Library \(stamp)", directoryHint: .isDirectory)
         let files = FileManager.default
         guard (try? files.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else { return nil }
-        var moved = false
+        var moved: [(from: URL, to: URL)] = []
         for suffix in ["", "-wal", "-shm"] {
             let source = URL(fileURLWithPath: store.path + suffix)
             guard files.fileExists(atPath: source.path) else { continue }
-            if (try? files.moveItem(at: source, to: folder.appending(path: source.lastPathComponent))) != nil { moved = true }
-            else { try? files.removeItem(at: source) }  // can't be moved: it must still get out of the way
+            let target = folder.appending(path: source.lastPathComponent)
+            do {
+                try files.moveItem(at: source, to: target)
+                moved.append((source, target))
+            } catch {
+                Log.library.error("Library not set aside: \(error.logged, privacy: .public)")
+                for (from, to) in moved { try? files.moveItem(at: to, to: from) }
+                // (Only if empty: a file that couldn't go back stays safe in it.)
+                if (try? files.contentsOfDirectory(atPath: folder.path))?.isEmpty == true { try? files.removeItem(at: folder) }
+                return nil
+            }
         }
-        return moved ? folder : nil
+        return moved.isEmpty ? nil : folder
     }
 
     private(set) static var isSyncing: Bool {
@@ -478,7 +514,7 @@ enum LibraryStore {
         }
         guard changed else { return }
         do { try context.save() } catch {
-            Log.library.error("merge refused: \(error.localizedDescription, privacy: .public)")
+            Log.library.error("merge refused: \(error.logged, privacy: .public)")
             context.rollback()
         }
     }
@@ -514,7 +550,7 @@ actor LibraryMaintenance {
             try modelContext.save()
             return true
         } catch {
-            Log.library.error("background save refused: \(error.localizedDescription, privacy: .public)")
+            Log.library.error("background save refused: \(error.logged, privacy: .public)")
             modelContext.rollback()
             return false
         }
@@ -522,8 +558,10 @@ actor LibraryMaintenance {
 
     func mergeDuplicates() {
         // Records iCloud brought from a device that hasn't been updated yet are encrypted first.
-        Legacy.seal(in: modelContext)
-        LibraryStore.mergeDuplicates(in: modelContext)
+        SpeedLog.timed("check for duplicates") {
+            Legacy.seal(in: modelContext)
+            LibraryStore.mergeDuplicates(in: modelContext)
+        }
     }
 
     /// How far through each watched video the profile is (0...1), for progress bars everywhere.
@@ -531,14 +569,22 @@ actor LibraryMaintenance {
         var descriptor = FetchDescriptor<WatchRecord>(predicate: #Predicate { $0.profileId == profile })
         descriptor.propertiesToFetch = [\.videoId, \.position, \.lengthSeconds]
         let records = (try? modelContext.fetch(descriptor)) ?? []
-        // A finished video (by the one rule, `Watched`) reads as 1, and an unfinished one never as
-        // more than 94%: so "watched" asked of this map alone (`Watched.isFinished(progress:length: nil)`,
-        // which without a length means 95%) agrees with History and Continue Watching.
-        return Dictionary(records.compactMap { record in
-            // In steps of a fiftieth: the place saved every few seconds while a video plays then seldom changes
-            // this, and what's drawn from it (every bar, all of Home) isn't drawn again for nothing.
-            record.progress.map { (record.videoId, record.isFinished ? 1 : min(max(0.02, ($0 * 50).rounded() / 50), 0.94)) }
-        }, uniquingKeysWith: max)
+        return Dictionary(records.compactMap { record in record.shownProgress.map { (record.videoId, $0) } }, uniquingKeysWith: max)
+    }
+
+    /// The same for the videos of these History entries alone, whatever else History holds: nil for one
+    /// with nothing to show. (Every copy of a video is looked at, as above.)
+    func progress(ofEntries entries: Set<PersistentIdentifier>, profile: String) -> [String: Double?] {
+        let changed = (try? modelContext.fetch(FetchDescriptor<WatchRecord>(predicate: #Predicate { entries.contains($0.persistentModelID) && $0.profileId == profile }))) ?? []
+        let ids = Set(changed.map(\.videoId))
+        guard !ids.isEmpty else { return [:] }
+        let copies = (try? modelContext.fetch(FetchDescriptor<WatchRecord>(predicate: #Predicate { ids.contains($0.videoId) && $0.profileId == profile }))) ?? []
+        var found = Dictionary(uniqueKeysWithValues: ids.map { ($0, Double?.none) })
+        for copy in copies {
+            guard let shown = copy.shownProgress else { continue }
+            found[copy.videoId] = .some(max(shown, (found[copy.videoId] ?? nil) ?? 0))
+        }
+        return found
     }
 }
 
@@ -553,11 +599,23 @@ extension LibraryMaintenance {
         BackgroundLibrary.instance = made
         return made
     }
+
+    /// What Home, the progress bars and the widgets read, on a worker of its own. (At launch they waited
+    /// behind the look through the whole library for copies iCloud brought, and later behind a recap or the
+    /// taste profile being worked out.) It only reads.
+    @MainActor
+    static func home() -> LibraryMaintenance {
+        if let made = BackgroundLibrary.home { return made }
+        let made = LibraryMaintenance(modelContainer: LibraryStore.shared)
+        BackgroundLibrary.home = made
+        return made
+    }
 }
 
 @MainActor
 private enum BackgroundLibrary {
     static var instance: LibraryMaintenance?
+    static var home: LibraryMaintenance?
 }
 
 extension ModelContext {
@@ -588,6 +646,15 @@ extension ModelContext {
         } else {
             guard copies.contains(where: { $0.speed != speed }) else { return }
             for copy in copies where copy.speed != speed { copy.speed = speed }
+        }
+        saveOrLog()
+    }
+
+    /// Every channel's own speed back to the default. Its bell is kept on the same record, and stays as it is.
+    func resetChannelSpeeds() {
+        let kept = (try? fetch(FetchDescriptor<ChannelSettings>(predicate: ChannelSettings.inProfile))) ?? []
+        for settings in kept where settings.speed != 1 {
+            if settings.notifies { settings.speed = 1 } else { delete(settings) }
         }
         saveOrLog()
     }

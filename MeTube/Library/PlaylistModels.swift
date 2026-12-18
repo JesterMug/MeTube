@@ -336,6 +336,10 @@ extension ModelContext {
         matches.forEach(delete)
         playlist(playlistId)?.updatedAt = .now
         saveOrLog()
+        #if !os(tvOS)
+        // Kept nowhere else now (not in history, not in another playlist): out of Spotlight too.
+        if !matches.isEmpty, knownSummary(for: videoId) == nil { Task { @MainActor in LibraryIndex.forget(videos: [videoId]) } }
+        #endif
     }
 
     /// Moves a video within its playlist: to the top, or a number of places down (up when negative).
@@ -385,9 +389,15 @@ extension ModelContext {
     func deletePlaylist(_ playlist: Playlist) {
         let id = playlist.playlistId
         let profile = playlist.profileId
+        let videos = ((try? fetch(FetchDescriptor<PlaylistItem>(predicate: #Predicate { $0.playlistId == id && $0.profileId == profile }))) ?? []).map(\.videoId)
         try? delete(model: PlaylistItem.self, where: #Predicate { $0.playlistId == id && $0.profileId == profile })
         delete(playlist)
         saveOrLog()
+        #if !os(tvOS)
+        // Out of Spotlight at once: the playlist, and its videos that are kept nowhere else now.
+        let unkept = videos.filter { knownSummary(for: $0) == nil }
+        Task { @MainActor in LibraryIndex.forget(videos: unkept, playlists: [id]) }
+        #endif
     }
 }
 

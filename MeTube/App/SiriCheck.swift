@@ -1,0 +1,154 @@
+#if DEBUG && !os(tvOS)
+import AppIntents
+import Foundation
+import SwiftData
+
+extension EngineCheck {
+    /// Part of `--library-check`: what Siri is told and what its actions do, tried against a made-up
+    /// playlist, video and channel in the check's own library. Everything made here is taken out again.
+    @MainActor
+    static func siriChecks() async -> [(name: String, actual: String, wanted: String)] {
+        var found: [(name: String, actual: String, wanted: String)] = []
+        func expect(_ name: String, _ actual: some Equatable, _ wanted: some Equatable) { found.append((name, "\(actual)", "\(wanted)")) }
+        let context = LibraryStore.shared.mainContext
+
+        // Reading a request.
+        let channels = [(id: "UCsirichecksirichecksiri", name: "PixelHarbor")]
+        expect("siri: “play something” carries on, a channel's name means its uploads, anything else is searched for",
+               [SiriSearch.request("play something", channels: channels), SiriSearch.request("Play the latest from Pixel Harbor", channels: channels),
+                SiriSearch.request("pixelharbor", channels: channels), SiriSearch.request("pixel harbor sourdough", channels: channels),
+                SiriSearch.request(" sourdough bread ", channels: channels)],
+               [SiriSearch.Request.continuing, .channel(id: "UCsirichecksirichecksiri", name: "PixelHarbor"), .channel(id: "UCsirichecksirichecksiri", name: "PixelHarbor"),
+                .words("pixel harbor sourdough"), .words("sourdough bread")])
+        let smallWords = [(id: "UC1", name: "The Verge"), (id: "UC2", name: "Last Week Tonight"), (id: "UC3", name: "New")]
+        expect("siri: a title made of small words is looked for, and a channel with such a word in its name is still that channel",
+               [SiriSearch.request("New", channels: []), SiriSearch.request("The Last Video", channels: []), SiriSearch.request("play some music", channels: []),
+                SiriSearch.request("play the latest from The Verge", channels: smallWords), SiriSearch.request("newest Last Week Tonight video", channels: smallWords),
+                SiriSearch.request("new", channels: smallWords), SiriSearch.request("play the latest sourdough video", channels: smallWords)],
+               [SiriSearch.Request.words("New"), .words("The Last Video"), .continuing, .channel(id: "UC1", name: "The Verge"),
+                .channel(id: "UC2", name: "Last Week Tonight"), .channel(id: "UC3", name: "New"), .words("sourdough")])
+        expect("siri: a channel is matched by its name or the start of it, not by a few letters inside it",
+               [SiriSearch.isChannel("TED", "ed"), SiriSearch.isChannel("Edsheeran", "ed"), SiriSearch.isChannel("PixelHarbor", "pixelharbor"),
+                SiriSearch.isChannel("Pixel Harbor Live", "pixelharbor"), SiriSearch.isChannel("HarborPixel", "pixel"), SiriSearch.isChannel(nil, "pixel")],
+               [false, false, true, true, false, false])
+
+        // Chapters.
+        let chapters = [Chapter(title: "Intro", start: 0, thumbnail: nil), Chapter(title: "Mixing the Dough", start: 60, thumbnail: nil),
+                        Chapter(title: "Baking", start: 300, thumbnail: nil)]
+        func chapter(_ asked: String, at position: Double) -> String { SiriChapters.find(asked, in: chapters, at: position)?.title ?? "none" }
+        expect("siri: a chapter by “next”, “previous”, its number or its title, and none when there isn't one",
+               [chapter("next", at: 70), chapter("next chapter", at: 400), chapter("previous", at: 70), chapter("Chapter 3", at: 0), chapter("2", at: 0),
+                chapter("9", at: 0), chapter("mixing", at: 0), chapter("baking", at: 0), chapter("icing", at: 0), chapter("the last chapter", at: 0)],
+               ["Baking", "none", "Intro", "Baking", "Mixing the Dough", "none", "Mixing the Dough", "Baking", "none", "Baking"])
+        let numbered = [Chapter(title: "Start", start: 0, thumbnail: nil), Chapter(title: "Top 10", start: 50, thumbnail: nil), Chapter(title: "2", start: 90, thumbnail: nil)]
+        expect("siri: a chapter named with a number is found by its name first",
+               [SiriChapters.find("2", in: numbered, at: 0)?.title ?? "none", SiriChapters.find("10", in: numbered, at: 0)?.title ?? "none",
+                SiriChapters.find("chapter 1", in: numbered, at: 0)?.title ?? "none"],
+               ["2", "Top 10", "Start"])
+        expect("siri: no chapters, no chapter", SiriChapters.find("next", in: [], at: 0)?.title ?? "none", "none")
+
+        // A made-up video, found a moment ago and kept nowhere yet.
+        let video = VideoSummary(id: "sirichk0001", title: "Sirichk Lantern Walk", author: "Sirichk Studio", channelId: "UCsirichecksirichecksiri",
+                                 duration: "10:00", thumbnail: nil, views: nil, published: nil)
+        expect("siri: nothing is made up for a video KoTube has never seen", await SiriSearch.video("sirichk0001") == nil, true)
+        SiriSearch.remember([video])
+        expect("siri: a video just found is that video again by its ID", await SiriSearch.video("sirichk0001")?.title ?? "none", "Sirichk Lantern Walk")
+        let linked = await SiriSearch.videos(at: [URL(string: "https://www.youtube.com/watch?v=sirichk0001")!, URL(string: "https://youtu.be/sirichk0002")!,
+                                                  URL(string: "https://example.com/nothing")!])
+        expect("siri: links become their videos, and a link that isn't to a video becomes nothing", linked.map(\.id), ["sirichk0001", "sirichk0002"])
+
+        // Playlists: made once, named however it's said.
+        let made = LibraryActions.makePlaylist(named: " Sirichk Evening ", in: context)
+        expect("siri: a new playlist is made once, and not again under the same name or as Watch Later",
+               [made?.name ?? "none", LibraryActions.makePlaylist(named: "sirichk evening", in: context)?.name ?? "none",
+                LibraryActions.makePlaylist(named: "  ", in: context)?.name ?? "none", LibraryActions.makePlaylist(named: "watch later", in: context)?.name ?? "none"],
+               ["Sirichk Evening", "none", "none", "none"])
+        guard let made else { return found }
+        let listId = made.playlistId
+        #if os(iOS) || os(macOS)
+        let named = ((try? await SiriAudioSearch.playlists(matching: "my sirichkevening playlist")) ?? []).map(\.title)
+        expect("siri: “my … playlist” finds the playlist, with or without its spaces", named, ["Sirichk Evening"])
+        expect("siri: words that name no playlist find none", ((try? await SiriAudioSearch.playlists(matching: "zzqqxx")) ?? []).count, 0)
+        let partly = try? await SiriAudioSearch.playlistsNamed("evening")
+        expect("siri: a playlist that only has the word in its name isn't the one named",
+               [partly?.exact.count ?? -1, partly?.partial.map(\.title).contains("Sirichk Evening") ?? false ? 1 : 0, partly?.saidPlaylist == false ? 1 : 0], [0, 1, 1])
+
+        // The actions themselves.
+        let entity = PlaylistEntity(id: listId, name: made.name, count: 0)
+        let add = AddVideoToPlaylistIntent()
+        add.video = VideoEntity(video)
+        add.playlist = entity
+        _ = try? await add.perform()
+        _ = try? await add.perform()
+        expect("siri: adding a video to a playlist adds it once", context.items(in: listId).map(\.videoId), ["sirichk0001"])
+        let several = (2...4).map { VideoSummary(id: "sirichk000\($0)", title: "Sirichk \($0)", author: nil, channelId: nil, duration: nil, thumbnail: nil, views: nil, published: nil) }
+        let addedAll = [LibraryActions.add(all: [video] + several, to: made, in: context), LibraryActions.add(all: several, to: made, in: context)]
+        expect("siri: several videos at once keep their order, and none is added twice",
+               ["\(addedAll)", "\(context.items(in: listId).map(\.videoId))"], ["[3, 0]", "\(["sirichk0002", "sirichk0003", "sirichk0004", "sirichk0001"])"])
+        for extra in several { context.remove(extra.id, from: listId) }
+        expect("siri: a saved video is found by its title or its channel, and nothing is found for words that fit nothing",
+               [await SiriSearch.library(matching: "lantern").map(\.id), await SiriSearch.library(matching: "Sirichk Studio").map(\.id),
+                await SiriSearch.videos(matching: "zzqqxx nothing", online: false).map(\.id)],
+               [["sirichk0001"], ["sirichk0001"], []])
+
+        let like = SetLikedIntent()
+        like.video = VideoEntity(video)
+        like.isLiked = true
+        _ = try? await like.perform()
+        let liked = context.isLiked("sirichk0001")
+        like.isLiked = false
+        _ = try? await like.perform()
+        expect("siri: liking and unliking a video", [liked, context.isLiked("sirichk0001")], [true, false])
+
+        let gone = AddVideoToPlaylistIntent()
+        gone.video = VideoEntity(video)
+        gone.playlist = PlaylistEntity(id: "sirichk-no-such-list", name: "Gone", count: 0)
+        var refused = false
+        do { _ = try await gone.perform() } catch { refused = true }
+        expect("siri: a playlist that's gone is said to be gone, not made again", [refused, context.playlist("sirichk-no-such-list") == nil], [true, true])
+
+        let remove = RemoveVideoFromPlaylistIntent()
+        remove.video = VideoEntity(video)
+        remove.playlist = entity
+        _ = try? await remove.perform()
+        expect("siri: removing a video from a playlist", context.items(in: listId).count, 0)
+
+        // With nothing playing, the actions about what's playing say so.
+        var silent = 0
+        do { _ = try await StopAtEndOfVideoIntent().perform() } catch { silent += 1 }
+        let time = GoToTimeIntent()
+        time.seconds = 90
+        do { _ = try await time.perform() } catch { silent += 1 }
+        let unnamed = SetLikedIntent()
+        unnamed.isLiked = true
+        do { _ = try await unnamed.perform() } catch { silent += 1 }
+        expect("siri: with nothing playing, stopping at the end, a time and “like this” say so and change nothing",
+               [silent, SleepTimer.shared.isActive ? 1 : 0], [3, 0])
+        // Audio Only asked for a song lasts a moment, and is settled by whatever opens next.
+        AudioOnlyCarry.shared.ask(for: "sirichk0001")
+        let other = AudioOnlyCarry.shared.opening("sirichk0009")
+        let later = AudioOnlyCarry.shared.opening("sirichk0001")
+        AudioOnlyCarry.shared.ask(for: "sirichk0001")
+        let asked = AudioOnlyCarry.shared.opening("sirichk0001")
+        AudioOnlyCarry.shared.ended("sirichk0001")
+        expect("siri: a song asked for opens as sound alone, once, and not after another video opened instead", [other, later, asked], [false, false, true])
+        #endif
+
+        // Channels: followed once, unfollowed once.
+        let follow = [LibraryActions.setSubscribed(true, channelId: "UCsirichecksirichecksiri", name: "Sirichk Studio", in: context),
+                      LibraryActions.setSubscribed(true, channelId: "UCsirichecksirichecksiri", name: "Sirichk Studio", in: context),
+                      LibraryActions.isSubscribed(to: "UCsirichecksirichecksiri", in: context)]
+        let request = SiriSearch.request("newest sirichk studio video", channels: SiriSearch.channels())
+        let unfollow = [LibraryActions.setSubscribed(false, channelId: "UCsirichecksirichecksiri", name: "Sirichk Studio", in: context),
+                        LibraryActions.isSubscribed(to: "UCsirichecksirichecksiri", in: context)]
+        expect("siri: following a channel once, asking for its newest by name, and unfollowing it",
+               ["\(follow)", "\(request)", "\(unfollow)"],
+               ["[true, false, true]", "\(SiriSearch.Request.channel(id: "UCsirichecksirichecksiri", name: "Sirichk Studio"))", "[true, false]"])
+
+        // Left as it was found.
+        context.deletePlaylist(made)
+        expect("siri: the check leaves nothing behind", [context.playlist(listId) == nil, context.knownSummary(for: "sirichk0001") == nil], [true, true])
+        return found
+    }
+}
+#endif

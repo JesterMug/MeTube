@@ -463,6 +463,9 @@ final class SharedPlaylists {
         guard isAvailable, let list = list(id) else { return }
         edits += 1
         set(lists.filter { $0.id != id })
+        #if !os(tvOS)
+        LibraryIndex.forget(playlists: [id])
+        #endif
         let database = database(for: list)
         Task {
             do {

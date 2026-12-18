@@ -667,6 +667,9 @@ extension ModelContext {
         } else {
             // Remove every copy, so a duplicate synced from another device can't keep it subscribed.
             existing.forEach(delete)
+            #if !os(tvOS)
+            Task { @MainActor in LibraryIndex.forget(channels: [channelId]) }
+            #endif
         }
         saveOrLog()
     }

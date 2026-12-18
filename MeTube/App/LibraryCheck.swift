@@ -1631,6 +1631,7 @@ extension EngineCheck {
                 // Engine updates: when they're looked for, what's held against one, and when one is given up.
                 let hour = 3600.0
                 for check in try await efficiencyChecks(in: root) { expect(check.name, check.actual, check.wanted) }
+                for check in await siriChecks() { expect(check.name, check.actual, check.wanted) }
                 expect("engine: updates wait for Wi-Fi for a week, and for Low Data Mode to end",
                        [EngineUpdater.isDue(since: 13 * hour, wanted: 0, isMobile: false, isLowData: false), EngineUpdater.isDue(since: 2 * hour, wanted: 0, isMobile: false, isLowData: false),
                         EngineUpdater.isDue(since: nil, wanted: 0, isMobile: false, isLowData: false), EngineUpdater.isDue(since: 13 * hour, wanted: 900 * hour, isMobile: true, isLowData: false),

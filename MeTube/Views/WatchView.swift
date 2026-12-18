@@ -1018,7 +1018,7 @@ struct WatchView: View {
         // The video showing is what "this" means to Siri while the page is up, and (iPhone, iPad and
         // Mac) what Handoff offers your other devices.
         #if os(tvOS)
-        .onScreen(VideoEntity.self, id: summary.id, title: model.title)
+        .onScreenVideo(id: summary.id, title: model.title)
         #else
         .background { WatchingActivity(model: model) }
         #endif

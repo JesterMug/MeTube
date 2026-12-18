@@ -12,6 +12,7 @@
 #if compiler(>=6.4.4) && (os(iOS) || os(tvOS))
 import AppIntents
 import Foundation
+import MediaIntents
 import SwiftData
 
 // MARK: - What a video's pictures are
@@ -164,7 +165,8 @@ struct SiriVideo {
 
     init(_ video: VideoSummary) {
         id = video.id
-        title = video.title
+        // (A link KoTube hasn't opened yet has no title of its own.)
+        title = video.title.isEmpty ? "YouTube video" : video.title
         creator = video.channelId.flatMap { id in video.author.map { SiriCreator(id: id, name: $0) } }
         images = SiriVideoImage.thumbnail(of: video.id).map { [$0] } ?? []
         url = video.watchURL
@@ -185,53 +187,36 @@ struct SiriVideo {
 
     struct VideoQuery: EntityStringQuery {
         @MainActor func entities(for identifiers: [SiriVideo.ID]) async throws -> [SiriVideo] {
-            let context = LibraryStore.shared.mainContext
-            var found: [String: VideoSummary] = [:]
-            for id in identifiers { found[id] = context.knownSummary(for: id) }
-            // Not in the library: a recent upload from the feed, perhaps.
-            if found.count < identifiers.count {
-                for video in await SiriFeed.videos(profile: Profiles.currentId) where found[video.id] == nil && identifiers.contains(video.id) {
-                    found[video.id] = video
-                }
-            }
-            return identifiers.compactMap { found[$0].map(SiriVideo.init) }
+            var found: [SiriVideo] = []
+            for id in identifiers { if let video = await SiriSearch.video(id) { found.append(SiriVideo(video)) } }
+            return found
         }
 
         /// By title or channel: your library first (what you've watched and saved), then the newest
-        /// uploads from the channels you follow.
+        /// uploads from the channels you follow. YouTube isn't asked while a name is being typed.
         @MainActor func entities(matching string: String) async throws -> [SiriVideo] {
-            let library = try await VideoEntityQuery().entities(matching: string).map(\.id)
-            let context = LibraryStore.shared.mainContext
-            var videos = library.compactMap { context.knownSummary(for: $0) }
-            let heard = string.filter { !$0.isWhitespace }
-            videos += await SiriFeed.videos(profile: Profiles.currentId).filter {
-                $0.title.localizedStandardContains(string) || ($0.author ?? "").filter { !$0.isWhitespace }.localizedStandardContains(heard)
-            }.prefix(20)
-            var seen = Set<String>()
-            return videos.filter { seen.insert($0.id).inserted }.prefix(30).map(SiriVideo.init)
+            await SiriSearch.videos(matching: string, limit: 30, online: false).map(SiriVideo.init)
         }
 
         /// Offered before anything is said: what you're part-way through, then Watch Later.
-        @MainActor func suggestedEntities() async throws -> [SiriVideo] {
-            let context = LibraryStore.shared.mainContext
-            let videos = context.inProgressRecords(limit: 8).map(\.summary) + context.items(in: Playlist.watchLaterId).prefix(12).map(\.summary)
-            var seen = Set<String>()
-            return videos.filter { seen.insert($0.id).inserted }.map(SiriVideo.init)
-        }
+        @MainActor func suggestedEntities() async throws -> [SiriVideo] { SiriSearch.continuing().map(SiriVideo.init) }
     }
 }
 
-/// The newest uploads from followed channels, as Home last saved them (read off the main thread;
-/// nothing is fetched from YouTube for Siri's sake).
-enum SiriFeed {
-    private struct Saved: Decodable { let videos: [VideoSummary] }
-
-    static func videos(profile: String) async -> [VideoSummary] {
-        await Task.detached(priority: .userInitiated) {
-            let file = URL.cachesDirectory.appending(path: profile.isEmpty ? "MeTube/feed.json" : "MeTube/feed-\(profile).json")
-            guard let data = try? Data(contentsOf: file), let saved = try? JSONDecoder().decode(Saved.self, from: data) else { return [] }
-            return saved.videos.filter { $0.isShort != true }
-        }.value
+/// How Siri finds a video to play: it hands over what was asked for, and gets back the videos that
+/// fit, best first. Without this the play action below is never offered anything.
+@available(iOS 27.3, tvOS 27.3, *)
+struct SiriVideoSearchQuery: IntentValueQuery {
+    @MainActor func values(for search: VideoSearch) async throws -> [SiriVideo] {
+        let videos: [VideoSummary]
+        switch search.criteria {
+        case .searchQuery(let words): videos = await SiriSearch.videos(matching: words)
+        // "Play something": what you were watching.
+        case .unspecified: videos = SiriSearch.continuing()
+        case .urls(let links): videos = await SiriSearch.videos(at: links)
+        @unknown default: videos = []
+        }
+        return videos.map(SiriVideo.init)
     }
 }
 
@@ -258,7 +243,7 @@ struct SiriPlayContentIntent {
     func perform() async throws -> some IntentResult {
         switch content {
         case .freeformVideo(let video):
-            DeepLinkRouter.shared.open(.video(id: video.id, title: video.title))
+            DeepLinkRouter.shared.open(.video(id: video.id, title: await SiriSearch.video(video.id)?.title))
         }
         return .result()
     }
@@ -291,7 +276,7 @@ struct SiriAddToWatchLaterIntent {
                 return .result(dialog: "“\(video.title)” is already in Watch Later.")
             }
             // With everything known about it (its length, its channel) where the library has it.
-            context.add(context.knownSummary(for: video.id) ?? video.summary, to: list)
+            context.add(await SiriSearch.video(video.id) ?? video.summary, to: list)
             return .result(dialog: "Added “\(video.title)” to Watch Later.")
         }
     }
@@ -320,33 +305,4 @@ struct SiriRemoveFromWatchLaterIntent {
         }
     }
 }
-#endif
-
-// MARK: - Tools for Siri (iOS, iPadOS and macOS 27.3)
-
-// The actions KoTube already has, offered to Siri as tools: it may call one when KoTube is named or in
-// front, choosing by each action's title and description. Nothing about the actions changes, and on
-// earlier systems they are what they were.
-#if compiler(>=6.4.4) && (os(iOS) || os(macOS))
-import AppIntents
-
-@available(iOS 27.3, macOS 27.3, *) extension ContinueWatchingIntent: ToolIntent {}
-@available(iOS 27.3, macOS 27.3, *) extension PlayWatchLaterIntent: ToolIntent {}
-@available(iOS 27.3, macOS 27.3, *) extension PlayLikedIntent: ToolIntent {}
-@available(iOS 27.3, macOS 27.3, *) extension SearchVideosIntent: ToolIntent {}
-@available(iOS 27.3, macOS 27.3, *) extension PlayVideoIntent: ToolIntent {}
-@available(iOS 27.3, macOS 27.3, *) extension OpenYouTubeLinkIntent: ToolIntent {}
-@available(iOS 27.3, macOS 27.3, *) extension SetSleepTimerIntent: ToolIntent {}
-@available(iOS 27.3, macOS 27.3, *) extension PlayPlaylistIntent: ToolIntent {}
-@available(iOS 27.3, macOS 27.3, *) extension OpenPlaylistIntent: ToolIntent {}
-@available(iOS 27.3, macOS 27.3, *) extension OpenChannelIntent: ToolIntent {}
-@available(iOS 27.3, macOS 27.3, *) extension OpenRecapIntent: ToolIntent {}
-@available(iOS 27.3, macOS 27.3, *) extension WhatIsPlayingIntent: ToolIntent {}
-@available(iOS 27.3, macOS 27.3, *) extension SaveCurrentVideoIntent: ToolIntent {}
-@available(iOS 27.3, macOS 27.3, *) extension LikeCurrentVideoIntent: ToolIntent {}
-@available(iOS 27.3, macOS 27.3, *) extension PlayPauseIntent: ToolIntent {}
-@available(iOS 27.3, macOS 27.3, *) extension SkipIntent: ToolIntent {}
-@available(iOS 27.3, macOS 27.3, *) extension SetSpeedIntent: ToolIntent {}
-@available(iOS 27.3, macOS 27.3, *) extension WatchTimeIntent: ToolIntent {}
-@available(iOS 27.3, macOS 27.3, *) extension SwitchProfileIntent: ToolIntent {}
 #endif

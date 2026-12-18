@@ -16,6 +16,14 @@ final class AudioOnlyCarry {
     private var chain: Set<String> = []
     private var songs: Set<String> = []
 
+    /// A song asked for by name (Siri's "play …" for music): it opens as sound alone, and the music
+    /// after it carries on that way.
+    private(set) var asked: (id: String, at: Date)?
+
+    /// For a few seconds only: a request that never reached a watch page (the video was already open,
+    /// another request came first) must not turn that video into sound alone the next time it's opened.
+    func ask(for id: String) { asked = (id, .now) }
+
     func began(_ id: String) {
         guard current != id else { return }
         current = id
@@ -37,6 +45,14 @@ final class AudioOnlyCarry {
 
     /// A video is being opened (before the queue hears of it): whether it carries on to this one.
     func opening(_ id: String) -> Bool {
+        // Whatever opens next settles it, asked for or not.
+        let wanted = asked
+        asked = nil
+        if let wanted, wanted.id == id, Date.now.timeIntervalSince(wanted.at) < 10 {
+            current = id
+            chain = []
+            return true
+        }
         guard let from = current else { songs = []; return false }
         guard from != id else { return true }
         chain.formUnion(offered[from] ?? [])

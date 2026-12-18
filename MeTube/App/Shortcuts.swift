@@ -93,7 +93,7 @@ struct PlayWatchLaterIntent: AppIntent {
     static let description = IntentDescription("Plays Watch Later from the newest video.")
     static let supportedModes: IntentModes = .foreground
 
-    @Parameter(title: "Shuffle", default: false)
+    @Parameter(title: "Shuffle", description: "True to play in a random order, false to play from the newest.", default: false)
     var shuffle: Bool
 
     static var parameterSummary: some ParameterSummary {
@@ -124,7 +124,7 @@ struct PlayLikedIntent: AppIntent {
     static let description = IntentDescription("Plays the videos you've liked.")
     static let supportedModes: IntentModes = .foreground
 
-    @Parameter(title: "Shuffle", default: false)
+    @Parameter(title: "Shuffle", description: "True to play in a random order, false to play from the newest.", default: false)
     var shuffle: Bool
 
     static var parameterSummary: some ParameterSummary {
@@ -143,7 +143,7 @@ struct SearchVideosIntent: AppIntent {
     static let description = IntentDescription("Searches YouTube in KoTube.")
     static let supportedModes: IntentModes = .foreground
 
-    @Parameter(title: "Search For", requestValueDialog: "What do you want to watch?")
+    @Parameter(title: "Search For", description: "The words to search YouTube for.", requestValueDialog: "What do you want to watch?")
     var query: String
 
     static var parameterSummary: some ParameterSummary {
@@ -161,7 +161,7 @@ struct PlayVideoIntent: OpenIntent {
     static let title: LocalizedStringResource = "Play Video"
     static let description = IntentDescription("Plays a video from your history or playlists.")
 
-    @Parameter(title: "Video")
+    @Parameter(title: "Video", description: "A video from your history or playlists.")
     var target: VideoEntity
 
     @MainActor
@@ -176,7 +176,7 @@ struct OpenYouTubeLinkIntent: AppIntent {
     static let description = IntentDescription("Plays a YouTube video link in KoTube instead of the browser.")
     static let supportedModes: IntentModes = .foreground
 
-    @Parameter(title: "Link")
+    @Parameter(title: "Link", description: "A link to a YouTube video, such as one from youtube.com or youtu.be.")
     var link: URL
 
     static var parameterSummary: some ParameterSummary {
@@ -195,7 +195,7 @@ struct SetSleepTimerIntent: AppIntent {
     static let title: LocalizedStringResource = "Set Sleep Timer"
     static let description = IntentDescription("Stops playback in KoTube after a number of minutes.")
 
-    @Parameter(title: "Minutes", default: 30, inclusiveRange: (1, 240), requestValueDialog: "For how many minutes?")
+    @Parameter(title: "Minutes", description: "How many minutes from now playing should stop.", default: 30, inclusiveRange: (1, 240), requestValueDialog: "For how many minutes?")
     var minutes: Int
 
     static var parameterSummary: some ParameterSummary {
@@ -205,6 +205,10 @@ struct SetSleepTimerIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
         SleepTimer.shared.set(.minutes(minutes))
+        // Set either way (a shortcut may set it and then start a playlist), and said as it is.
+        guard NowPlaying.shared.playing != nil else {
+            return .result(dialog: "Nothing is playing yet. Whatever plays will stop \(minutes) minutes from now.")
+        }
         return .result(dialog: "KoTube will stop playing in \(minutes) minutes.")
     }
 }
@@ -233,7 +237,9 @@ struct PlaylistEntityQuery: EntityStringQuery {
             (try? context.fetchCount(FetchDescriptor<PlaylistItem>(predicate: #Predicate { $0.playlistId == id && $0.profileId == profile }))) ?? 0
         }
         let named = lists.map { PlaylistEntity(id: $0.playlistId, name: $0.isBuiltIn ? ($0.playlistId == Playlist.watchLaterId ? "Watch Later" : "Liked Videos") : $0.name, count: count($0.playlistId)) }
-        return named + builtIn.map { PlaylistEntity(id: $0, name: $0 == Playlist.watchLaterId ? "Watch Later" : "Liked Videos", count: count($0)) }
+        // Playlists shared with other people, for this profile: they play and open by name as well.
+        let shared = SharedPlaylists.shared.shown.map { PlaylistEntity(id: $0.id, name: $0.name, count: $0.items.count) }
+        return named + builtIn.map { PlaylistEntity(id: $0, name: $0 == Playlist.watchLaterId ? "Watch Later" : "Liked Videos", count: count($0)) } + shared
     }
 
     @MainActor func entities(for identifiers: [String]) async throws -> [PlaylistEntity] { all().filter { identifiers.contains($0.id) } }
@@ -333,8 +339,8 @@ struct PlayPlaylistIntent: AppIntent {
     static let description = IntentDescription("Plays one of your playlists from the top.")
     static let supportedModes: IntentModes = .foreground
 
-    @Parameter(title: "Playlist") var playlist: PlaylistEntity
-    @Parameter(title: "Shuffle", default: false) var shuffle: Bool
+    @Parameter(title: "Playlist", description: "One of your playlists. Watch Later and Liked Videos are playlists too.") var playlist: PlaylistEntity
+    @Parameter(title: "Shuffle", description: "True to play in a random order, false to play from the top.", default: false) var shuffle: Bool
 
     static var parameterSummary: some ParameterSummary { Summary("Play \(\.$playlist)") { \.$shuffle } }
 
@@ -350,7 +356,7 @@ struct OpenChannelIntent: OpenIntent {
     static let title: LocalizedStringResource = "Open Channel"
     static let description = IntentDescription("Opens one of the channels you follow.")
 
-    @Parameter(title: "Channel") var target: ChannelEntity
+    @Parameter(title: "Channel", description: "One of the channels you follow.") var target: ChannelEntity
 
     static var parameterSummary: some ParameterSummary { Summary("Open \(\.$target)") }
 
@@ -372,7 +378,7 @@ struct OpenRecapIntent: AppIntent {
 }
 
 /// The video that's playing, in KoTube's player or YouTube's, for the actions about "this video".
-@MainActor private func playingVideo() throws -> (player: any VideoTransport, summary: VideoSummary) {
+@MainActor func playingVideo() throws -> (player: any VideoTransport, summary: VideoSummary) {
     guard let player = NowPlaying.shared.playing else { throw ShortcutError.nothingPlaying }
     if let known = LibraryStore.shared.mainContext.knownSummary(for: player.videoId) { return (player, known) }
     if let model = NowPlaying.shared.model, model.summary.id == player.videoId { return (player, model.shareSummary) }
@@ -438,7 +444,7 @@ struct SkipIntent: AppIntent {
     static let title: LocalizedStringResource = "Skip Forward or Back"
     static let description = IntentDescription("Moves the playing video forward (or, with a negative number, back) by some seconds.")
 
-    @Parameter(title: "Seconds", default: 30, inclusiveRange: (-3600, 3600)) var seconds: Int
+    @Parameter(title: "Seconds", description: "How far to move, in seconds. A positive number goes forward and a negative number goes back.", default: 30, inclusiveRange: (-3600, 3600)) var seconds: Int
 
     static var parameterSummary: some ParameterSummary { Summary("Skip \(\.$seconds) seconds") }
 
@@ -452,7 +458,7 @@ struct SetSpeedIntent: AppIntent {
     static let title: LocalizedStringResource = "Set Playback Speed"
     static let description = IntentDescription("Changes how fast the playing video plays.")
 
-    @Parameter(title: "Speed", default: 1, inclusiveRange: (0.25, 3)) var speed: Double
+    @Parameter(title: "Speed", description: "How fast to play. 1 is normal speed, 2 is twice as fast and 0.5 is half speed.", default: 1, inclusiveRange: (0.25, 3)) var speed: Double
 
     static var parameterSummary: some ParameterSummary { Summary("Play at \(\.$speed)×") }
 
@@ -468,7 +474,7 @@ struct WatchTimeIntent: AppIntent {
     static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
     static let description = IntentDescription("Says how long you've watched in KoTube today, this week, this month or this year.")
 
-    @Parameter(title: "Period", default: .today) var period: WatchPeriod
+    @Parameter(title: "Period", description: "The stretch of time to add up.", default: .today) var period: WatchPeriod
 
     static var parameterSummary: some ParameterSummary { Summary("How much I watched \(\.$period)") }
 
@@ -488,7 +494,7 @@ struct SwitchProfileIntent: AppIntent {
     static let description = IntentDescription("Changes whose library KoTube is showing.")
     static let supportedModes: IntentModes = .foreground
 
-    @Parameter(title: "Profile") var profile: ProfileEntity
+    @Parameter(title: "Profile", description: "One of the profiles set up in KoTube.") var profile: ProfileEntity
 
     static var parameterSummary: some ParameterSummary { Summary("Switch to \(\.$profile)") }
 

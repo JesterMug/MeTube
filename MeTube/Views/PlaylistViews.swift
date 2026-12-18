@@ -658,6 +658,10 @@ struct PlaylistView: View {
             context.playlist(playlistId)?.updatedAt = .now
             context.saveOrLog()
         }
+        #if !os(tvOS)
+        // Kept nowhere else now: out of Spotlight too.
+        LibraryIndex.forget(videos: ids.filter { context.knownSummary(for: $0) == nil })
+        #endif
         tableSelection.subtract(ids)
     }
 

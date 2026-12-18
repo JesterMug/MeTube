@@ -39,6 +39,22 @@ extension View {
     }
 }
 
+extension View {
+    /// The video page: named as the system's own kind of video where Siri's video domain exists (iPhone,
+    /// iPad and Apple TV on 27.3), so "add this to my watch list" means this video. Elsewhere, as KoTube's.
+    @ViewBuilder func onScreenVideo(id: String, title: String) -> some View {
+        #if compiler(>=6.4.4) && (os(iOS) || os(tvOS))
+        if #available(iOS 27.3, tvOS 27.3, *) {
+            onScreen(SiriVideo.self, id: id, title: title)
+        } else {
+            onScreen(VideoEntity.self, id: id, title: title)
+        }
+        #else
+        onScreen(VideoEntity.self, id: id, title: title)
+        #endif
+    }
+}
+
 enum SiriContext {
     /// Whether the app tells the system what's on screen and what was done (Siri, Spotlight, shortcut
     /// names). Not in the simulator: its App Intents services fail an entitlement check on every such
@@ -48,9 +64,19 @@ enum SiriContext {
         #if targetEnvironment(simulator)
         return CommandLine.arguments.contains("--siri-check")
         #else
-        return true
+        // Nor while the app checks itself: made-up playlists and channels are nobody's to find.
+        return !CommandLine.arguments.contains { $0.hasSuffix("-check") }
         #endif
     }()
+
+    /// A video as the system is told of it: the Video domain's kind where Siri has that domain (iPhone,
+    /// iPad and Apple TV on 27.3), so "add this to my watch list" means this video. Elsewhere, KoTube's own.
+    static func videoIdentifier(_ id: String) -> EntityIdentifier {
+        #if compiler(>=6.4.4) && (os(iOS) || os(tvOS))
+        if #available(iOS 27.3, tvOS 27.3, *) { return EntityIdentifier(for: SiriVideo.self, identifier: id) }
+        #endif
+        return EntityIdentifier(for: VideoEntity.self, identifier: id)
+    }
 
     static let viewingActivity = "dev.metube.app.viewing"
     /// The video page: Siri's "this", and Handoff to your other devices.
@@ -66,7 +92,7 @@ struct WatchingActivity: View {
 
     var body: some View {
         let id = model.summary.id, title = model.title
-        let identifier = EntityIdentifier(for: VideoEntity.self, identifier: id)
+        let identifier = SiriContext.videoIdentifier(id)
         // A fresh moment every 15 seconds of playing, and on pause or play: not every tick.
         let moment = Int((model.playback?.time ?? 0) / 15)
         let playing = model.playback?.isPlaying ?? model.embedded?.isPlaying ?? false
@@ -118,10 +144,10 @@ struct OpenPlaylistIntent: OpenIntent {
     static let title: LocalizedStringResource = "Open Playlist"
     static let description = IntentDescription("Opens one of your playlists.")
 
-    @Parameter(title: "Playlist") var target: PlaylistEntity
+    @Parameter(title: "Playlist", description: "One of your playlists. Watch Later and Liked Videos are playlists too.") var target: PlaylistEntity
 
     @MainActor func perform() async throws -> some IntentResult {
-        DeepLinkRouter.shared.open(.playlistPage(id: target.id))
+        DeepLinkRouter.shared.open(target.id.hasPrefix(SharedPlaylist.idPrefix) ? .sharedPlaylist(id: target.id) : .playlistPage(id: target.id))
         return .result()
     }
 }
@@ -301,6 +327,21 @@ enum LibraryIndex {
         }
     }
 
+    /// Something was deleted (a playlist, a channel unfollowed, a video no longer kept anywhere): out
+    /// of Spotlight at once, not at the next refill.
+    static func forget(videos: [String] = [], playlists: [String] = [], channels: [String] = []) {
+        guard SiriContext.talksToSystem else { return }
+        Task {
+            do {
+                if !videos.isEmpty { try await index.deleteAppEntities(identifiedBy: videos, ofType: VideoEntity.self) }
+                if !playlists.isEmpty { try await index.deleteAppEntities(identifiedBy: playlists, ofType: PlaylistEntity.self) }
+                if !channels.isEmpty { try await index.deleteAppEntities(identifiedBy: channels, ofType: ChannelEntity.self) }
+            } catch {
+                Log.intelligence.error("spotlight: \(error.logged, privacy: .public)")
+            }
+        }
+    }
+
     /// Whether it's empty now (not marked filled until it has been).
     @discardableResult
     private static func empty() async -> Bool {
@@ -321,6 +362,7 @@ enum LibraryIndex {
         let profile = Profiles.currentId
         let library = await LibraryMaintenance.background().findable(profile: profile, videos: videoLimit)
         let playlists = library.playlists.map { PlaylistEntity(id: $0.id, name: $0.name, count: $0.count) }
+            + SharedPlaylists.shared.shown.map { PlaylistEntity(id: $0.id, name: $0.name, count: $0.items.count) }
         let channels = library.channels.map { ChannelEntity(id: $0.id, name: $0.name) }
         let videos = library.videos.map { VideoEntity($0) }
         /// Still wanted, and still the same profile's: checked before every step that adds anything.

@@ -384,6 +384,18 @@ struct RootView: View {
             #else
             selection = .feed
             #endif
+        case .library:
+            revealPages()
+            #if os(macOS)
+            // The Mac's sidebar lists the library's pages one by one: History is the first of them.
+            selection = .history
+            #elseif os(iOS)
+            // The Library page itself, not a page left open inside it.
+            selection = .library
+            libraryPath = []
+            #else
+            selection = .library
+            #endif
         case .search(let query):
             revealPages()
             if query.isEmpty {
@@ -409,9 +421,10 @@ struct RootView: View {
 
     /// A playlist playing from the top, or its (empty) page when there's nothing in it.
     private func playFromTop(_ playlistId: String, shuffled: Bool) {
-        if context.items(in: playlistId).isEmpty {
+        // (A shared playlist's videos aren't in the library: asked for as it plays.)
+        if context.playable(playlistId).videos.isEmpty {
             revealPages()
-            show(.playlist(playlistId))
+            show(playlistId.hasPrefix(SharedPlaylist.idPrefix) ? .sharedPlaylist(playlistId) : .playlist(playlistId))
         } else {
             show(.playAll(playlistId: playlistId, shuffled: shuffled))
         }

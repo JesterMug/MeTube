@@ -2,6 +2,11 @@
 
 What each version of KoTube brought, as told in the app's What's New. Fixes and smaller changes are in the commit history.
 
+## 0.46.1
+
+- **A KoTube for each Focus.** On iPhone, iPad and Mac, add a KoTube filter in a Focus’s settings. Choose a profile, and turn Shorts or Autoplay off.
+- **Sleep timer at a glance.** On iPhone and iPad, the countdown shows on the Lock Screen, with more time a tap away.
+
 ## 0.46.0
 
 - **Ask Siri to play.** On iPhone, iPad and Apple TV, ask for a video, the latest from a channel, or just something to watch.

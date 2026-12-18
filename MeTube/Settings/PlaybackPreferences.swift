@@ -78,7 +78,11 @@ enum PlaybackPreferences {
     static let miniPlayerKey = "playback.miniPlayer"
 
     /// Shorts appear (feed, search, channel pages) only when this is on. Off by default.
-    static var showShorts: Bool { defaults.bool(forKey: showShortsKey) }
+    /// Whether Shorts show now: the setting is on, and no Focus is hiding them on this device.
+    static var showShorts: Bool { defaults.bool(forKey: showShortsKey) && !defaults.bool(forKey: shortsHiddenByFocusKey) }
+    /// Set by a Focus (see `KoTubeFocus`). The setting itself is left alone, so it isn't carried to
+    /// your other devices and is as it was when the Focus ends.
+    static let shortsHiddenByFocusKey = "focus.hidesShorts"
     static let showShortsKey = "content.showShorts"
 
     /// System (default), Light or Dark.

@@ -38,6 +38,13 @@ final class SleepTimer {
 
     var isActive: Bool { mode != .off }
 
+    /// The Lock Screen and the Dynamic Island show the timer on iPhone and iPad.
+    private func changed(setAfresh: Bool = false) {
+        #if os(iOS)
+        if setAfresh { SleepTimerActivity.shared.timerSet() } else { SleepTimerActivity.shared.sync() }
+        #endif
+    }
+
     func set(_ mode: Mode) {
         task?.cancel()
         task = nil
@@ -45,6 +52,7 @@ final class SleepTimer {
         endsAt = nil
         length = 0
         firedAt = nil
+        defer { changed(setAfresh: mode != .off) }
         guard case .minutes(let minutes) = mode else { return }
         let end = Date.now.addingTimeInterval(TimeInterval(minutes * 60))
         endsAt = end
@@ -63,6 +71,7 @@ final class SleepTimer {
         task?.cancel()
         self.endsAt = end
         length = max(length, end.timeIntervalSinceNow)
+        changed()
         task = Task { [weak self] in
             try? await Task.sleep(for: .seconds(max(0, end.timeIntervalSinceNow)))
             guard !Task.isCancelled else { return }
@@ -76,6 +85,7 @@ final class SleepTimer {
         guard mode == .endOfVideo else { return false }
         mode = .off
         firedAt = .now
+        changed()
         return true
     }
 
@@ -102,6 +112,7 @@ final class SleepTimer {
         length = 0
         task = nil
         firedAt = .now
+        changed()
         // (A video playing in YouTube's own player has no sound of ours to fade: it's paused.)
         if let video = NowPlaying.shared.playing, !(video is PlaybackSession) { return video.pause() }
         guard let session = NowPlaying.shared.model?.playback ?? PlaybackSession.current else { return }

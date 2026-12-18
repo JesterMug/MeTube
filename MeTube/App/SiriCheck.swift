@@ -167,6 +167,64 @@ extension EngineCheck {
         expect("siri: a song asked for opens as sound alone, once, and not after another video opened instead", [other, later, asked], [false, false, true])
         #endif
 
+        // A Focus: the profile it shows, and the one it goes back to.
+        #if os(iOS) || os(macOS)
+        typealias Focus = KoTubeFocus
+        let known: (String) -> Bool = { ["", "work", "kids"].contains($0) }
+        let work = Focus.target(from: "", wanted: "work", profileExists: known)
+        expect("focus: a Focus shows its profile, and its end goes back to the one before",
+               [work.profile, Focus.target(from: Focus.base(now: work.profile, kept: work.kept, profileExists: known), wanted: nil, profileExists: known).profile], ["work", ""])
+        expect("focus: a profile chosen by hand during a Focus stays when it ends",
+               Focus.base(now: "kids", kept: work.kept, profileExists: known), "kids")
+        let next = Focus.target(from: Focus.base(now: work.profile, kept: work.kept, profileExists: known), wanted: "kids", profileExists: known)
+        expect("focus: one Focus straight after another goes back to the profile before the first",
+               [next.profile, next.kept?.profileBefore ?? "none"], ["kids", ""])
+        expect("focus: nothing is kept when the profile is already showing, isn't asked for, or is gone",
+               [Focus.target(from: "work", wanted: "work", profileExists: known).kept == nil, Focus.target(from: "", wanted: nil, profileExists: known).kept == nil,
+                Focus.target(from: "", wanted: "deleted", profileExists: known).profile == ""], [true, true, true])
+        expect("focus: a profile deleted during a Focus is not gone back to",
+               Focus.base(now: "work", kept: .init(profileBefore: "deleted", profileSet: "work"), profileExists: known), "work")
+        let queue = PlayQueue.shared
+        let (wasOn, wasHeld) = (queue.autoplay, queue.heldByFocus)
+        queue.autoplay = true
+        queue.heldByFocus = true
+        let held = [queue.autoplays, queue.autoplay]
+        queue.toggleAutoplay()
+        let letGo = [queue.autoplays, queue.autoplay, queue.heldByFocus]
+        queue.toggleAutoplay()
+        let off = [queue.autoplays, queue.autoplay]
+        queue.autoplay = wasOn
+        queue.heldByFocus = wasHeld
+        expect("focus: Autoplay held off by a Focus leaves the setting on, the button lets go of it, and pressed again turns Autoplay off",
+               [held, letGo, off], [[false, true], [true, true, false], [false, false]])
+        let defaults = UserDefaults.standard
+        let (shortsWere, hiddenWas) = (defaults.bool(forKey: PlaybackPreferences.showShortsKey), defaults.bool(forKey: PlaybackPreferences.shortsHiddenByFocusKey))
+        defaults.set(true, forKey: PlaybackPreferences.showShortsKey)
+        defaults.set(true, forKey: PlaybackPreferences.shortsHiddenByFocusKey)
+        let hidden = [PlaybackPreferences.showShorts, defaults.bool(forKey: PlaybackPreferences.showShortsKey)]
+        defaults.set(false, forKey: PlaybackPreferences.shortsHiddenByFocusKey)
+        let back = PlaybackPreferences.showShorts
+        defaults.set(shortsWere, forKey: PlaybackPreferences.showShortsKey)
+        defaults.set(hiddenWas, forKey: PlaybackPreferences.shortsHiddenByFocusKey)
+        expect("focus: Shorts hidden by a Focus leaves the setting on, and they show again when it ends", [hidden, [back]], [[false, true], [true]])
+        expect("focus: what a Focus holds off isn't among the settings sent to other devices",
+               SyncedSettings.keys.contains { $0.hasPrefix("focus.") }, false)
+        #endif
+
+        // The sleep timer: more time is exactly that much more, and never past four hours.
+        SleepTimer.shared.set(.minutes(10))
+        let firstEnd = SleepTimer.shared.endsAt
+        SleepTimer.shared.extend(by: 15 * 60)
+        let added = firstEnd.flatMap { first in SleepTimer.shared.endsAt.map { $0.timeIntervalSince(first) } } ?? -1
+        SleepTimer.shared.extend(by: 600 * 60)
+        let capped = (SleepTimer.shared.left()?.seconds ?? 0) <= 240 * 60
+        SleepTimer.shared.set(.endOfVideo)
+        SleepTimer.shared.extend(by: 15 * 60)
+        let untimed = SleepTimer.shared.endsAt == nil
+        SleepTimer.shared.set(.off)
+        expect("sleep timer: 15 more minutes is 15 minutes more, capped at four hours, and only for a timed stop",
+               [Int(added.rounded()), capped ? 1 : 0, untimed ? 1 : 0, SleepTimer.shared.isActive ? 1 : 0], [900, 1, 1, 0])
+
         // Channels: followed once, unfollowed once.
         let follow = [LibraryActions.setSubscribed(true, channelId: "UCsirichecksirichecksiri", name: "Sirichk Studio", in: context),
                       LibraryActions.setSubscribed(true, channelId: "UCsirichecksirichecksiri", name: "Sirichk Studio", in: context),

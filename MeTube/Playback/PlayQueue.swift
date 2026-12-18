@@ -41,6 +41,21 @@ final class PlayQueue {
         didSet { UserDefaults.standard.set(autoplay, forKey: "autoplay") }
     }
 
+    /// A Focus is keeping Autoplay off on this device (see `KoTubeFocus`). The setting itself is left
+    /// alone, so it isn't carried to your other devices and is as it was when the Focus ends.
+    var heldByFocus = UserDefaults.standard.bool(forKey: PlayQueue.heldByFocusKey) {
+        didSet { UserDefaults.standard.set(heldByFocus, forKey: PlayQueue.heldByFocusKey) }
+    }
+    static let heldByFocusKey = "focus.stopsAutoplay"
+
+    /// Whether the next video plays by itself now: Autoplay is on, and no Focus is holding it off.
+    var autoplays: Bool { autoplay && !heldByFocus }
+
+    /// The Autoplay button. Pressed while a Focus holds Autoplay off, it lets go for the rest of that Focus.
+    func toggleAutoplay() {
+        if autoplay, heldByFocus { heldByFocus = false } else { autoplay.toggle() }
+    }
+
     /// Bumped on every change so views can animate and give feedback.
     private(set) var revision = 0
 
@@ -250,7 +265,7 @@ final class PlayQueue {
     func next(after current: String, related: [VideoSummary], choose: (([VideoSummary]) -> VideoSummary?)? = nil) -> VideoSummary? {
         if let queued = items.first(where: { $0.id != current }) { return queued }
         if let listed = nextInList(after: current), listed.id != current || repeatsList { return listed }
-        guard autoplay else { return nil }
+        guard autoplays else { return nil }
         return choose?(related) ?? related.first { $0.id != current }
     }
 

@@ -300,7 +300,20 @@ struct WelcomeView: View {
                                    detail: "Playlists and channels are a tap away, from any page.", since: "0.44.0"), at: 0)
         }
         #endif
-        return withSiri + brought
+        return forFocus + withSiri + brought
+    }
+
+    private static var forFocus: [Feature] {
+        var new: [Feature] = []
+        #if os(iOS) || os(macOS)
+        new.append(Feature(symbol: "moon.fill", color: .indigo, title: "A KoTube for each Focus",
+                           detail: "In a Focus’s settings, add a KoTube filter. Choose a profile, and turn Shorts or Autoplay off.", since: "0.46.1"))
+        #endif
+        #if os(iOS)
+        new.append(Feature(symbol: "moon.zzz.fill", color: .metubeRed, title: "Sleep timer at a glance",
+                           detail: "The countdown shows on the Lock Screen, with more time a tap away.", since: "0.46.1"))
+        #endif
+        return new
     }
 
     /// What Siri can do with KoTube, by what each device's Siri has.
@@ -643,7 +656,7 @@ extension View {
 enum WhatsNew {
     static let seenKey = "whatsNew.seenVersion"
     /// The last version with something to tell (the newest `since` in the list).
-    static let introducedIn = "0.46.0"
+    static let introducedIn = "0.46.1"
     static var current: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? introducedIn }
 
     /// Not seen yet: an earlier version's (or no) record of it.

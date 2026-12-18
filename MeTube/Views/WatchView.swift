@@ -195,7 +195,7 @@ final class WatchModel {
     /// playing): the rest of Up Next comes along as that video's Up Next.
     func carryUpNext(to video: VideoSummary) {
         let queue = PlayQueue.shared
-        guard queue.autoplay, queue.isEmpty, queue.list == nil else { return }
+        guard queue.autoplays, queue.isEmpty, queue.list == nil else { return }
         let list = upNextList
         guard list.contains(where: { $0.id == video.id }) else { return }
         queue.carryUpNext(from: summary.id, to: video.id, shown: list)
@@ -1875,7 +1875,7 @@ struct WatchView: View {
                         .frame(minHeight: 30)
                         .contentShape(.rect)
                         .transition(.opacity)
-                } else if queue.autoplay, !model.upNextList.isEmpty {
+                } else if queue.autoplays, !model.upNextList.isEmpty {
                     Menu {
                         Button("Clear Up Next", systemImage: "trash", role: .destructive) {
                             withAnimation(.smooth) { queue.clearUpNext(playing: model.summary.id, shown: model.upNextList) }
@@ -1891,25 +1891,25 @@ struct WatchView: View {
                     .transition(.opacity)
                 }
                 // A small capsule, red while on: a full-size switch would outweigh the heading.
-                Button { withAnimation(.morph) { queue.autoplay.toggle() } } label: {
-                    Label("Autoplay", systemImage: queue.autoplay ? "play.circle.fill" : "play.circle")
+                Button { withAnimation(.morph) { queue.toggleAutoplay() } } label: {
+                    Label("Autoplay", systemImage: queue.autoplays ? "play.circle.fill" : "play.circle")
                         .contentTransition(.symbolEffect(.replace))
-                        .symbolEffect(.bounce, value: queue.autoplay)
+                        .symbolEffect(.bounce, value: queue.autoplays)
                         .font(.system(size: 13 * titleScale, weight: .semibold))
-                        .foregroundStyle(queue.autoplay ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
+                        .foregroundStyle(queue.autoplays ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
                         .padding(.horizontal, 12)
                         .frame(minHeight: 30)
-                        .glassCapsule(tint: queue.autoplay ? Color.metubeRed : nil)
+                        .glassCapsule(tint: queue.autoplays ? Color.metubeRed : nil)
                 }
                 .buttonStyle(.plain)
                 .fixedSize()
                 #if os(iOS)
-                .sensoryFeedback(.selection, trigger: queue.autoplay)
+                .sensoryFeedback(.selection, trigger: queue.autoplays)
                 #endif
                 #if os(macOS)
-                .help(queue.autoplay ? "Autoplay is on: the next video plays when this one ends" : "Autoplay is off")
+                .help(queue.autoplays ? "Autoplay is on: the next video plays when this one ends" : "Autoplay is off")
                 #endif
-                .accessibilityAddTraits(queue.autoplay ? .isSelected : [])
+                .accessibilityAddTraits(queue.autoplays ? .isSelected : [])
                 .accessibilityHint("Plays the next video when this one ends")
             }
             if !Connection.shared.isConnected, model.upNextList.isEmpty {
@@ -1918,11 +1918,11 @@ struct WatchView: View {
                     .foregroundStyle(.muted)
             } else if model.extras != nil {
                 // The one that will play when this ends is marked, while Autoplay is on.
-                let playsNext = queue.autoplay && queue.isEmpty && queue.list == nil ? model.upNext?.id : nil
+                let playsNext = queue.autoplays && queue.isEmpty && queue.list == nil ? model.upNext?.id : nil
                 let list = model.upNextList
                 ForEach(Array(list.enumerated()), id: \.element.id) { index, video in
                     let arrange = UpNextArrangement(
-                        isFirst: index == 0, isLast: index == list.count - 1, autoplays: queue.autoplay,
+                        isFirst: index == 0, isLast: index == list.count - 1, autoplays: queue.autoplays,
                         remove: { queue.removeFromUpNext(video.id, playing: model.summary.id, shown: list) },
                         move: { queue.moveInUpNext(video.id, to: $0 <= -2 ? 0 : index + $0, playing: model.summary.id, shown: list) },
                         drop: { dropped in

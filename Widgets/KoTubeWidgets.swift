@@ -19,6 +19,7 @@ struct KoTubeWidgets: WidgetBundle {
         PickForMeControl()
         #if os(iOS)
         DownloadLiveActivity()
+        SleepTimerLiveActivity()
         #endif
     }
 }
@@ -335,6 +336,56 @@ struct DownloadLiveActivity: Widget {
         case .downloading: state.percent
         case .paused: "Paused"
         case .finished: state.finished == 0 ? "Failed" : "Done"
+        }
+    }
+}
+
+// MARK: - Sleep timer Live Activity
+
+/// The sleep timer on the Lock Screen and in the Dynamic Island (see Shared/SleepTimerActivityViews.swift).
+/// Tapping it opens KoTube.
+struct SleepTimerLiveActivity: Widget {
+    var body: some WidgetConfiguration {
+        ActivityConfiguration(for: SleepTimerActivityAttributes.self) { context in
+            SleepTimerActivityLockScreen(state: context.state, isStale: context.isStale)
+        } dynamicIsland: { context in
+            let state = context.state
+            let interval = context.isStale ? nil : state.interval
+            return DynamicIsland {
+                DynamicIslandExpandedRegion(.leading) {
+                    SleepTimerActivityGlyph().frame(width: 44, height: 44).padding(.leading, 4).frame(maxHeight: .infinity)
+                }
+                DynamicIslandExpandedRegion(.trailing) {
+                    if let interval {
+                        SleepTimerActivityCountdown(interval: interval)
+                            .font(.title3.weight(.semibold)).foregroundStyle(koTubeRed)
+                            .frame(width: 96, alignment: .trailing).padding(.trailing, 4).frame(maxHeight: .infinity)
+                    }
+                }
+                DynamicIslandExpandedRegion(.center) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Sleep Timer").font(.headline).lineLimit(1)
+                        Text(context.isStale ? "KoTube has stopped playing" : state.endsAt == nil ? "Stops when this video ends" : "Stops playing")
+                            .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                DynamicIslandExpandedRegion(.bottom) {
+                    SleepTimerActivityButtons(isTimed: state.endsAt != nil && !context.isStale).padding(.top, 6)
+                }
+            } compactLeading: {
+                Image(systemName: "moon.zzz.fill").foregroundStyle(koTubeRed)
+            } compactTrailing: {
+                if let interval {
+                    SleepTimerActivityCountdown(interval: interval)
+                        .font(.caption.weight(.semibold)).foregroundStyle(koTubeRed).frame(maxWidth: 46)
+                } else {
+                    Text(context.isStale ? "Done" : "End").font(.caption.weight(.semibold)).foregroundStyle(koTubeRed)
+                }
+            } minimal: {
+                Image(systemName: "moon.zzz.fill").foregroundStyle(koTubeRed)
+            }
+            .keylineTint(koTubeRed)
         }
     }
 }

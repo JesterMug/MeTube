@@ -35,6 +35,18 @@ struct MeTubeApp: App {
         #if os(iOS) || os(macOS)
         // Control Center's controls open KoTube and act here (set before the first one can arrive).
         ControlActions.perform = { DeepLinkRouter.shared.open($0) }
+        // A Focus may have begun or ended while KoTube wasn't running.
+        KoTubeFocus.catchUp()
+        #endif
+        #if os(iOS)
+        // The sleep timer's Live Activity has two buttons, and they act here.
+        SleepTimerActions.extend = { SleepTimer.shared.extend(by: 15 * 60) }
+        SleepTimerActions.cancel = { SleepTimer.shared.set(.off) }
+        SleepTimerActivity.shared.sync()
+        #if DEBUG
+        // `--demo-sleep-timer 20`: a timer set as the app starts, to look at its Live Activity.
+        if let minutes = DemoLaunch.value("--demo-sleep-timer").flatMap(Int.init) { SleepTimer.shared.set(minutes > 0 ? .minutes(minutes) : .endOfVideo) }
+        #endif
         #endif
         #if os(iOS) || os(tvOS)
         // Plays with the silent switch on and keeps audio going in Picture in Picture.

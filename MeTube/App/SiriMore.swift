@@ -199,7 +199,7 @@ struct UpNextIntent: AppIntent {
         let playing = try playingVideo().summary
         let coming = SiriUpNext.read(after: playing.id)
         guard let first = coming.first else {
-            let dialog: IntentDialog = PlayQueue.shared.autoplay ? "Nothing is queued. Autoplay picks what comes next." : "Nothing is queued."
+            let dialog: IntentDialog = PlayQueue.shared.autoplays ? "Nothing is queued. Autoplay picks what comes next." : "Nothing is queued."
             return .result(dialog: dialog, snippetIntent: UpNextCardIntent())
         }
         let dialog: IntentDialog = coming.count == 1 ? "Next is “\(first.title)”." : "Next is “\(first.title)”, then \(coming.count - 1) more."

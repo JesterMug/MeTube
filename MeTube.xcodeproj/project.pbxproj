@@ -534,7 +534,7 @@
 				"KOTUBE_APP_GROUP[sdk=macosx*]" = U9WPST4RF7.dev.metube.app;
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
-				MARKETING_VERSION = 0.44.0;
+				MARKETING_VERSION = 0.45.0;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.metube.app;
 				PRODUCT_NAME = KoTube;
 				SDKROOT = auto;
@@ -572,7 +572,7 @@
 				"KOTUBE_APP_GROUP[sdk=macosx*]" = U9WPST4RF7.dev.metube.app;
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
-				MARKETING_VERSION = 0.44.0;
+				MARKETING_VERSION = 0.45.0;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.metube.app;
 				PRODUCT_NAME = KoTube;
 				SDKROOT = auto;
@@ -608,7 +608,7 @@
 					"@executable_path/../Frameworks",
 					"@executable_path/../../../../Frameworks",
 				);
-				MARKETING_VERSION = 0.44.0;
+				MARKETING_VERSION = 0.45.0;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.metube.app.widgets;
 				PRODUCT_NAME = KoTubeWidgets;
 				SDKROOT = auto;
@@ -645,7 +645,7 @@
 					"@executable_path/../Frameworks",
 					"@executable_path/../../../../Frameworks",
 				);
-				MARKETING_VERSION = 0.44.0;
+				MARKETING_VERSION = 0.45.0;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.metube.app.widgets;
 				PRODUCT_NAME = KoTubeWidgets;
 				SDKROOT = auto;
@@ -684,7 +684,7 @@
 					"@executable_path/../Frameworks",
 					"@executable_path/../../../../Frameworks",
 				);
-				MARKETING_VERSION = 0.44.0;
+				MARKETING_VERSION = 0.45.0;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.metube.app.enginedownloader;
 				PRODUCT_NAME = KoTubeEngineDownloader;
 				SDKROOT = auto;
@@ -723,7 +723,7 @@
 					"@executable_path/../Frameworks",
 					"@executable_path/../../../../Frameworks",
 				);
-				MARKETING_VERSION = 0.44.0;
+				MARKETING_VERSION = 0.45.0;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.metube.app.enginedownloader;
 				PRODUCT_NAME = KoTubeEngineDownloader;
 				SDKROOT = auto;
@@ -753,7 +753,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 0.44.0;
+				MARKETING_VERSION = 0.45.0;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.metube.app.topshelf;
 				PRODUCT_NAME = KoTubeTopShelf;
 				SDKROOT = appletvos;
@@ -780,7 +780,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 0.44.0;
+				MARKETING_VERSION = 0.45.0;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.metube.app.topshelf;
 				PRODUCT_NAME = KoTubeTopShelf;
 				SDKROOT = appletvos;
@@ -800,7 +800,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = U9WPST4RF7;
 				GENERATE_INFOPLIST_FILE = YES;
-				MARKETING_VERSION = 0.44.0;
+				MARKETING_VERSION = 0.45.0;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.metube.app.tests;
 				PRODUCT_NAME = KoTubeTests;
 				SDKROOT = iphoneos;
@@ -819,7 +819,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = U9WPST4RF7;
 				GENERATE_INFOPLIST_FILE = YES;
-				MARKETING_VERSION = 0.44.0;
+				MARKETING_VERSION = 0.45.0;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.metube.app.tests;
 				PRODUCT_NAME = KoTubeTests;
 				SDKROOT = iphoneos;

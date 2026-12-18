@@ -300,7 +300,40 @@ struct WelcomeView: View {
                                    detail: "Playlists and channels are a tap away, from any page.", since: "0.44.0"), at: 0)
         }
         #endif
-        return brought
+        return withSiri + brought
+    }
+
+    /// What Siri can do with KoTube, by what each device's Siri has.
+    private static var withSiri: [Feature] {
+        var siri: [Feature] = []
+        #if os(iOS) || os(tvOS)
+        if #available(iOS 27.3, tvOS 27.3, *) {
+            siri.append(Feature(symbol: "waveform", color: .purple, title: "Ask Siri to play",
+                                detail: "Ask for a video, the latest from a channel, or just something to watch.", since: "0.46.0"))
+        }
+        #endif
+        #if os(iOS) || os(macOS)
+        siri.append(Feature(symbol: "music.note", color: .pink, title: "Music by asking",
+                            detail: "Ask Siri for a song or a playlist. Songs play as sound alone.", since: "0.46.0"))
+        if #available(iOS 27.3, macOS 27.3, *) {
+            siri += [
+                Feature(symbol: "sparkles", color: .indigo, title: "Siri does more here",
+                        detail: "Queue a video, jump to a chapter, save, like or download a whole playlist, just by asking.", since: "0.46.0"),
+                Feature(symbol: "hand.point.up.left.fill", color: .orange, title: "The one on screen",
+                        detail: "Say “add the second one to Watch Later” about the videos you can see.", since: "0.46.0"),
+                Feature(symbol: "rectangle.on.rectangle.angled", color: .teal, title: "Answers you can tap",
+                        detail: "Siri shows what’s playing, what’s next and your sleep timer, with buttons. Ask it to undo a change.", since: "0.46.0"),
+            ]
+        }
+        #endif
+        #if os(iOS)
+        // Visual Intelligence is on the devices Apple Intelligence is on.
+        if AppleIntelligence.isReady {
+            siri.append(Feature(symbol: "camera.viewfinder", color: .green, title: "Look it up with the camera",
+                                detail: "Visual Intelligence finds videos of yours that fit what it sees.", since: "0.46.0"))
+        }
+        #endif
+        return siri
     }
 
     /// What's new to someone whose last list was for version `seen` (nil: never saw one).
@@ -610,7 +643,7 @@ extension View {
 enum WhatsNew {
     static let seenKey = "whatsNew.seenVersion"
     /// The last version with something to tell (the newest `since` in the list).
-    static let introducedIn = "0.44.0"
+    static let introducedIn = "0.46.0"
     static var current: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? introducedIn }
 
     /// Not seen yet: an earlier version's (or no) record of it.

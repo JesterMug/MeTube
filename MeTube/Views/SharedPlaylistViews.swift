@@ -372,7 +372,7 @@ struct SharedPlaylistRows: View {
                         HStack(spacing: 14) {
                             Group {
                                 if let newest = list.items.first {
-                                    VideoThumbnail(video: newest.summary, cornerRadius: 12, showsDuration: false)
+                                    VideoThumbnail(video: newest.summary, cornerRadius: 12, showsDuration: false, namesVideo: false)
                                 } else {
                                     RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.quaternary)
                                         .aspectRatio(16 / 9, contentMode: .fit)
@@ -388,6 +388,7 @@ struct SharedPlaylistRows: View {
                             Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
                         }
                         .contentShape(.rect)
+                        .onScreenItem(playlist: list.id)
                     }
                     #if os(tvOS)
                     .buttonStyle(.tvRow)

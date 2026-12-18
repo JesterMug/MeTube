@@ -2,6 +2,15 @@
 
 What each version of KoTube brought, as told in the app's What's New. Fixes and smaller changes are in the commit history.
 
+## 0.46.0
+
+- **Ask Siri to play.** On iPhone, iPad and Apple TV, ask for a video, the latest from a channel, or just something to watch.
+- **Music by asking.** On iPhone, iPad and Mac, ask Siri for a song or a playlist. Songs play as sound alone.
+- **Siri does more here.** Queue a video, jump to a chapter, save, like or download a whole playlist, just by asking.
+- **The one on screen.** Say “add the second one to Watch Later” about the videos you can see.
+- **Answers you can tap.** Siri shows what’s playing, what’s next and your sleep timer, with buttons. Ask it to undo a change.
+- **Look it up with the camera.** On iPhone and iPad, Visual Intelligence finds videos of yours that fit what it sees.
+
 ## 0.44.0
 
 - **Everything that's up next.** Scroll through your whole queue or playlist while it plays.

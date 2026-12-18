@@ -143,14 +143,19 @@ struct GoToTimeIntent: AppIntent {
 
 /// Which chapter was meant by what was said.
 enum SiriChapters {
+    private static let nextWords = ["next", "next chapter", "the next chapter", "skip chapter"]
+    private static let previousWords = ["previous", "previous chapter", "the previous chapter", "back a chapter"]
+    private static let firstWords = ["first", "first chapter", "the first chapter", "start"]
+    private static let lastWords = ["last", "last chapter", "the last chapter", "final chapter", "the final chapter"]
+
     static func find(_ asked: String, in chapters: [Chapter], at position: Double) -> Chapter? {
         guard !chapters.isEmpty else { return nil }
         let words = asked.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         let now = chapters.lastIndex { $0.start <= position + 0.5 } ?? 0
-        if ["next", "next chapter", "the next chapter", "skip chapter"].contains(words) { return now + 1 < chapters.count ? chapters[now + 1] : nil }
-        if ["previous", "previous chapter", "the previous chapter", "back a chapter"].contains(words) { return now > 0 ? chapters[now - 1] : chapters[0] }
-        if ["first", "first chapter", "the first chapter", "start"].contains(words) { return chapters[0] }
-        if ["last", "last chapter", "the last chapter", "final chapter", "the final chapter"].contains(words) { return chapters[chapters.count - 1] }
+        if nextWords.contains(words) { return now + 1 < chapters.count ? chapters[now + 1] : nil }
+        if previousWords.contains(words) { return now > 0 ? chapters[now - 1] : chapters[0] }
+        if firstWords.contains(words) { return chapters[0] }
+        if lastWords.contains(words) { return chapters[chapters.count - 1] }
         let heard = SiriSearch.squeezed(words)
         guard !heard.isEmpty else { return nil }
         // A title that is exactly what was said comes before a number ("10" can be a chapter's name).
@@ -159,7 +164,23 @@ enum SiriChapters {
         if let number = Int(words.replacing("chapter", with: "").trimmingCharacters(in: .whitespaces)), (1...chapters.count).contains(number) {
             return chapters[number - 1]
         }
-        return chapters.first { SiriSearch.squeezed($0.title).contains(heard) }
+        return titled(asked, in: chapters).first
+    }
+
+    /// The chapters with what was said in their titles. More than one: which is worth asking.
+    static func titled(_ asked: String, in chapters: [Chapter]) -> [Chapter] {
+        let heard = SiriSearch.squeezed(asked.lowercased())
+        guard !heard.isEmpty else { return [] }
+        return chapters.filter { SiriSearch.squeezed($0.title).contains(heard) }
+    }
+
+    /// True when the words name one chapter outright: "next", a number, or a whole title.
+    static func isExact(_ asked: String, in chapters: [Chapter]) -> Bool {
+        let words = asked.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        if (nextWords + previousWords + firstWords + lastWords).contains(words) { return true }
+        if Int(words.replacing("chapter", with: "").trimmingCharacters(in: .whitespaces)) != nil { return true }
+        let heard = SiriSearch.squeezed(words)
+        return chapters.contains { SiriSearch.squeezed($0.title) == heard }
     }
 }
 
@@ -177,7 +198,14 @@ struct GoToChapterIntent: AppIntent {
         let player = try playingVideo().player
         let chapters = (player as? PlaybackSession)?.chapters ?? []
         guard !chapters.isEmpty else { throw SiriActionError.noChapters }
-        guard let found = SiriChapters.find(chapter, in: chapters, at: player.currentPosition) else { throw SiriActionError.chapterNotFound }
+        guard var found = SiriChapters.find(chapter, in: chapters, at: player.currentPosition) else { throw SiriActionError.chapterNotFound }
+        // A few chapters have those words in their titles: asked which, not guessed.
+        let several = SiriChapters.isExact(chapter, in: chapters) ? [] : SiriChapters.titled(chapter, in: chapters)
+        if SiriContext.talksToSystem, (2...4).contains(several.count) {
+            let options = several.map { IntentChoiceOption(title: "\($0.title)") }
+            let chosen = try await requestChoice(between: options + [.cancel], dialog: "Which chapter?")
+            if let place = options.firstIndex(of: chosen) { found = several[place] }
+        }
         player.move(to: found.start)
         return .result(dialog: "“\(found.title)”.")
     }
@@ -242,7 +270,7 @@ struct CancelSleepTimerIntent: AppIntent {
 
 // MARK: - Keep
 
-struct AddVideoToPlaylistIntent: AppIntent {
+struct AddVideoToPlaylistIntent: AppIntent, UndoableIntent {
     static let title: LocalizedStringResource = "Add a Video to a Playlist"
     static let description = IntentDescription("Adds a video to one of your playlists in KoTube. Watch Later and Liked Videos are playlists too.")
     static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
@@ -256,7 +284,12 @@ struct AddVideoToPlaylistIntent: AppIntent {
         let video = try await subject(video)
         let context = LibraryStore.shared.mainContext
         switch LibraryActions.add(video, toList: playlist.id, in: context) {
-        case .done: return .result(dialog: "Added “\(video.title)” to \(playlist.name).")
+        case .done:
+            let list = playlist.id
+            SiriUndo.shared.register(with: undoManager, named: "Add to \(playlist.name)") {
+                _ = LibraryActions.remove(video.id, fromList: list, in: LibraryStore.shared.mainContext)
+            }
+            return .result(dialog: "Added “\(video.title)” to \(playlist.name).")
         case .alreadySo: return .result(dialog: "“\(video.title)” is already in \(playlist.name).")
         case .gone: throw SiriActionError.playlistGone
         case .notAllowed: throw SiriActionError.cannotEdit
@@ -264,7 +297,7 @@ struct AddVideoToPlaylistIntent: AppIntent {
     }
 }
 
-struct RemoveVideoFromPlaylistIntent: AppIntent {
+struct RemoveVideoFromPlaylistIntent: AppIntent, UndoableIntent {
     static let title: LocalizedStringResource = "Remove a Video from a Playlist"
     static let description = IntentDescription("Takes a video out of one of your playlists in KoTube. The video itself and your history are not touched.")
     static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
@@ -277,8 +310,14 @@ struct RemoveVideoFromPlaylistIntent: AppIntent {
     @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
         let video = try await subject(video)
         let context = LibraryStore.shared.mainContext
+        let place = LibraryActions.whenAdded(video.id, toList: playlist.id, in: context)
         switch LibraryActions.remove(video.id, fromList: playlist.id, in: context) {
-        case .done: return .result(dialog: "Removed “\(video.title)” from \(playlist.name).")
+        case .done:
+            let list = playlist.id
+            SiriUndo.shared.register(with: undoManager, named: "Remove from \(playlist.name)") {
+                LibraryActions.putBack(video, inList: list, addedAt: place, in: LibraryStore.shared.mainContext)
+            }
+            return .result(dialog: "Removed “\(video.title)” from \(playlist.name).")
         case .alreadySo: return .result(dialog: "“\(video.title)” isn’t in \(playlist.name).")
         case .gone: throw SiriActionError.playlistGone
         case .notAllowed: throw SiriActionError.cannotEdit
@@ -286,7 +325,7 @@ struct RemoveVideoFromPlaylistIntent: AppIntent {
     }
 }
 
-struct CreatePlaylistIntent: AppIntent {
+struct CreatePlaylistIntent: AppIntent, UndoableIntent {
     static let title: LocalizedStringResource = "Make a New Playlist"
     static let description = IntentDescription("Makes a new, empty playlist in KoTube and returns it, ready to have videos added.")
     static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
@@ -299,15 +338,37 @@ struct CreatePlaylistIntent: AppIntent {
         let context = LibraryStore.shared.mainContext
         let wanted = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !wanted.isEmpty else { return .result(value: nil, dialog: "A playlist needs a name.") }
-        guard let list = LibraryActions.makePlaylist(named: wanted, in: context) else {
-            return .result(value: nil, dialog: "You already have a playlist called \(wanted).")
+        var made = LibraryActions.makePlaylist(named: wanted, in: context)
+        if made == nil {
+            // The name is taken. Asked what to do: use the one there is, or make another beside it.
+            guard SiriContext.talksToSystem, let spare = LibraryActions.spareName(for: wanted, in: context) else {
+                return .result(value: nil, dialog: "You already have a playlist called \(wanted).")
+            }
+            let existing = try await PlaylistEntityQuery().suggestedEntities().first { $0.name.compare(wanted, options: .caseInsensitive) == .orderedSame }
+            let use = IntentChoiceOption(title: "Use \(existing?.name ?? wanted)")
+            let another = IntentChoiceOption(title: "Make \(spare)")
+            let chosen = try await requestChoice(between: [use, another, .cancel], dialog: "You already have a playlist called \(wanted).")
+            if chosen == use {
+                guard let existing else { return .result(value: nil, dialog: "You already have a playlist called \(wanted).") }
+                return .result(value: existing, dialog: "Using \(existing.name).")
+            }
+            made = LibraryActions.makePlaylist(named: spare, in: context)
         }
+        guard let list = made else { return .result(value: nil, dialog: "You already have a playlist called \(wanted).") }
         KoTubeShortcuts.namesMayHaveChanged()
+        let newId = list.playlistId
+        SiriUndo.shared.register(with: undoManager, named: "Make \(list.name)") {
+            // Only while it's still empty: nothing added since is thrown away.
+            let context = LibraryStore.shared.mainContext
+            guard let list = context.playlist(newId), context.items(in: newId).isEmpty else { return }
+            context.deletePlaylist(list)
+            KoTubeShortcuts.namesMayHaveChanged()
+        }
         return .result(value: PlaylistEntity(id: list.playlistId, name: list.name, count: 0), dialog: "Made the playlist \(list.name).")
     }
 }
 
-struct SetLikedIntent: AppIntent {
+struct SetLikedIntent: AppIntent, UndoableIntent {
     static let title: LocalizedStringResource = "Like or Unlike a Video"
     static let description = IntentDescription("Adds a video to your Liked Videos in KoTube, or takes it out.")
     static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
@@ -319,7 +380,18 @@ struct SetLikedIntent: AppIntent {
 
     @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
         let video = try await subject(video)
-        LibraryActions.setLiked(isLiked, video, in: LibraryStore.shared.mainContext)
+        let context = LibraryStore.shared.mainContext
+        let was = context.isLiked(video.id)
+        let place = LibraryActions.whenAdded(video.id, toList: Playlist.likedId, in: context)
+        LibraryActions.setLiked(isLiked, video, in: context)
+        if was != isLiked {
+            SiriUndo.shared.register(with: undoManager, named: isLiked ? "Like" : "Unlike") {
+                let context = LibraryStore.shared.mainContext
+                // Liked again where it was among your Liked Videos.
+                if was { LibraryActions.putBack(video, inList: Playlist.likedId, addedAt: place, in: context) }
+                else { LibraryActions.setLiked(false, video, in: context) }
+            }
+        }
         return .result(dialog: isLiked ? "Liked “\(video.title)”." : "“\(video.title)” is no longer liked.")
     }
 }
@@ -352,7 +424,7 @@ enum SiriDownloads {
 
 // MARK: - Channels
 
-struct SubscribeToPlayingChannelIntent: AppIntent {
+struct SubscribeToPlayingChannelIntent: AppIntent, UndoableIntent {
     static let title: LocalizedStringResource = "Subscribe to This Channel"
     static let description = IntentDescription("Follows the channel of the video playing in KoTube, so its new videos show on Home.")
     static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
@@ -361,12 +433,17 @@ struct SubscribeToPlayingChannelIntent: AppIntent {
         let video = try playingVideo().summary
         guard let channelId = video.channelId, let name = video.author, !name.isEmpty else { throw SiriActionError.channelUnknown }
         let changed = LibraryActions.setSubscribed(true, channelId: channelId, name: name, in: LibraryStore.shared.mainContext)
-        if changed { KoTubeShortcuts.namesMayHaveChanged() }
+        if changed {
+            KoTubeShortcuts.namesMayHaveChanged()
+            SiriUndo.shared.register(with: undoManager, named: "Subscribe to \(name)") {
+                LibraryActions.setSubscribed(false, channelId: channelId, name: name, in: LibraryStore.shared.mainContext)
+            }
+        }
         return .result(dialog: changed ? "Subscribed to \(name)." : "You already follow \(name).")
     }
 }
 
-struct UnsubscribeIntent: AppIntent {
+struct UnsubscribeIntent: AppIntent, UndoableIntent {
     static let title: LocalizedStringResource = "Unsubscribe from a Channel"
     static let description = IntentDescription("Stops following a channel in KoTube. It asks first. Your history and playlists keep its videos.")
     static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
@@ -379,8 +456,14 @@ struct UnsubscribeIntent: AppIntent {
         let context = LibraryStore.shared.mainContext
         guard LibraryActions.isSubscribed(to: channel.id, in: context) else { return .result(dialog: "You don’t follow \(channel.name).") }
         try await requestConfirmation(dialog: "Unsubscribe from \(channel.name)?")
+        let before = LibraryActions.subscription(to: channel.id, in: context)
+        let (id, name, avatar, since, origin) = (channel.id, before?.name ?? channel.name, before?.avatarURL, before?.subscribedAt, before?.origin)
         LibraryActions.setSubscribed(false, channelId: channel.id, name: channel.name, in: context)
         KoTubeShortcuts.namesMayHaveChanged()
+        SiriUndo.shared.register(with: undoManager, named: "Unsubscribe from \(name)") {
+            LibraryActions.followAgain(channelId: id, name: name, avatarURL: avatar, since: since, origin: origin, in: LibraryStore.shared.mainContext)
+            KoTubeShortcuts.namesMayHaveChanged()
+        }
         return .result(dialog: "Unsubscribed from \(channel.name).")
     }
 }
@@ -433,7 +516,7 @@ struct ChannelGroupQuery: EntityStringQuery {
     @MainActor func suggestedEntities() async throws -> [ChannelGroupEntity] { all() }
 }
 
-struct SetChannelInGroupIntent: AppIntent {
+struct SetChannelInGroupIntent: AppIntent, UndoableIntent {
     static let title: LocalizedStringResource = "Put a Channel in a Group"
     static let description = IntentDescription("Adds a channel you follow to one of your channel groups in KoTube, or takes it out. Groups filter the videos on Home.")
     static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
@@ -452,6 +535,13 @@ struct SetChannelInGroupIntent: AppIntent {
         }
         context.setChannel(channel.id, in: found, to: isIn)
         context.saveOrLog()
+        let (channelId, groupId, was) = (channel.id, group.id, !isIn)
+        SiriUndo.shared.register(with: undoManager, named: isIn ? "Add to \(group.name)" : "Remove from \(group.name)") {
+            guard let group = ChannelGroupQuery.groups().first(where: { $0.groupId == groupId }) else { return }
+            let context = LibraryStore.shared.mainContext
+            context.setChannel(channelId, in: group, to: was)
+            context.saveOrLog()
+        }
         return .result(dialog: isIn ? "Added \(channel.name) to \(group.name)." : "Took \(channel.name) out of \(group.name).")
     }
 }
@@ -533,11 +623,12 @@ struct OpenPageIntent: AppIntent {
 // Siri may call one of these when KoTube is named or in front. Once an app has any tool, Siri no
 // longer listens for its set phrases (`KoTubeShortcuts`), so every one of those phrases has a tool here
 // that does the same. The phrases stay for Spotlight, the Shortcuts app and the Action button.
-// The build allows 40 tools and stops at 41. Open Recap is not one: Open a Page opens Recap.
+// The build allows 40 tools and stops at 41. So a few actions with a twin are left out: Open Recap
+// (Open a Page opens it), Play Liked Videos (Play Playlist plays it), and saving or liking the playing
+// video (Add a Video to a Playlist and Like or Unlike a Video do both with no video named).
 #if compiler(>=6.4.4) && (os(iOS) || os(macOS))
 @available(iOS 27.3, macOS 27.3, *) extension ContinueWatchingIntent: ToolIntent {}
 @available(iOS 27.3, macOS 27.3, *) extension PlayWatchLaterIntent: ToolIntent {}
-@available(iOS 27.3, macOS 27.3, *) extension PlayLikedIntent: ToolIntent {}
 @available(iOS 27.3, macOS 27.3, *) extension PickForMeIntent: ToolIntent {}
 @available(iOS 27.3, macOS 27.3, *) extension SearchVideosIntent: ToolIntent {}
 @available(iOS 27.3, macOS 27.3, *) extension PlayVideoIntent: ToolIntent {}
@@ -547,8 +638,6 @@ struct OpenPageIntent: AppIntent {
 @available(iOS 27.3, macOS 27.3, *) extension OpenPlaylistIntent: ToolIntent {}
 @available(iOS 27.3, macOS 27.3, *) extension OpenChannelIntent: ToolIntent {}
 @available(iOS 27.3, macOS 27.3, *) extension WhatIsPlayingIntent: ToolIntent {}
-@available(iOS 27.3, macOS 27.3, *) extension SaveCurrentVideoIntent: ToolIntent {}
-@available(iOS 27.3, macOS 27.3, *) extension LikeCurrentVideoIntent: ToolIntent {}
 @available(iOS 27.3, macOS 27.3, *) extension PlayPauseIntent: ToolIntent {}
 @available(iOS 27.3, macOS 27.3, *) extension SkipIntent: ToolIntent {}
 @available(iOS 27.3, macOS 27.3, *) extension SetSpeedIntent: ToolIntent {}
@@ -575,4 +664,7 @@ struct OpenPageIntent: AppIntent {
 @available(iOS 27.3, macOS 27.3, *) extension SetChannelInGroupIntent: ToolIntent {}
 @available(iOS 27.3, macOS 27.3, *) extension RecapSummaryIntent: ToolIntent {}
 @available(iOS 27.3, macOS 27.3, *) extension OpenPageIntent: ToolIntent {}
+@available(iOS 27.3, macOS 27.3, *) extension UpNextIntent: ToolIntent {}
+@available(iOS 27.3, macOS 27.3, *) extension NextVideoIntent: ToolIntent {}
+@available(iOS 27.3, macOS 27.3, *) extension DownloadPlaylistIntent: ToolIntent {}
 #endif

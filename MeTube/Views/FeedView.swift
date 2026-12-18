@@ -1180,7 +1180,7 @@ struct ChannelStrip: View {
                 ForEach(ordered) { sub in
                     NavigationLink(value: Route.channel(id: sub.channelId, name: sub.name)) {
                         VStack(spacing: 8) {
-                            AvatarView(url: sub.avatarURL, name: sub.name, size: size - 14)
+                            AvatarView(url: sub.avatarURL, name: sub.name, size: size - 14).onScreenItem(channel: sub.channelId)
                                 .padding(4)
                                 .overlay {
                                     Circle().strokeBorder(fresh.contains(sub.channelId)

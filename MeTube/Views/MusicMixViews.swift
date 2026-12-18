@@ -71,6 +71,7 @@ struct MixTile: View {
                 // The covers rise behind the front one within the same square as a song's.
                 CoverDrawer(tracks: mix.tracks, side: side * 0.86, rise: side * 0.14)
                     .frame(width: side, height: side)
+                    .onScreenItem(playlist: mix.playlistId)
                 Text(mix.title).font(.subheadline.weight(.semibold)).lineLimit(1)
                 Text(mix.reason).font(.footnote).foregroundStyle(.muted).lineLimit(1)
             }

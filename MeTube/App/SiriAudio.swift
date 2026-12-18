@@ -139,6 +139,9 @@ struct SiriPlaylist {
         curatedForMe = false
     }
 
+    /// Shared with other people: the system can ask before a change that they would see.
+    var ownership: EntityOwnership { id.hasPrefix(SharedPlaylist.idPrefix) ? .shared : [] }
+
     struct PlaylistQuery: EntityStringQuery {
         @MainActor func entities(for identifiers: [SiriPlaylist.ID]) async throws -> [SiriPlaylist] {
             try await PlaylistEntityQuery().entities(for: identifiers).map(SiriPlaylist.init)
@@ -151,6 +154,8 @@ struct SiriPlaylist {
         }
     }
 }
+
+extension SiriPlaylist: OwnershipProvidingEntity {}
 
 // MARK: - Finding
 

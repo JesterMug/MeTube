@@ -56,6 +56,20 @@ final class SleepTimer {
         }
     }
 
+    /// Makes a timed stop come later, by exactly this much. Four hours from now at most, as when it is set.
+    func extend(by seconds: TimeInterval) {
+        guard case .minutes = mode, let endsAt else { return }
+        let end = min(endsAt.addingTimeInterval(seconds), Date.now.addingTimeInterval(240 * 60))
+        task?.cancel()
+        self.endsAt = end
+        length = max(length, end.timeIntervalSinceNow)
+        task = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(max(0, end.timeIntervalSinceNow)))
+            guard !Task.isCancelled else { return }
+            await self?.fire()
+        }
+    }
+
     /// Called when a video reaches its end: true when the timer was waiting for that, and playback
     /// should stop here instead of going on to the next video.
     func stopsAtEndOfVideo() -> Bool {

@@ -202,15 +202,26 @@ struct SetSleepTimerIntent: AppIntent {
         Summary("Stop playing after \(\.$minutes) minutes")
     }
 
+    @MainActor private var said: IntentDialog {
+        // Set either way (a shortcut may set it and then start a playlist), and said as it is.
+        NowPlaying.shared.playing == nil ? "Nothing is playing yet. Whatever plays will stop \(minutes) minutes from now."
+            : "KoTube will stop playing in \(minutes) minutes."
+    }
+
+    #if os(tvOS)
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
         SleepTimer.shared.set(.minutes(minutes))
-        // Set either way (a shortcut may set it and then start a playlist), and said as it is.
-        guard NowPlaying.shared.playing != nil else {
-            return .result(dialog: "Nothing is playing yet. Whatever plays will stop \(minutes) minutes from now.")
-        }
-        return .result(dialog: "KoTube will stop playing in \(minutes) minutes.")
+        return .result(dialog: said)
     }
+    #else
+    /// With a card that counts down, and can add time or turn it off.
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog & ShowsSnippetIntent {
+        SleepTimer.shared.set(.minutes(minutes))
+        return .result(dialog: said, snippetIntent: SleepTimerCardIntent())
+    }
+    #endif
 }
 
 // MARK: - Things Siri can name
@@ -246,6 +257,17 @@ struct PlaylistEntityQuery: EntityStringQuery {
     @MainActor func entities(matching string: String) async throws -> [PlaylistEntity] { all().filter { $0.name.localizedStandardContains(string) } }
     @MainActor func suggestedEntities() async throws -> [PlaylistEntity] { all() }
 }
+
+/// A playlist shared with other people says so, so the system can ask before a change that they would see.
+extension PlaylistEntity: OwnershipProvidingEntity {
+    var ownership: EntityOwnership { id.hasPrefix(SharedPlaylist.idPrefix) ? .shared : [] }
+}
+
+// A video's, a playlist's and a channel's ID is the same on every device of yours (YouTube's own, or
+// one iCloud carries), so something named on one device means the same thing on another.
+extension VideoEntity: SyncableEntity {}
+extension PlaylistEntity: SyncableEntity {}
+extension ChannelEntity: SyncableEntity {}
 
 /// A channel you're subscribed to.
 struct ChannelEntity: AppEntity {
@@ -393,6 +415,7 @@ struct WhatIsPlayingIntent: AppIntent {
     static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
     static let description = IntentDescription("Says which video is playing in KoTube.")
 
+    #if os(tvOS)
     @MainActor func perform() async throws -> some IntentResult & ProvidesDialog & ShowsSnippetView {
         let playing = try playingVideo()
         let by = playing.summary.author.map { " by \($0)" } ?? ""
@@ -400,6 +423,14 @@ struct WhatIsPlayingIntent: AppIntent {
         return .result(dialog: "\(playing.summary.title)\(by).",
                        view: SiriCard(symbol: "play.tv.fill", headline: playing.summary.title, detail: playing.summary.author, footnote: place))
     }
+    #else
+    /// With a card that has Play, Next and Like on it, and shows the change after each.
+    @MainActor func perform() async throws -> some IntentResult & ProvidesDialog & ShowsSnippetIntent {
+        let playing = try playingVideo()
+        let by = playing.summary.author.map { " by \($0)" } ?? ""
+        return .result(dialog: "\(playing.summary.title)\(by).", snippetIntent: NowPlayingCardIntent())
+    }
+    #endif
 }
 
 struct SaveCurrentVideoIntent: AppIntent {
@@ -480,12 +511,14 @@ struct WatchTimeIntent: AppIntent {
 
     @MainActor func perform() async throws -> some IntentResult & ProvidesDialog & ReturnsValue<Double> & ShowsSnippetView {
         // Read on the background worker: a year's viewings is thousands of rows.
-        let (seconds, videos) = await LibraryMaintenance.background().watchTime(profile: Profiles.currentId, since: period.start)
+        let worker = await LibraryMaintenance.background()
+        let (seconds, videos) = await worker.watchTime(profile: Profiles.currentId, since: period.start)
+        let days = await worker.watchDays(profile: Profiles.currentId)
         let time = seconds >= 60 ? RecapFormat.duration(seconds) : "under a minute"
         let dialog: IntentDialog = videos == 0 ? "Nothing yet \(period.phrase)." : "\(time) \(period.phrase), across \(videoCount(videos))."
         return .result(value: seconds / 60, dialog: dialog,
-                       view: SiriCard(symbol: "clock.arrow.circlepath", headline: videos == 0 ? "Nothing yet" : time,
-                                      detail: "Watched \(period.phrase)", footnote: videos == 0 ? nil : videoCount(videos)))
+                       view: WatchTimeCard(headline: videos == 0 ? "Nothing yet" : time, detail: "Watched \(period.phrase)",
+                                           footnote: videos == 0 ? nil : videoCount(videos), days: days))
     }
 }
 
@@ -564,6 +597,60 @@ extension LibraryMaintenance {
         descriptor.propertiesToFetch = [\.sessionId, \.videoId, \.seconds, \.kind]
         let unique = LibraryMaintenance.counted((try? modelContext.fetch(descriptor)) ?? [])
         return (unique.reduce(0) { $0 + max(0, $1.seconds) }, Set(unique.map(\.videoId)).count)
+    }
+}
+
+extension LibraryMaintenance {
+    /// Time watched on each of the last seven days, oldest first, today last.
+    func watchDays(profile: String, now: Date = .now) -> [(day: Date, seconds: Double)] {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: now)
+        guard let start = calendar.date(byAdding: .day, value: -6, to: today) else { return [] }
+        var descriptor = FetchDescriptor<WatchSession>(predicate: #Predicate { $0.profileId == profile && $0.startedAt >= start })
+        descriptor.propertiesToFetch = [\.sessionId, \.videoId, \.seconds, \.kind, \.startedAt]
+        var totals: [Date: Double] = [:]
+        for session in LibraryMaintenance.counted((try? modelContext.fetch(descriptor)) ?? []) {
+            totals[calendar.startOfDay(for: session.startedAt), default: 0] += max(0, session.seconds)
+        }
+        return (0..<7).compactMap { offset in
+            calendar.date(byAdding: .day, value: offset, to: start).map(calendar.startOfDay(for:)).map { (day: $0, seconds: totals[$0] ?? 0) }
+        }
+    }
+}
+
+/// The watch time answer's card: the total, and a bar for each of the last seven days.
+struct WatchTimeCard: View {
+    let headline: String
+    let detail: String
+    var footnote: String? = nil
+    let days: [(day: Date, seconds: Double)]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            SiriCard(symbol: "clock.arrow.circlepath", headline: headline, detail: detail, footnote: footnote)
+            let most = days.map(\.seconds).max() ?? 0
+            if most >= 60 {
+                HStack(alignment: .bottom, spacing: 8) {
+                    ForEach(days, id: \.day) { day in
+                        VStack(spacing: 4) {
+                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                .fill(Color(red: 1.0, green: 0.27, blue: 0.23).opacity(day.seconds > 0 ? 1 : 0.2))
+                                .frame(height: max(3, 44 * day.seconds / most))
+                            Text(day.day, format: .dateTime.weekday(.narrow)).font(.caption2).foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(Text(day.day, format: .dateTime.weekday(.wide)))
+                        .accessibilityValue(day.seconds >= 60 ? RecapFormat.duration(day.seconds) : "Nothing")
+                    }
+                }
+                .frame(height: 64, alignment: .bottom)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 14)
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("The last seven days")
+            }
+        }
     }
 }
 

@@ -233,6 +233,8 @@ struct VideoThumbnail: View {
     var maxPixels = VideoThumbnail.fullWidth
     /// A still from the video near this point (0…1) instead of its thumbnail (Continue Watching).
     var stillAt: Double? = nil
+    /// False where the picture stands for something else (a playlist's cover): that thing is named instead.
+    var namesVideo = true
 
     #if os(tvOS)
     static let fullWidth = 1000
@@ -281,6 +283,8 @@ struct VideoThumbnail: View {
             #if !os(tvOS)
             .overlay(alignment: .topTrailing) { DownloadedBadge(id: video.id) }
             #endif
+            // Every card and row draws this, so here is where a video in a list is named to Siri.
+            .onScreenItem(video: namesVideo ? video.id : "")
             // Found private or removed when it was opened: dimmed, and said so in the corner.
             .overlay(alignment: .topLeading) { UnavailableBadge(videoId: video.id, small: maxPixels < 300) }
             .overlay(alignment: .bottomTrailing) {

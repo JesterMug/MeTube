@@ -55,6 +55,24 @@ extension View {
     }
 }
 
+extension View {
+    /// One of several things on a page (a card in a row, a line in a list): named to the system, so
+    /// "the second one" or "add that to Watch Later" has something to mean. The page's main thing is
+    /// named with `onScreen`.
+    @ViewBuilder func onScreenItem(video id: String) -> some View {
+        if SiriContext.talksToSystem, !id.isEmpty { appEntityIdentifier(SiriContext.videoIdentifier(id)) } else { self }
+    }
+
+    @ViewBuilder func onScreenItem(playlist id: String) -> some View {
+        if SiriContext.talksToSystem, !id.isEmpty { appEntityIdentifier(EntityIdentifier(for: PlaylistEntity.self, identifier: id)) } else { self }
+    }
+
+    /// Channels you follow only: those are the ones Siri can look up.
+    @ViewBuilder func onScreenItem(channel id: String) -> some View {
+        if SiriContext.talksToSystem, !id.isEmpty { appEntityIdentifier(EntityIdentifier(for: ChannelEntity.self, identifier: id)) } else { self }
+    }
+}
+
 enum SiriContext {
     /// Whether the app tells the system what's on screen and what was done (Siri, Spotlight, shortcut
     /// names). Not in the simulator: its App Intents services fail an entitlement check on every such
@@ -177,6 +195,7 @@ enum SiriLearning {
         let intent = PlayPlaylistIntent()
         intent.playlist = PlaylistEntity(id: id, name: name, count: count)
         Task { _ = try? await IntentDonationManager.shared.donate(intent: intent) }
+        SiriRelevance.playing(playlist: PlaylistEntity(id: id, name: name, count: count))
     }
 
     /// The video most recently watched, taken up again.
@@ -284,6 +303,28 @@ extension PlaylistEntity: Transferable {
     }
 }
 
+// The system can ask for Spotlight's copy to be made again, all of it or some of it.
+extension VideoEntityQuery: IndexedEntityQuery {
+    func reindexEntities(for identifiers: [String], indexDescription: CSSearchableIndexDescription) async throws {
+        await LibraryIndex.reindex(identifiers, with: self)
+    }
+    func reindexAllEntities(indexDescription: CSSearchableIndexDescription) async throws { await LibraryIndex.refillWhenAsked() }
+}
+
+extension PlaylistEntityQuery: IndexedEntityQuery {
+    func reindexEntities(for identifiers: [String], indexDescription: CSSearchableIndexDescription) async throws {
+        await LibraryIndex.reindex(identifiers, with: self)
+    }
+    func reindexAllEntities(indexDescription: CSSearchableIndexDescription) async throws { await LibraryIndex.refillWhenAsked() }
+}
+
+extension ChannelEntityQuery: IndexedEntityQuery {
+    func reindexEntities(for identifiers: [String], indexDescription: CSSearchableIndexDescription) async throws {
+        await LibraryIndex.reindex(identifiers, with: self)
+    }
+    func reindexAllEntities(indexDescription: CSSearchableIndexDescription) async throws { await LibraryIndex.refillWhenAsked() }
+}
+
 /// Keeps Spotlight's copy of the library current: the showing profile's playlists, channels, and the
 /// videos most recently watched and saved. On the device only; another profile's library is never in
 /// it (switching profiles empties it and fills it again).
@@ -292,6 +333,8 @@ enum LibraryIndex {
     private static let index = CSSearchableIndex(name: "KoTube")
     private static let stampKey = "spotlight.indexed"
     private static var pending: Task<Void, Never>?
+    /// A fill is reading the library or adding to the index: something deleted meanwhile may be put back.
+    private static var filling = false
     /// How many of the newest watched and saved videos are findable (the rest are a search away in the app).
     private static let videoLimit = 400
 
@@ -308,7 +351,28 @@ enum LibraryIndex {
     /// at once, and filled again shortly. Calls close together make one refill.
     static func rebuild(after delay: Duration = .seconds(3)) {
         guard SiriContext.talksToSystem else { return }
+        SiriRelevance.forget()
         schedule(after: delay, emptyingFirst: true)
+    }
+
+    /// The system asks for the index to be made again (it lost it, or it restored the device).
+    static func refillWhenAsked() {
+        guard SiriContext.talksToSystem else { return }
+        schedule(after: .seconds(1), emptyingFirst: false)
+    }
+
+    /// The system asks for some things to be put in the index again: those still in the library are,
+    /// and the rest are taken out.
+    static func reindex<Query: EntityQuery>(_ ids: [String], with query: Query) async where Query.Entity: IndexedEntity, Query.Entity.ID == String {
+        guard SiriContext.talksToSystem, !ids.isEmpty else { return }
+        do {
+            let found = try await query.entities(for: ids)
+            let gone = ids.filter { id in !found.contains { $0.id == id } }
+            if !found.isEmpty { try await index.indexAppEntities(found) }
+            if !gone.isEmpty { try await index.deleteAppEntities(identifiedBy: gone, ofType: Query.Entity.self) }
+        } catch {
+            Log.intelligence.error("spotlight: \(error.logged, privacy: .public)")
+        }
     }
 
     private static func schedule(after delay: Duration, emptyingFirst: Bool) {
@@ -331,14 +395,23 @@ enum LibraryIndex {
     /// of Spotlight at once, not at the next refill.
     static func forget(videos: [String] = [], playlists: [String] = [], channels: [String] = []) {
         guard SiriContext.talksToSystem else { return }
+        // A fill that read the library before this could add it back: taken out again once that fill is done.
+        let running = filling ? pending : nil
         Task {
-            do {
-                if !videos.isEmpty { try await index.deleteAppEntities(identifiedBy: videos, ofType: VideoEntity.self) }
-                if !playlists.isEmpty { try await index.deleteAppEntities(identifiedBy: playlists, ofType: PlaylistEntity.self) }
-                if !channels.isEmpty { try await index.deleteAppEntities(identifiedBy: channels, ofType: ChannelEntity.self) }
-            } catch {
-                Log.intelligence.error("spotlight: \(error.logged, privacy: .public)")
-            }
+            await remove(videos: videos, playlists: playlists, channels: channels)
+            guard let running else { return }
+            await running.value
+            await remove(videos: videos, playlists: playlists, channels: channels)
+        }
+    }
+
+    private static func remove(videos: [String], playlists: [String], channels: [String]) async {
+        do {
+            if !videos.isEmpty { try await index.deleteAppEntities(identifiedBy: videos, ofType: VideoEntity.self) }
+            if !playlists.isEmpty { try await index.deleteAppEntities(identifiedBy: playlists, ofType: PlaylistEntity.self) }
+            if !channels.isEmpty { try await index.deleteAppEntities(identifiedBy: channels, ofType: ChannelEntity.self) }
+        } catch {
+            Log.intelligence.error("spotlight: \(error.logged, privacy: .public)")
         }
     }
 
@@ -358,6 +431,8 @@ enum LibraryIndex {
     }
 
     private static func fill() async {
+        filling = true
+        defer { filling = false }
         // Read on the background worker, not the main thread: it's a few hundred rows.
         let profile = Profiles.currentId
         let library = await LibraryMaintenance.background().findable(profile: profile, videos: videoLimit)

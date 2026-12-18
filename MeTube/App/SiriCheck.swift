@@ -46,6 +46,15 @@ extension EngineCheck {
                 SiriChapters.find("chapter 1", in: numbered, at: 0)?.title ?? "none"],
                ["2", "Top 10", "Start"])
         expect("siri: no chapters, no chapter", SiriChapters.find("next", in: [], at: 0)?.title ?? "none", "none")
+        #if os(iOS) || os(macOS)
+        let alike = [Chapter(title: "Dough, part one", start: 0, thumbnail: nil), Chapter(title: "Dough, part two", start: 50, thumbnail: nil),
+                     Chapter(title: "Baking", start: 90, thumbnail: nil), Chapter(title: "Dough", start: 120, thumbnail: nil)]
+        expect("siri: words in several chapters' titles are worth asking about, and a whole title, a number or “next” is not",
+               [SiriChapters.titled("part", in: alike).count, SiriChapters.titled("baking", in: alike).count, SiriChapters.titled("icing", in: alike).count,
+                SiriChapters.isExact("part", in: alike) ? 1 : 0, SiriChapters.isExact("Dough", in: alike) ? 1 : 0,
+                SiriChapters.isExact("chapter 2", in: alike) ? 1 : 0, SiriChapters.isExact("next chapter", in: alike) ? 1 : 0],
+               [2, 1, 0, 0, 1, 1, 1])
+        #endif
 
         // A made-up video, found a moment ago and kept nowhere yet.
         let video = VideoSummary(id: "sirichk0001", title: "Sirichk Lantern Walk", author: "Sirichk Studio", channelId: "UCsirichecksirichecksiri",
@@ -65,6 +74,13 @@ extension EngineCheck {
                ["Sirichk Evening", "none", "none", "none"])
         guard let made else { return found }
         let listId = made.playlistId
+        expect("siri: a name that's taken has a free one beside it", LibraryActions.spareName(for: "Sirichk Evening", in: context) ?? "none", "Sirichk Evening 2")
+        expect("siri: your own playlist is yours, and one shared with other people says so",
+               [PlaylistEntity(id: listId, name: made.name, count: 0).ownership == [], PlaylistEntity(id: SharedPlaylist.idPrefix + "x", name: "Shared", count: 0).ownership == .shared],
+               [true, true])
+        let week = await LibraryMaintenance.background().watchDays(profile: "sirichk-no-such-profile")
+        expect("siri: the last seven days are seven days, today last, and empty for nobody",
+               [week.count, week.filter { $0.seconds > 0 }.count, week.last.map { Calendar.current.isDateInToday($0.day) } == true ? 1 : 0], [7, 0, 1])
         #if os(iOS) || os(macOS)
         let named = ((try? await SiriAudioSearch.playlists(matching: "my sirichkevening playlist")) ?? []).map(\.title)
         expect("siri: “my … playlist” finds the playlist, with or without its spaces", named, ["Sirichk Evening"])
@@ -90,6 +106,23 @@ extension EngineCheck {
                [await SiriSearch.library(matching: "lantern").map(\.id), await SiriSearch.library(matching: "Sirichk Studio").map(\.id),
                 await SiriSearch.videos(matching: "zzqqxx nothing", online: false).map(\.id)],
                [["sirichk0001"], ["sirichk0001"], []])
+        expect("siri: what the camera sees is looked up word by word, each video once, and short or empty words are skipped",
+               [await SiriSeen.videos(for: ["Lantern", "lantern", "zzqqxx", "a", " "]).map(\.id), await SiriSeen.videos(for: []).map(\.id)],
+               [["sirichk0001"], []])
+        expect("siri: a playlist's videos that aren't downloaded are the ones to download, each once",
+               SiriDownloads.missing(among: [video, video] + several).map(\.id), ["sirichk0001", "sirichk0002", "sirichk0003", "sirichk0004"])
+        expect("siri: with nothing playing there is nothing up next, and nothing to show as playing",
+               [SiriUpNext.read(after: "sirichk0001").count, SiriNowPlaying.read() == nil ? 1 : 0], [PlayQueue.shared.items.count, 1])
+        let again = CreatePlaylistIntent()
+        again.name = "sirichk evening"
+        let listsBefore = (try? context.fetchCount(FetchDescriptor<Playlist>())) ?? -1
+        _ = try? await again.perform()
+        expect("siri: asked to make a playlist that exists, none is made",
+               [((try? context.fetchCount(FetchDescriptor<Playlist>())) ?? -2) == listsBefore, LibraryActions.hasPlaylist(named: "Sirichk Evening 2", in: context)], [true, false])
+        var nothingNext = 0
+        do { _ = try await NextVideoIntent().perform() } catch { nothingNext += 1 }
+        do { _ = try await UpNextIntent().perform() } catch { nothingNext += 1 }
+        expect("siri: with nothing playing, “next” and “what's next” say so", nothingNext, 2)
 
         let like = SetLikedIntent()
         like.video = VideoEntity(video)

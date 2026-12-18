@@ -1033,7 +1033,7 @@ struct ChannelListView: View {
                 ForEach(shown) { sub in
                     NavigationLink(value: Route.channel(id: sub.channelId, name: sub.name)) {
                         VStack(spacing: 10) {
-                            AvatarView(url: sub.avatarURL, name: sub.name, size: 88)
+                            AvatarView(url: sub.avatarURL, name: sub.name, size: 88).onScreenItem(channel: sub.channelId)
                                 .overlay(alignment: .topTrailing) {
                                     if fresh.contains(sub.channelId) {
                                         Circle().fill(Color.accentBlue)
@@ -1073,7 +1073,7 @@ struct ChannelListView: View {
     private func row(_ sub: Subscription) -> some View {
         NavigationLink(value: Route.channel(id: sub.channelId, name: sub.name)) {
             HStack(spacing: Self.avatarSize * 0.4) {
-                AvatarView(url: sub.avatarURL, name: sub.name, size: Self.avatarSize)
+                AvatarView(url: sub.avatarURL, name: sub.name, size: Self.avatarSize).onScreenItem(channel: sub.channelId)
                 Text(sub.name)
             }
         }

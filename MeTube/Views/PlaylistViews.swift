@@ -894,14 +894,14 @@ struct LibraryView: View {
                     }
                     #if os(tvOS)
                     ForEach(playlists.filter { !$0.isBuiltIn }) { list in
-                        NavigationLink(value: Route.playlist(list.playlistId)) { playlistRow(list) }
+                        NavigationLink(value: Route.playlist(list.playlistId)) { playlistRow(list).onScreenItem(playlist: list.playlistId) }
                             .buttonStyle(.tvRow)
                     }
                     #else
                     // One column on iPhone, more side by side where there's room.
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: 12, alignment: .top)], alignment: .leading, spacing: 12) {
                         ForEach(playlists.filter { !$0.isBuiltIn }) { list in
-                            NavigationLink(value: Route.playlist(list.playlistId)) { playlistTile(list) }
+                            NavigationLink(value: Route.playlist(list.playlistId)) { playlistTile(list).onScreenItem(playlist: list.playlistId) }
                                 .buttonStyle(.pressable)
                         }
                     }
@@ -1083,7 +1083,7 @@ struct LibraryView: View {
         return HStack(spacing: 14) {
             Group {
                 if let newest = listStats.newest {
-                    VideoThumbnail(video: newest, cornerRadius: 12, showsDuration: false)
+                    VideoThumbnail(video: newest, cornerRadius: 12, showsDuration: false, namesVideo: false)
                 } else {
                     RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.quaternary)
                         .aspectRatio(16 / 9, contentMode: .fit)

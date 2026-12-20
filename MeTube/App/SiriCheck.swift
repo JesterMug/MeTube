@@ -182,6 +182,9 @@ extension EngineCheck {
         expect("focus: nothing is kept when the profile is already showing, isn't asked for, or is gone",
                [Focus.target(from: "work", wanted: "work", profileExists: known).kept == nil, Focus.target(from: "", wanted: nil, profileExists: known).kept == nil,
                 Focus.target(from: "", wanted: "deleted", profileExists: known).profile == ""], [true, true, true])
+        expect("focus: opening KoTube again during a Focus keeps a profile chosen by hand, and the Focus's own profile still counts as set",
+               [Focus.choseByHand(now: "kids", kept: work.kept, wanted: "work"), Focus.choseByHand(now: "work", kept: work.kept, wanted: "work"),
+                Focus.choseByHand(now: "kids", kept: work.kept, wanted: nil)], [true, false, false])
         expect("focus: a profile deleted during a Focus is not gone back to",
                Focus.base(now: "work", kept: .init(profileBefore: "deleted", profileSet: "work"), profileExists: known), "work")
         let queue = PlayQueue.shared

@@ -1,6 +1,7 @@
 import Combine
 import CoreData
 import Foundation
+import os
 import SwiftData
 
 /// Whether iCloud has finished bringing in what other devices saved, since this launch. For
@@ -18,8 +19,20 @@ final class CloudSync {
     /// keep something worked out from it (History's rows).
     nonisolated static let didSettle = Notification.Name("CloudSync.didSettle")
 
+    /// One of iCloud's setups, fetches or sends, as heard: begun, or ended (worked or not).
+    struct Event: Sendable {
+        enum Kind: String, Sendable { case setup, fetch, send, other }
+        var id: UUID
+        var kind: Kind
+        var began: Date
+        var ended: Date?
+        var succeeded: Bool
+        var failure: CloudStatus.Failure?
+        var seconds: Double { ended.map { $0.timeIntervalSince(began) } ?? 0 }
+    }
+
     private var watching: Task<Void, Never>?
-    /// Imports under way, by the event's identifier.
+    /// Imports and setups under way, by the event's identifier.
     private var running = Set<UUID>()
     private var finishedAny = false
     /// When the latest import that worked had begun: what it brought in includes every change made
@@ -27,30 +40,59 @@ final class CloudSync {
     private(set) var lastImportBegan = Date.distantPast
     private var lastActivity = ContinuousClock.now
 
-    /// Starts listening (once). Without iCloud there is nothing to wait for.
+    /// What iCloud said, from the moment the library opened: heard on whichever thread it says it on, and
+    /// taken in order on the main actor by `start()`.
+    nonisolated private static let heard = AsyncStream<Event>.makeStream(bufferingPolicy: .unbounded)
+    nonisolated private static let listening = OSAllocatedUnfairLock(initialState: false)
+
+    /// Starts hearing iCloud's events, once, from any thread. Called just before the library opens with
+    /// iCloud: its setup and first import begin as it opens, and a listener added later misses their
+    /// start and takes iCloud for idle while the first import is still running.
+    nonisolated static func listen() {
+        guard listening.withLock({ wasOn in defer { wasOn = true }; return !wasOn }) else { return }
+        NotificationCenter.default.addObserver(forName: NSPersistentCloudKitContainer.eventChangedNotification, object: nil, queue: nil) { note in
+            guard let event = note.userInfo?[NSPersistentCloudKitContainer.eventNotificationUserInfoKey] as? NSPersistentCloudKitContainer.Event else { return }
+            let kind: Event.Kind = switch event.type {
+            case .setup: .setup
+            case .import: .fetch
+            case .export: .send
+            @unknown default: .other
+            }
+            let heard = Event(id: event.identifier, kind: kind, began: event.startDate, ended: event.endDate, succeeded: event.succeeded,
+                              failure: event.endDate != nil && !event.succeeded ? CloudStatus.failure(event.error) : nil)
+            // Every finished send and fetch goes in the sync log, with why when it failed.
+            if heard.ended != nil { log(heard) }
+            Self.heard.continuation.yield(heard)
+        }
+    }
+
+    /// Whether an import has ever worked into this library file (a new install, or a library started
+    /// fresh, has had none yet). Until one has, an empty library only means iCloud hasn't delivered.
+    nonisolated static var importedOnce: Bool { UserDefaults.standard.bool(forKey: importedOnceKey) }
+    nonisolated static let importedOnceKey = "cloudSync.importedOnce"
+    /// An import has worked since this launch began.
+    var importedThisLaunch: Bool { finishedAny }
+
+    /// Takes in what `listen()` hears (once). Without iCloud nothing is heard.
     func start() {
-        guard watching == nil, LibraryStore.isSyncing else { return }
+        guard watching == nil else { return }
+        Self.listen()
+        CloudStatus.shared.watchAccount()
         watching = Task { [weak self] in
-            let events = NotificationCenter.default
-                .notifications(named: NSPersistentCloudKitContainer.eventChangedNotification)
-                .compactMap { note -> (id: UUID, ended: Bool, delivered: Bool, export: Bool, began: Date)? in
-                    guard let event = note.userInfo?[NSPersistentCloudKitContainer.eventNotificationUserInfoKey] as? NSPersistentCloudKitContainer.Event else { return nil }
-                    // Every finished send and fetch goes in the sync log, with why when it failed.
-                    if event.endDate != nil { CloudSync.log(event) }
-                    return (event.identifier, event.endDate != nil, event.type == .import && event.succeeded, event.type == .export, event.startDate)
-                }
-            for await event in events {
+            for await event in Self.heard.stream {
                 guard let self else { return }
+                CloudStatus.shared.note(event)
                 // Setting up comes before the first import (the account, the zone) and can take a
-                // while on a new device: it counts as iCloud being busy too. Exports don't.
-                if event.export { continue }
+                // while on a new device: it counts as iCloud being busy too. Sends don't.
+                if event.kind == .send { continue }
                 self.lastActivity = .now
-                if event.ended {
+                if event.ended != nil {
                     self.running.remove(event.id)
                     // Only an import that worked says anything: one that failed (no connection yet)
                     // delivered nothing, and the library is no more complete than before it.
-                    if event.delivered {
+                    if event.kind == .fetch, event.succeeded {
                         self.finishedAny = true
+                        UserDefaults.standard.set(true, forKey: Self.importedOnceKey)
                         self.lastImportBegan = max(self.lastImportBegan, event.began)
                         self.announceImport()
                     }
@@ -76,19 +118,11 @@ final class CloudSync {
         }
     }
 
-    nonisolated private static func log(_ event: NSPersistentCloudKitContainer.Event) {
-        let kind = switch event.type {
-        case .setup: "setup"
-        case .import: "fetch"
-        case .export: "send"
-        @unknown default: "other"
-        }
-        let seconds = event.endDate.map { $0.timeIntervalSince(event.startDate) } ?? 0
+    nonisolated private static func log(_ event: Event) {
         if event.succeeded {
-            Log.sync.info("\(kind, privacy: .public) done in \(seconds, format: .fixed(precision: 1), privacy: .public)s")
+            Log.sync.info("\(event.kind.rawValue, privacy: .public) done in \(event.seconds, format: .fixed(precision: 1), privacy: .public)s")
         } else {
-            let error = event.error as NSError?
-            Log.sync.error("\(kind, privacy: .public) failed: \(error?.domain ?? "?", privacy: .public) \(error?.code ?? 0, privacy: .public)")
+            Log.sync.error("\(event.kind.rawValue, privacy: .public) failed: \(event.failure?.numbers ?? "?", privacy: .public)")
         }
     }
 
@@ -103,9 +137,12 @@ final class CloudSync {
     ///
     /// With nothing happening at all (offline, not signed in to iCloud, or a brand-new account with
     /// nothing to bring in) it stops waiting after `idle` seconds.
-    func waitUntilQuiet(quiet: Double = 8, idle: Double = 15, limit: Double = 600) async {
+    func waitUntilQuiet(quiet: Double = 8, idle: Double? = nil, limit: Double = 600) async {
         guard LibraryStore.isSyncing else { return }
         start()
+        // (A library iCloud has never filled waits longer for iCloud to begin: a new device's setup
+        // can take a minute before its first import starts.)
+        let idle = idle ?? (Self.importedOnce ? 15 : 90)
         let began = ContinuousClock.now
         while !Task.isCancelled {
             let now = ContinuousClock.now

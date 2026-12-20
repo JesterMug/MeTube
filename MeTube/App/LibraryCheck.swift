@@ -724,6 +724,35 @@ extension EngineCheck {
                 let left = (try? ModelContext(pairBox).fetchCount(FetchDescriptor<WatchRecord>())) ?? -1
                 expect("library: the two at once lose nothing", [refused, seen.count, left], [0, 300, 300])
                 for suffix in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(at: URL(fileURLWithPath: pairURL.path + suffix)) }
+                // Apple Music answering: found, not there, and offline. (0.44.0 to 0.46.1 stopped here on
+                // every new song, from an overlapping access; the checks never reached it offline.)
+                // iCloud's failures in words, through Core Data's wrapping and a partial failure's parts.
+                let quota = CloudStatus.failure(NSError(domain: "CKErrorDomain", code: 25))
+                let partlyRefused = CloudStatus.failure(NSError(domain: "CKErrorDomain", code: 2, userInfo: [
+                    "CKPartialErrors": ["record": NSError(domain: "CKErrorDomain", code: 22), "other": NSError(domain: "CKErrorDomain", code: 15)]]))
+                let wrapped = CloudStatus.failure(NSError(domain: NSCocoaErrorDomain, code: 134_400, userInfo: [NSUnderlyingErrorKey: NSError(domain: "CKErrorDomain", code: 9)]))
+                let signedOut = CloudStatus.failure(NSError(domain: NSCocoaErrorDomain, code: 134_400))
+                expect("iCloud: failures said in words, with their numbers kept for the report",
+                       [quota?.words.contains("storage is full") ?? false, partlyRefused?.words.contains("refused part") ?? false,
+                        partlyRefused?.numbers.contains("partly CKErrorDomain 15 CKErrorDomain 22") ?? false, wrapped?.words.contains("signed in") ?? false,
+                        signedOut?.words.contains("signed in") ?? false, CloudStatus.failure(nil) == nil],
+                       [true, true, true, true, true, true])
+                let checkSong = AppleMusicSong(title: "Check Song", artist: "Check Artist", url: URL(string: "https://music.apple.com/check")!, artwork: nil)
+                let answers: [String: AppleMusicSong?] = ["Check Song": checkSong, "Not There": nil]
+                AppleMusic.answersForChecks = answers
+                let music = AppleMusic.shared
+                await music.couldNotName("checkSong01")
+                let firstAnswer = await music.song(videoId: "checkSong01", title: "Check Song", channel: "Check Artist", length: 200)
+                let notThere = await music.song(videoId: "checkSong02", title: "Not There", channel: "Check Artist", length: 200)
+                let offline = await music.song(videoId: "checkSong03", title: "Offline", channel: "Check Artist", length: 200)
+                AppleMusic.answersForChecks = [:]
+                let remembered = await music.song(videoId: "checkSong01", title: "Check Song", channel: "Check Artist", length: 200)
+                let stillUnnamed = await music.wasUnnamed("checkSong01")
+                AppleMusic.answersForChecks = nil
+                await music.forgetAll()
+                expect("Apple Music: a song found, not there, and offline, then the found one remembered with what was known before",
+                       [firstAnswer?.title ?? "none", notThere?.title ?? "none", offline?.title ?? "none", remembered?.title ?? "none", "\(stillUnnamed)"],
+                       ["Check Song", "none", "none", "Check Song", "true"])
                 let hanami = "088 // Hanami - 1 Hour Sakura Ambient Soundfield"
                 expect("Apple Music: the words a title is about", [AppleMusic.tellingWords(inTitle: hanami, artists: ["OBSIDIAN SOUNDFIELDS"]) ?? "", AppleMusic.tellingWords(inTitle: "1 Hour Ambient Music", artists: []) ?? ""], ["088 hanami", ""])
                 func alike(_ track: String, _ seconds: Int, _ by: String = "OBSIDIAN SOUNDFIELDS") -> Bool {
@@ -1198,6 +1227,15 @@ extension EngineCheck {
                 expect("quick notes: newer applies, older ignored, new added, removed stays removed",
                        ["\(newer) \(older) \(added) \(takenOut) \(cleared) \(afterClear) \(tombstoned) \(heard.count)"] + (try notedState()),
                        ["true false true false false true false 1", "notevideo01@400/p", "notevideo02@200/p", "notevideo05@300/p"])
+                // A new device whose library iCloud hasn't filled yet: a note only moves a video already
+                // here, and one not here yet is held back to be read again, not added as a copy.
+                var notHeard: [String: Double] = [:], held = false, heldToo = false
+                let heldNew = NowWatching.apply([notePlace("notevideo07", 300, 5)], removed: &notHeard, in: nc, mayAdd: false, held: &held)
+                let movedOld = NowWatching.apply([notePlace("notevideo01", 500, 30)], removed: &notHeard, in: nc, mayAdd: false, held: &heldToo)
+                try nc.save()
+                expect("quick notes: before iCloud has filled the library, a note moves a video that's here and holds back one that isn't",
+                       ["\(heldNew) \(held) \(movedOld) \(heldToo)"] + (try notedState()).filter { $0.hasPrefix("notevideo01") || $0.hasPrefix("notevideo07") },
+                       ["false true true false", "notevideo01@500/p"])
                 expect("quick notes: a note's name never shows the video", ["\(NowWatching.name("p", "notevideo01").contains("notevideo01"))", "\(NowWatching.name("p", "notevideo01").count)"], ["false", "34"])
                 // Two copies that say exactly the same thing (two devices moved the same records into
                 // the encrypted types at once): every device keeps the same one, by its own ID, so
@@ -1335,8 +1373,8 @@ extension EngineCheck {
                         WhatsNew.isDue(seen: "0.30.6"), WhatsNew.isDue(seen: "0.30.7"), WhatsNew.isDue(seen: "0.31.0"),
                         WhatsNew.isDue(seen: "0.40.0"), WhatsNew.isDue(seen: "0.41.0"), WhatsNew.isDue(seen: "0.42.1"), WhatsNew.isDue(seen: "0.43.0"),
                         WhatsNew.isDue(seen: "0.43.1"), WhatsNew.isDue(seen: "0.43.2"), WhatsNew.isDue(seen: "0.44.0"),
-                        WhatsNew.isDue(seen: "0.45.0"), WhatsNew.isDue(seen: "0.46.0"), WhatsNew.isDue(seen: "0.46.1")],
-                       [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, false])
+                        WhatsNew.isDue(seen: "0.45.0"), WhatsNew.isDue(seen: "0.46.0"), WhatsNew.isDue(seen: "0.46.1"), WhatsNew.isDue(seen: "0.46.2")],
+                       [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, false])
 
                 // Moving videos in a playlist by hand: the new order is the order of their dates.
                 func orderCheck(_ dates: [TimeInterval], moving: [String], at index: Int) -> [String] {

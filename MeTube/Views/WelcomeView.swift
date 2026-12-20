@@ -14,11 +14,12 @@ struct WelcomeView: View {
     /// When What's New opened (or was last asked to be read), and whether it's being asked now.
     @State private var openedAt = Date.now
     @State private var tooFast = false
+    /// What iCloud has brought back so far, on a new device (see `WelcomeLibraryCard`).
+    @State private var found = WelcomeLibraryCard.LibraryCount()
+    /// The welcome's second step: your library (see `WelcomeLibraryStep`).
+    @State private var onLibrary = false
     #if os(tvOS)
     @FocusState private var continueFocused: Bool
-    #endif
-    #if os(iOS)
-    @State private var importing = false
     #endif
 
     private struct Feature: Identifiable {
@@ -32,7 +33,11 @@ struct WelcomeView: View {
         var id: String { title }
     }
 
-    private var title: String { kind == .welcome ? "Welcome to KoTube" : "What's New in KoTube" }
+    private var title: String {
+        guard kind == .welcome else { return "What's New in KoTube" }
+        return found.isEmpty ? "Welcome to KoTube" : "Welcome Back to KoTube"
+    }
+
 
     /// Everything added since 0.2.0, each with the version that brought it, newest first. The screen
     /// shows only what's newer than the last list this person saw.
@@ -300,7 +305,12 @@ struct WelcomeView: View {
                                    detail: "Playlists and channels are a tap away, from any page.", since: "0.44.0"), at: 0)
         }
         #endif
-        return forFocus + withSiri + brought
+        return withCloud + forFocus + withSiri + brought
+    }
+
+    private static var withCloud: [Feature] {
+        [Feature(symbol: "icloud.and.arrow.down.fill", color: .blue, title: "Your library, back from iCloud",
+                 detail: "On a new device, watch your channels, playlists and history come back. Settings › iCloud shows how syncing is going.", since: "0.46.2")]
     }
 
     private static var forFocus: [Feature] {
@@ -386,11 +396,25 @@ struct WelcomeView: View {
 
     var body: some View {
         Group {
-            #if os(tvOS)
-            tvBody
-            #else
-            standardBody
-            #endif
+            if onLibrary {
+                WelcomeLibraryStep(finish: complete)
+                    .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .opacity))
+            } else {
+                #if os(tvOS)
+                tvBody
+                #else
+                standardBody
+                #endif
+            }
+        }
+        .task {
+            // On a first launch: "Welcome Back" once iCloud has brought something back.
+            guard kind == .welcome else { return }
+            while !Task.isCancelled, !onLibrary {
+                let counted = WelcomeLibraryCard.count(in: context)
+                if counted != found { found = counted }
+                try? await Task.sleep(for: .seconds(1))
+            }
         }
         .alert("Are you stupid?", isPresented: $tooFast) {
             Button("I will read", role: .destructive) { openedAt = .now }
@@ -497,6 +521,8 @@ struct WelcomeView: View {
                         Text(title)
                             .font(.system(size: titleSize, weight: .bold))
                             .multilineTextAlignment(.center)
+                            .contentTransition(.opacity)
+                            .animation(.smooth, value: found.isEmpty)
                     }
                     .padding(.top, topPadding)
 
@@ -536,17 +562,14 @@ struct WelcomeView: View {
             }
 
             VStack(spacing: 14) {
-                if kind == .welcome {
-                    Button("Import Subscriptions from YouTube") { importFromYouTube() }
-                        .buttonStyle(.borderless)
-                        .font(.callout.weight(.semibold))
-                }
                 Button { finish() } label: {
                     Text("Continue")
                         .font(.headline)
                         .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
                         .frame(maxWidth: 420)
-                        .frame(height: buttonHeight)
+                        .frame(minHeight: buttonHeight)
                 }
                 .buttonStyle(.glassProminent)
                 .tint(.metubeRed)
@@ -562,13 +585,6 @@ struct WelcomeView: View {
         #if os(macOS)
         .frame(width: 560, height: 640)
         #endif
-        #if os(iOS)
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.folder]) { result in
-            guard case .success(let url) = result else { return }
-            appState.importFromTakeout(at: url, into: context)
-            dismiss()
-        }
-        #endif
     }
     #endif
 
@@ -579,21 +595,20 @@ struct WelcomeView: View {
             tooFast = true
             return
         }
+        // A first launch goes on to your library (see `WelcomeLibraryStep`).
+        if kind == .welcome, !onLibrary {
+            withAnimation(.smooth(duration: 0.4)) { onLibrary = true }
+            return
+        }
+        complete()
+    }
+
+    private func complete() {
         UserDefaults.standard.set(true, forKey: "welcome.seen")
         UserDefaults.standard.set(WhatsNew.current, forKey: WhatsNew.seenKey)
         dismiss()
     }
 
-    #if !os(tvOS)
-    private func importFromYouTube() {
-        #if os(macOS)
-        dismiss()
-        appState.chooseTakeout(into: context)
-        #else
-        importing = true
-        #endif
-    }
-    #endif
 
     #if os(tvOS)
     private let iconSize: CGFloat = 180, titleSize: CGFloat = 64, symbolSize: CGFloat = 44
@@ -656,7 +671,7 @@ extension View {
 enum WhatsNew {
     static let seenKey = "whatsNew.seenVersion"
     /// The last version with something to tell (the newest `since` in the list).
-    static let introducedIn = "0.46.1"
+    static let introducedIn = "0.46.2"
     static var current: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? introducedIn }
 
     /// Not seen yet: an earlier version's (or no) record of it.

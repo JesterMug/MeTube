@@ -25,8 +25,8 @@ final class SoundBridge {
 
     /// Where the bridged sound is, to pick the video up from.
     private var position: Double {
-        let t = bridge.currentTime().seconds
-        return t.isFinite ? t : main.currentTime().seconds
+        let t = bridge.currentTime().seconds, m = main.currentTime().seconds
+        return t.isFinite ? t : m.isFinite ? m : 0
     }
 
     /// Plays `sound` in step with the main player, then calls `swap` with the moment to start the new
@@ -85,7 +85,8 @@ final class SoundBridge {
     private func align(_ follower: AVPlayer, to leader: AVPlayer) async -> Bool {
         var lead = 0.15
         for _ in 0..<5 {
-            guard !Task.isCancelled, leader.rate != 0 else { return false }
+            guard !Task.isCancelled, leader.rate != 0, seconds(leader).isFinite,
+                  follower.currentItem?.status == .readyToPlay else { return false }
             let target = CMTime(seconds: seconds(leader) + lead, preferredTimescale: 600)
             await follower.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
             guard await wait(1.5, until: { follower.timeControlStatus == .playing || leader.rate == 0 }), leader.rate != 0 else { return false }

@@ -177,8 +177,10 @@ struct HistoryView: View {
                 // (A moment, for all but the longest history.)
                 Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if history.list.isEmpty {
-                ContentUnavailableView("No History Yet", systemImage: "clock.arrow.circlepath",
-                                       description: Text("Videos you watch show up here, and pick up where you left off."))
+                LibraryEmptyState {
+                    ContentUnavailableView("No History Yet", systemImage: "clock.arrow.circlepath",
+                                           description: Text("Videos you watch show up here, and pick up where you left off."))
+                }
             } else if groups.isEmpty {
                 #if os(tvOS)
                 ContentUnavailableView.search

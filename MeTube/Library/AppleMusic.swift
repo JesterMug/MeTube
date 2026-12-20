@@ -72,19 +72,23 @@ actor AppleMusic {
         loadIfNeeded()
         if let entry = known?[videoId], entry.song != nil || Date.now.timeIntervalSince(entry.date) < Self.notFoundLasts { return entry.song }
         if let task = looking[videoId] { return await task.value ?? nil }
-        let task = Task { await Self.find(title: title, channel: channel, length: length, credits: credits) }
+        let task = Task { await Self.lookUp(title: title, channel: channel, length: length, credits: credits) }
         looking[videoId] = task
         let answer = await task.value
         looking[videoId] = nil
         // A failed request (offline) isn't remembered; "looked for and not there" is.
         guard let result = answer else { return nil }
-        known?[videoId] = Entry(song: result, unnamed: known?[videoId]?.unnamed)
+        // (Read before the write: an optional-chained write starts before its right side is worked out,
+        // so reading `known` inside it is an overlapping access, which stops the app.)
+        let unnamed = known?[videoId]?.unnamed
+        known?[videoId] = Entry(song: result, unnamed: unnamed)
         save()
         return result
     }
 
     /// Named another way (by its sound): kept as any other answer is.
     func remember(_ song: AppleMusicSong, for videoId: String) {
+        loadIfNeeded()
         known?[videoId] = Entry(song: song)
         save()
     }
@@ -248,6 +252,18 @@ actor AppleMusic {
     }
 
     /// nil: a request failed. `.some(nil)`: they answered and nothing matched.
+    #if DEBUG
+    /// For the checks, which never go online: answers in place of Apple's search, by title.
+    nonisolated(unsafe) static var answersForChecks: [String: AppleMusicSong?]?
+    #endif
+
+    private static func lookUp(title: String, channel: String?, length: Int?, credits: [SongCredit]) async -> AppleMusicSong?? {
+        #if DEBUG
+        if let answers = answersForChecks { return answers[title] }
+        #endif
+        return await find(title: title, channel: channel, length: length, credits: credits)
+    }
+
     private static func find(title: String, channel: String?, length: Int?, credits: [SongCredit]) async -> AppleMusicSong?? {
         let names = names(title: title, channel: channel, credits: credits)
         // Without an artist to check a result against, or a length to compare, no result could be

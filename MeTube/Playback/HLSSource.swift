@@ -296,7 +296,7 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
         for line in master.split(separator: "\n") where line.hasPrefix("#EXT-X-STREAM-INF:") {
             let height = tier(of: line)
             guard height >= 144 else { continue }
-            let fps = attribute("FRAME-RATE", in: line).flatMap(Double.init).map { Int($0.rounded()) } ?? 30
+            let fps = attribute("FRAME-RATE", in: line).flatMap(Double.init).flatMap { $0.isFinite && $0 > 0 ? Int(min($0, 1000).rounded()) : nil } ?? 30
             best[height] = max(best[height] ?? 0, fps)
         }
         return best.map { QualityOption(height: $0.key, fps: $0.value) }.sorted { $0.height > $1.height }
@@ -554,10 +554,11 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
         /// Frames a second, rounded (30 when the line doesn't say).
         func rate(_ line: String) -> Int {
             guard let r = line.range(of: #"FRAME-RATE=[\d.]+"#, options: .regularExpression),
-                  let value = Double(line[r].dropFirst("FRAME-RATE=".count)) else { return 30 }
-            return Int(value.rounded())
+                  let value = Double(line[r].dropFirst("FRAME-RATE=".count)), value.isFinite, value > 0 else { return 30 }
+            // (From YouTube's list: a silly figure is kept to a real one rather than overflowing.)
+            return Int(min(value, 1000).rounded())
         }
-        let variants = lines.indices.filter { lines[$0].hasPrefix("#EXT-X-STREAM-INF:") && $0 + 1 < lines.count }
+        let variants = lines.indices.filter { lines[$0].hasPrefix("#EXT-X-STREAM-INF:") && $0 + 1 < lines.count && !lines[$0 + 1].hasPrefix("#") }
         // The smoothest H.264 at each size: another codec goes only when H.264 is at least as smooth
         // there (a 60-frame VP9 isn't dropped for a 30-frame H.264).
         var h264Rate: [Int: Int] = [:]
@@ -575,7 +576,7 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
     /// `within`: the most bits a second it may need (the smallest of at least 240p, when none fits).
     static func startWithVariant(nearest target: Int, within limit: Double? = nil, in master: String) -> String {
         var lines = master.components(separatedBy: "\n")
-        let variants = lines.indices.filter { lines[$0].hasPrefix("#EXT-X-STREAM-INF:") && $0 + 1 < lines.count }
+        let variants = lines.indices.filter { lines[$0].hasPrefix("#EXT-X-STREAM-INF:") && $0 + 1 < lines.count && !lines[$0 + 1].hasPrefix("#") }
         func height(at index: Int) -> Int { tier(of: lines[index][...]) }
         func isH264(_ index: Int) -> Bool { lines[index].contains("avc1") }
         func bits(_ index: Int) -> Double { attribute("BANDWIDTH", in: Substring(lines[index])).flatMap(Double.init) ?? 0 }
@@ -623,7 +624,7 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
     /// lowest there is when nothing is that small). Everything else (audio, subtitles) is kept.
     static func onlyVariants(nearest target: Int, in master: String) -> String {
         var lines = master.components(separatedBy: "\n")
-        let variants = lines.indices.filter { lines[$0].hasPrefix("#EXT-X-STREAM-INF:") && $0 + 1 < lines.count }
+        let variants = lines.indices.filter { lines[$0].hasPrefix("#EXT-X-STREAM-INF:") && $0 + 1 < lines.count && !lines[$0 + 1].hasPrefix("#") }
         let tiers = Dictionary(uniqueKeysWithValues: variants.map { ($0, tier(of: lines[$0][...])) })
         let heights = Set(tiers.values).filter { $0 > 0 }
         guard let keep = heights.filter({ $0 <= target }).max() ?? heights.min() else { return master }
@@ -738,7 +739,11 @@ struct SegmentIndex {
         _ = try read(4)  // reference_ID
         let timescale = Double(try read(4))
         _ = try read(version == 0 ? 4 : 8)  // earliest_presentation_time
-        let firstOffset = Int(try read(version == 0 ? 4 : 8))
+        // (A 64-bit offset beyond any real file means a damaged index, not one to add up and overflow.)
+        let limit: UInt64 = 1 << 44
+        let rawOffset = try read(version == 0 ? 4 : 8)
+        guard rawOffset < limit, boxStart >= 0, UInt64(boxStart) < limit else { throw HLSSource.SourceError.badIndex }
+        let firstOffset = Int(rawOffset)
         _ = try read(2)  // reserved
         let count = Int(try read(2))
         guard timescale > 0 else { throw HLSSource.SourceError.badIndex }

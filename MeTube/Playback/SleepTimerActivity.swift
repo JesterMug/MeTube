@@ -68,7 +68,9 @@ final class SleepTimerActivity {
         // (An end-of-video stop has no clock: the moment it was first shown is kept.)
         if state.endsAt == nil, let shown, shown.endsAt == nil { state.startedAt = shown.startedAt }
         guard state != shown else { return }
-        let content = ActivityContent(state: state, staleDate: state.endsAt)
+        // (Stopping at the end of a video has no clock: should KoTube be quit meanwhile, it goes out of date
+        // after three hours rather than stay up saying so until the system takes it down.)
+        let content = ActivityContent(state: state, staleDate: state.endsAt ?? state.startedAt.addingTimeInterval(3 * 3600))
         if let activity {
             shown = state
             send { await activity.update(content) }

@@ -126,7 +126,8 @@ enum LibraryGuard {
         guard LibraryStore.isSyncing, LibraryStore.hasCloudEntitlement else { return CheckUp() }
         let container = LibraryStore.shared
         await CloudSync.shared.waitUntilQuiet()
-        let found = missing(local: await localKeys(in: container), remote: try await remoteKeys())
+        let remote = try await remoteKeys()
+        let found = missing(local: await localKeys(in: container), remote: remote)
         let imported = CloudSync.shared.lastImportBegan.timeIntervalSince1970
         let now = Date.now.timeIntervalSince1970
         var waiting: [String: Double] = [:]
@@ -145,7 +146,7 @@ enum LibraryGuard {
         pending = waiting
         if !waiting.isEmpty { Log.sync.info("iCloud check-up: \(waiting.count, privacy: .public) records to look at again after the next import") }
         var report = await Task.detached(priority: .utility) { resend(wanted, in: container) }.value
-        report.broughtBack = await bringBackOrphans(in: container, imported: imported, now: now)
+        report.broughtBack = await bringBackOrphans(in: container, imported: imported, now: now, inCloud: remote["SealedPlaylist"] ?? [])
         if report.total > 0 {
             Log.sync.notice("iCloud check-up: sent again \(report.resent.map { "\($0.value) \($0.key)" }.sorted().joined(separator: ", "), privacy: .public)")
         } else if waiting.isEmpty {
@@ -164,7 +165,9 @@ enum LibraryGuard {
     /// whatever iCloud lacks sent again, and what KoTube knows passed both ways. Returns what was done,
     /// in words.
     @MainActor static func repair() async -> String {
-        guard LibraryStore.isSyncing, LibraryStore.hasCloudEntitlement else { return "iCloud isn't on for KoTube on this device." }
+        guard LibraryStore.isSyncing, LibraryStore.hasCloudEntitlement else { return CloudStatus.shared.summary }
+        await CloudStatus.shared.checkAccount()
+        if let problem = CloudStatus.shared.accountProblem { return problem }
         let profile = Profiles.currentId
         await NowWatching.shared.refresh()
         let maintenance = await LibraryMaintenance.background()
@@ -173,7 +176,7 @@ enum LibraryGuard {
         do {
             report = try await checkUp()
         } catch {
-            return "Couldn't reach iCloud. Try again later."
+            return CloudStatus.failure(error)?.words ?? "Couldn't reach iCloud. Try again later."
         }
         await maintenance.syncSignals(profile: profile)
         await maintenance.syncNotes(profile: profile, ids: await maintenance.readableIds(profile: profile))
@@ -195,10 +198,12 @@ enum LibraryGuard {
     /// (the playlist arrived deleted, its videos not yet) never brings one back.
     private static let orphansKey = "libraryGuard.orphans"
 
-    private static func bringBackOrphans(in container: ModelContainer, imported: Double, now: Double) async -> Int {
+    /// `inCloud`: the playlists iCloud has ("profile/playlistId"). One of those isn't deleted, only not
+    /// here yet (a new device, or its videos arrived first), so it's never made again.
+    private static func bringBackOrphans(in container: ModelContainer, imported: Double, now: Double, inCloud: Set<String>) async -> Int {
         await Task.detached(priority: .utility) {
             let context = ModelContext(container)
-            let found = Orphans.find(in: context)
+            let found = Orphans.find(in: context).subtracting(inCloud)
             let before = UserDefaults.standard.dictionary(forKey: orphansKey) as? [String: Double] ?? [:]
             var waiting: [String: Double] = [:]
             var due: Set<String> = []
@@ -381,7 +386,8 @@ enum Orphans {
             let earliest = items.map(\.addedAt).min() ?? .now
             let list = Playlist(playlistId: id, name: name, details: broughtBackNote, createdAt: earliest)
             list.profileId = profile
-            list.updatedAt = .now
+            // (The oldest possible: should the real one turn up after all, its name and description win.)
+            list.updatedAt = .distantPast
             context.insert(list)
             made += 1
         }

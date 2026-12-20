@@ -23,9 +23,7 @@ struct SettingsView: View {
     @State private var picking = false
     @State private var pickKind = PickKind.takeout
     @State private var exporting = false
-    @State private var checkingCloud = false
     @State private var backups: [URL] = []
-    @State private var cloudCheckResult: String?
     @State private var backup: LibraryBackupDocument?
     #endif
     @State private var confirmClearSearches = false
@@ -48,6 +46,7 @@ struct SettingsView: View {
             contentSection
             sponsorSection
             historySection
+            CloudSettingsSection()
             EngineSection()
         }
         .formStyle(.grouped)
@@ -83,6 +82,7 @@ struct SettingsView: View {
             }
             Tab("Library", systemImage: "books.vertical", value: "library") {
                 macPage {
+                    CloudSettingsSection()
                     historySection
                     importSection
                     DownloadsSettingsSection()
@@ -151,6 +151,9 @@ struct SettingsView: View {
                 }
                 settingsLink("History and Recap", "clock.arrow.circlepath", Color.cyan) {
                     historySection
+                }
+                settingsLink("iCloud", "icloud.fill", Color.blue, value: CloudSettingsSection.shortState) {
+                    CloudSettingsSection()
                 }
                 settingsLink("Import and Backup", "square.and.arrow.down.fill", Color.blue) {
                     importSection
@@ -417,34 +420,6 @@ struct SettingsView: View {
         }
     }
 
-    /// Brings this device and iCloud back in step (see `LibraryGuard.repair`), and says what it did.
-    @ViewBuilder private var iCloudCheckUp: some View {
-        Button("Repair iCloud Sync", systemImage: "arrow.triangle.2.circlepath.icloud") {
-            checkingCloud = true
-            cloudCheckResult = nil
-            Task {
-                let said = await LibraryGuard.repair()
-                checkingCloud = false
-                withAnimation(.smooth) { cloudCheckResult = said }
-            }
-        }
-        .disabled(checkingCloud)
-        let behind = DeviceVersions.behind()
-        if !behind.isEmpty {
-            Label("Update KoTube on your \(behind.formatted(.list(type: .and))) to keep everything in step.", systemImage: "exclamationmark.arrow.triangle.2.circlepath")
-                .font(.callout)
-                .foregroundStyle(.muted)
-        }
-        if checkingCloud {
-            HStack(spacing: 10) {
-                ProgressView().controlSize(.small)
-                Text("Repairing…").foregroundStyle(.muted)
-            }
-        } else if let cloudCheckResult {
-            Text(cloudCheckResult).font(.callout).foregroundStyle(.muted)
-        }
-    }
-
     /// Importing, backing up and restoring the library.
     @ViewBuilder private var importSection: some View {
         Section {
@@ -471,7 +446,6 @@ struct SettingsView: View {
                     }
                 }
             automaticBackups
-            if LibraryStore.isSyncing && LibraryStore.hasCloudEntitlement { iCloudCheckUp }
             if let work = appState.libraryWork {
                 if let fraction = appState.libraryProgress {
                     ProgressView(value: fraction) { Text(work).foregroundStyle(.muted) }

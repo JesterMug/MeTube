@@ -413,6 +413,16 @@ struct DownloadVideoIntent: AppIntent {
         }
         guard Connection.isUp else { return .result(dialog: "There’s no connection to download with.") }
         downloads.download(video, height: SiriDownloads.height)
+        // Until the system has the download (it carries on by itself from there, even with KoTube
+        // closed): returned sooner, from Siri with KoTube in the background, KoTube could be put to sleep
+        // while it was still getting ready, and the download would never begin.
+        let began = ContinuousClock.now
+        while ContinuousClock.now - began < .seconds(25) {
+            let state = downloads.item(video.id)?.state
+            if state != .queued && state != .preparing { break }
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+        if downloads.item(video.id)?.state == .failed { return .result(dialog: "“\(video.title)” couldn’t be downloaded.") }
         return .result(dialog: "Downloading “\(video.title)”.")
     }
 }

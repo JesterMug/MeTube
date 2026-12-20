@@ -61,6 +61,13 @@ enum KoTubeFocus {
         return (wanted, Kept(profileBefore: base, profileSet: wanted))
     }
 
+    /// The same Focus asked again (KoTube opened while it's on, say) after a profile was chosen by hand
+    /// during it: that choice stands.
+    static func choseByHand(now: String, kept: Kept?, wanted: String?) -> Bool {
+        guard let kept, let wanted else { return false }
+        return wanted == kept.profileSet && now != kept.profileSet
+    }
+
     private static let keptKey = "focus.kept"
     /// A profile to switch to once no video is open (switching closes what's open).
     private static var waiting: Task<Void, Never>?
@@ -81,6 +88,11 @@ enum KoTubeFocus {
         // The profile: switched, and remembered so the end of the Focus can switch back.
         let kept = defaults.data(forKey: keptKey).flatMap { try? JSONDecoder().decode(Kept.self, from: $0) }
         let now = ProfileState.shared.currentId
+        if choseByHand(now: now, kept: kept, wanted: wanted.profile) {
+            waiting?.cancel()
+            waiting = nil
+            return
+        }
         let before = base(now: now, kept: kept, profileExists: exists)
         let (profile, keeping) = target(from: before, wanted: wanted.profile, profileExists: exists)
         if let keeping, let data = try? JSONEncoder().encode(keeping) { defaults.set(data, forKey: keptKey) }

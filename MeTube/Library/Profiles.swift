@@ -135,6 +135,8 @@ final class ProfileState {
     /// The profile showing was deleted (here, or on another device): back to the main one.
     func checkStillExists(in profiles: [Profile]) {
         guard currentId != Profiles.mainId, !profiles.contains(where: { $0.profileId == currentId }) else { return }
+        // A library iCloud hasn't filled yet hasn't got the profile yet either: not gone, still coming.
+        guard !LibraryStore.isSyncing || CloudSync.importedOnce else { return }
         switchTo(Profiles.mainId)
     }
 }

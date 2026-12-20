@@ -99,8 +99,10 @@ struct RecapLines: Sendable, Hashable {
     /// One of several remarks for the same situation, always the same one for the same recap and card,
     /// so a recap reads the same each time it's opened while one month's doesn't repeat the last's.
     private static func one(of remarks: [String], for recap: Recap, card: Int) -> String {
+        guard !remarks.isEmpty else { return "" }
         let seed = recap.period.id.unicodeScalars.reduce(card &* 31) { ($0 &* 33) &+ Int($1.value) }
-        return remarks[abs(seed) % remarks.count]
+        // (`magnitude`, not `abs`: the wrapping sum can be Int.min, which `abs` can't turn positive.)
+        return remarks[Int(seed.magnitude % UInt(remarks.count))]
     }
 
     /// The opening has no figure of its own: the whole line is the remark.

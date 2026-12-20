@@ -28,7 +28,12 @@ final class SiriUndo {
         // Taken back only in the profile it was done in: another profile's library is never touched.
         let profile = Profiles.currentId
         manager.registerUndo(withTarget: self) { _ in
-            MainActor.assumeIsolated { if profile == Profiles.currentId { undo() } }
+            // (Undo is asked for by the system: on the main thread as a rule, but not promised.)
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { if profile == Profiles.currentId { undo() } }
+            } else {
+                Task { @MainActor in if profile == Profiles.currentId { undo() } }
+            }
         }
         manager.setActionName(name)
     }
@@ -233,9 +238,12 @@ private struct SleepTimerCard: View {
             case .minutes:
                 HStack(alignment: .center, spacing: 12) {
                     SiriCardHeader(symbol: "moon.zzz.fill", headline: "Sleep timer", detail: "KoTube stops when it runs out")
-                    if let endsAt, endsAt > .now {
+                    // (One reading of the time: read twice, the timer could run out between them, and a
+                    // range that ends before it begins stops the app.)
+                    let now = Date.now
+                    if let endsAt, endsAt > now {
                         // Counts down by itself: the card is a picture, and this is the part that moves.
-                        Text(timerInterval: Date.now...endsAt, countsDown: true)
+                        Text(timerInterval: now...endsAt, countsDown: true)
                             .font(.title2.monospacedDigit().weight(.semibold))
                             .multilineTextAlignment(.trailing)
                             .accessibilityLabel("Time left")

@@ -2,6 +2,10 @@
 
 What each version of KoTube brought, as told in the app's What's New. Fixes and smaller changes are in the commit history.
 
+## 0.46.2
+
+- **Your library, back from iCloud.** On a new device, watch your channels, playlists and history come back. Settings › iCloud shows how syncing is going.
+
 ## 0.46.1
 
 - **A KoTube for each Focus.** On iPhone, iPad and Mac, add a KoTube filter in a Focus’s settings. Choose a profile, and turn Shorts or Autoplay off.

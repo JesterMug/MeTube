@@ -245,8 +245,10 @@ struct GroupsEditor: View {
     private var list: some View {
         List {
             if groups.isEmpty {
-                ContentUnavailableView("No Groups Yet", systemImage: "folder",
-                                       description: Text("Filter Home by groups of channels, like “Music” or “Tech”."))
+                LibraryEmptyState {
+                    ContentUnavailableView("No Groups Yet", systemImage: "folder",
+                                           description: Text("Filter Home by groups of channels, like “Music” or “Tech”."))
+                }
             }
             ForEach(groups) { group in
                 NavigationLink {
@@ -348,6 +350,17 @@ private struct GroupEditor: View {
     @State private var confirmDelete = false
 
     var body: some View {
+        // Deleted on another device (or folded into its copy from there) while open here: a deleted
+        // group can't be read.
+        if group.isDeleted || group.modelContext == nil {
+            ContentUnavailableView("Group Deleted", systemImage: "folder.badge.minus",
+                                   description: Text("This group was deleted on another device."))
+        } else {
+            editor
+        }
+    }
+
+    private var editor: some View {
         Form {
             Section {
                 TextField("Name", text: $group.name)

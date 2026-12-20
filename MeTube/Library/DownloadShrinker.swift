@@ -135,7 +135,7 @@ enum DownloadConverter {
         guard CMFormatDescriptionGetMediaSubType(format) == kCMVideoCodecType_H264 else { return nil }
         let dimensions = try await track.load(.naturalSize)
         let seconds = try await source.load(.duration).seconds
-        guard seconds > 0, dimensions.width > 0 else { throw Problem.unreadable }
+        guard seconds.isFinite, seconds > 0, seconds < 86_400 * 2, dimensions.width > 0 else { throw Problem.unreadable }
 
         let reader = try AVAssetReader(asset: source)
         let frames = reader.outputProvider(for: AVAssetReaderTrackOutput(track: track, outputSettings: Self.pixels))

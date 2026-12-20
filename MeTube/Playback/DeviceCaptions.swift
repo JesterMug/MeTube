@@ -205,7 +205,9 @@ enum DeviceCaptions {
         var duration = 0.0, start = 0.0
         for line in playlist.split(separator: "\n") {
             if line.hasPrefix("#EXTINF:") {
-                duration = Double(line.dropFirst(8).split(separator: ",").first ?? "") ?? 0
+                // (From YouTube's list: "nan", "inf" or a negative length is read as none, never sized from.)
+                let said = Double(line.dropFirst(8).split(separator: ",").first ?? "") ?? 0
+                duration = said.isFinite && said > 0 && said < 3600 ? said : 0
             } else if !line.hasPrefix("#"), let segment = URL(string: String(line), relativeTo: url)?.absoluteURL {
                 segments.append((segment, start, duration))
                 start += duration

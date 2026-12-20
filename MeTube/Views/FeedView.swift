@@ -420,6 +420,8 @@ struct FeedView: View {
         if showsTopPicks { TopPicksRow(picks: topPicks) }
         FeedFilterBar(groupId: $filters.groupId, hideWatched: $filters.hideWatched, compact: true) { editingGroups = true }
         #endif
+        // A new device: the rest of the library still on its way from iCloud.
+        CloudFillingLine()
         #if !os(tvOS)
         if showsListening && activeGroup == nil {
             ContinueListeningRow(records: listening, mixes: [MusicMixModel.shared.mix, MusicMixModel.shared.other].compactMap(\.self))
@@ -602,6 +604,10 @@ struct FeedView: View {
     #endif
 
     @ViewBuilder private var emptyState: some View {
+        LibraryEmptyState { noSubscriptions }
+    }
+
+    @ViewBuilder private var noSubscriptions: some View {
         ContentUnavailableView {
             Label("No Subscriptions Yet", systemImage: "play.square.stack")
         } description: {
@@ -659,6 +665,8 @@ struct ContinueMenuItems: View {
     var body: some View {
         // To its end: in History as watched, counted in what you watch and what you like.
         Button("Mark as Watched", systemImage: "checkmark.circle") {
+            // (Gone since the menu opened, folded into another device's copy say: nothing to change.)
+            guard isLive else { after(); return }
             let profile = record.profileId
             withAnimation(.smooth(duration: 0.3)) {
                 WatchLog.markWatched(record, in: context)
@@ -669,6 +677,7 @@ struct ContinueMenuItems: View {
         }
         // Back to the start: it stays in History, and no longer counts as started.
         Button("Remove from Continue Watching", systemImage: "minus.circle") {
+            guard isLive else { after(); return }
             withAnimation(.smooth(duration: 0.3)) {
                 WatchLog.leave([record.videoId])
                 record.position = 0
@@ -678,6 +687,8 @@ struct ContinueMenuItems: View {
             appState.announce("Removed from Continue Watching")
         }
     }
+
+    private var isLive: Bool { !record.isDeleted && record.modelContext != nil }
 }
 
 #if !os(tvOS)

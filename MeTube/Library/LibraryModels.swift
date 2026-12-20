@@ -175,6 +175,10 @@ enum LibraryStore {
         let url = directory.appending(path: "Library.store")
         // Unsigned builds (simulators with signing off, `swift run`) have no iCloud entitlement: stay local.
         let wantsCloud = hasCloudEntitlement && !CommandLine.arguments.contains("--no-cloud")
+        // A library file made now has had nothing from iCloud yet, whatever an earlier one had.
+        if !FileManager.default.fileExists(atPath: url.path) { UserDefaults.standard.removeObject(forKey: CloudSync.importedOnceKey) }
+        // Heard from the start: iCloud's setup and first import begin as the library opens.
+        if wantsCloud { CloudSync.listen() }
 
         func open(at url: URL, cloud: Bool) throws -> ModelContainer {
             let database: ModelConfiguration.CloudKitDatabase = cloud ? .private(cloudContainer) : .none
@@ -183,22 +187,33 @@ enum LibraryStore {
             Legacy.seal(in: ModelContext(container))
             return container
         }
-        // In order: with iCloud; the same file without it; both once more a moment later (a file can be
-        // busy or still locked just after a restart). Then, only if the file itself is at fault (damaged,
-        // or left by a newer version), it's set aside and a new one started, which iCloud fills again.
-        for attempt in 0..<2 {
-            if attempt > 0 { Thread.sleep(forTimeInterval: 0.4) }
-            if wantsCloud {
+        // In order: with iCloud, twice (a file can be busy or still locked just after a restart); then
+        // the same file without it, twice, saying that iCloud is off for this launch. Then, only if the
+        // file itself is at fault (damaged, or left by a newer version), it's set aside and a new one
+        // started, which iCloud fills again.
+        var cloudFailure: Error?
+        if wantsCloud {
+            for attempt in 0..<2 {
+                if attempt > 0 { Thread.sleep(forTimeInterval: 0.4) }
                 do {
                     let container = try open(at: url, cloud: true)
                     isSyncing = true
                     return container
                 } catch {
-                    Log.library.error("iCloud store failed (\(error.logged, privacy: .public)); opening locally")
+                    cloudFailure = error
+                    Log.library.error("iCloud store failed (\(error.logged, privacy: .public))")
                 }
             }
+        }
+        for attempt in 0..<2 {
+            if attempt > 0 { Thread.sleep(forTimeInterval: 0.4) }
             do {
-                return try open(at: url, cloud: false)
+                let container = try open(at: url, cloud: false)
+                if let cloudFailure {
+                    openProblem = .localOnly(reason: (cloudFailure as NSError).domain + " \((cloudFailure as NSError).code)")
+                    Log.library.error("library opened without iCloud for this launch")
+                }
+                return container
             } catch {
                 Log.library.error("Library store failed to open (\(error.logged, privacy: .public))")
             }
@@ -232,11 +247,15 @@ enum LibraryStore {
         case startedFresh(kept: URL?, syncing: Bool)
         /// Nothing could be saved to disk; this run's library is in memory only.
         case temporary
+        /// The library opened, but iCloud couldn't be connected to it: changes stay on this device until
+        /// the app is opened again. `reason` is the error's numbers.
+        case localOnly(reason: String)
 
         var title: String {
             switch self {
             case .startedFresh: "Your Library Was Reset"
             case .temporary: "Changes Won't Be Saved"
+            case .localOnly: "iCloud Sync Is Off for Now"
             }
         }
 
@@ -248,6 +267,8 @@ enum LibraryStore {
                     + " The old file was kept."
             case .temporary:
                 "KoTube couldn't open its library on this device. Quit KoTube and open it again. If this keeps happening, the storage may be full. You can keep watching, but nothing will be remembered until then."
+            case .localOnly:
+                "KoTube couldn't connect its library to iCloud, so changes stay on this device for now. Quit KoTube and open it again to try again. Settings › iCloud shows what happened."
             }
         }
     }

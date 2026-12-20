@@ -187,7 +187,9 @@ final class YouTubeEngine: @unchecked Sendable {
             guard level == "warn" || level == "error" else { return }
             Log.engine.warning("\(level, privacy: .public): \(String(message.prefix(2000)))")
         }
-        let setTimer: @convention(block) (Int, Double) -> Void = { [unowned self, weak context] id, ms in
+        let setTimer: @convention(block) (Int, Double) -> Void = { [weak self, weak context] id, ms in
+            // (An engine let go of, a test one after an update say, with a timer still to come: nothing.)
+            guard let self else { return }
             // (Whatever the script asks for: never, or longer than a day, is a day.)
             let delay = ms.isFinite ? Int(min(max(ms, 0), 86_400_000)) : 86_400_000
             queue.asyncAfter(deadline: .now() + .milliseconds(delay)) {
@@ -199,14 +201,17 @@ final class YouTubeEngine: @unchecked Sendable {
             _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
             return bytes.map { NSNumber(value: $0) }
         }
-        let post: @convention(block) (Int, String) -> Void = { [unowned self, weak context] id, json in
-            handlePost(id: id, json: json, context: context)
+        let post: @convention(block) (Int, String) -> Void = { [weak self, weak context] id, json in
+            guard let self else { return }
+            self.handlePost(id: id, json: json, context: context)
         }
-        let done: @convention(block) (Int, String) -> Void = { [unowned self] id, json in
-            calls.removeValue(forKey: id)?.resume(returning: json)
+        let done: @convention(block) (Int, String) -> Void = { [weak self] id, json in
+            guard let self else { return }
+            self.calls.removeValue(forKey: id)?.resume(returning: json)
         }
-        let fail: @convention(block) (Int, String) -> Void = { [unowned self] id, message in
-            calls.removeValue(forKey: id)?.resume(throwing: EngineError.js(message))
+        let fail: @convention(block) (Int, String) -> Void = { [weak self] id, message in
+            guard let self else { return }
+            self.calls.removeValue(forKey: id)?.resume(throwing: EngineError.js(message))
         }
         context.setObject(log, forKeyedSubscript: "__hostLog" as NSString)
         context.setObject(setTimer, forKeyedSubscript: "__hostSetTimer" as NSString)

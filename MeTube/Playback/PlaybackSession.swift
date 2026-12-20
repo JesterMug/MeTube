@@ -382,7 +382,14 @@ final class PlaybackSession {
 
     var currentPosition: Double {
         let t = player.currentTime().seconds
-        return t.isFinite ? t : record.position
+        return t.isFinite ? t : recordedPosition
+    }
+
+    /// Where History has this video. Its record can be deleted while the video plays (two devices' copies
+    /// folded into one after iCloud brings one in, or History cleared), and a deleted record can't be
+    /// read: then where it was last saved from here.
+    private var recordedPosition: Double {
+        record.isDeleted || record.modelContext == nil ? max(lastSaved, time) : record.position
     }
 
     /// How far it's buffered, read from the player (not observed): for views that are out of sight
@@ -443,6 +450,15 @@ final class PlaybackSession {
     }
 
     func restart() {
+        // (A seek that reports back needs a video ready to play. One that failed or is being swapped
+        // goes to the start without a report.)
+        guard player.currentItem?.status == .readyToPlay else {
+            player.seek(to: .zero)
+            hasEnded = false
+            activate()
+            player.play()
+            return
+        }
         // The thumbnail stays over the picture until the player is back at the start: a player at
         // its end has no frame to show, and uncovering it sooner would flash black.
         player.seek(to: .zero) { [weak self] _ in
@@ -1252,7 +1268,9 @@ final class PlaybackSession {
         player.replaceCurrentItem(with: item)
         countedBytes = 0
         applyBuffer()
-        player.seek(to: CMTime(seconds: position, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        if position.isFinite, position > 0 {
+            player.seek(to: CMTime(seconds: position, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        }
         if wasPlaying { player.play() }
         Task { await loadMediaOptions() }
     }
@@ -1698,7 +1716,8 @@ final class PlaybackSession {
         let segments = await SponsorBlock.segments(for: details.id, categories: PlaybackPreferences.skippedCategories)
         skipSegments = segments
         // Starting inside a segment because of resume: treat it as already decided.
-        for segment in segments where record.position > segment.start && record.position < segment.end { skipped.insert(segment.id) }
+        let resumedAt = recordedPosition
+        for segment in segments where resumedAt > segment.start && resumedAt < segment.end { skipped.insert(segment.id) }
     }
 
     private func skipSponsorSegmentIfNeeded(at seconds: Double) {

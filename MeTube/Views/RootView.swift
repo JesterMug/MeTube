@@ -984,8 +984,10 @@ struct ChannelListView: View {
     var body: some View {
         Group {
             if subscriptions.isEmpty {
-                ContentUnavailableView("No Channels Yet", systemImage: "person.2",
-                                       description: Text("Subscribe from any channel page."))
+                LibraryEmptyState {
+                    ContentUnavailableView("No Channels Yet", systemImage: "person.2",
+                                           description: Text("Subscribe from any channel page."))
+                }
             } else {
                 #if os(iOS)
                 // By first letter, with the letters down the side to jump through a long list.

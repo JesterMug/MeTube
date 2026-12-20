@@ -1432,6 +1432,19 @@ struct PlaylistAboutEditor: View {
     }
 
     var body: some View {
+        // Deleted on another device while open here: a deleted playlist can't be read.
+        if playlist.isDeleted || playlist.modelContext == nil {
+            NavigationStack {
+                ContentUnavailableView("Playlist Deleted", systemImage: "music.note.list",
+                                       description: Text("This playlist was deleted on another device."))
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            }
+        } else {
+            editor
+        }
+    }
+
+    private var editor: some View {
         NavigationStack {
             Form {
                 Section {

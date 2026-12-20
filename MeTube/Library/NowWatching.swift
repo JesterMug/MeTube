@@ -111,7 +111,7 @@ final class NowWatching {
                         if outbox[key] == place { outbox[key] = nil }
                     case .failure(let error):
                         if (error as? CKError)?.code == .zoneNotFound || (error as? CKError)?.code == .userDeletedZone { zoneGone = true }
-                        Log.sync.info("watching notes: one not sent: \(error.logged, privacy: .public)")
+                        Log.sync.error("watching notes: one not sent: \(error.logged, privacy: .public)")
                     case nil: break
                     }
                 }
@@ -122,7 +122,7 @@ final class NowWatching {
                 Self.forgetZone(keepingOutbox: true)
             } catch {
                 // (Kept, and sent with the next note or look.)
-                Log.sync.info("watching notes: not sent: \(error.logged, privacy: .public)")
+                Log.sync.error("watching notes: not sent: \(error.logged, privacy: .public)")
                 return
             }
         }
@@ -189,14 +189,19 @@ final class NowWatching {
             try await ensureZone()
             let (places, token) = try await changes(since: Self.token)
             var removed = Self.removedAt
-            let changed = Self.apply(places, removed: &removed, in: context)
+            // Before iCloud has filled a new library, a note isn't added as a video of its own: the
+            // video's own record is on its way, and a copy made now is one more to send and fold away.
+            let mayAdd = !LibraryStore.isSyncing || CloudSync.importedOnce
+            var held = false
+            let changed = Self.apply(places, removed: &removed, in: context, mayAdd: mayAdd, held: &held)
             Self.removedAt = removed
             if changed {
                 // (Not read again only once it's kept: a refused save is read again next time.)
                 guard context.saveOrLog() else { return false }
                 NotificationCenter.default.post(name: CloudSync.didImport, object: nil)
             }
-            Self.token = token
+            // (Held back: read again from the same point next time.)
+            if !held { Self.token = token }
             return changed
         } catch let error as CKError where error.code == .changeTokenExpired {
             Self.token = nil
@@ -205,7 +210,7 @@ final class NowWatching {
             Self.forgetZone(keepingOutbox: true)
             return false
         } catch {
-            Log.sync.info("watching notes: not read: \(error.logged, privacy: .public)")
+            Log.sync.error("watching notes: not read: \(error.logged, privacy: .public)")
             return false
         }
     }
@@ -248,7 +253,7 @@ final class NowWatching {
             let failed = deleted.values.filter { if case .failure = $0 { true } else { false } }.count
             if failed > 0 { Log.sync.info("watching notes: \(failed, privacy: .public) old ones not tidied") }
         } catch {
-            Log.sync.info("watching notes: not tidied: \(error.logged, privacy: .public)")
+            Log.sync.error("watching notes: not tidied: \(error.logged, privacy: .public)")
         }
     }
 
@@ -257,6 +262,12 @@ final class NowWatching {
     /// `removed`, which the caller keeps). True when anything changed (the caller saves). Pure library
     /// work, so the checks can run it without iCloud.
     static func apply(_ places: [Place], removed: inout [String: Double], in context: ModelContext) -> Bool {
+        var held = false
+        return apply(places, removed: &removed, in: context, mayAdd: true, held: &held)
+    }
+
+    /// `mayAdd` false: a note for a video not in History yet is held back (`held` set), not added.
+    static func apply(_ places: [Place], removed: inout [String: Double], in context: ModelContext, mayAdd: Bool, held: inout Bool) -> Bool {
         // Taken out somewhere: known first, so an earlier watch in the same batch isn't put back.
         for place in places where place.removed {
             let key = key(place.profile, place.videoId)
@@ -281,6 +292,8 @@ final class NowWatching {
                 newest.position = place.position
                 if newest.lengthSeconds == nil { newest.lengthSeconds = place.length }
                 changed = true
+            } else if !mayAdd {
+                held = true
             } else {
                 let record = WatchRecord(videoId: id, title: place.title, author: place.author, channelId: place.channelId,
                                          lengthSeconds: place.length, position: place.position, lastWatched: place.watchedAt)
@@ -322,7 +335,7 @@ final class NowWatching {
                 _ = try await database.modifySubscriptions(saving: [subscription], deleting: [])
                 UserDefaults.standard.set(true, forKey: key)
             } catch {
-                Log.sync.info("watching notes: couldn't ask to be told of changes: \(error.logged, privacy: .public)")
+                Log.sync.error("watching notes: couldn't ask to be told of changes: \(error.logged, privacy: .public)")
             }
         }
     }

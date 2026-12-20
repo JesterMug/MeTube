@@ -30,6 +30,9 @@ struct MeTubeApp: App {
         let uncovered = LibraryBackup.coverageProblems()
         assert(uncovered.isEmpty, "Backups would miss: \(uncovered.joined(separator: ", "))")
         #endif
+        // iCloud's events, from the first: what Settings › iCloud and the sync report show, and what
+        // anything waiting for iCloud's first import goes by. (`container` above has opened the library.)
+        CloudSync.shared.start()
         PrivateNetwork.refuseCookies()
         EncryptedDNS.shared.start()
         #if os(iOS) || os(macOS)
@@ -221,7 +224,9 @@ struct MeTubeApp: App {
         Task {
             await CloudSync.shared.waitUntilQuiet()
             await maintenance.mergeDuplicates()
-            await maintenance.backfillWatchLog(profile: Profiles.currentId)
+            // Only from History iCloud has delivered: estimates made from part of it would be marked done
+            // and never made for the rest. (With no import yet, it's tried again next launch.)
+            if CloudSync.importedOnce { await maintenance.backfillWatchLog(profile: Profiles.currentId) }
             await maintenance.dropDoubledEstimates(profile: Profiles.currentId)
             await VideoKinds.learnSyncedShorts()
             // iCloud's copy checked against this device's, once things have settled (see `LibraryGuard`).

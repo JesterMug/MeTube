@@ -273,6 +273,8 @@ extension EngineCheck {
                 let unnamed = Orphans.find(in: o)
                 expect("orphans: with no backup that has it, a name that says what happened",
                        [Orphans.bringBack(unnamed, names: Orphans.names(of: unnamed, in: []), in: o) == 1 ? o.playlist("unnamed-list")?.name ?? "-" : "-"], ["Recovered Playlist"])
+                expect("orphans: one brought back is the oldest copy, so the real list's name wins should it arrive after all",
+                       o.playlist("unnamed-list")?.updatedAt == .distantPast, true)
 
                 // MARK: The same video added to a playlist on two devices
 

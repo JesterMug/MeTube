@@ -44,9 +44,14 @@ extension Animation {
 }
 
 extension Glass {
-    /// Glass for white controls over a video, whose picture can be anything: dark enough that they still
-    /// show over a white one. (Plain glass turns light there, in light mode, and white on it is lost.)
-    static var overVideo: Glass { .regular.tint(.black.opacity(0.6)) }
+    /// Glass for controls in a video's top and bottom bars, where the picture is darkened behind them
+    /// while they show: clear glass, which lets the picture through, and stays readable over the darkening.
+    /// (A heavy black tint, as it was, turned the glass into flat black shapes.)
+    static var overVideo: Glass { .clear }
+
+    /// Glass for controls in the middle of a video, with nothing darkened behind them (play, skip):
+    /// regular glass, which keeps white symbols readable by itself, lightly darkened for a white picture.
+    static var overPicture: Glass { .regular.tint(.black.opacity(0.18)) }
 }
 
 extension View {

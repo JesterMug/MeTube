@@ -322,7 +322,8 @@ struct DownloadsView: View {
     private func kindLink(music: Bool, _ items: [DownloadManager.Item]) -> some View {
         NavigationLink(value: Route.downloadsOf(music: music)) {
             HStack(spacing: 14) {
-                Image(systemName: music ? "music.note" : "play.rectangle.fill")
+                // (Both filled, as a pair should be.)
+                Image(systemName: music ? "music.note.list" : "play.rectangle.fill")
                     // (Grows with the text beside it, its square with it.)
                     .font(.system(size: 20 * iconScale, weight: .semibold))
                     .foregroundStyle(.white)

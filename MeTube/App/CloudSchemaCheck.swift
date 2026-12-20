@@ -41,11 +41,15 @@ extension EngineCheck {
             try? FileManager.default.removeItem(at: folder)
             // The quick notes between devices live outside the library (see `NowWatching`).
             print("WatchingPlace (zone \"watching\"): videoId, profile, title, author, channelId, position (encrypted); length, watchedAt, removed")
+            print("SharedPlaylist (shared zones): name, about, cover (file); SharedPlaylistItem: title, author, channelId, lengthSeconds, addedAt")
             if !dryRun {
                 let done = DispatchSemaphore(value: 0)
                 nonisolated(unsafe) var failure: Error?
                 Task.detached {
-                    do { try await NowWatching.teachSchema() } catch { failure = error }
+                    do {
+                        try await NowWatching.teachSchema()
+                        try await SharedPlaylists.teachSchema()
+                    } catch { failure = error }
                     done.signal()
                 }
                 done.wait()

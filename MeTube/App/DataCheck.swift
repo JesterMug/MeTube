@@ -192,6 +192,8 @@ extension EngineCheck {
                 PlaylistOrder.place([hand[2]], at: 0, among: Array(hand.prefix(2)))
                 a.setSpeed(1.5, forChannel: "UCaaaaaaaaaaaaaaaaaaaaaa")
                 a.makeGroup(name: "Group", channelIds: ["UCaaaaaaaaaaaaaaaaaaaaaa", "UCbbbbbbbbbbbbbbbbbbbbbb"])
+                // A chosen cover: read back with the rest of the playlist's fields.
+                a.playlist("takeout:Newest First")?.cover = Data([0xFF, 0xD8, 0x01, 0x02, 0xFF, 0xD9])
                 try a.save()
                 let data = try await library.makeBackup()
                 let restoredBox = try ModelContainer(for: LibraryStore.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
@@ -216,6 +218,31 @@ extension EngineCheck {
                 try laterName.save()
                 _ = try await restoring.restore(data)
                 expect("backup: what changed since isn't undone by restoring it", ModelContext(restoredBox).playlist("takeout:Hand Picked")?.name ?? "-", "Newer Name")
+                expect("backup: a chosen cover read back", ModelContext(restoredBox).playlist("takeout:Newest First")?.cover?.count ?? 0, 6)
+
+                // Shared playlists in a backup: one this account no longer has comes back as your own, with
+                // its description, cover and videos, once; one still there isn't copied.
+                var goneShared = SharedPlaylist(zoneName: "shared-gonecheck", ownerName: "_defaultOwner", name: "Gone Shared",
+                                                items: [.init(videoId: "sharedgone1", title: "One", author: "A", channelId: nil, lengthSeconds: 60, addedAt: .now),
+                                                        .init(videoId: "sharedgone2", title: "Two", author: "B", channelId: nil, lengthSeconds: 90, addedAt: .now - 60)],
+                                                isOwner: true, canEdit: true)
+                goneShared.about = "What it was for"
+                goneShared.cover = Data([0xFF, 0xD8, 0xFF, 0xD9])
+                let firstBack = await restoring.restoreShared([goneShared], saving: true)
+                let againBack = await restoring.restoreShared([goneShared], saving: true)
+                let sharedBack = ModelContext(restoredBox)
+                let backList = sharedBack.playlist("shared-copy:shared-gonecheck")
+                expect("backup: a shared playlist that's gone comes back as your own, once, with all it had",
+                       ["\(firstBack) \(againBack)", backList?.name ?? "-", backList?.about ?? "-", "\(backList?.cover?.count ?? 0)",
+                        sharedBack.items(in: "shared-copy:shared-gonecheck").map(\.videoId).sorted().joined(separator: ",")],
+                       ["1 0", "Gone Shared", "What it was for", "4", "sharedgone1,sharedgone2"])
+                // Saved by an earlier version, before descriptions and covers: still read.
+                let olderSaved = Data(#"[{"zoneName":"shared-old","ownerName":"o","name":"Old","items":[],"isOwner":true,"canEdit":false,"people":[]}]"#.utf8)
+                let readOld = (try? JSONDecoder().decode([SharedPlaylist].self, from: olderSaved))?.first
+                expect("shared playlists saved before descriptions and covers still read", [readOld?.name ?? "-", "\(readOld?.about == nil && readOld?.cover == nil)"], ["Old", "true"])
+                expect("shared playlist descriptions: trimmed, and none when empty",
+                       [SharedPlaylists.about("  Hello  ") ?? "-", SharedPlaylists.about("   ") ?? "none", "\(SharedPlaylists.about(String(repeating: "a", count: 6000))?.count ?? 0)"],
+                       ["Hello", "none", "5000"])
 
                 // Dates through several backups in a row: the same moment every time.
                 var cycled = [Date(timeIntervalSince1970: 1_765_263_838.2565), Date(timeIntervalSince1970: 1_765_263_838.9999), Date(timeIntervalSince1970: 1_765_263_839.0004)]

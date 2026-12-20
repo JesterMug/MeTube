@@ -18,7 +18,7 @@ struct SkipNotice: View {
                     .contentShape(.capsule)
             }
             .buttonStyle(.plain)
-            .glassEffect(.overVideo.interactive(), in: .capsule)
+            .glassEffect(.overPicture.interactive(), in: .capsule)
             .padding(14)
             .transition(.move(edge: .bottom).combined(with: .opacity))
         } else if let skip = session.lastSkip {
@@ -31,7 +31,7 @@ struct SkipNotice: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
-            .glassEffect(.overVideo, in: .capsule)
+            .glassEffect(.overPicture, in: .capsule)
             .padding(14)
             .transition(.move(edge: .bottom).combined(with: .opacity))
             .accessibilityElement(children: .combine)
@@ -56,8 +56,8 @@ struct TastePrompt: View {
                     .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 8)
-            .frame(height: compact ? 38 : 44)
-            .glassEffect(.overVideo, in: .capsule)
+            .frame(minHeight: compact ? 38 : 44)
+            .glassEffect(.overPicture, in: .capsule)
             .padding(compact ? 10 : 14)
             .transition(.move(edge: .leading).combined(with: .opacity))
             .accessibilityElement(children: .contain)
@@ -72,9 +72,10 @@ struct TastePrompt: View {
     private func button(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: symbol == "xmark" ? 12 : 17, weight: .semibold))
+                // (The cross a little smaller than the circles, not half their size: the row reads evenly.)
+                .font(.system(size: symbol == "xmark" ? 14 : 17, weight: .semibold))
                 .frame(width: compact ? 34 : 38, height: compact ? 38 : 44)
-                .contentShape(Rectangle())
+                .contentShape(Rectangle().inset(by: -4))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)

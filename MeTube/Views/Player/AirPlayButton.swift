@@ -66,15 +66,38 @@ struct AirPlayButton: View {
     #else
     private struct Picker: UIViewRepresentable {
         let player: AVPlayer
+
+        /// Red only while the video plays on another screen. The picker's own "active" also takes in
+        /// sound going to AirPods or other headphones, which isn't AirPlay and shouldn't look like it.
+        final class Coordinator {
+            var watching: NSKeyValueObservation?
+            weak var player: AVPlayer?
+        }
+
+        func makeCoordinator() -> Coordinator { Coordinator() }
+
         func makeUIView(context: Context) -> AVRoutePickerView {
             let view = AVRoutePickerView()
             view.prioritizesVideoDevices = true
             view.tintColor = .white
-            view.activeTintColor = UIColor(Color.metubeRed)
             view.backgroundColor = .clear
+            watch(player, from: view, context.coordinator)
             return view
         }
-        func updateUIView(_ view: AVRoutePickerView, context: Context) {}
+
+        func updateUIView(_ view: AVRoutePickerView, context: Context) {
+            if context.coordinator.player !== player { watch(player, from: view, context.coordinator) }
+        }
+
+        private func watch(_ player: AVPlayer, from view: AVRoutePickerView, _ coordinator: Coordinator) {
+            coordinator.player = player
+            let red = UIColor(Color.metubeRed)
+            view.activeTintColor = player.isExternalPlaybackActive ? red : .white
+            coordinator.watching = player.observe(\.isExternalPlaybackActive) { [weak view] player, _ in
+                let onAnotherScreen = player.isExternalPlaybackActive
+                DispatchQueue.main.async { view?.activeTintColor = onAnotherScreen ? red : .white }
+            }
+        }
     }
     #endif
 }

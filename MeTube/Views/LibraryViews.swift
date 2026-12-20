@@ -582,30 +582,38 @@ struct HistoryView: View {
         }
     }
 
+    private var selectionButtons: some View {
+        HStack(spacing: 12) {
+            Button {
+                withAnimation(.smooth(duration: 0.25)) {
+                    selection = allSelected ? [] : Set(visibleRecords.map(\.id))
+                }
+            } label: {
+                Label(allSelected ? "Deselect All" : "Select All", systemImage: allSelected ? "circle" : "checkmark.circle").noSquish()
+            }
+            .buttonStyle(.glass)
+            Button(role: .destructive) {
+                let items = selectedRecords
+                selection = []
+                remove(items)
+            } label: {
+                Label(selectedRecords.isEmpty ? "Remove" : "Remove \(selectedRecords.count)", systemImage: "trash")
+                    .contentTransition(.numericText())
+                    .noSquish()
+            }
+            .buttonStyle(.glassProminent)
+            .tint(.red)
+            .disabled(selectedRecords.isEmpty)
+        }
+    }
+
     /// Floating glass bar while selecting: Select All / Deselect All and the destructive Remove.
     private var selectionBar: some View {
         GlassEffectContainer {
-            HStack(spacing: 12) {
-                Button {
-                    withAnimation(.smooth(duration: 0.25)) {
-                        selection = allSelected ? [] : Set(visibleRecords.map(\.id))
-                    }
-                } label: {
-                    Text(allSelected ? "Deselect All" : "Select All").noSquish()
-                }
-                .buttonStyle(.glass)
-                Button(role: .destructive) {
-                    let items = selectedRecords
-                    selection = []
-                    remove(items)
-                } label: {
-                    Label(selectedRecords.isEmpty ? "Remove" : "Remove \(selectedRecords.count)", systemImage: "trash")
-                        .contentTransition(.numericText())
-                        .noSquish()
-                }
-                .buttonStyle(.glassProminent)
-                .tint(.red)
-                .disabled(selectedRecords.isEmpty)
+            // With words where they fit; symbols alone where large text leaves no room for both.
+            ViewThatFits(in: .horizontal) {
+                selectionButtons.labelStyle(.titleAndIcon)
+                selectionButtons.labelStyle(.iconOnly)
             }
             .controlSize(.large)
         }

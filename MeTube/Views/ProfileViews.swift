@@ -57,7 +57,8 @@ struct ProfileAvatar: View {
         return cache
     }()
 
-    private static func image(from data: Data) -> Image? {
+    /// A saved photo or cover drawn, decoded once and kept.
+    static func image(from data: Data) -> Image? {
         let key = data as NSData
         let image: Picture? = decoded.object(forKey: key) ?? {
             guard let made = Picture(data: data) else { return nil }
@@ -807,7 +808,8 @@ struct ProfileStrip: View {
         // Centred while they fit; a row to scroll once there are too many.
         ViewThatFits(in: .horizontal) {
             strip.frame(maxWidth: .infinity)
-            ScrollView(.horizontal) { strip }.scrollIndicators(.hidden)
+            // (The ring round the profile showing, and a press's growth, aren't cut off at the ends.)
+            ScrollView(.horizontal) { strip }.scrollIndicators(.hidden).scrollClipDisabled()
         }
         .sensoryFeedback(.selection, trigger: state.currentId)
         .sheet(item: $editing) { target in ProfileEditor(target: target) }

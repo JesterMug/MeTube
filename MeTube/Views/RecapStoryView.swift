@@ -2234,19 +2234,27 @@ private struct SummaryCard: View {
                 .buttonStyle(.glassProminent)
                 .tint(.white.opacity(0.25))
             }
-            HStack(spacing: 10) {
-                Button { onReplay() } label: {
-                    Label("Watch Again", systemImage: "arrow.counterclockwise").frame(maxWidth: .infinity).padding(.vertical, 4)
-                }
-                Button { onDone() } label: {
-                    Text("Done").frame(maxWidth: .infinity).padding(.vertical, 4)
-                }
+            // (The same height as Share above them; side by side while both fit whole.)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) { recapEndButtons }
+                VStack(spacing: 10) { recapEndButtons }
             }
             .font(.headline)
             .buttonStyle(.glass)
         }
         #endif
     }
+
+    #if !os(tvOS)
+    @ViewBuilder private var recapEndButtons: some View {
+        Button { onReplay() } label: {
+            Label("Watch Again", systemImage: "arrow.counterclockwise").noSquish().frame(maxWidth: .infinity).padding(.vertical, 6)
+        }
+        Button { onDone() } label: {
+            Text("Done").noSquish().frame(maxWidth: .infinity).padding(.vertical, 6)
+        }
+    }
+    #endif
 }
 
 /// The recap at a glance: on the last card, and (without remote pictures) in the shared image.

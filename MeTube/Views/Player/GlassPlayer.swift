@@ -452,6 +452,11 @@ struct GlassPlayer: View {
                 LinearGradient(stops: [.init(color: .black.opacity(0.65), location: 0), .init(color: .black.opacity(0.5), location: 0.15), .init(color: .clear, location: 0.35)],
                                startPoint: .top, endPoint: .bottom)
                     .allowsHitTesting(false)
+            } else {
+                // The top bar's glass is clear, and needs the picture darkened behind it as the bottom's has.
+                LinearGradient(stops: [.init(color: .black.opacity(0.5), location: 0), .init(color: .black.opacity(0.3), location: 0.14), .init(color: .clear, location: 0.3)],
+                               startPoint: .top, endPoint: .bottom)
+                    .allowsHitTesting(false)
             }
             if isCompact { compactControls } else { regularControls.padding(safeInsets) }
             #if os(iOS)
@@ -594,7 +599,7 @@ struct GlassPlayer: View {
                     VideoStepBar(onClose: onClose, onBack: onBack, onForward: onForward, onUse: { revealControls() })
                     Spacer()
                     if showsAirPlay {
-                        AirPlayButton(player: session.player)
+                        AirPlayButton(player: session.player, size: 40)
                             .glassEffect(.overVideo.interactive(), in: .circle)
                             .transition(.scale.combined(with: .opacity))
                     }
@@ -609,7 +614,8 @@ struct GlassPlayer: View {
                                 .glassEffect(.overVideo, in: .circle)
                         }
                     }
-                    SleepTimerRing(session: session, size: 26, action: { showingSettings = true; revealControls() }, active: showControls)
+                    // (30 and its margin: 40 across, as the buttons beside it.)
+                    SleepTimerRing(session: session, size: 30, action: { showingSettings = true; revealControls() }, active: showControls)
                         .glassEffect(.overVideo.interactive(), in: .circle)
                     settingsButton
                         .padding(.horizontal, 2)
@@ -645,7 +651,8 @@ struct GlassPlayer: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.bouncy)
-                        .padding(-12)  // keep the visible layout where it was
+                        // (Up and down only, as Next beside it: the two sit evenly, and don't overlap.)
+                        .padding(.vertical, -12)
                         .accessibilityLabel("Full Screen")
                     }
                 }
@@ -841,10 +848,12 @@ struct GlassPlayer: View {
                 .contentTransition(.symbolEffect(.replace))
                 .font(.system(size: size * 0.4, weight: .semibold))
                 .modifier(SkipTurn(symbol: symbol, pulse: pulse))
+                // (A play triangle centred by its box looks left of centre: nudged to where the eye expects it.)
+                .offset(x: symbol.hasPrefix("play") ? size * 0.03 : 0)
                 .frame(width: size, height: size)
         }
         .buttonStyle(.bouncy)
-        .glassEffect(.overVideo.interactive(), in: .circle)
+        .glassEffect(.overPicture.interactive(), in: .circle)
         .accessibilityLabel(label)
     }
 
@@ -1068,6 +1077,10 @@ private struct FlashBadge: View {
 /// mutes; dragging up unmutes. Scrolling over it changes the volume too.
 struct VolumeControl: View {
     let session: PlaybackSession
+    /// The button's size and its symbol's, to match the buttons beside it (the player's bar, or the Mac's
+    /// smaller mini player).
+    var side: CGFloat = 44
+    var symbolSize: CGFloat = 19
     var onChange: () -> Void = {}
     /// The slider has come out, or gone back in.
     var onOpen: (Bool) -> Void = { _ in }
@@ -1090,9 +1103,9 @@ struct VolumeControl: View {
         HStack(spacing: 4) {
             Button { session.toggleMute(); onChange() } label: {
                 Image(systemName: symbol)
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.system(size: symbolSize, weight: .semibold))
                     .contentTransition(.symbolEffect(.replace))
-                    .frame(width: 40, height: 40)
+                    .frame(width: side, height: side)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.bouncy)
@@ -1577,10 +1590,10 @@ struct VideoStepBar: View {
             if let onClose {
                 Button { onClose(); onUse() } label: {
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 14.4, weight: .semibold))
-                        .frame(width: 36, height: 36)
-                        // (Drawn at 36, pressed anywhere in 44.)
-                        .contentShape(Rectangle().inset(by: -4))
+                        .font(.system(size: 16, weight: .semibold))
+                        .frame(width: 40, height: 40)
+                        // (Drawn at 40, the size of the other round controls beside it; pressed anywhere in 44.)
+                        .contentShape(Rectangle().inset(by: -2))
                 }
                 .buttonStyle(.bouncy)
                 .glassEffect(.overVideo.interactive(), in: .circle)
@@ -1591,7 +1604,7 @@ struct VideoStepBar: View {
                     arrow("chevron.backward", "Back", hint: "Plays the video you watched before this one", action: onBack)
                     arrow("chevron.forward", "Forward", hint: "Plays the video you went back from", action: onForward)
                 }
-                .frame(height: 36)
+                .frame(height: 40)
                 .glassEffect(.overVideo.interactive(), in: .capsule)
                 .transition(.scale.combined(with: .opacity))
             }
@@ -1604,9 +1617,9 @@ struct VideoStepBar: View {
     private func arrow(_ symbol: String, _ label: String, hint: String, action: (() -> Void)?) -> some View {
         Button { action?(); onUse() } label: {
             Image(systemName: symbol)
-                .font(.system(size: 14, weight: .semibold))
-                .frame(width: 36, height: 36)
-                .contentShape(Rectangle().inset(by: -4))
+                .font(.system(size: 15, weight: .semibold))
+                .frame(width: 40, height: 40)
+                .contentShape(Rectangle().inset(by: -2))
         }
         .buttonStyle(.bouncy)
         .disabled(action == nil)

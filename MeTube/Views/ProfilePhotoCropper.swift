@@ -8,6 +8,10 @@ struct ProfilePhotoCropper: View {
     let image: CGImage
     /// The cropped square as a small JPEG, or nil when cancelled.
     let onDone: (Data?) -> Void
+    /// A playlist's cover: the square seen as the cover is, with rounded corners, not a profile's circle.
+    var forCover = false
+
+    private var frameShape: AnyShape { forCover ? AnyShape(RoundedRectangle(cornerRadius: 28, style: .continuous)) : AnyShape(Circle()) }
 
     @Environment(\.dismiss) private var dismiss
     @State private var zoom: CGFloat = 1
@@ -31,8 +35,8 @@ struct ProfilePhotoCropper: View {
                     .frame(width: CGFloat(image.width) * fit * zoom, height: CGFloat(image.height) * fit * zoom)
                     .offset(offset)
                     .frame(width: Self.side, height: Self.side)
-                    .clipShape(Circle())
-                    .overlay { Circle().strokeBorder(.white.opacity(0.7), lineWidth: 2) }
+                    .clipShape(frameShape)
+                    .overlay { frameShape.stroke(.white.opacity(0.7), lineWidth: 2) }
                     .shadow(color: .black.opacity(0.35), radius: 20, y: 10)
                     .contentShape(Rectangle())
                     .gesture(drag.simultaneously(with: pinch))

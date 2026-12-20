@@ -613,7 +613,8 @@ struct RecapWidgetBody: View {
     }
 
     private func fact(_ label: String, _ value: String, symbol: String) -> some View {
-        HStack(alignment: .top, spacing: 7) {
+        // (Centred on the two lines beside it: at the top, the symbol sat above them.)
+        HStack(alignment: .center, spacing: 7) {
             Image(systemName: symbol).font(.system(size: 12, weight: .semibold)).frame(width: 16).opacity(0.9)
             VStack(alignment: .leading, spacing: 0) {
                 Text(label.uppercased()).font(.system(size: 8.5, weight: .bold)).tracking(0.6).opacity(0.7)

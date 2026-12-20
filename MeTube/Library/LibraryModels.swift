@@ -475,6 +475,7 @@ enum LibraryStore {
                 keeper.updatedAt = other.updatedAt
                 keeper.name = other.name
                 keeper.details = other.details
+                keeper.cover = other.cover
             }
         }
         fold(PlaylistItem.self, reading: [\.copyId, \.profileId, \.playlistId, \.videoId], key: { $0.profileId + "/" + $0.playlistId + "/" + $0.videoId }) { keeper, other in

@@ -101,9 +101,16 @@ struct WhyThisSheet: View {
                 }
             }
             if TasteProfile.isEnabled {
-                HStack(spacing: 12) {
-                    button(more: true)
-                    button(more: false)
+                // Side by side where both fit whole, else one above the other: never one shrunk beside the other.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        button(more: true)
+                        button(more: false)
+                    }
+                    VStack(spacing: 10) {
+                        button(more: true)
+                        button(more: false)
+                    }
                 }
                 .controlSize(.large)
             }
@@ -118,8 +125,7 @@ struct WhyThisSheet: View {
             dismiss()
         } label: {
             Label(more ? "More Like This" : "Less Like This", systemImage: (more ? "plus.circle" : "minus.circle") + (said == more ? ".fill" : ""))
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .noSquish()
                 .frame(maxWidth: .infinity)
         }
         .actionButtonStyle()

@@ -906,7 +906,6 @@ private struct HeroPage: View {
             HStack(spacing: 10) {
                 NavigationLink(value: Route.video(record.summary)) {
                     Label("Resume", systemImage: "play.fill")
-                        .font(.headline)
                         .frame(maxWidth: .infinity)
                 }
                 .simultaneousGesture(TapGesture().onEnded { SiriLearning.continuedWatching() })
@@ -920,6 +919,8 @@ private struct HeroPage: View {
                     .controlSize(.large)
                     .buttonBorderShape(.circle)
             }
+            // (For both: the round one is as tall as Resume beside it.)
+            .font(.headline)
             .padding(.top, 6)
             .frame(maxWidth: 480)
         }

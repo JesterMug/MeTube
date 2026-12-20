@@ -309,8 +309,13 @@ struct WelcomeView: View {
     }
 
     private static var withCloud: [Feature] {
-        [Feature(symbol: "icloud.and.arrow.down.fill", color: .blue, title: "Your library, back from iCloud",
-                 detail: "On a new device, watch your channels, playlists and history come back. Settings › iCloud shows how syncing is going.", since: "0.46.2")]
+        var new = [Feature(symbol: "icloud.and.arrow.down.fill", color: .blue, title: "Your library, back from iCloud",
+                           detail: "On a new device, watch your channels, playlists and history come back. Settings › iCloud shows how syncing is going.", since: "0.46.2")]
+        #if !os(tvOS)
+        new.append(Feature(symbol: "photo.on.rectangle.angled", color: .orange, title: "Covers of your own",
+                           detail: "Choose a picture for any playlist's cover. Shared playlists have descriptions and covers too.", since: "0.46.2"))
+        #endif
+        return new
     }
 
     private static var forFocus: [Feature] {

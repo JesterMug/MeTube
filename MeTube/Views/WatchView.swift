@@ -1873,7 +1873,8 @@ struct WatchView: View {
                         .buttonStyle(.plain)
                         .padding(.horizontal, 10)
                         .frame(minHeight: 30)
-                        .contentShape(.rect)
+                        // (Drawn small beside the heading, pressed anywhere in 44.)
+                        .contentShape(Rectangle().inset(by: -7))
                         .transition(.opacity)
                 } else if queue.autoplays, !model.upNextList.isEmpty {
                     Menu {
@@ -1900,6 +1901,7 @@ struct WatchView: View {
                         .padding(.horizontal, 12)
                         .frame(minHeight: 30)
                         .glassCapsule(tint: queue.autoplays ? Color.metubeRed : nil)
+                        .contentShape(Rectangle().inset(by: -7))
                 }
                 .buttonStyle(.plain)
                 .fixedSize()
@@ -2075,8 +2077,8 @@ struct RelatedRow: View {
                                 Image(systemName: "xmark")
                                     .font(.caption2.weight(.bold))
                                     .foregroundStyle(.secondary)
-                                    .frame(width: 26, height: 22)
-                                    .background(.quaternary, in: .capsule)
+                                    .frame(width: 24, height: 24)
+                                    .background(.quaternary, in: .circle)
                                     .contentShape(Rectangle().inset(by: -10))
                             }
                             .buttonStyle(.plain)
@@ -2162,7 +2164,8 @@ extension View {
             .padding(.horizontal, 15)
             .frame(height: 38)
             .glassCapsule()
-            .contentShape(.capsule)
+            // (Drawn at 38, pressed anywhere in 44, as the round ones beside it.)
+            .contentShape(Rectangle().inset(by: -3))
     }
 
     /// A round action button, the same height as the pills beside it: the symbol alone.

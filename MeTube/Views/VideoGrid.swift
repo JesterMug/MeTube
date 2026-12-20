@@ -75,7 +75,8 @@ struct VideoCard: View {
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(.secondary)
                         .frame(width: 28, height: 28)
-                        .contentShape(Rectangle())
+                        // (Drawn small at the card's corner, pressed anywhere in 44.)
+                        .contentShape(Rectangle().inset(by: -8))
                 }
                 .menuStyle(.button)
                 .buttonStyle(.plain)

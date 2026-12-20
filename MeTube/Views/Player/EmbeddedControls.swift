@@ -127,10 +127,11 @@ struct EmbeddedControls: View {
                 .contentTransition(.symbolEffect(.replace))
                 .font(.system(size: size * 0.4, weight: .semibold))
                 .symbolEffect(.rotate.byLayer, value: pulse)
+                .offset(x: symbol.hasPrefix("play") ? size * 0.03 : 0)
                 .frame(width: size, height: size)
         }
         .buttonStyle(.bouncy)
-        .glassEffect(.overVideo.interactive(), in: .circle)
+        .glassEffect(.overPicture.interactive(), in: .circle)
         .accessibilityLabel(label)
     }
 
@@ -149,7 +150,7 @@ struct EmbeddedControls: View {
         Image(systemName: forward ? "goforward.10" : "gobackward.10")
             .font(.system(size: 22, weight: .semibold))
             .frame(width: 54, height: 54)
-            .glassEffect(.overVideo, in: .circle)
+            .glassEffect(.overPicture, in: .circle)
             .frame(maxWidth: .infinity, alignment: forward ? .trailing : .leading)
             .padding(.horizontal, 40)
             .allowsHitTesting(false)

@@ -19,6 +19,9 @@ final class SealedPlaylist: LibraryCopy {
     var createdAt: Date = Date.now
     var updatedAt: Date = Date.now
     var profileId: String = ""
+    /// A picture chosen for its cover (JPEG, made small: see `CoverImage`). Nil: the cover is made from
+    /// its first videos. Kept beside the record and synced as an iCloud file, as a profile's photo is.
+    @Attribute(.externalStorage) var cover: Data?
 
     init(playlistId: String = UUID().uuidString, name: String, details: String? = nil, createdAt: Date = .now) {
         profileId = Profiles.currentId

@@ -1479,7 +1479,10 @@ extension EngineCheck {
                     func sealedType<L: LegacyRecord>(_: L.Type) -> any PersistentModel.Type { L.Sealed.self }
                     let sealed = sealedType(model)
                     let name = Schema([model]).entities.first?.name ?? "?"
-                    return "\(name)→\(sealed) \(fields(model) == fields(sealed) ? "same fields" : "fields differ: \(fields(model)) vs \(fields(sealed))")"
+                    // Fields added after the move to the encrypted types (nothing old to carry across).
+                    let addedSince: Set<String> = ["SealedPlaylist.cover"]
+                    let sealedFields = fields(sealed).filter { !addedSince.contains("\(sealed).\($0)") }
+                    return "\(name)→\(sealed) \(fields(model) == sealedFields ? "same fields" : "fields differ: \(fields(model)) vs \(sealedFields)")"
                 }
                 expect("old types keep their names and every field",
                        Legacy.models.map(pairs),

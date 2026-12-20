@@ -117,7 +117,8 @@ struct LibraryWorkPill: View {
             .font(.footnote.weight(.semibold))
             .lineLimit(1)
             .padding(.horizontal, 14)
-            .frame(height: 36)
+            .padding(.vertical, 4)
+            .frame(minHeight: 36)
             .glassCapsule(interactive: false)
             .arrivesAsNotice()
     }
@@ -132,7 +133,8 @@ struct LibraryWorkPill: View {
             Text(label).font(.footnote.weight(.semibold)).monospacedDigit().lineLimit(1)
         }
         .padding(.horizontal, 14)
-        .frame(height: 36)
+        .padding(.vertical, 4)
+        .frame(minHeight: 36)
         .glassCapsule(interactive: false)
         .arrivesAsNotice()
         .accessibilityElement(children: .ignore)
@@ -162,7 +164,8 @@ struct OfflinePill: View {
                     #else
                     .font(.subheadline.weight(.semibold))
                     .padding(.horizontal, 16)
-                    .frame(height: 40)
+                    .padding(.vertical, 4)
+                    .frame(minHeight: 40)
                     #endif
                     .glassEffect(.regular, in: .capsule)
                     .glassEffectTransition(.materialize)

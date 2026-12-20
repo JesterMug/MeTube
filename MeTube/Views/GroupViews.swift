@@ -125,8 +125,8 @@ struct ChipLabel: View {
         // Selected: full-strength text on a soft wash of the text colour, rather than a solid (glaring)
         // white capsule.
         .foregroundStyle(selected ? AnyShapeStyle(.primary) : AnyShapeStyle(.primary.opacity(0.85)))
-        // Chosen: plainly so, by more than a tint (heavier words, a firmer wash).
-        .fontWeight(selected ? .bold : .semibold)
+        // (The same weight chosen or not: heavier words made the chip wider, and every chip after it jumped.
+        // The firmer wash and full-strength text say it's chosen.)
         .padding(.horizontal, inset)
         .frame(height: height)
         // One interactive glass capsule whose tint changes when selected: it morphs (and squashes under

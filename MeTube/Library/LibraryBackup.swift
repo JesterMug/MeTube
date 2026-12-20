@@ -43,10 +43,15 @@ struct LibraryBackup: Sendable {
         var mixRemoved: [String: [String: Date]]?
         /// What Private Cloud Compute made of videos and how subjects relate (`CloudChecks`, packed).
         var checks: Data?
+        /// Shared playlists, as this device last knew them: brought back as your own playlist only if one is
+        /// gone from your iCloud account by the time the backup is restored (see `restoreShared`).
+        var sharedPlaylists: [SharedPlaylist]?
 
         static func current(profiles: [String]) -> Learned {
             var learned = Learned(notes: VideoNotes.packed())
             learned.checks = CloudChecks.packed()
+            let shared = SharedPlaylists.savedCopy()
+            if !shared.isEmpty { learned.sharedPlaylists = shared }
             for profile in profiles {
                 let signals = TasteSignals.load(profile)
                 if !signals.isEmpty { learned.signals[profile] = signals }
@@ -486,18 +491,20 @@ extension ChannelSettings: Backupable {
 extension Playlist: Backupable {
     struct Backup: BackupRecord {
         var playlistId: String, name: String, details: String?, createdAt: Date, updatedAt: Date, profileId: String
-        enum CodingKeys: String, CodingKey, CaseIterable { case playlistId, name, details, createdAt, updatedAt, profileId }
+        var cover: Data?  // absent from backups made before covers could be chosen
+        enum CodingKeys: String, CodingKey, CaseIterable { case playlistId, name, details, createdAt, updatedAt, profileId, cover }
         typealias Fields = CodingKeys
     }
     static var backupName: String { "playlists" }
     static var backupNoun: BackupNoun? { BackupNoun("playlist") }
     var backup: Backup {
-        Backup(playlistId: playlistId, name: name, details: details, createdAt: createdAt, updatedAt: updatedAt, profileId: profileId)
+        Backup(playlistId: playlistId, name: name, details: details, createdAt: createdAt, updatedAt: updatedAt, profileId: profileId, cover: cover)
     }
     static func make(from backup: Backup) -> Playlist {
         let model = Playlist(playlistId: backup.playlistId, name: backup.name, details: backup.details, createdAt: backup.createdAt)
         model.updatedAt = backup.updatedAt
         model.profileId = backup.profileId
+        model.cover = backup.cover
         return model
     }
     static func key(of backup: Backup) -> String { "\(backup.profileId)/\(backup.playlistId)" }
@@ -506,6 +513,7 @@ extension Playlist: Backupable {
         guard LibraryBackup.isLater(backup.updatedAt, than: updatedAt) else { return false }
         name = backup.name
         details = backup.details
+        cover = backup.cover
         updatedAt = backup.updatedAt
         return true
     }
@@ -686,6 +694,33 @@ extension LibraryMaintenance {
         return try LibraryBackup.encoder().encode(backup)
     }
 
+    /// Shared playlists from a backup that this iCloud account no longer has (deleted, left, or a new
+    /// account): each made again as your own playlist, with its name, description, cover and videos, so
+    /// nothing in the backup is lost. One still there isn't copied. Returns how many were made.
+    func restoreShared(_ backedUp: [SharedPlaylist], saving: Bool = false) -> Int {
+        let here = Set(SharedPlaylists.savedCopy().map(\.id))
+        var made = 0
+        for shared in backedUp where !here.contains(shared.id) {
+            let id = "shared-copy:" + shared.zoneName
+            let profile = Profiles.mainId
+            let existing = (try? modelContext.fetchCount(FetchDescriptor<Playlist>(predicate: #Predicate { $0.playlistId == id }))) ?? 0
+            guard existing == 0 else { continue }
+            let list = Playlist(playlistId: id, name: shared.name, details: shared.about)
+            list.profileId = profile
+            list.cover = shared.cover
+            modelContext.insert(list)
+            for item in shared.items {
+                let video = PlaylistItem(playlistId: id, video: item.summary, lengthSeconds: item.lengthSeconds, addedAt: item.addedAt)
+                video.profileId = profile
+                modelContext.insert(video)
+            }
+            made += 1
+        }
+        // (Within a restore, saved with the rest of it; on its own, now.)
+        if saving, made > 0 { modelContext.saveOrLog() }
+        return made
+    }
+
     /// Merges a backup into the library. Its settings are returned for the caller to apply.
     func restore(_ data: Data) throws -> (result: LibraryBackup.Result, preferences: [String: LibraryBackup.Preference]) {
         let backup: LibraryBackup
@@ -711,6 +746,8 @@ extension LibraryMaintenance {
                 }
             }
             backup.learned?.restore()
+            let sharedBack = restoreShared(backup.learned?.sharedPlaylists ?? [])
+            if sharedBack > 0 { result.added.append((BackupNoun("shared playlist"), sharedBack)) }
             for section in backup.sections {
                 let section = (section as? BackupRecords<RecapNote>).map { $0.withoutErased() } ?? section
                 let (added, updated) = try section.restore(into: modelContext)

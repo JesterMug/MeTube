@@ -631,6 +631,8 @@ private struct SidebarSymbol: View {
     var body: some View {
         Image(systemName: name)
             .foregroundStyle(prominence == .increased ? Color.white : Color.primary)
+            // (The width of the pictures beside it in other rows: every title starts at the same place.)
+            .frame(width: 22, height: 22)
     }
 }
 

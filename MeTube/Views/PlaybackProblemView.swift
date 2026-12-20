@@ -23,16 +23,13 @@ struct PlaybackProblemView: View {
                 .lineLimit(3)
                 .minimumScaleFactor(0.9)
             if problem.canRetry || problem.opensOnYouTube {
-                HStack(spacing: 10) {
-                    if problem.canRetry {
-                        Button("Try Again", systemImage: "arrow.clockwise", action: retry)
-                    }
-                    if problem.opensOnYouTube, let url = URL(string: "https://www.youtube.com/watch?v=\(videoId)") {
-                        Link(destination: url) { Label("Open in YouTube", systemImage: "arrow.up.forward.app") }
-                    }
+                // Side by side where they fit, else one above the other: never a label cut short.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) { problemButtons }
+                    VStack(spacing: 8) { problemButtons }
                 }
                 .buttonStyle(.glass)
-                .controlSize(.small)
+                .controlSize(.regular)
                 .font(.footnote.weight(.semibold))
                 .padding(.top, 4)
             }
@@ -41,6 +38,15 @@ struct PlaybackProblemView: View {
         .padding(.horizontal, 32)
         .frame(maxWidth: 520)
         .accessibilityElement(children: .contain)
+    }
+
+    @ViewBuilder private var problemButtons: some View {
+        if problem.canRetry {
+            Button("Try Again", systemImage: "arrow.clockwise", action: retry).noSquish()
+        }
+        if problem.opensOnYouTube, let url = URL(string: "https://www.youtube.com/watch?v=\(videoId)") {
+            Link(destination: url) { Label("Open in YouTube", systemImage: "arrow.up.forward.app").noSquish() }
+        }
     }
 }
 #endif

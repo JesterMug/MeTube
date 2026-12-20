@@ -76,6 +76,8 @@ struct PlaylistView: View {
     @State private var renaming = false
     @State private var newName = ""
     @State private var editingAbout = false
+    @State private var pickingCover = false
+    @State private var confirmRemoveCover = false
     @State private var confirmDelete = false
     @State private var confirmRemoveWatched = false
     @State private var confirmClear = false
@@ -124,7 +126,7 @@ struct PlaylistView: View {
         isSharing = true
         Task {
             do {
-                let sharedId = try await SharedPlaylists.shared.share(playlist.name, items: items)
+                let sharedId = try await SharedPlaylists.shared.share(playlist.name, about: playlist.about, cover: playlist.cover, items: items)
                 // `isSharing` stays set from here: this page is on its way out, and the playlist
                 // vanishing must not be taken for a deletion (which leaves the page its own way).
                 // Only now that the shared one is safely made.
@@ -141,6 +143,18 @@ struct PlaylistView: View {
                 sharingFailed = true
             }
         }
+    }
+
+    /// A picture for the cover, or (nil) back to the one made from its videos.
+    private func setCover(_ data: Data?) {
+        guard let playlist, !playlist.isDeleted, playlist.modelContext != nil else { return }
+        let had = playlist.cover != nil
+        withAnimation(.smooth) {
+            playlist.cover = data
+            playlist.updatedAt = .now
+        }
+        context.saveOrLog()
+        appState.announce(data == nil ? "Cover Image Removed" : had ? "Cover Image Changed" : "Cover Image Added")
     }
 
     /// What the search leaves (everything, with nothing typed). Play and Shuffle still mean the whole list.
@@ -337,6 +351,12 @@ struct PlaylistView: View {
                         #endif
                         Button("Rename…", systemImage: "pencil") { newName = playlist.name; renaming = true }
                         Button(playlist.about == nil ? "Add Description…" : "Edit Description…", systemImage: "text.alignleft") { editingAbout = true }
+                        #if !os(tvOS)
+                        Button(playlist.cover == nil ? "Choose Cover Image…" : "Change Cover Image…", systemImage: "photo") { pickingCover = true }
+                        if playlist.cover != nil {
+                            Button("Remove Cover Image", systemImage: "trash", role: .destructive) { confirmRemoveCover = true }
+                        }
+                        #endif
                         Button("Delete Playlist", systemImage: "trash", role: .destructive) { confirmDelete = true }
                     }
                 } label: {
@@ -344,6 +364,11 @@ struct PlaylistView: View {
                 }
                 // Asked from the button that opened the menu, so each question appears beside it
                 // rather than at the bottom of the page.
+                .confirmationDialog("Remove the cover image?", isPresented: $confirmRemoveCover, titleVisibility: .visible) {
+                    Button("Remove Cover Image", role: .destructive) { setCover(nil) }
+                } message: {
+                    Text("The cover goes back to the playlist's videos, on all your devices.")
+                }
                 .confirmationDialog("Delete “\(playlist?.name ?? "")”?", isPresented: $confirmDelete, titleVisibility: .visible) {
                     Button("Delete Playlist", role: .destructive) { if let playlist { context.deletePlaylist(playlist) } }
                 } message: {
@@ -354,9 +379,7 @@ struct PlaylistView: View {
                     Button("Share and Keep a Copy") { if let playlist { share(playlist, keepingCopy: true) } }
                     Button("Share Without a Copy") { if let playlist { share(playlist, keepingCopy: false) } }
                 } message: {
-                    Text(playlist?.about == nil
-                         ? "The shared playlist gets the same videos. Shared playlists aren't in your backups, but your own copy is."
-                         : "The shared playlist gets the same videos, but not the description. Shared playlists aren't in your backups. Your own copy keeps both.")
+                    Text("Everyone you share it with sees its videos, description and cover. Keep a copy to have your own as well, which only you change.")
                 }
                 #endif
                 .confirmationDialog("Clear Watch Later?", isPresented: $confirmClear, titleVisibility: .visible) {
@@ -392,6 +415,9 @@ struct PlaylistView: View {
         .sheet(isPresented: $editingAbout) {
             if let playlist { PlaylistAboutEditor(playlist: playlist) }
         }
+        #endif
+        #if !os(tvOS)
+        .playlistCoverPicking(isPresented: $pickingCover) { setCover($0) }
         #endif
         #if DEBUG
         .task { if CommandLine.arguments.contains("--demo-edit-about"), playlist != nil { editingAbout = true } }
@@ -529,7 +555,7 @@ struct PlaylistView: View {
 
     private var macHeader: some View {
         HStack(alignment: .center, spacing: 22) {
-            PlaylistCover(videos: items.prefix(4).map(\.summary))
+            PlaylistCover(videos: items.prefix(4).map(\.summary), image: playlist?.cover)
                 .frame(width: 132)
                 .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
             VStack(alignment: .leading, spacing: 6) {
@@ -764,7 +790,7 @@ struct PlaylistView: View {
 
     private var phoneHeader: some View {
         VStack(spacing: 0) {
-            PlaylistCover(videos: items.prefix(4).map(\.summary))
+            PlaylistCover(videos: items.prefix(4).map(\.summary), image: playlist?.cover)
                 .frame(width: 200)
                 .shadow(color: .black.opacity(0.22), radius: 22, y: 12)
             Text(pageTitle)
@@ -1060,7 +1086,7 @@ struct LibraryView: View {
         let listStats = stats[list.playlistId] ?? PlaylistStats()
         let total = listStats.seconds
         return HStack(spacing: 14) {
-            PlaylistStack(videos: listStats.covers, count: listStats.count)
+            PlaylistStack(videos: listStats.covers, count: listStats.count, cover: list.cover)
             VStack(alignment: .leading, spacing: 3) {
                 Text(list.name).font(.body.weight(.semibold)).foregroundStyle(.primary).lineLimit(2)
                 // "+" while some lengths are still being looked up: the total so far, not the whole.
@@ -1246,6 +1272,9 @@ struct PlaylistDownloadButton: View {
                         .contentTransition(.symbolEffect(.replace))
                 }
             }
+            // (One size whether it shows the ring or the symbol: the button and Play and Shuffle beside it
+            // stay put when a download starts.)
+            .frame(width: 22, height: 22)
             .labelStyle(.iconOnly)
         }
         .menuIndicator(.hidden)
@@ -1285,6 +1314,8 @@ struct PlaylistStack: View {
     let videos: [VideoSummary]
     let count: Int
     var width: CGFloat = 112
+    /// A picture chosen for its cover: in front, square, with the videos behind it.
+    var cover: Data? = nil
     /// The newest picture's own shape (width over height): a song's square cover makes a square stack.
     @State private var shape: CGFloat = 16 / 9
     private var height: CGFloat { width * 9 / 16 }
@@ -1294,7 +1325,7 @@ struct PlaylistStack: View {
         ZStack(alignment: .bottom) {
             layer(videos.count > 2 ? videos[2] : nil, width: front - 24).offset(y: -8).opacity(0.4)
             layer(videos.count > 1 ? videos[1] : nil, width: front - 12).offset(y: -4).opacity(0.7)
-            layer(videos.first, width: front)
+            layer(videos.first, width: front, cover: cover)
                 .overlay(alignment: .bottomTrailing) {
                     if count > 0 {
                         Text("\(count)")
@@ -1310,7 +1341,9 @@ struct PlaylistStack: View {
         // (In the width a wide one takes, centred, so the names beside the stacks stay in line.)
         .frame(width: width)
         .animation(.smooth(duration: 0.25), value: shape)
-        .task(id: videos.first?.id) {
+        .task(id: "\(videos.first?.id ?? "")\(cover?.count ?? 0)") {
+            // A chosen cover is square, whatever the videos are.
+            if cover != nil { shape = 1; return }
             guard let first = videos.first, let url = URL(string: thumbnailURL(for: first.id)),
                   let found = await ImageCache.shared.shape(of: url, maxPixels: 480) else { return }
             // Square-ish or wide: nothing in between is worth a stack of its own shape.
@@ -1318,11 +1351,13 @@ struct PlaylistStack: View {
         }
     }
 
-    private func layer(_ video: VideoSummary?, width: CGFloat) -> some View {
+    private func layer(_ video: VideoSummary?, width: CGFloat, cover: Data? = nil) -> some View {
         Color.clear
             .frame(width: max(0, width), height: height)
             .overlay {
-                if let video {
+                if let chosen = cover.flatMap(ProfileAvatar.image(from:)) {
+                    chosen.resizable().scaledToFill()
+                } else if let video {
                     RemoteImage(url: URL(string: thumbnailURL(for: video.id)), maxPixels: 480, trimsBars: true) { Rectangle().fill(.quaternary) }
                         .scaledToFill()
                 } else {
@@ -1337,12 +1372,16 @@ struct PlaylistStack: View {
 
 struct PlaylistCover: View {
     let videos: [VideoSummary]
+    /// A picture chosen for it: shown in place of its videos'.
+    var image: Data? = nil
 
     var body: some View {
         Color.clear
             .aspectRatio(1, contentMode: .fit)
             .overlay {
-                if videos.count >= 4 {
+                if let chosen = image.flatMap(ProfileAvatar.image(from:)) {
+                    chosen.resizable().scaledToFill()
+                } else if videos.count >= 4 {
                     Grid(horizontalSpacing: 0, verticalSpacing: 0) {
                         GridRow { picture(videos[0]); picture(videos[1]) }
                         GridRow { picture(videos[2]); picture(videos[3]) }
@@ -1408,8 +1447,13 @@ struct PlaylistRow: Identifiable {
 /// Adds, changes or removes a playlist's description. It shows under the name on the playlist's page,
 /// and syncs with the playlist.
 struct PlaylistAboutEditor: View {
-    let playlist: Playlist
-    @Environment(\.modelContext) private var context
+    /// The description as it is now (read again as it changes elsewhere).
+    private let current: () -> String?
+    /// Deleted (or left) while open here: there's nothing to edit.
+    private let isGone: () -> Bool
+    private let store: (String?) -> Void
+    /// Who sees it: your devices, or everyone on a shared playlist.
+    private let reach: String
     @Environment(\.dismiss) private var dismiss
     @Environment(AppState.self) private var appState
     @State private var text: String
@@ -1418,13 +1462,30 @@ struct PlaylistAboutEditor: View {
     @FocusState private var focused: Bool
 
     init(playlist: Playlist) {
-        self.playlist = playlist
+        current = { playlist.isDeleted || playlist.modelContext == nil ? nil : playlist.about }
+        isGone = { playlist.isDeleted || playlist.modelContext == nil }
+        store = { new in
+            guard !playlist.isDeleted, let context = playlist.modelContext else { return }
+            playlist.about = new
+            playlist.updatedAt = .now
+            context.saveOrLog()
+        }
+        reach = "on all your devices"
         _text = State(initialValue: playlist.about ?? "")
     }
 
+    /// A shared playlist's: everyone on it sees it.
+    init(shared id: String) {
+        current = { SharedPlaylists.shared.list(id)?.about }
+        isGone = { SharedPlaylists.shared.list(id) == nil }
+        store = { SharedPlaylists.shared.setAbout(id, to: $0) }
+        reach = "for everyone on it"
+        _text = State(initialValue: SharedPlaylists.shared.list(id)?.about ?? "")
+    }
+
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var hadOne: Bool { playlist.about != nil }
-    private var changed: Bool { trimmed != (playlist.about ?? "") }
+    private var hadOne: Bool { current() != nil }
+    private var changed: Bool { trimmed != (current() ?? "") }
     /// Shown only near the limit, so there's no surprise when typing stops.
     private var countNote: String? {
         text.count > Playlist.longestAbout - 500
@@ -1432,11 +1493,11 @@ struct PlaylistAboutEditor: View {
     }
 
     var body: some View {
-        // Deleted on another device while open here: a deleted playlist can't be read.
-        if playlist.isDeleted || playlist.modelContext == nil {
+        // Deleted elsewhere while open here: a deleted playlist can't be read.
+        if isGone() {
             NavigationStack {
                 ContentUnavailableView("Playlist Deleted", systemImage: "music.note.list",
-                                       description: Text("This playlist was deleted on another device."))
+                                       description: Text("This playlist was deleted elsewhere."))
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             }
         } else {
@@ -1457,7 +1518,7 @@ struct PlaylistAboutEditor: View {
                         .onChange(of: text) { if text.count > Playlist.longestAbout { text = String(text.prefix(Playlist.longestAbout)) } }
                 } footer: {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("It shows under the playlist's name, on all your devices.")
+                        Text("It shows under the playlist's name, \(reach).")
                         if let countNote { Text(countNote).monospacedDigit() }
                     }
                 }
@@ -1472,7 +1533,7 @@ struct PlaylistAboutEditor: View {
                             .confirmationDialog("Remove the description?", isPresented: $confirmRemove, titleVisibility: .visible) {
                                 Button("Remove Description", role: .destructive) { save(nil) }
                             } message: {
-                                Text("It's removed on all your devices.")
+                                Text("It's removed \(reach).")
                             }
                     }
                 }
@@ -1507,9 +1568,7 @@ struct PlaylistAboutEditor: View {
 
     private func save(_ new: String?) {
         let had = hadOne
-        playlist.about = new
-        playlist.updatedAt = .now
-        context.saveOrLog()
+        store(new)
         appState.announce(new == nil ? "Description Removed" : had ? "Description Saved" : "Description Added")
         dismiss()
     }

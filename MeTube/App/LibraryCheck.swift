@@ -732,6 +732,12 @@ extension EngineCheck {
                     "CKPartialErrors": ["record": NSError(domain: "CKErrorDomain", code: 22), "other": NSError(domain: "CKErrorDomain", code: 15)]]))
                 let wrapped = CloudStatus.failure(NSError(domain: NSCocoaErrorDomain, code: 134_400, userInfo: [NSUnderlyingErrorKey: NSError(domain: "CKErrorDomain", code: 9)]))
                 let signedOut = CloudStatus.failure(NSError(domain: NSCocoaErrorDomain, code: 134_400))
+                let putOff = CloudStatus.failure(NSError(domain: NSCocoaErrorDomain, code: 134_419))
+                let noConnection = CloudStatus.failure(NSError(domain: "CKErrorDomain", code: 3))
+                expect("iCloud: what clears up by itself isn't a problem to show, and what lasts is",
+                       [putOff?.lasting ?? true, noConnection?.lasting ?? true, quota?.lasting ?? false, signedOut?.lasting ?? false, partlyRefused?.lasting ?? false,
+                        putOff?.words.contains("134419") == false],
+                       [false, false, true, true, true, true])
                 expect("iCloud: failures said in words, with their numbers kept for the report",
                        [quota?.words.contains("storage is full") ?? false, partlyRefused?.words.contains("refused part") ?? false,
                         partlyRefused?.numbers.contains("partly CKErrorDomain 15 CKErrorDomain 22") ?? false, wrapped?.words.contains("signed in") ?? false,

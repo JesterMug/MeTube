@@ -28,6 +28,9 @@ final class CloudStatus {
         var error: String?
         /// The same, in words.
         var words: String?
+        /// Something that won't clear up by itself (signed out, storage full, a refused change). Nil in
+        /// events kept before this was recorded: taken as lasting.
+        var lasting: Bool?
     }
 
     private(set) var account: Account = .unknown
@@ -54,7 +57,7 @@ final class CloudStatus {
     }
 
     #if DEBUG
-    /// `--demo-cloud looking|arriving|back|signed-out`: iCloud as it would be on a new device, to look at
+    /// `--demo-cloud looking|arriving|back|signed-out|refused`: iCloud as it would be on a new device, to look at
     /// the screens that show it (a simulator has no iCloud account to show them for real).
     static let demo = DemoLaunch.value("--demo-cloud")
     #endif
@@ -83,6 +86,10 @@ final class CloudStatus {
         case "looking", "arriving": busy = true; filled = false
         case "back": busy = false; filled = true; lastFetch = .now
         case "signed-out": filled = false; account = .noAccount
+        case "refused":
+            filled = false
+            problem = Event(date: .now, kind: "send", seconds: 1, worked: false, error: "CKErrorDomain 2, partly CKErrorDomain 15",
+                            words: "iCloud refused part of the library (error 15). Send a sync report from Settings › iCloud.", lasting: true)
         default: break
         }
         #endif
@@ -90,7 +97,7 @@ final class CloudStatus {
 
     /// The newest failure that nothing of its kind has worked after.
     private static func openProblem(in events: [Event]) -> Event? {
-        guard let failed = events.last(where: { !$0.worked }) else { return nil }
+        guard let failed = events.last(where: { !$0.worked && ($0.lasting ?? true) }) else { return nil }
         let later = events.drop { $0 != failed }.dropFirst()
         return later.contains { $0.kind == failed.kind && $0.worked } ? nil : failed
     }
@@ -105,14 +112,16 @@ final class CloudStatus {
         } else {
             running.remove(event.id)
             let record = Event(date: event.ended ?? .now, kind: event.kind.rawValue, seconds: event.seconds, worked: event.succeeded,
-                               error: event.failure?.numbers, words: event.failure?.words)
+                               error: event.failure?.numbers, words: event.failure?.words, lasting: event.failure?.lasting)
             events.append(record)
             if events.count > Self.keep { events.removeFirst(events.count - Self.keep) }
             if event.succeeded {
                 if event.kind == .fetch { lastFetch = record.date; filled = true }
                 if event.kind == .send { lastSend = record.date }
                 if problem?.kind == record.kind || (problem?.kind == "setup" && event.kind == .fetch) { problem = nil }
-            } else {
+            } else if event.failure?.lasting ?? true {
+                // (One that clears up by itself, a request iCloud put off or no connection for a moment,
+                // is kept for the report and not shown as a problem.)
                 problem = record
             }
             save()
@@ -197,6 +206,9 @@ final class CloudStatus {
     struct Failure: Sendable, Equatable {
         var words: String
         var numbers: String
+        /// Won't clear up by itself, so it's worth saying. iCloud putting a request off, a moment with
+        /// no connection, or being asked to wait, all pass, and syncing carries on.
+        var lasting = true
     }
 
     nonisolated static func failure(_ error: Error?) -> Failure? {
@@ -209,7 +221,24 @@ final class CloudStatus {
         if !partCodes.isEmpty { numbers += ", partly " + partCodes.map { "CKErrorDomain \($0)" }.joined(separator: " ") }
         if let wait = ck?.userInfo[CKErrorRetryAfterKey] as? Double { numbers += ", retry after \(Int(wait))s" }
         let code = partials.first { ($0 as NSError).code != CKError.batchRequestFailed.rawValue }?.code ?? ck?.code
-        return Failure(words: words(cloudKitCode: code, error: error), numbers: numbers)
+        return Failure(words: words(cloudKitCode: code, error: error), numbers: numbers, lasting: isLasting(cloudKitCode: code, error: error))
+    }
+
+    nonisolated private static func isLasting(cloudKitCode code: Int?, error: NSError) -> Bool {
+        if let code, let known = CKError.Code(rawValue: code) {
+            switch known {
+            case .networkUnavailable, .networkFailure, .serviceUnavailable, .requestRateLimited, .zoneBusy,
+                 .operationCancelled, .serverResponseLost, .accountTemporarilyUnavailable, .changeTokenExpired,
+                 .batchRequestFailed, .serverRecordChanged:
+                return false
+            default:
+                return true
+            }
+        }
+        // Core Data's own iCloud codes (1344xx): its work put off, cancelled or to be done again, which it
+        // does by itself. Only "no account" (134400) lasts.
+        if error.domain == NSCocoaErrorDomain, (134_400...134_499).contains(error.code) { return error.code == 134_400 }
+        return true
     }
 
     nonisolated private static func cloudKitError(in error: NSError) -> NSError? {
@@ -223,6 +252,9 @@ final class CloudStatus {
             // Core Data's own: 134400 is "no iCloud account".
             if error.domain == NSCocoaErrorDomain, error.code == 134400 {
                 return "This device isn't signed in to iCloud, or iCloud is turned off for KoTube."
+            }
+            if error.domain == NSCocoaErrorDomain, (134_401...134_499).contains(error.code) {
+                return "iCloud put off a sync for a moment. It carries on by itself."
             }
             return "iCloud couldn't sync (\(error.domain) \(error.code)). KoTube tries again by itself."
         }

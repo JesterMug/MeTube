@@ -24,7 +24,9 @@ struct WelcomeLibraryStep: View {
     /// Everything iCloud had has come in, as far as can be told.
     private var done: Bool { cloud.filled && !cloud.busy }
     /// iCloud is bringing a library back, or still looking for one.
-    private var returning: Bool { cloud.syncing && !cloud.needsAttention && (!found.isEmpty || !done) }
+    /// (Once anything has arrived it's coming back, whatever else iCloud says: a problem then shows
+    /// under the counts, not as the ways to start somewhere new.)
+    private var returning: Bool { cloud.syncing && (!found.isEmpty || (!done && !cloud.needsAttention)) }
 
     var body: some View {
         Group {
@@ -140,7 +142,18 @@ struct WelcomeLibraryStep: View {
 
     /// While iCloud is still bringing the library in.
     @ViewBuilder private var status: some View {
-        if returning, !done {
+        if returning, cloud.needsAttention {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "exclamationmark.icloud.fill").foregroundStyle(.orange)
+                Text(cloud.summary).font(.footnote).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+            .padding(12)
+            .background(Color.orange.opacity(0.1), in: .rect(cornerRadius: 14, style: .continuous))
+            .accessibilityElement(children: .combine)
+        } else if returning, !done {
             HStack(spacing: 10) {
                 ProgressView().controlSize(.small)
                 Text(found.isEmpty ? "Waiting for iCloud to answer. A new device can take a minute to start."

@@ -69,7 +69,9 @@ final class TVHandover {
         #if DEBUG
         if DemoLaunch.value("--demo-tv-playing") != nil { return }
         #endif
+        // (One too old to offer is let go, so nothing goes on looking at it as it ages.)
         let found = store.data(forKey: Self.playingKey).flatMap { try? JSONDecoder().decode(Playing.self, from: $0) }
+            .flatMap { $0.isCurrent ? $0 : nil }
         if found != playing { withAnimation(.smooth(duration: 0.3)) { playing = found } }
         #endif
     }
@@ -119,6 +121,11 @@ final class TVHandover {
     /// Closed here: not offered again until something else plays.
     private var dismissed: String?
 
+    /// The one from the TV has grown too old to offer: let go of it.
+    func dropIfStale() {
+        if let playing, !playing.isCurrent { withAnimation(.smooth(duration: 0.3)) { self.playing = nil } }
+    }
+
     /// What to offer now, if anything.
     var offer: Playing? {
         guard let playing, playing.isCurrent, playing.profile == ProfileState.shared.currentId, dismissed != playing.videoId else { return nil }
@@ -158,10 +165,15 @@ struct TVHandoverPill: View {
 
     var body: some View {
         ZStack {
-            // Looked at again as it ages, while one is up.
-            TimelineView(.periodic(from: .now, by: 30)) { _ in
-                if let playing = handover.offer {
-                    pill(playing).arrivesAsNotice()
+            // Looked at again as it ages, while one is up. With nothing from the TV there's no clock:
+            // the app isn't woken every 30 seconds for a pill that can't show.
+            if handover.playing != nil {
+                TimelineView(.periodic(from: .now, by: 30)) { context in
+                    if let playing = handover.offer {
+                        pill(playing).arrivesAsNotice()
+                    }
+                    Color.clear.frame(width: 0, height: 0)
+                        .onChange(of: context.date) { _, _ in handover.dropIfStale() }
                 }
             }
         }

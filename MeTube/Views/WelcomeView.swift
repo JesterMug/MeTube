@@ -315,6 +315,8 @@ struct WelcomeView: View {
         new.append(Feature(symbol: "photo.on.rectangle.angled", color: .orange, title: "Covers of your own",
                            detail: "Choose a picture for any playlist's cover. Shared playlists have descriptions and covers too.", since: "0.46.2"))
         #endif
+        new.append(Feature(symbol: "leaf.fill", color: .green, title: "Easy on your battery",
+                           detail: "KoTube rests when you're not using it, so your device stays cool. A paused video uses next to nothing.", since: "0.46.2"))
         return new
     }
 

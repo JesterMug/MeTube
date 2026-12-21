@@ -51,6 +51,8 @@ final class Connection {
                 if connection.isLowData != low { connection.isLowData = low }
                 if connection.isConnected != Connection.isUp {
                     connection.isConnected = Connection.isUp
+                    // Back: pictures that failed meanwhile are asked again at once.
+                    if Connection.isUp { ImageRetry.shared.connectionBack() }
                 }
                 DataSaver.refresh()
             }

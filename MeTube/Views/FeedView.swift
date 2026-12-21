@@ -14,6 +14,7 @@ struct FeedView: View {
     /// the shared `watchProgress`, so the home page never loads the whole history.
     @Query(Self.recentHistory) private var records: [WatchRecord]
     @Environment(\.watchProgress) private var progress
+    @Environment(\.scenePhase) private var scenePhase
 
     private static var recentHistory: FetchDescriptor<WatchRecord> {
         var descriptor = FetchDescriptor<WatchRecord>(predicate: WatchRecord.inProfile,
@@ -243,8 +244,10 @@ struct FeedView: View {
             guard !Task.isCancelled else { return }
             await TopPicksModel.shared.refresh(feed: feed.videos, subscribed: Set(subscriptions.map(\.channelId)), anew: true)
         }
-        // Once the launch has settled, and as the time of day changes.
-        .task {
+        // Once the launch has settled, and as the time of day changes. Only while the app is in
+        // front: nothing wakes every ten minutes in the background.
+        .task(id: scenePhase == .active) {
+            guard scenePhase == .active else { return }
             try? await Task.sleep(for: .seconds(3))
             while !Task.isCancelled {
                 await MusicMixModel.shared.refresh()
@@ -1265,6 +1268,9 @@ struct ChannelStrip: View {
 struct TVHomeHero: View {
     let records: [WatchRecord]
     @State private var index = 0
+    /// Pages turned on their own since anyone was on the buttons.
+    @State private var turnedAlone = 0
+    @Environment(\.scenePhase) private var scenePhase
     @FocusState private var focus: Control?
     @Environment(\.channelAvatars) private var avatars
 
@@ -1336,12 +1342,16 @@ struct TVHomeHero: View {
         .animation(.easeInOut(duration: 0.6), value: index)
         .focusSection()
         // On to the next while nobody's on the buttons; one timer at a time, for the one showing.
-        .task(id: index) {
-            guard records.count > 1 else { return }
+        // Twice round with nobody there, it rests on the one showing, so a TV left on Home isn't
+        // kept busy turning pages; coming to the buttons starts it again.
+        .task(id: [index, turnedAlone < records.count * 2 ? 1 : 0, scenePhase == .active ? 1 : 0]) {
+            guard records.count > 1, scenePhase == .active, turnedAlone < records.count * 2 else { return }
             try? await Task.sleep(for: .seconds(10))
             guard !Task.isCancelled, focus == nil else { return }
+            turnedAlone += 1
             step()
         }
+        .onChange(of: focus) { _, place in if place != nil { turnedAlone = 0 } }
         .onChange(of: records.map(\.videoId)) { old, new in
             // A video just watched comes first, and is the one shown.
             if index >= records.count || old.first != new.first { index = 0 }

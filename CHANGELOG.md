@@ -6,6 +6,7 @@ What each version of KoTube brought, as told in the app's What's New. Fixes and 
 
 - **Your library, back from iCloud.** On a new device, watch your channels, playlists and history come back. Settings › iCloud shows how syncing is going.
 - **Covers of your own.** Choose a picture for any playlist's cover. Shared playlists have descriptions and covers too.
+- **Easy on your battery.** KoTube rests when you're not using it, so your device stays cool. A paused video uses next to nothing.
 
 ## 0.46.1
 

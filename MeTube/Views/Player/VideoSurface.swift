@@ -49,6 +49,7 @@ final class PlayerLayerHost: NSObject, AVPictureInPictureControllerDelegate {
     /// The item `output` is on.
     @ObservationIgnored private weak var outputItem: AVPlayerItem?
     @ObservationIgnored private var itemObservation: NSKeyValueObservation?
+    @ObservationIgnored private var rateObservation: NSKeyValueObservation?
     /// Frames are kept only while the picture has somewhere to be shown.
     @ObservationIgnored private var keepsFrames = false
     @ObservationIgnored private var refreshing: Task<Void, Never>?
@@ -168,10 +169,18 @@ final class PlayerLayerHost: NSObject, AVPictureInPictureControllerDelegate {
             Task { @MainActor in self?.attachOutput() }
         }
         attachOutput()
+        // Playing again: stills are copied at once, not after the slow paused checks.
+        rateObservation = player.observe(\.rate, options: [.new]) { [weak self] player, _ in
+            guard player.rate != 0 else { return }
+            Task { @MainActor in self?.wakeStills() }
+        }
         if readyObservation == nil {
             readyObservation = layer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] layer, _ in
                 let ready = layer.isReadyForDisplay
-                Task { @MainActor in if self?.hasPicture != ready { self?.hasPicture = ready } }
+                Task { @MainActor in
+                    if self?.hasPicture != ready { self?.hasPicture = ready }
+                    if ready { self?.wakeStills() }
+                }
             }
         }
         if pip == nil, AVPictureInPictureController.isPictureInPictureSupported() {
@@ -190,41 +199,56 @@ final class PlayerLayerHost: NSObject, AVPictureInPictureControllerDelegate {
         refreshing?.cancel()
         guard on else { return }
         refreshing = Task { [weak self] in
+            // (The Mac draws nothing from snapshots: there it only stands in for a moment as the
+            // picture changes place.)
+            #if os(macOS)
+            let often: Duration = .seconds(2)
+            #else
+            let often: Duration = .milliseconds(500)
+            #endif
+            var quiet = 0
             while !Task.isCancelled {
                 guard let self else { return }
-                await self.refreshStill()
-                // (The Mac draws nothing from snapshots: there it only stands in for a moment as the
-                // picture changes place.)
-                #if os(macOS)
-                try? await Task.sleep(for: .seconds(2))
-                #else
-                try? await Task.sleep(for: .milliseconds(500))
-                #endif
+                // Paused with a still, in the background or in Picture in Picture there's nothing to
+                // copy: the checks slow to one every 4 seconds, and playing again wakes it at once
+                // (`wakeStills`), so a paused video doesn't keep the app busy.
+                quiet = await self.refreshStill() ? 0 : quiet + 1
+                try? await Task.sleep(for: quiet > 2 ? .seconds(4) : often)
             }
         }
     }
 
-    /// Takes a new `still` while the video moves (or until there is one).
-    private func refreshStill() async {
+    /// Playing again (or a first picture): stills are wanted at once rather than after a slow check.
+    func wakeStills() {
+        guard keepsFrames else { return }
+        keepsFrames = false
+        setKeepsFrames(true)
+    }
+
+    /// Takes a new `still` while the video moves (or until there is one). False when there was
+    /// nothing to copy: no picture wanted now.
+    @discardableResult private func refreshStill() async -> Bool {
         // Nothing to hand over in the background or while floating in Picture in Picture.
         #if os(iOS)
-        guard UIApplication.shared.applicationState == .active else { return }
+        guard UIApplication.shared.applicationState == .active else { return false }
         #else
         // A window that's hidden, minimised or covered.
-        guard slots.contains(where: { $0.slot?.view?.window?.occlusionState.contains(.visible) == true }) else { return }
+        guard slots.contains(where: { $0.slot?.view?.window?.occlusionState.contains(.visible) == true }) else { return false }
         #endif
-        guard pip?.isPictureInPictureActive != true else { return }
-        guard hasPicture, let player = layer.player, player.rate != 0 || still == nil, let output,
-              let buffer = output.pixelBufferAndDisplayTime(forItemTime: output.itemTime(forHostTime: CACurrentMediaTime())).pixelBuffer else { return }
+        guard pip?.isPictureInPictureActive != true else { return false }
+        guard hasPicture, let player = layer.player, player.rate != 0 || still == nil else { return false }
+        guard let output,
+              let buffer = output.pixelBufferAndDisplayTime(forItemTime: output.itemTime(forHostTime: CACurrentMediaTime())).pixelBuffer else { return true }
         // Made into a picture off the main thread: twice a second, it's work that can hold up a scroll.
         let frame = await Task.detached(priority: .utility) { Self.picture(of: buffer) }.value
         // (Another video or stream has come meanwhile: that frame isn't its.)
-        guard let frame, self.output === output, keepsFrames else { return }
+        guard let frame, self.output === output, keepsFrames else { return true }
         still = frame
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         backdrop.contents = frame
         CATransaction.commit()
+        return true
     }
 
     /// Puts the frame copier on the playing item while frames are wanted, and takes it off otherwise.
@@ -382,7 +406,11 @@ enum PictureInPictureOwner {
     private static let returning: NSObjectProtocol = NotificationCenter.default.addObserver(
         forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
             // The one in Picture in Picture is kept by its session, whether or not its page is still up.
-            MainActor.assumeIsolated { (PlaybackSession.pictureInPicture?.1 as? PlayerLayerHost)?.returnedToApp() }
+            MainActor.assumeIsolated {
+                (PlaybackSession.pictureInPicture?.1 as? PlayerLayerHost)?.returnedToApp()
+                // Stills slowed while away: the next is copied now, not a few seconds into being back.
+                for entry in stack { entry.host?.wakeStills() }
+            }
         }
     #endif
 

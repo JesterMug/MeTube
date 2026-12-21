@@ -495,7 +495,8 @@ final class EmbeddedPlayback {
             events:{onReady:function(){report()},
                     onStateChange:function(e){report();if(e.data===0){post({type:'ended'})}},
                     onError:function(e){post({type:'error',code:e.data})}}});
-          setInterval(report,500);
+          var last='';
+          setInterval(function(){if(window.player&&player.getCurrentTime){var k=player.getPlayerState()+':'+player.getCurrentTime().toFixed(1)+':'+player.getDuration();if(k!==last){last=k;report()}}},500);
         }
         </script></body></html>
         """

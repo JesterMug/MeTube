@@ -123,6 +123,8 @@ final class GetToKnow {
         progress = Progress(done: 0, total: 0)
         #if os(iOS)
         wasAsked = asked
+        // (Its pace follows charging: see `cool`. Unknown would count as battery.)
+        UIDevice.current.isBatteryMonitoringEnabled = true
         if asked { goOnInBackground() }
         #endif
         task = Task(priority: .utility) { [weak self] in
@@ -309,6 +311,12 @@ final class GetToKnow {
         let breath = 0.15, warm = 2.0
         #endif
         switch process.thermalState {
+        #if os(iOS)
+        // Carried on by itself, on battery: a longer breath, so the work stays light enough not to
+        // warm a phone at all (one asked for, or charging, keeps the quick pace).
+        case .nominal where !isAsked && ![.charging, .full].contains(UIDevice.current.batteryState):
+            try? await Task.sleep(for: .seconds(1.5))
+        #endif
         case .nominal: try? await Task.sleep(for: .seconds(breath))
         #if os(iOS)
         // Warmed, on battery: it waits to be cool again, rather than keeping a phone warm in the hand.

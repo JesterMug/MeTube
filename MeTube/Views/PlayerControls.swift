@@ -89,6 +89,36 @@ struct TastePrompt: View {
 /// and scrolled into view.
 struct ChaptersRow: View {
     let session: PlaybackSession
+    /// More chapters wait past the right end: the row fades out there instead of stopping at a hard edge.
+    @State private var moreAfter = false
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    #endif
+
+    /// Where cards stop on the right, past the row's own edge: the gap before Up Next beside it on
+    /// iPad and Mac. On iPhone the row runs to the screen's edge, so nothing is cut there.
+    private var reachAfter: CGFloat? {
+        #if os(iOS)
+        sizeClass == .regular ? 40 : nil
+        #else
+        40
+        #endif
+    }
+
+    /// The row's mask: everything shows, with room above and below for lifted cards and to the left
+    /// for cards scrolled past, and the right end fades out over the last stretch when more follow.
+    @ViewBuilder private var fadedEnd: some View {
+        if let reach = reachAfter {
+            HStack(spacing: 0) {
+                Rectangle()
+                LinearGradient(colors: [.black, moreAfter ? .clear : .black], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: 72)
+            }
+            .padding(EdgeInsets(top: -60, leading: -2000, bottom: -60, trailing: -reach))
+        } else {
+            Rectangle().padding(-2000)
+        }
+    }
 
     var body: some View {
         if !session.chapters.isEmpty {
@@ -113,8 +143,16 @@ struct ChaptersRow: View {
                         .scrollTargetLayout()
                     }
                     .scrollIndicators(.hidden)
+                    .onScrollGeometryChange(for: Bool.self) { geo in
+                        geo.contentOffset.x + geo.containerSize.width < geo.contentSize.width - 1
+                    } action: { _, more in
+                        withAnimation(.smooth(duration: 0.25)) { moreAfter = more }
+                    }
                     #if os(macOS)
                     .shelfScrolling()
+                    #endif
+                    #if !os(tvOS)
+                    .mask { fadedEnd }
                     #endif
                     .fixedSize(horizontal: false, vertical: true)
                     .onChange(of: session.currentChapter?.start) { _, start in

@@ -355,9 +355,13 @@ final class ImageCache: @unchecked Sendable {
         let session = session, cache = urlCache
         Task.detached(priority: .utility) { [weak self] in
             var wait = 4.0
-            while true {
+            // About five minutes of tries, then it rests: a picture that keeps failing (or no
+            // connection at all) mustn't wake the app every 30 seconds for good. The connection
+            // coming back asks every picture again (`Connection`), and the next failure probes anew.
+            for _ in 0..<14 {
                 try? await Task.sleep(for: .seconds(wait))
-                let result = await Self.fetch(url, session: session, cache: cache)
+                // No connection: nothing is sent, just the wait (the connection's return is heard anyway).
+                let result: Fetched = Connection.isUp ? await Self.fetch(url, session: session, cache: cache) : .failed
                 if case .failed = result {
                     wait = min(wait * 1.6, 30)
                     continue
@@ -367,6 +371,7 @@ final class ImageCache: @unchecked Sendable {
                 if case .image = result { self?.arrived() }
                 return
             }
+            self?.endProbe()
         }
     }
 

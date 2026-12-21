@@ -38,6 +38,8 @@ struct GlassPlayer: View {
     @State private var slot = PictureSlot(.page)
     @State private var controlsVisible = true
     @State private var hideTask: Task<Void, Never>?
+    /// The wait to hide the controls ran out while paused: they go once the video plays again.
+    @State private var heldForPause = false
     @State private var showingSettings = false
     /// A quick-choice menu (held quality or captions) is open: the controls stay up under it.
     @State private var choicesOpen = false
@@ -317,7 +319,10 @@ struct GlassPlayer: View {
         // The bar stays up while an arrow key is held (the wait to hide checks), and for a moment after.
         .onChange(of: session.isKeyScrubbing || session.isKeyingVolume) { _, _ in revealControls(again: true) }
         // Pausing brings the controls up. They stay while paused, but a tap still hides them.
-        .onChange(of: session.isPlaying) { _, playing in if !playing { revealControls(again: true) } }
+        // Playing again, ones left up go a moment later, as they did when the wait polled for it.
+        .onChange(of: session.isPlaying) { _, playing in
+            if !playing { revealControls(again: true) } else if heldForPause, controlsVisible { hide(after: .seconds(1)) }
+        }
         #if os(macOS)
         .onContinuousHover { phase in
             switch phase {
@@ -685,7 +690,7 @@ struct GlassPlayer: View {
 
     /// The chapter list over the picture: the controls step aside and stay put meanwhile.
     private func openChapters() {
-        hideTask?.cancel()
+        hideTask?.cancel(); heldForPause = false
         withAnimation(.smooth(duration: 0.25)) { showingChapters = true }
     }
 
@@ -805,7 +810,7 @@ struct GlassPlayer: View {
     /// A held button's menu opened or closed: the controls stay up while it's open, then wait as usual.
     private func choicesShown(_ open: Bool) {
         choicesOpen = open
-        if open { hideTask?.cancel() } else { revealControls(again: true) }
+        if open { hideTask?.cancel(); heldForPause = false } else { revealControls(again: true) }
     }
     #endif
 
@@ -979,12 +984,16 @@ struct GlassPlayer: View {
     /// way of showing them comes through here, so none can leave them up for good.
     private func hide(after wait: Duration) {
         hideTask?.cancel()
+        heldForPause = false
         hideTask = Task {
             try? await Task.sleep(for: wait)
-            while !Task.isCancelled, session.isKeyScrubbing || session.isKeyingVolume || !session.isPlaying {
+            while !Task.isCancelled, session.isKeyScrubbing || session.isKeyingVolume {
                 try? await Task.sleep(for: .seconds(1))
             }
+            // Paused, they stay up with nothing waking: playing again starts the wait afresh
+            // (the `isPlaying` change below).
             guard !Task.isCancelled else { return }
+            guard session.isPlaying else { heldForPause = true; return }
             controlsVisible = false
         }
     }
@@ -999,7 +1008,7 @@ struct GlassPlayer: View {
     #endif
 
     private func hideNow() {
-        hideTask?.cancel()
+        hideTask?.cancel(); heldForPause = false
         controlsVisible = false
     }
 

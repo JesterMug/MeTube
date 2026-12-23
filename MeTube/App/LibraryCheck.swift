@@ -819,6 +819,19 @@ extension EngineCheck {
                 let rest1 = EngineRest.next(after: nil, now: t1), rest2 = EngineRest.next(after: rest1, now: t1 + 60)
                 let rest3 = EngineRest.next(after: rest1, now: t1 + 1000), rest4 = EngineRest.next(after: rest3, now: t1 + day)
                 expect("engine: rests after a refusal, longer after another", [rest1.length, rest2.length, rest3.length, rest4.length].map { Int($0 / 60) }, [15, 15, 30, 15])
+                // What nobody waits for has an hour's allowance, kept between launches, and a new one after it.
+                let restStore = UserDefaults(suiteName: "library-check.rest")!
+                restStore.removePersistentDomain(forName: "library-check.rest")
+                let patience = EngineRest(defaults: restStore, key: "rest")
+                let allowed = (0..<EngineRest.hourlyAllowance + 5).count { _ in patience.mayAsk(now: t1) }
+                let relaunched = EngineRest(defaults: restStore, key: "rest"), otherRest = EngineRest(defaults: restStore, key: "rest.lists")
+                expect("engine: so many background questions an hour, and no more",
+                       [allowed == EngineRest.hourlyAllowance, patience.isOn(now: t1 + 60), patience.isRefused(now: t1 + 60), relaunched.mayAsk(now: t1 + 60), otherRest.isOn(now: t1 + 60), relaunched.mayAsk(now: t1 + 3601)],
+                       [true, true, false, false, false, true])
+                relaunched.refused(now: t1 + 3700)
+                expect("engine: refused, it rests whatever is left of the allowance, and lists go on",
+                       [relaunched.mayAsk(now: t1 + 3701), relaunched.isRefused(now: t1 + 3701), otherRest.isRefused(now: t1 + 3701)], [false, true, false])
+                restStore.removePersistentDomain(forName: "library-check.rest")
                 let botCheck = Data(#"{"playabilityStatus":{"status":"LOGIN_REQUIRED","reason":"Sign in to confirm you’re not a bot"}}"#.utf8)
                 let fine = Data((#"{"playabilityStatus":{"status":"OK"}}"# + String(repeating: " ", count: 2000) + "not a bot").utf8)
                 expect("engine: the bot check is known among answers",

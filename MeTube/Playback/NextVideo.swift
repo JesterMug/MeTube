@@ -18,7 +18,9 @@ final class NextVideo {
 
     func want(_ id: String) {
         guard held?.id != id, loading?.id != id, !Connection.shared.isMobile, !Connection.shared.isLowData,
-              !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
+              !ProcessInfo.processInfo.isLowPowerModeEnabled,
+              // (Refused just now, it would only be refused again: it's asked for when it's opened.)
+              !EngineRest.shared.isRefused() else { return }
         #if !os(tvOS)
         guard DownloadManager.shared.localPackage(for: id) == nil else { return }
         #endif

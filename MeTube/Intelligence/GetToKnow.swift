@@ -27,6 +27,8 @@ final class GetToKnow {
     private(set) var progress: Progress?
     /// Waiting: for the device to cool, or for Apple Intelligence.
     private(set) var isResting = false
+    /// Waiting until YouTube may be asked more.
+    private(set) var isWaitingForYouTube = false
     #if os(iOS)
     /// What keeps it going with KoTube in the background, while the system allows it.
     @ObservationIgnored private var continued: ContinuedWork?
@@ -37,7 +39,7 @@ final class GetToKnow {
     #endif
 
     enum Pause: String {
-        case locked, warm, busy, ended, closed
+        case locked, warm, busy, ended, closed, youTube
 
         var text: String {
             switch self {
@@ -46,6 +48,7 @@ final class GetToKnow {
             case .busy: "Apple Intelligence was busy"
             case .ended: "Paused in the background"
             case .closed: "Stopped when KoTube closed"
+            case .youTube: "Waiting for YouTube"
             }
         }
     }
@@ -210,6 +213,11 @@ final class GetToKnow {
                 await waitForForeground()
                 #endif
                 await cool()
+                // (What was fetched ahead and turned away is fetched again.)
+                if await waitForYouTube() {
+                    ahead.values.forEach { $0.cancel() }
+                    ahead = [:]
+                }
                 guard !Task.isCancelled else { break }
                 let video = videos[index], began = Date.now
                 // Read on another device since.
@@ -228,6 +236,8 @@ final class GetToKnow {
                 case .later: .later
                 }
                 guard !Task.isCancelled else { break }
+                // (Turned away for now, which says nothing of the video or of Apple Intelligence: waited for above.)
+                if case .later = outcome, EngineRest.shared.isOn() { continue }
                 switch outcome {
                 case .note(let note): VideoNotes.add(note, for: video.id)
                 case .unreadable: VideoNotes.couldNotRead(video.id)
@@ -276,7 +286,8 @@ final class GetToKnow {
                 if index % 60 == 30 { await library.syncNotes(profile: profile, ids: library.readableIds(profile: profile)) }
                 pace.append(Date.now.timeIntervalSince(began) + 0.2)
                 if pace.count > 30 { pace.removeFirst() }
-                let left = pace.reduce(0, +) / Double(pace.count) * Double(videos.count - index) / 60
+                // (At the model's pace, or at the pace YouTube may be asked, about two questions a video.)
+                let left = max(pace.reduce(0, +) / Double(pace.count) * Double(videos.count - index) / 60, EngineRest.minutes(toAsk: 2 * (videos.count - index)))
                 progress = Progress(done: index, total: videos.count, minutesLeft: pace.count >= 5 ? max(1, Int(left.rounded(.up))) : nil)
                 if index % 60 == 0 { await rebuild(profile) }
                 #if os(iOS)
@@ -301,6 +312,30 @@ final class GetToKnow {
         return outcome
     }
     #endif
+
+    /// YouTube has been asked enough for now: it goes on when there may be more (see `EngineRest`). Asked at the
+    /// model's own pace, a big library got the whole connection refused, and videos with it.
+    /// True when there was a wait.
+    private func waitForYouTube() async -> Bool {
+        guard EngineRest.shared.isOn() else { return false }
+        VideoNotes.save()
+        isResting = true
+        isWaitingForYouTube = true
+        defer { isWaitingForYouTube = false }
+        while !Task.isCancelled, EngineRest.shared.isOn() {
+            #if os(iOS)
+            // (The system's time isn't spent on waiting: it's given back, and it goes on when KoTube is open.)
+            if UIApplication.shared.applicationState == .background, !isGranted {
+                pauseInBackground(.youTube)
+                await waitForForeground()
+                isResting = true
+            }
+            #endif
+            try? await Task.sleep(for: .seconds(10))
+        }
+        isResting = false
+        return true
+    }
 
     /// A breath between videos, longer as the device warms; none go while it's hot.
     private func cool() async {

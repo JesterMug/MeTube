@@ -336,7 +336,11 @@ final class YouTubeEngine: @unchecked Sendable {
         EngineReplay.keep(data, (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type"), for: url)
         #endif
         let http = response as? HTTPURLResponse
-        if EngineRest.isRefusal(status: http?.statusCode ?? 200, path: url.path(), body: data) { EngineRest.shared.refused() }
+        if EngineRest.isRefusal(status: http?.statusCode ?? 200, path: url.path(), body: data) {
+            // (A list refused is about lists, and everything else is asked less too.)
+            if url.path().hasSuffix("/browse") { EngineRest.lists.refused() }
+            EngineRest.shared.refused()
+        }
         var headers: [String: String] = [:]
         for (key, value) in http?.allHeaderFields ?? [:] {
             guard let name = key as? String, !Self.droppedResponseHeaders.contains(name.lowercased()) else { continue }

@@ -549,7 +549,12 @@ final class WatchModel {
     }
     @ObservationIgnored private var loading: Task<Void, Never>?
 
+    /// YouTube is turning this connection away for now (the bot check), rather than keeping this video to itself.
+    var isRefusedForNow: Bool { wasRefused || details?.skippedRoutes.contains(where: EngineTrouble.isRefusal) == true }
+    private var wasRefused = false
+
     private func fetchDetails() async throws -> VideoDetails {
+        wasRefused = false
         if failedRoutes.isEmpty, Self.forcedRoute == nil, Self.avoidedRoutes.isEmpty, let ready = await NextVideo.shared.take(summary.id) { return ready }
         let details = try await YouTubeEngine.shared.video(summary.id, avoid: failedRoutes + Self.avoidedRoutes, route: Self.forcedRoute, embeds: NextVideo.embeds)
         if !details.skippedRoutes.isEmpty {
@@ -621,6 +626,7 @@ final class WatchModel {
         } catch {
             // Left, or another video chosen, before it had loaded: there's nothing to say or play.
             guard !Task.isCancelled else { return }
+            wasRefused = EngineTrouble.isRefusal(error.localizedDescription)
             #if !os(tvOS)
             // Refused (the bot check, a video YouTube won't serve to other players): YouTube's own
             // player is tried before giving up. Offline it fails too, and says so.
@@ -1537,7 +1543,9 @@ struct WatchView: View {
     private var embeddedNotice: some View {
         Label {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Playing in YouTube's player. YouTube only lets its own player show this video in full, so skipping sponsors and choosing the quality aren't available for it.")
+                Text(model.isRefusedForNow
+                     ? "Playing in YouTube's player for now. YouTube has had a lot of requests from your connection, so it only plays videos in its own player. This usually passes by itself. Until then, skipping sponsors and choosing the quality aren't available."
+                     : "Playing in YouTube's player. YouTube only lets its own player show this video in full, so skipping sponsors and choosing the quality aren't available for it.")
                 if SharePlayModel.shared.isWatching(model.summary.id) {
                     Text("SharePlay can't keep this video in step. Press play at the same time as everyone else.")
                         .foregroundStyle(.primary)
@@ -1735,6 +1743,11 @@ struct WatchView: View {
         // Drawn once and kept as a picture: a blur this wide, left live, is worked out again whenever
         // anything over it moves (the page scrolling, the video beside it).
         .drawingGroup()
+        #if os(macOS)
+        // Under the sidebar as well, which floats over the page: ending where the page's words begin, it left
+        // the sidebar on black. (Always this wide, so nothing opens up behind it as it comes and goes.)
+        .padding(.leading, -(sidebarPanel?.pageRoom ?? 270))
+        #endif
         #if os(iOS)
         .ignoresSafeArea(edges: [.top, .horizontal])
         #else

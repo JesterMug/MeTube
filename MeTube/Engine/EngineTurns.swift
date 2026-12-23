@@ -65,9 +65,20 @@ final class EngineTurns: Sendable {
 
 extension YouTubeEngine {
     /// What's asked for in `body` gives way to anything someone is waiting for (see `EngineTurns`), and isn't
-    /// asked at all while YouTube is being left alone (see `EngineRest`).
+    /// asked at all while YouTube is being left alone, or beyond the hour's allowance (see `EngineRest`).
     func quietly<Value>(_ body: (YouTubeEngine) async throws -> Value) async throws -> Value {
-        if EngineRest.shared.isOn() { throw URLError(.resourceUnavailable) }
+        guard EngineRest.shared.mayAsk() else { throw URLError(.resourceUnavailable) }
         return try await EngineTurns.$current.withValue(.quiet) { try await body(self) }
+    }
+
+    /// The lengths of a channel's newest videos (Shorts and past streams too), dozens for one question.
+    /// Asking after each video took one apiece, and those are the questions YouTube counts.
+    func lengths(ofChannel id: String) async throws -> [String: Int] {
+        guard id.hasPrefix("UC"), !EngineRest.lists.isRefused() else { throw URLError(.resourceUnavailable) }
+        // (Every channel's uploads are a playlist, under the channel's ID with another beginning.)
+        let list = try await EngineTurns.$current.withValue(.quiet) { try await playlist("UU" + id.dropFirst(2), limit: 1) }
+        return list.videos.prefix(40).reduce(into: [:]) { lengths, video in
+            if let seconds = video.duration.flatMap(parseDuration), seconds > 0 { lengths[video.id] = seconds }
+        }
     }
 }

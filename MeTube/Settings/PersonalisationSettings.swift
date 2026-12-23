@@ -39,7 +39,7 @@ struct PersonalisationSection: View {
                                 .settingsButton()
                         } label: {
                             Text("Getting to Know You")
-                            Text(Self.where(progress, resting: know.isResting))
+                            Text(Self.where(progress, resting: know.isResting, forYouTube: know.isWaitingForYouTube))
                                 .monospacedDigit()
                                 .contentTransition(.numericText())
                         }
@@ -97,10 +97,10 @@ struct PersonalisationSection: View {
     }
 
     /// "12 of 340 · About 14 min left"
-    private static func `where`(_ progress: GetToKnow.Progress, resting: Bool) -> String {
+    private static func `where`(_ progress: GetToKnow.Progress, resting: Bool, forYouTube: Bool) -> String {
         guard progress.total > 0 else { return "Getting ready…" }
         let place = "\(progress.done) of \(progress.total)"
-        if resting { return "\(place) · Waiting…" }
+        if resting { return forYouTube ? "\(place) · Waiting for YouTube…" : "\(place) · Waiting…" }
         guard let minutes = progress.minutesLeft else { return place }
         return "\(place) · About " + (minutes < 60 ? "\(minutes) min left" : "\(minutes / 60) hr \(minutes % 60) min left")
     }

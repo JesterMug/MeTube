@@ -491,7 +491,9 @@ extension YouTubeEngine {
     }
 
     private func fetchVideo(_ id: String, avoid: [String], route: String?, embeds: Bool) async throws -> VideoDetails {
-        var args: [String: Any] = ["id": id, "avoid": avoid]
+        // (With YouTube's own player to go to, the iPhone app's streams are never played: they stop a minute in.
+        // Asked for all the same, they were one more question for each video, just when it's being refused.)
+        var args: [String: Any] = ["id": id, "avoid": embeds && !avoid.contains("ios") ? avoid + ["ios"] : avoid]
         if let route { args["route"] = route }
         if embeds { args["embeds"] = true }
         let details: VideoDetails

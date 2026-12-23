@@ -24,6 +24,11 @@ final class DurationStore {
     private var inFlight: Set<String> = []
     private var queue: [String] = []
     private var running = 0
+    /// The channel each video waiting is from.
+    private var channels: [String: String] = [:]
+    /// Channels whose newest videos were asked for: when, and the ones on their way.
+    private var listed: [String: Date] = [:]
+    private var listings: [String: Task<Void, Never>] = [:]
     private var saveTask: Task<Void, Never>?
     private let file = URL.cachesDirectory.appending(path: "MeTube/durations.json")
 
@@ -54,10 +59,12 @@ final class DurationStore {
         scheduleSave()
     }
 
-    func request(_ videoId: String) {
+    /// `channelId`: whose video it is. Its channel's list has the lengths of all its newest videos at once.
+    func request(_ videoId: String, channelId: String? = nil) {
         guard seconds[videoId] == nil, !inFlight.contains(videoId) else { return }
         if let missed = misses[videoId], Date.now.timeIntervalSince(missed) < 86_400 { return }
         inFlight.insert(videoId)
+        channels[videoId] = channelId
         queue.append(videoId)
         pump()
     }
@@ -66,15 +73,24 @@ final class DurationStore {
     func cancel(_ videoId: String) {
         guard let index = queue.firstIndex(of: videoId) else { return }
         queue.remove(at: index)
+        channels[videoId] = nil
         inFlight.remove(videoId)
     }
 
     private func pump() {
         while running < 2, !queue.isEmpty {
             // Newest request first: what's on screen now, not what was passed on the way here.
-            let id = queue.removeLast()
+            let id = queue.removeLast(), channel = channels.removeValue(forKey: id)
+            // (Come with another of its channel's meanwhile.)
+            guard seconds[id] == nil else { inFlight.remove(id); continue }
             running += 1
             Task {
+                if let channel { await list(channel) }
+                guard seconds[id] == nil else {
+                    running -= 1
+                    inFlight.remove(id)
+                    return pump()
+                }
                 // An answer of "no length" is remembered; no answer at all (offline, a timeout) isn't,
                 // or one dropped connection would leave every card that asked blank for a day.
                 let answer = try? await YouTubeEngine.shared.quietly({ try await $0.duration(id) })
@@ -90,6 +106,25 @@ final class DurationStore {
                 pump()
             }
         }
+    }
+
+    /// The lengths of a channel's newest videos, asked for once in half an hour. Two of its videos asking at
+    /// once share the answer.
+    private func list(_ channelId: String) async {
+        if let underWay = listings[channelId] { return await underWay.value }
+        if let last = listed[channelId], Date.now.timeIntervalSince(last) < 1800 { return }
+        let task = Task {
+            do {
+                for (id, length) in try await YouTubeEngine.shared.lengths(ofChannel: channelId) { learned(id, seconds: length) }
+                listed[channelId] = .now
+            } catch {
+                // (No such list, or none to be had just now. With no connection it's asked for again.)
+                if Connection.isUp { listed[channelId] = .now }
+            }
+        }
+        listings[channelId] = task
+        await task.value
+        listings[channelId] = nil
     }
 
     private func scheduleSave() {

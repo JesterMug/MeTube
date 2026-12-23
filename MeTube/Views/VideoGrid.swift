@@ -334,7 +334,7 @@ struct VideoThumbnail: View {
                 guard showsDuration, video.duration == nil else { return }
                 try? await Task.sleep(for: .milliseconds(350))
                 guard !Task.isCancelled else { return }
-                DurationStore.shared.request(video.id)
+                DurationStore.shared.request(video.id, channelId: video.channelId)
             }
             .onDisappear { if video.duration == nil { DurationStore.shared.cancel(video.id) } }
     }

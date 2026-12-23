@@ -50,8 +50,15 @@ enum EngineTrouble {
 
 /// Asked too much, YouTube starts refusing videos themselves. So once it says so, everything nobody is waiting
 /// for (lengths, kinds, mixes) stops for a while, and what's left of its patience goes to what you open.
+///
+/// Better still is not to get there: YouTube allows a connection so many questions an hour (about a thousand,
+/// between all your devices), and opening a video needs a few. What nobody is waiting for has an hourly
+/// allowance of its own, well short of that.
 final class EngineRest: Sendable {
-    static let shared = EngineRest(defaults: .standard)
+    static let shared = EngineRest(defaults: .standard, key: "engine.rest")
+    /// For channels' lists of videos, which YouTube goes on answering while it refuses videos. They rest only
+    /// when one of them is refused.
+    static let lists = EngineRest(defaults: .standard, key: "engine.rest.lists")
 
     struct Spell: Equatable, Sendable {
         var until: Date
@@ -68,19 +75,58 @@ final class EngineRest: Sendable {
         return Spell(until: now + length, length: length)
     }
 
-    private static let key = "engine.rest"
+    /// What's asked in the background in an hour, counted from the first question of it.
+    struct Hour: Equatable, Sendable {
+        var began: Date
+        var asked: Int
+
+        func isOver(_ now: Date) -> Bool { now.timeIntervalSince(began) >= 3600 || now < began }
+    }
+    static let hourlyAllowance = 200
+    /// How long that many questions take, at an hour's allowance an hour.
+    static func minutes(toAsk questions: Int) -> Double { Double(questions) / Double(hourlyAllowance) * 60 }
+
+    private let key: String
+    private var hourKey: String { key + ".hour" }
     private let spell: OSAllocatedUnfairLock<Spell?>
+    private let hour: OSAllocatedUnfairLock<Hour?>
     private nonisolated(unsafe) let defaults: UserDefaults
 
-    init(defaults: UserDefaults) {
+    init(defaults: UserDefaults, key: String) {
         self.defaults = defaults
-        let kept = defaults.array(forKey: Self.key) as? [Double]
-        spell = OSAllocatedUnfairLock(initialState: kept.flatMap { $0.count == 2 ? Spell(until: Date(timeIntervalSince1970: $0[0]), length: $0[1]) : nil })
+        self.key = key
+        func kept(_ key: String) -> (Date, Double)? {
+            guard let pair = defaults.array(forKey: key) as? [Double], pair.count == 2 else { return nil }
+            return (Date(timeIntervalSince1970: pair[0]), pair[1])
+        }
+        spell = OSAllocatedUnfairLock(initialState: kept(key).map { Spell(until: $0.0, length: $0.1) })
+        hour = OSAllocatedUnfairLock(initialState: kept(key + ".hour").map { Hour(began: $0.0, asked: Int($0.1)) })
     }
 
-    /// (A clock put back doesn't leave it resting for days.)
+    /// Nothing is asked in the background: YouTube refused, or this hour's allowance is used up.
     func isOn(now: Date = .now) -> Bool {
+        isRefused(now: now) || hour.withLock { $0 }.map { !$0.isOver(now) && $0.asked >= Self.hourlyAllowance } ?? false
+    }
+
+    /// YouTube refused a short while ago. (A clock put back doesn't leave it resting for days.)
+    func isRefused(now: Date = .now) -> Bool {
         spell.withLock { $0 }.map { $0.until > now && $0.until.timeIntervalSince(now) <= Self.longest } ?? false
+    }
+
+    /// One more question in the background, if there may be one.
+    func mayAsk(now: Date = .now) -> Bool {
+        guard !isRefused(now: now) else { return false }
+        let (hour, isLast) = hour.withLock { hour -> (Hour?, Bool) in
+            var next = hour.flatMap { $0.isOver(now) ? nil : $0 } ?? Hour(began: now, asked: 0)
+            guard next.asked < Self.hourlyAllowance else { return (nil, false) }
+            next.asked += 1
+            hour = next
+            return (next, next.asked == Self.hourlyAllowance)
+        }
+        guard let hour else { return false }
+        defaults.set([hour.began.timeIntervalSince1970, Double(hour.asked)], forKey: hourKey)
+        if isLast { Log.engine.notice("this hour's background questions are used up") }
+        return true
     }
 
     func refused(now: Date = .now) {
@@ -90,8 +136,8 @@ final class EngineRest: Sendable {
             return (before, spell)
         }
         guard let after, after != before else { return }
-        defaults.set([after.until.timeIntervalSince1970, after.length], forKey: Self.key)
-        Log.engine.notice("YouTube is being asked too much: nothing in the background for \(Int(after.length / 60)) minutes")
+        defaults.set([after.until.timeIntervalSince1970, after.length], forKey: key)
+        Log.engine.notice("YouTube is being asked too much (\(self.key, privacy: .public)): nothing in the background for \(Int(after.length / 60)) minutes")
     }
 
     /// Whether an answer to a video's own request is the bot check (it comes as an answer like any other).

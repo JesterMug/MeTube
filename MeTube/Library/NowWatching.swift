@@ -83,32 +83,39 @@ final class NowWatching {
         guard isAvailable, sending == nil, !Self.outbox.isEmpty else { return }
         sending = Task {
             if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
-            await sendWaiting()
+            let sent = await sendWaiting()
             sending = nil
+            // (One left while these were on their way: sent now, not with the next.)
+            if sent { flush() }
         }
     }
 
-    private func sendWaiting() async {
+    /// As many as go in one request (iCloud refuses the whole of one with more than 400).
+    private static let batch = 300
+
+    /// True when what was sent has left the outbox.
+    private func sendWaiting() async -> Bool {
         #if os(iOS)
         // Sent even as the app goes to the background.
-        let work = UIApplication.shared.beginBackgroundTask(withName: "Watching notes")
-        defer { if work != .invalid { UIApplication.shared.endBackgroundTask(work) } }
+        let time = BackgroundTime("Watching notes")
+        defer { time.end() }
         #endif
         for attempt in 0..<2 {
-            let waiting = Self.outbox
-            guard !waiting.isEmpty else { return }
+            let waiting = Dictionary(uniqueKeysWithValues: Self.outbox.prefix(Self.batch).map { ($0.key, $0.value) })
+            guard !waiting.isEmpty else { return false }
             do {
                 try await ensureZone()
                 let records = waiting.values.map(Self.record)
                 let (saved, _) = try await database.modifyRecords(saving: records, deleting: [], savePolicy: .allKeys, atomically: false)
                 var outbox = Self.outbox
-                var zoneGone = false
+                var zoneGone = false, sent = 0
                 for (key, place) in waiting {
                     let id = CKRecord.ID(recordName: Self.name(place.profile, place.videoId), zoneID: Self.zoneID)
                     switch saved[id] {
                     case .success:
                         // (Unless a newer one for it came while this was on its way.)
                         if outbox[key] == place { outbox[key] = nil }
+                        sent += 1
                     case .failure(let error):
                         if (error as? CKError)?.code == .zoneNotFound || (error as? CKError)?.code == .userDeletedZone { zoneGone = true }
                         Log.sync.error("watching notes: one not sent: \(error.logged, privacy: .public)")
@@ -116,16 +123,17 @@ final class NowWatching {
                     }
                 }
                 Self.outbox = outbox
-                guard zoneGone, attempt == 0 else { return }
+                guard zoneGone, attempt == 0 else { return sent > 0 }
                 Self.forgetZone(keepingOutbox: true)
             } catch let error as CKError where (error.code == .zoneNotFound || error.code == .userDeletedZone) && attempt == 0 {
                 Self.forgetZone(keepingOutbox: true)
             } catch {
                 // (Kept, and sent with the next note or look.)
                 Log.sync.error("watching notes: not sent: \(error.logged, privacy: .public)")
-                return
+                return false
             }
         }
+        return false
     }
 
     /// Taken out of History here: a note saying so takes the video's place, so no device brings it
@@ -136,9 +144,13 @@ final class NowWatching {
         let now = Date.now
         for id in videoIds { removed[Self.key(profile, id)] = now.timeIntervalSince1970 }
         Self.removedAt = removed
-        for id in videoIds {
-            note(Place(videoId: id, profile: profile, title: "", position: 0, watchedAt: now, removed: true), now: true)
+        guard isAvailable else { return }
+        var outbox = Self.outbox
+        for id in videoIds where !id.isEmpty {
+            outbox[Self.key(profile, id)] = Place(videoId: id, profile: profile, title: "", position: 0, watchedAt: now, removed: true)
         }
+        Self.outbox = outbox
+        flush()
     }
 
     /// History cleared, or a profile emptied: one note for all of it.
@@ -249,8 +261,12 @@ final class NowWatching {
                 more = page.moreComing
             }
             guard !stale.isEmpty else { return }
-            let (_, deleted) = try await database.modifyRecords(saving: [], deleting: stale, savePolicy: .allKeys, atomically: false)
-            let failed = deleted.values.filter { if case .failure = $0 { true } else { false } }.count
+            var failed = 0
+            for start in stride(from: 0, to: stale.count, by: Self.batch) {
+                let some = Array(stale[start..<min(start + Self.batch, stale.count)])
+                let (_, deleted) = try await database.modifyRecords(saving: [], deleting: some, savePolicy: .allKeys, atomically: false)
+                failed += deleted.values.filter { if case .failure = $0 { true } else { false } }.count
+            }
             if failed > 0 { Log.sync.info("watching notes: \(failed, privacy: .public) old ones not tidied") }
         } catch {
             Log.sync.error("watching notes: not tidied: \(error.logged, privacy: .public)")

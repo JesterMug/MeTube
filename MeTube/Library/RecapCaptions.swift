@@ -575,7 +575,7 @@ struct RecapLines: Sendable, Hashable {
         case .comedyFan: subject(recap, "was comedy", "Cheaper than therapy.")
         case .sportsFan: subject(recap, "was sport", "You'd have made that pass.")
         case .newsHound: subject(recap, "was news and politics", "Someone has to keep up.")
-        case .cinephile: subject(recap, "was film and animation", "The feature is optional; the essays aren't.")
+        case .cinephile: subject(recap, "was film and animation", "The feature is optional. The essays aren't.")
         case .petrolhead: subject(recap, "was cars and things with engines", "It's research, for a car you'll buy one day.")
         case .traveller: subject(recap, "was travel", "The suitcase is practically packed.")
         case .animalLover: subject(recap, "was animals", "Entirely reasonable.")

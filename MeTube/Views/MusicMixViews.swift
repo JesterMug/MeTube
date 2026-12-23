@@ -231,7 +231,7 @@ struct MusicMixPage: View {
             .scrollIndicators(.hidden)
             .focusSection()
         }
-        .padding(.horizontal, Layout.pagePadding)
+        .padding(.horizontal, Layout.sidePadding)
         .background(alignment: .top) { glow(mix) }
         .toolbar(.hidden, for: .navigationBar)
     }
@@ -244,7 +244,7 @@ struct MusicMixPage: View {
             }
             .frame(maxWidth: 980)
             .frame(maxWidth: .infinity)
-            .padding(.horizontal, Layout.pagePadding)
+            .padding(.horizontal, Layout.sidePadding)
             .padding(.top, isCompact ? 4 : 24)
             .padding(.bottom, 32)
         }
@@ -434,7 +434,7 @@ private struct MixWhySheet: View {
         #if os(tvOS)
         ScrollView {
             VStack(alignment: .leading, spacing: 40) {
-                Text("Why This Mix?").font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
+                Text("Why This Mix?").sectionTitle()
                 VStack(alignment: .leading, spacing: 24) { ForEach(mix.why ?? []) { reason($0) } }
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(mix.tracks) { track in
@@ -520,7 +520,7 @@ private struct MixSongRow: View {
                 .overlay { SquareCover.shape(Self.coverSide).strokeBorder(.primary.opacity(0.1), lineWidth: 0.5) }
             VStack(alignment: .leading, spacing: 2) {
                 Text(song.name).font(.body.weight(.medium)).lineLimit(lines)
-                    .foregroundStyle(isPlaying ? AnyShapeStyle(Color.metubeRed) : AnyShapeStyle(.primary))
+                    .foregroundStyle(isPlaying ? AnyShapeStyle(.accentWords) : AnyShapeStyle(.primary))
                 if !song.artist.isEmpty { Text(song.artist).font(.subheadline).foregroundStyle(.muted).lineLimit(lines) }
             }
             Spacer(minLength: 8)

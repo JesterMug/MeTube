@@ -66,7 +66,10 @@ enum VideoKinds {
         let ids = await maintenance.videosWithoutKind(limit: limit, skipping: [])
         guard !ids.isEmpty else { return false }
 
-        let (answered, silent, lengths, shaped) = await ask(ids)
+        guard !EngineRest.shared.isOn() else { return false }
+        var (answered, silent, lengths, shaped) = await ask(ids)
+        // (YouTube began refusing part way through: that says nothing of the rest.)
+        if EngineRest.shared.isOn() { silent = [] }
         // The engine said whether each was a Short: no need to ask YouTube's Shorts address too.
         if !shaped.isEmpty {
             UserDefaults.standard.set(Array(Set(UserDefaults.standard.stringArray(forKey: shortsCheckedKey) ?? []).union(shaped)), forKey: shortsCheckedKey)

@@ -58,6 +58,13 @@ struct RootView: View {
     @State private var tabBounces: [AppTab: Int] = [:]
     @Namespace private var videoTransition
     @State private var newPlaylistName = ""
+    private var newPlaylistPrompt: String {
+        #if os(tvOS)
+        "Name or playlist link"  // (All that fits its field there.)
+        #else
+        "Name or YouTube playlist link"
+        #endif
+    }
     @State private var feedPath: [Route] = []
     @State private var libraryPath: [Route] = []
     @State private var channelsPath: [Route] = []
@@ -177,9 +184,9 @@ struct RootView: View {
         .environment(\.minimizeVideo, minimizeAction)
         #endif
         .environment(\.videoTransition, videoTransition)
-        #if os(tvOS)
-        .tint(.white)  // Apple TV controls are white; focus does the highlighting
-        #else
+        // Apple TV sets no tint: its accent colour is white already, and with any tint set, a question's
+        // highlighted Cancel or OK keeps white words on its white button.
+        #if !os(tvOS)
         // Neutral controls (white in dark mode, black in light): red is kept for
         // the moments that are KoTube's own (the selected tab, Play All, Subscribe, progress, switches).
         .tint(.primary)
@@ -202,12 +209,14 @@ struct RootView: View {
         .sheet(isPresented: $appState.showPalette) { CommandPalette(perform: perform) }
         #endif
         #if os(iOS)
-        // iPad hardware keyboards: ⌘K opens the palette too.
-        .background { Button("Go To…") { appState.showPalette = true }.keyboardShortcut("k").hidden() }
+        // A tab chosen from the iPad's menu bar.
+        .onChange(of: appState.tabRequest?.serial) {
+            if let tab = appState.tabRequest?.tab { goTo(tab) }
+        }
         #endif
         .alert("New Playlist", isPresented: $appState.newPlaylistPrompt) {
-            TextField("Name or YouTube playlist link", text: $newPlaylistName)
-                #if os(iOS)
+            TextField(newPlaylistPrompt, text: $newPlaylistName)
+                #if !os(macOS)
                 .textInputAutocapitalization(.words)
                 #endif
             Button("Cancel", role: .cancel) { newPlaylistName = "" }
@@ -243,7 +252,8 @@ struct RootView: View {
         .onContinueUserActivity(SiriContext.watchingActivity) { activity in continueWatching(activity) }
         #endif
         .onChange(of: appState.routeRequest?.serial) {
-            if let route = appState.routeRequest?.route { show(route) }
+            // (Not a second copy of the page already showing.)
+            if let route = appState.routeRequest?.route, route.isVideoPage || route != frontRoute { show(route) }
         }
         // A profile deleted on another device while showing here: back to the main profile.
         .onChange(of: profiles.map(\.profileId)) { ProfileState.shared.checkStillExists(in: profiles) }
@@ -714,6 +724,19 @@ struct RootView: View {
     }
 
     #if os(iOS)
+    /// Goes to a tab, as a tap on it does: the one already showing goes back to its first page.
+    private func goTo(_ tab: AppTab) {
+        if coverOpen { minimizeVideo() }
+        guard selection == tab else { selection = tab; return }
+        switch tab {
+        case .feed: feedPath = []
+        case .library: libraryPath = []
+        case .channels: channelsPath = []
+        case .search: searchPath = []
+        default: sidebarPaths[tab] = []
+        }
+    }
+
     /// Closes the watch page, leaving the video in the mini player: the zoom layer zooms back into it
     /// (iPhone); on iPad the video pages are popped off the current tab's stack.
     private func minimizeVideo() {
@@ -975,6 +998,13 @@ struct RootView: View {
 /// lists them too), a list on Apple TV.
 struct ChannelListView: View {
     @Query(filter: Subscription.inProfile, sort: \Subscription.name) private var subscriptions: [Subscription]
+    #if os(iOS)
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// (Under the taller title of the accessibility text sizes, it would otherwise wait for a pull.)
+    private var searchPlacement: SearchFieldPlacement {
+        typeSize.isAccessibilitySize ? .navigationBarDrawer(displayMode: .always) : .automatic
+    }
+    #endif
     #if os(tvOS)
     static let avatarSize: CGFloat = 60
     #else
@@ -1010,14 +1040,14 @@ struct ChannelListView: View {
                 #elseif os(macOS)
                 macGrid
                 #else
-                List(subscriptions) { row($0) }
+                List(subscriptions) { row($0) }.clearOfPageName()
                 #endif
             }
         }
         .navigationTitle(tvUntitled("Channels"))
         #if os(iOS)
-        .tabPageTitle()
-        .searchable(text: $query, prompt: "Find a Channel")
+        .tabPageTitle(hasSearch: true)
+        .searchable(text: $query, placement: searchPlacement, prompt: "Find a Channel")
         #elseif os(macOS)
         .navigationSubtitle(subscriptions.count == 1 ? "1 channel" : "\(subscriptions.count) channels")
         .searchable(text: $query, placement: .toolbar, prompt: "Find a Channel")
@@ -1058,7 +1088,7 @@ struct ChannelListView: View {
                     .accessibilityLabel(fresh.contains(sub.channelId) ? "\(sub.name), new videos" : sub.name)
                 }
             }
-            .padding(Layout.pagePadding)
+            .padding(.horizontal, Layout.sidePadding).padding(.vertical, Layout.pagePadding)
         }
         .overlay {
             if shown.isEmpty { ContentUnavailableView.search(text: query) }

@@ -153,6 +153,8 @@ final class UploadNotifier: NSObject {
         let settings = await UNUserNotificationCenter.current().notificationSettings()
         let mayNotify = Self.isOnHere && (settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional)
 
+        // (The profile this look is for: another may be chosen before it's done.)
+        let profile = Profiles.currentId
         var results: [(channel: (id: String, name: String), videos: [VideoSummary])] = []
         await withTaskGroup(of: ((id: String, name: String), [VideoSummary]?).self) { group in
             var iterator = channels.makeIterator()
@@ -168,12 +170,17 @@ final class UploadNotifier: NSObject {
         }
 
         // Already opened on another device: nothing to say.
-        let opened = await LibraryMaintenance.background().opened(among: Set(results.flatMap { $0.videos.map(\.id) }), profile: Profiles.currentId)
-        var seen = seen
+        let opened = await LibraryMaintenance.background().opened(among: Set(results.flatMap { $0.videos.map(\.id) }), profile: profile)
+        guard profile == Profiles.currentId else { return }
+        let seen = seen
         for (channel, videos) in results {
             let dated = videos.compactMap { video in video.publishedDate.map { (video, $0) } }
             guard let newest = dated.map(\.1).max() else { continue }
-            defer { seen[channel.id] = max(seen[channel.id] ?? 0, newest.timeIntervalSince1970) }
+            // Kept before anything is said, channel by channel: cut short, the next look doesn't say it again.
+            guard profile == Profiles.currentId else { return }
+            var kept = self.seen
+            kept[channel.id] = max(kept[channel.id] ?? 0, newest.timeIntervalSince1970)
+            if kept != self.seen { self.seen = kept }
             // First look at this channel: just remember where it is.
             guard let last = seen[channel.id] else { continue }
             let fresh = dated.filter { $0.1.timeIntervalSince1970 > last && !opened.contains($0.0.id) }
@@ -188,7 +195,6 @@ final class UploadNotifier: NSObject {
                 await post(video, channelName: channel.name)
             }
         }
-        self.seen = seen
     }
 
     /// The feed was refreshed in the app: what's in it has been seen, so it's not announced later.

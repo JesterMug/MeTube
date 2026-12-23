@@ -528,7 +528,11 @@ enum VideoNotes {
     static func gather(_ id: String, title: String) async -> Gathered {
         let kind: VideoKind
         do { kind = try await YouTubeEngine.shared.quietly({ try await $0.videoKind(id) }) } catch {
-            return Task.isCancelled || !Connection.isUp || error is CancellationError || error is URLError ? .later : .unreadable
+            // (Nothing wrong with the video itself: KoTube's turn, the connection, or YouTube asked too much.)
+            let words = error.localizedDescription
+            let passing = Task.isCancelled || !Connection.isUp || error is CancellationError || error is URLError
+                || EngineTrouble.connection(in: words) != nil || EngineTrouble.isRefusal(words) || words.contains("status code 5")
+            return passing ? .later : .unreadable
         }
         var parts = ["Title: \((kind.title ?? title).prefix(140))"]
         if let author = kind.author { parts.append("Channel: \(author.prefix(60))") }

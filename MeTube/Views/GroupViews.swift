@@ -132,7 +132,8 @@ struct ChipLabel: View {
         // One interactive glass capsule whose tint changes when selected: it morphs (and squashes under
         // the finger) instead of swapping fills.
         .glassCapsule(tint: selected ? Color.primary.opacity(0.36) : nil)
-        .contentShape(Capsule())
+        // (Drawn at 34, pressed anywhere in 44.)
+        .contentShape(Rectangle().inset(by: -5))
         .animation(.morph, value: selected)
         #endif
     }
@@ -171,6 +172,10 @@ struct GroupsEditor: View {
     @Environment(\.dismiss) private var dismiss
     @Query(filter: ChannelGroup.inProfile, sort: \ChannelGroup.name) private var groups: [ChannelGroup]
     @State private var creating = false
+    /// The one being asked about, and what's asked, in words of its own: it can be deleted elsewhere
+    /// while the question is up.
+    @State private var doomed: ChannelGroup?
+    @State private var question = ""
     /// Opened from the feed's New Group chip (no groups yet): the sheet *is* the new-group form, rather
     /// than a list that pushes one while it's still presenting (which sent UIKit into a layout loop).
     /// Fixed at presentation, so creating the first group doesn't swap the screen out from under it.
@@ -256,10 +261,27 @@ struct GroupsEditor: View {
                 } label: {
                     LabeledContent(group.name) { Text("\(group.channelIds.count)").monospacedDigit() }
                 }
-            }
-            .onDelete { offsets in
-                offsets.map { groups[$0] }.forEach(context.deleteGroup)
-                context.saveOrLog()
+                // (No destructive role, nor `onDelete`: either takes the row away before it's been asked
+                // about, and the question, and this sheet, go with it.)
+                #if !os(tvOS)
+                .swipeActions {
+                    Button("Delete", systemImage: "trash") { ask(about: group) }.tint(.red)
+                }
+                #endif
+                .contextMenu {
+                    Button("Delete Group…", systemImage: "trash", role: .destructive) { ask(about: group) }
+                }
+                // (On the row: the question points at it.)
+                .confirmationDialog(question, isPresented: Binding(get: { doomed == group }, set: { if !$0 { doomed = nil } }), titleVisibility: .visible) {
+                    Button("Delete Group", role: .destructive) {
+                        doomed = nil
+                        guard !group.isDeleted, group.modelContext != nil else { return }
+                        context.deleteGroup(group)
+                        context.saveOrLog()
+                    }
+                } message: {
+                    Text("Its channels stay subscribed. It's deleted on all your devices.")
+                }
             }
             Button("New Group", systemImage: "plus") { creating = true }
         }
@@ -273,6 +295,11 @@ struct GroupsEditor: View {
         .toolbar {
             ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
         }
+    }
+
+    private func ask(about group: ChannelGroup) {
+        question = "Delete “\(group.name)”?"
+        doomed = group
     }
 
     private func insertGroup(_ name: String, _ channelIds: [String]) {
@@ -348,6 +375,7 @@ private struct GroupEditor: View {
     @Environment(\.dismiss) private var dismiss
     @Query(filter: Subscription.inProfile, sort: \Subscription.name) private var subscriptions: [Subscription]
     @State private var confirmDelete = false
+    @State private var nameBefore: String?
 
     var body: some View {
         // Deleted on another device (or folded into its copy from there) while open here: a deleted
@@ -378,7 +406,7 @@ private struct GroupEditor: View {
                 }
             }
             Section {
-                Button("Delete Group", role: .destructive) { confirmDelete = true }
+                Button("Delete Group…", role: .destructive) { confirmDelete = true }
                     .confirmationDialog("Delete “\(group.name)”?", isPresented: $confirmDelete, titleVisibility: .visible) {
                         Button("Delete Group", role: .destructive) {
                             // Closed first: the page mustn't be drawn again from a group that's gone.
@@ -398,7 +426,13 @@ private struct GroupEditor: View {
         }
         .formStyle(.grouped)
         .navigationTitle(group.name)
-        .onDisappear { context.saveOrLog() }
+        .onAppear { if nameBefore == nil { nameBefore = group.name } }
+        .onDisappear {
+            guard !group.isDeleted, group.modelContext != nil else { return }
+            // (Left without a name: it keeps the one it had.)
+            if group.name.trimmingCharacters(in: .whitespaces).isEmpty, let nameBefore { group.name = nameBefore }
+            context.saveOrLog()
+        }
     }
 }
 
@@ -444,6 +478,7 @@ private struct TVGroupForm: View {
     var editing: ChannelGroup?
     let onCancel: () -> Void
     let onSave: (_ name: String, _ channelIds: [String]) -> Void
+    @ScaledMetric(relativeTo: .caption) private var nameWidth: CGFloat = 210
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @Query(filter: Subscription.inProfile, sort: \Subscription.name) private var subscriptions: [Subscription]
@@ -464,6 +499,16 @@ private struct TVGroupForm: View {
     private var trimmed: String { name.trimmingCharacters(in: .whitespaces) }
 
     var body: some View {
+        // Deleted on another device while open here: a deleted group can't be read.
+        if let editing, editing.isDeleted || editing.modelContext == nil {
+            ContentUnavailableView("Group Deleted", systemImage: "folder.badge.minus",
+                                   description: Text("This group was deleted on another device."))
+        } else {
+            form
+        }
+    }
+
+    private var form: some View {
         HStack(alignment: .top, spacing: 80) {
             VStack(alignment: .leading, spacing: 32) {
                 Text(editing == nil ? "New Group" : "Edit Group").font(.largeTitle.weight(.bold))
@@ -477,9 +522,12 @@ private struct TVGroupForm: View {
                     if editing != nil { dismiss() }
                 }
                 .disabled(trimmed.isEmpty)
+                .actionButtonStyle(prominent: .metubeRed)
                 Button("Cancel", role: .cancel) { editing == nil ? onCancel() : dismiss() }
+                    .actionButtonStyle()
                 if let editing {
-                    Button("Delete Group", role: .destructive) { confirmDelete = true }
+                    Button("Delete Group…", role: .destructive) { confirmDelete = true }
+                        .actionButtonStyle()
                         .confirmationDialog("Delete “\(editing.name)”?", isPresented: $confirmDelete, titleVisibility: .visible) {
                             Button("Delete Group", role: .destructive) {
                                 let doomed = editing
@@ -500,7 +548,7 @@ private struct TVGroupForm: View {
             .focusSection()
 
             ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 210), spacing: 40)], spacing: 48) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: nameWidth), spacing: 40)], spacing: 48) {
                     ForEach(subscriptions) { sub in
                         let on = chosen.contains(sub.channelId)
                         Button {
@@ -517,9 +565,9 @@ private struct TVGroupForm: View {
                                             .contentTransition(.symbolEffect(.replace))
                                             .symbolEffect(.bounce, value: on)
                                     }
-                                Text(sub.name).font(.system(size: 26, weight: .medium)).lineLimit(1)
+                                Text(sub.name).tvFont(26, weight: .medium, like: .caption).lineLimit(1)
                             }
-                            .frame(width: 210)
+                            .frame(width: nameWidth)
                         }
                         .buttonStyle(.tvAvatar)
                         .accessibilityAddTraits(on ? .isSelected : [])

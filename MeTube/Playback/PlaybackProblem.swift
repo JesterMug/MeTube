@@ -11,6 +11,8 @@ enum PlaybackProblem: Equatable, Sendable {
     case membersOnly
     case notStarted
     case offline
+    /// There's a connection, but the request didn't get through it.
+    case unreachable
     /// It started, then YouTube refused the rest on every route (videos made for children).
     case stoppedPartWay
     /// YouTube wouldn't serve it to KoTube (the bot check, a refused stream), or anything else.
@@ -19,8 +21,8 @@ enum PlaybackProblem: Equatable, Sendable {
     case damagedDownload
 
     init(_ error: Error, afterStreamFailure: Bool) {
-        if let error = error as? URLError, [.notConnectedToInternet, .networkConnectionLost, .dataNotAllowed].contains(error.code) {
-            self = .offline
+        if EngineTrouble.isConnection(error) {
+            self = [.notConnectedToInternet, .dataNotAllowed].contains((error as? URLError)?.code) || !Connection.isUp ? .offline : .unreachable
             return
         }
         let text = error.localizedDescription
@@ -50,6 +52,7 @@ enum PlaybackProblem: Equatable, Sendable {
         case .membersOnly: "Members-Only Video"
         case .notStarted: "Not Started Yet"
         case .offline: "You're Offline"
+        case .unreachable: "Can't Reach YouTube"
         case .stoppedPartWay, .refused: "Can't Play This Video"
         case .damagedDownload: "Download Is Damaged"
         }
@@ -63,6 +66,7 @@ enum PlaybackProblem: Equatable, Sendable {
         case .membersOnly: "It's only for members of the channel."
         case .notStarted: "This premiere or live stream hasn't begun."
         case .offline: "Connect to the internet to watch it."
+        case .unreachable: "Your connection dropped or is too slow. Check it, then try again."
         case .stoppedPartWay: "YouTube stopped this video part way. Some videos, like ones made for children, only play in full on YouTube."
         case .refused: "YouTube isn't letting KoTube play this video right now."
         case .damagedDownload: "Connect to the internet to watch it, then download it again."
@@ -77,18 +81,22 @@ enum PlaybackProblem: Equatable, Sendable {
         case .membersOnly: "star.circle.fill"
         case .notStarted: "clock.fill"
         case .offline: "wifi.slash"
+        case .unreachable: "wifi.exclamationmark"
         case .stoppedPartWay, .refused, .damagedDownload: "exclamationmark.triangle.fill"
         }
     }
 
     /// Worth asking again (it may play in a moment).
-    var canRetry: Bool { [.notStarted, .offline, .stoppedPartWay, .refused, .damagedDownload].contains(self) }
+    var canRetry: Bool { [.notStarted, .offline, .unreachable, .stoppedPartWay, .refused, .damagedDownload].contains(self) }
 
     /// YouTube itself may play it (signed in, a member, or simply its own player).
-    var opensOnYouTube: Bool { ![.unavailable, .offline, .damagedDownload].contains(self) }
+    var opensOnYouTube: Bool { ![.unavailable, .offline, .unreachable, .damagedDownload].contains(self) }
 
     /// YouTube's embedded player is tried before saying anything.
     var triesYouTubePlayer: Bool { self == .stoppedPartWay || self == .refused }
+
+    /// The connection's doing: tried again by itself once it's back.
+    var isConnection: Bool { self == .offline || self == .unreachable }
 
     /// Won't change by itself: remembered, so History can say so.
     var isLasting: Bool { self == .privateVideo || self == .unavailable }

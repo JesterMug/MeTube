@@ -64,8 +64,10 @@ final class EngineTurns: Sendable {
 }
 
 extension YouTubeEngine {
-    /// What's asked for in `body` gives way to anything someone is waiting for (see `EngineTurns`).
-    func quietly<Value>(_ body: (YouTubeEngine) async throws -> Value) async rethrows -> Value {
-        try await EngineTurns.$current.withValue(.quiet) { try await body(self) }
+    /// What's asked for in `body` gives way to anything someone is waiting for (see `EngineTurns`), and isn't
+    /// asked at all while YouTube is being left alone (see `EngineRest`).
+    func quietly<Value>(_ body: (YouTubeEngine) async throws -> Value) async throws -> Value {
+        if EngineRest.shared.isOn() { throw URLError(.resourceUnavailable) }
+        return try await EngineTurns.$current.withValue(.quiet) { try await body(self) }
     }
 }

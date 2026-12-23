@@ -418,7 +418,8 @@ struct PickForMeView: View {
                 minutes = savedMinutes == 0 ? nil : savedMinutes
             }
         }
-        .onChange(of: minutes) { _, new in savedMinutes = new ?? 0 }
+        // (A quick choice is for this once.)
+        .onChange(of: minutes) { _, new in if preset == nil || new != preset?.minutes { savedMinutes = new ?? 0 } }
         #if os(macOS)
         .frame(minWidth: 460, minHeight: 520)
         #endif
@@ -454,6 +455,8 @@ struct PickForMeView: View {
     #endif
 
     private func pick() async {
+        // (Return pressed in the mood field while it's still choosing.)
+        guard !working else { return }
         working = true
         #if !os(tvOS)
         SiriLearning.pickedForMe()
@@ -465,7 +468,11 @@ struct PickForMeView: View {
         let limit = minutes, seen = progress
         var ranked = await Task.detached(priority: .userInitiated) { PickForMe.ranked(candidates, minutes: limit, taste: taste, progress: seen) }.value
         // A second press offers different ones.
-        if let previous = picks { ranked.removeAll { candidate in previous.contains { $0.video.id == candidate.video.id } } }
+        // (Unless there are no others: then these again, rather than none.)
+        if let previous = picks {
+            let others = ranked.filter { candidate in !previous.contains { $0.video.id == candidate.video.id } }
+            if !others.isEmpty { ranked = others } else if !ranked.isEmpty, !previous.isEmpty { message = "That's everything that fits. Here it is again." }
+        }
         guard !ranked.isEmpty else {
             picks = []
             message = minutes == nil ? "Nothing left to pick from Watch Later." : "Nothing in Watch Later fits in \(PickForMe.budgetLabel(minutes)). Try a longer time."
@@ -533,7 +540,7 @@ struct PickForMeCard: View {
                         Image(systemName: "wand.and.stars").font(.title3.weight(.semibold)).foregroundStyle(Color.metubeRed)
                         Text("Pick for Me").font(.headline)
                         Spacer(minLength: 0)
-                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                        Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
                     }
                     .contentShape(Rectangle())
                 }

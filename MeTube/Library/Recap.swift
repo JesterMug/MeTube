@@ -607,6 +607,8 @@ extension LibraryMaintenance {
         var days: [Date: (seconds: Double, videos: Set<String>)] = [:]
         var clock = [Int](repeating: 0, count: 7 * 24)
         var total = 0.0, skipped = 0.0, ads = 0, allWeight = 0.0
+        // (With the plays that name no channel: what music's and podcasts' shares are of.)
+        var everyWeight = 0.0
         var musicSeconds = 0.0, musicWeight = 0.0, podcastSeconds = 0.0, podcastWeight = 0.0
         // Ordinary videos by YouTube's category, where it's known (it is asked for a batch at a time).
         var categoryWeight: [String: Double] = [:], plainWeight = 0.0
@@ -688,6 +690,7 @@ extension LibraryMaintenance {
                 allChannels.insert(channelId)
                 allWeight += weight
             }
+            everyWeight += weight
             if !isMusic, !isPodcast {
                 plainWeight += max(weight, 1)
                 if let category = WatchKind.category(ofTag: session.kind), category != "Music" {
@@ -840,14 +843,14 @@ extension LibraryMaintenance {
             // Songs by how often they were played (a song's weight is its plays, near enough).
             topSongs: Array(ranked(songs).sorted { ($0.sittings, $0.weight) > ($1.sittings, $1.weight) }.prefix(5)),
             topArtists: top(ranked(artists), 5),
-            share: totalWeight > 0 ? musicWeight / totalWeight : 0) : nil
+            share: everyWeight > 0 ? musicWeight / everyWeight : 0) : nil
         // A couple of episodes with real time in them, or a few: one stray video isn't "your podcasts".
         let hasPodcasts = episodes.count >= 3 || (episodes.count >= 2 && podcastSeconds >= 1800)
         let podcasts: RecapPodcasts? = hasPodcasts ? RecapPodcasts(
             seconds: podcastSeconds.rounded(), episodes: episodes.count, topShows: top(ranked(shows), 3),
             longest: longestEpisode.flatMap { $0.seconds >= 60 ? RecapVideo(
                 id: $0.videoId, title: $0.title, channelName: $0.channelName, seconds: $0.seconds, sittings: 1, lengthSeconds: $0.lengthSeconds) : nil },
-            share: totalWeight > 0 ? podcastWeight / totalWeight : 0) : nil
+            share: everyWeight > 0 ? podcastWeight / everyWeight : 0) : nil
         // The day one channel got the most of your attention: four videos or more, most videos first.
         let binge: RecapBinge? = channelDays
             .flatMap { channel, days in days.map { (channel: channel, date: $0.key, videos: $0.value.videos.count, seconds: $0.value.seconds) } }

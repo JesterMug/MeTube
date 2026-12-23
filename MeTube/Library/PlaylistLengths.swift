@@ -84,7 +84,7 @@ enum PlaylistLengths {
             return false
         }
         // Every lookup failed: offline, or YouTube isn't answering. Nothing is held against the videos.
-        let offline = !failed.isEmpty && lengths.isEmpty && lengthless.isEmpty
+        let offline = EngineRest.shared.isOn() || !failed.isEmpty && lengths.isEmpty && lengthless.isEmpty
         if !offline {
             for id in failed {
                 failures[id, default: 0] += 1

@@ -72,6 +72,13 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
         get { locked.withLock { $0 } }
         set { locked.withLock { $0 = newValue } }
     }
+    private let plain = OSAllocatedUnfairLock(initialState: false)
+
+    /// Offered in H.264 alone: after a stream kept failing for no reason of its links.
+    var isPlain: Bool {
+        get { plain.withLock { $0 } }
+        set { plain.withLock { $0 = newValue } }
+    }
     private var playlistCache: [Int: Data] = [:]  // itag → media playlist
 
     /// - Parameter startHeight: the variant AVPlayer should start with (it then adapts to the connection).
@@ -151,9 +158,8 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
             await tell(Self.qualityOptions(in: master))
             return Data((lockedHeight.map { Self.onlyVariants(nearest: $0, in: master) } ?? master).utf8)
         }
-        let (data, response) = try await PrivateNetwork.session.data(from: manifestURL)
-        if let http = response as? HTTPURLResponse, http.statusCode != 200 { throw URLError(.badServerResponse) }
-        var master = Self.preferOriginalAudio(String(decoding: data, as: UTF8.self))
+        var master = Self.preferOriginalAudio(try await Self.manifest(at: manifestURL))
+        if isPlain { master = Self.plainOnly(master) }
         #if os(iOS)
         master = Self.hardwareFirst(master)
         #endif
@@ -175,6 +181,31 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
         return Data(master.utf8)
     }
 
+    /// YouTube's own list of a video's streams. One dropped connection or server error here would stop the
+    /// video before it began: asked for again, a moment later.
+    private static func manifest(at url: URL) async throws -> String {
+        func fetch() async throws -> String {
+            let (data, response) = try await PrivateNetwork.data(for: URLRequest(url: url), retries: 1)
+            if let http = response as? HTTPURLResponse, http.statusCode != 200 {
+                throw URLError(http.statusCode >= 500 ? .cannotLoadFromNetwork : .badServerResponse)
+            }
+            return String(decoding: data, as: UTF8.self)
+        }
+        do { return try await fetch() } catch where EngineTrouble.isConnection(error) && Connection.isUp {
+            try await Task.sleep(for: .milliseconds(600))
+            return try await fetch()
+        }
+    }
+
+    /// Only the H.264 pictures, when there are any.
+    static func plainOnly(_ master: String) -> String {
+        var lines = master.components(separatedBy: "\n")
+        let variants = lines.indices.filter { lines[$0].hasPrefix("#EXT-X-STREAM-INF:") && $0 + 1 < lines.count && !lines[$0 + 1].hasPrefix("#") }
+        guard variants.contains(where: { lines[$0].contains("avc1") }) else { return master }
+        for index in variants.reversed() where !lines[index].contains("avc1") { lines.removeSubrange(index...index + 1) }
+        return lines.joined(separator: "\n")
+    }
+
     /// The audio-only presentation: the video's audio renditions (original language first, dubs still
     /// selectable) with one audio-only variant, so no video segments are ever requested.
     private func audioOnlyPlaylist() async throws -> Data {
@@ -185,9 +216,7 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
                          mediaURL(audioFormat)]
             return Data((lines.joined(separator: "\n") + "\n").utf8)
         }
-        let (data, response) = try await PrivateNetwork.session.data(from: manifestURL)
-        if let http = response as? HTTPURLResponse, http.statusCode != 200 { throw URLError(.badServerResponse) }
-        let master = Self.preferOriginalAudio(String(decoding: data, as: UTF8.self))
+        let master = Self.preferOriginalAudio(try await Self.manifest(at: manifestURL))
         guard let audioOnly = Self.audioOnlyMaster(from: master, relativeTo: manifestURL) else { throw SourceError.noPlayableStreams }
         return Data(audioOnly.utf8)
     }

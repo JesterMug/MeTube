@@ -81,7 +81,7 @@ final class EngineUpdater {
                 return
             }
             if version == nil, let rejectedAt = state.rejected[release.version], Date.now.timeIntervalSince(rejectedAt) < 24 * 3600 {
-                message = "youtubei.js \(release.version) didn't pass its checks; will retry later."
+                message = "youtubei.js \(release.version) didn't pass its checks. KoTube tries again later."
                 return
             }
             message = "Testing youtubei.js \(release.version)…"

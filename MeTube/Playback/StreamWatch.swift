@@ -41,9 +41,17 @@ final class StreamWatch {
     private var refusals: [Date] = []
 
     /// Not arriving at all for this long, with a connection: fetched again.
-    static let patience: TimeInterval = 9
+    nonisolated static let patience: TimeInterval = 9
     /// Refused as well as stopped: no need to wait.
-    static let refusedPatience: TimeInterval = 2
+    nonisolated static let refusedPatience: TimeInterval = 2
+    /// Its requests keep going wrong as well (dropped, never answered): it won't come by waiting.
+    nonisolated static let faultyPatience: TimeInterval = 3
+    private var faults: [Date] = []
+
+    /// How long nothing may arrive, by what has gone wrong lately.
+    nonisolated static func patience(refused: Bool, faults: Int) -> TimeInterval {
+        refused ? refusedPatience : faults >= 2 ? faultyPatience : patience
+    }
 
     init(player: AVPlayer) {
         self.player = player
@@ -58,6 +66,7 @@ final class StreamWatch {
         isRefused = false
         isBusy = false
         refusals = []
+        faults = []
         stopWaiting()
         observers = [
             NotificationCenter.default.addObserver(forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: item, queue: .main) { [weak self] note in
@@ -116,6 +125,11 @@ final class StreamWatch {
         [403, 404, 410, -12660, -12937, -12938].contains(code) || comment.contains("403") || comment.contains("410") || comment.localizedCaseInsensitiveContains("forbidden")
     }
 
+    /// A request that was dropped, never answered, or met a server in trouble.
+    nonisolated static func isFault(_ code: Int) -> Bool {
+        [-1001, -1004, -1005, -12889, -15628].contains(code) || (500..<600).contains(code)
+    }
+
     private func logged(_ code: Int, _ comment: String) {
         Log.playback.notice("stream log \(code, privacy: .public) \(Log.clean(comment), privacy: .public)")
         if code == -16845 || comment.contains("429") { isBusy = true }
@@ -128,6 +142,7 @@ final class StreamWatch {
                 return report(isBusy ? .busy : .refused)
             }
         }
+        if Self.isFault(code) { faults = faults.filter { $0.timeIntervalSinceNow > -20 } + [.now] }
         if isRefused, player.timeControlStatus == .waitingToPlayAtSpecifiedRate { startWaiting() }
     }
 
@@ -170,7 +185,7 @@ final class StreamWatch {
                         // Slow, but coming.
                 if now > last + 30_000 { quiet = 0 } else { quiet += 1 }
                 last = now
-                if quiet >= (self.isRefused ? Self.refusedPatience : Self.patience) {
+                if quiet >= Self.patience(refused: self.isRefused, faults: self.faults.count { $0.timeIntervalSinceNow > -20 }) {
                     self.waiting = nil
                     self.onTrouble?(self.isBusy ? .busy : self.isRefused ? .refused : .stuck)
                     return

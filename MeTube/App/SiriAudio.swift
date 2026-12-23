@@ -272,7 +272,8 @@ struct SiriPlayAudioIntent {
         case .playlist(let list):
             guard list.count > 0 else { return .result(dialog: "“\(list.title)” is empty.") }
             DeepLinkRouter.shared.open(.playlist(id: list.id, shuffled: playbackAttributes.contains(.shuffle)))
-            if playbackAttributes.contains(.repeat) { PlayQueue.shared.repeatsList = true }
+            // (As asked this time: repeat left on from another list doesn't carry over.)
+            PlayQueue.shared.repeatsList = playbackAttributes.contains(.repeat)
             return .result(dialog: playbackAttributes.contains(.shuffle) ? "Shuffling “\(list.title)”." : "Playing “\(list.title)”.")
         case .song(let song):
             let known = await SiriSearch.video(song.id)

@@ -2150,7 +2150,7 @@ private struct PersonalityCard: View {
             Button(action: onDetails) {
                 HStack(spacing: 6) {
                     Text("See Why")
-                    Image(systemName: "chevron.right").imageScale(.small)
+                    Image(systemName: "chevron.forward").imageScale(.small)
                 }
                     .font(RecapMetrics.font(15, .semibold))
                     .padding(.horizontal, 14).padding(.vertical, 8)

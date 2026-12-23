@@ -21,6 +21,8 @@ struct SearchView: View {
     @State private var filters = SearchFilters()
     @State private var isLoading = false
     @State private var isLoadingMore = false
+    /// The next page couldn't be fetched.
+    @State private var moreFailed = false
     @State private var errorMessage: String?
     @State private var suggestions: [String] = []
     /// Bumped per search, so a slow older answer never replaces a newer one.
@@ -56,7 +58,7 @@ struct SearchView: View {
             // Always "Search": what was searched is already in the field.
             .navigationTitle(tvUntitled("Search"))
             #if os(iOS)
-            .tabPageTitle()
+            .tabPageTitle(hasSearch: true)
             #endif
             // The system search field: under the title on iPhone, in the toolbar on Mac, the keyboard on TV.
             #if os(tvOS)
@@ -118,7 +120,7 @@ struct SearchView: View {
             .overlay(alignment: .top) {
                 if !showsStartPage {
                     filterBar
-                        .padding(.horizontal, Layout.pagePadding)
+                        .padding(.horizontal, Layout.sidePadding)
                         .padding(.top, 4)
                         // As tall as the chips really are (they grow with the text size).
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { chipsHeight = max(50, $0 + 8) }
@@ -142,7 +144,7 @@ struct SearchView: View {
         VStack(alignment: .leading, spacing: 0) {
             if !showsStartPage {
                 filterBar
-                    .padding(.horizontal, Layout.pagePadding)
+                    .padding(.horizontal, Layout.sidePadding)
                     .padding(.top, 18)
                     .padding(.bottom, 8)
             }
@@ -156,7 +158,7 @@ struct SearchView: View {
     @ViewBuilder private var tvChips: some View {
         #if os(tvOS)
         if filters.kind == .videos {
-            filterBar.padding(.horizontal, Layout.pagePadding)
+            filterBar.padding(.horizontal, Layout.sidePadding)
         }
         #endif
     }
@@ -197,6 +199,8 @@ struct SearchView: View {
     /// Recent searches and the browse tiles: before any search, and (iPhone) whenever the field is open
     /// and empty.
     private var showsStartPage: Bool {
+        // (Typing the first search: nothing has been looked for yet, so nothing says it wasn't found.)
+        if submitted.isEmpty, !isLoading, !hasResults { return true }
         guard query.isEmpty else { return false }
         #if os(iOS)
         return submitted.isEmpty || searchActive
@@ -223,7 +227,7 @@ struct SearchView: View {
                 tvChips
                 if shownKind == .videos {
                     LibraryMatchesSection(query: submitted)
-                        .padding(.horizontal, Layout.pagePadding)
+                        .padding(.horizontal, Layout.sidePadding)
                         .padding(.top, 12)
                 }
                 ContentUnavailableView.search(text: submitted)
@@ -236,21 +240,22 @@ struct SearchView: View {
                 case .videos:
                     // What you already have that fits, above YouTube's results.
                     LibraryMatchesSection(query: submitted)
-                        .padding(.horizontal, Layout.pagePadding)
+                        .padding(.horizontal, Layout.sidePadding)
                         .padding(.top, 12)
                     VideoGrid(videos: results) { loadMore() }
-                        .padding(.horizontal, Layout.pagePadding)
+                        .padding(.horizontal, Layout.sidePadding)
                         .padding(.vertical, Self.resultsInset)
                 case .channels:
                     ChannelResultGrid(channels: channelResults) { loadMore() }
-                        .padding(.horizontal, Layout.pagePadding)
+                        .padding(.horizontal, Layout.sidePadding)
                         .padding(.vertical, Self.resultsInset)
                 case .playlists:
                     PlaylistResultGrid(playlists: playlistResults) { loadMore() }
-                        .padding(.horizontal, Layout.pagePadding)
+                        .padding(.horizontal, Layout.sidePadding)
                         .padding(.vertical, Self.resultsInset)
                 }
                 if isLoadingMore { ProgressView().frame(maxWidth: .infinity).padding(.bottom, 24) }
+                if moreFailed, !isLoadingMore { MoreFailedNote { loadMore() }.padding(.horizontal, Layout.sidePadding).padding(.bottom, 24) }
             }
             .id(generation)  // a new search starts at the top
             #if os(iOS)
@@ -302,12 +307,17 @@ struct SearchView: View {
                 if !recents.items.isEmpty { recentChips }
                 if !browse.tiles.isEmpty || browse.isFinding {
                     VStack(alignment: .leading, spacing: 14) {
-                        Text("Browse").font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
+                        Text("Browse").sectionTitle()
                         BrowseGrid()
                     }
+                } else if browse.isLoaded, recents.items.isEmpty {
+                    // Nothing to go by yet: what this page is for, rather than a blank one.
+                    ContentUnavailableView("Search YouTube", systemImage: "magnifyingglass",
+                                           description: Text("Find videos, channels and playlists. Topics you watch show here later."))
+                        .padding(.top, 60)
                 }
             }
-            .padding(.horizontal, Layout.pagePadding)
+            .padding(.horizontal, Layout.sidePadding)
             .padding(.vertical, 12)
         }
         .scrollDismissesKeyboard(.immediately)
@@ -321,10 +331,10 @@ struct SearchView: View {
         } else {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    Text("Browse").font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
+                    Text("Browse").sectionTitle()
                     BrowseGrid()
                 }
-                .padding(.horizontal, Layout.pagePadding)
+                .padding(.horizontal, Layout.sidePadding)
                 .padding(.vertical, 12)
             }
         }
@@ -336,7 +346,7 @@ struct SearchView: View {
     private var recentChips: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline) {
-                Text("Recent").font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
+                Text("Recent").sectionTitle()
                 Spacer()
                 ClearSearchesButton()
                     .font(.body.weight(.medium))
@@ -361,12 +371,12 @@ struct SearchView: View {
                         }
                     }
                     .padding(.vertical, 4)
-                    .padding(.horizontal, Layout.pagePadding)
+                    .padding(.horizontal, Layout.sidePadding)
                 }
             }
             .scrollIndicators(.hidden)
             .shelfScrolling()
-            .padding(.horizontal, -Layout.pagePadding)
+            .padding(.horizontal, -Layout.sidePadding)
         }
     }
 
@@ -572,6 +582,7 @@ struct SearchView: View {
         let mine = generation
         let filters = filters
         searchTask?.cancel()
+        moreFailed = false
         isLoadingMore = false  // a page still loading for the old search must not block paging
         errorMessage = nil
         // Seen a moment ago: show it straight away.
@@ -603,11 +614,12 @@ struct SearchView: View {
         guard let token = next, !isLoadingMore, !isLoading else { return }
         let mine = generation
         isLoadingMore = true
+        moreFailed = false
         next = nil
         Task {
             defer { if mine == generation { isLoadingMore = false } }
             guard let page = try? await YouTubeEngine.shared.searchMore(token) else {
-                if mine == generation { next = token }  // let the next scroll try again
+                if mine == generation { next = token; moreFailed = true }  // the next scroll, or the button, tries again
                 return
             }
             guard mine == generation else { return }

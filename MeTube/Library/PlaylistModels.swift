@@ -309,10 +309,12 @@ extension ModelContext {
         return (name, items(in: playlistId).map(\.summary))
     }
 
-    func items(in playlistId: String) -> [PlaylistItem] {
+    func items(in playlistId: String, limit: Int? = nil) -> [PlaylistItem] {
         let profile = Profiles.currentId
-        return (try? fetch(FetchDescriptor<PlaylistItem>(predicate: #Predicate { $0.playlistId == playlistId && $0.profileId == profile },
-                                                  sortBy: [SortDescriptor(\.addedAt, order: .reverse)]))) ?? []
+        var wanted = FetchDescriptor<PlaylistItem>(predicate: #Predicate { $0.playlistId == playlistId && $0.profileId == profile },
+                                                   sortBy: [SortDescriptor(\.addedAt, order: .reverse)])
+        wanted.fetchLimit = limit
+        return (try? fetch(wanted)) ?? []
     }
 
     func contains(_ videoId: String, in playlistId: String) -> Bool {
@@ -398,9 +400,27 @@ extension ModelContext {
         saveOrLog()
         #if !os(tvOS)
         // Out of Spotlight at once: the playlist, and its videos that are kept nowhere else now.
-        let unkept = videos.filter { knownSummary(for: $0) == nil }
-        Task { @MainActor in LibraryIndex.forget(videos: unkept, playlists: [id]) }
+        Task { @MainActor in
+            LibraryIndex.forget(playlists: [id])
+            // (Looked up away from the screen: a long playlist's took a moment for every video.)
+            let kept = await LibraryMaintenance.background().keptVideos(among: Set(videos))
+            LibraryIndex.forget(videos: videos.filter { !kept.contains($0) })
+        }
         #endif
+    }
+}
+
+extension LibraryMaintenance {
+    /// Which of these are in History or any playlist of the profile's.
+    func keptVideos(among ids: Set<String>, profile: String = Profiles.currentId) -> Set<String> {
+        guard !ids.isEmpty else { return [] }
+        var watched = FetchDescriptor<WatchRecord>(predicate: #Predicate { $0.profileId == profile })
+        watched.propertiesToFetch = [\.videoId]
+        var listed = FetchDescriptor<PlaylistItem>(predicate: #Predicate { $0.profileId == profile })
+        listed.propertiesToFetch = [\.videoId]
+        var kept = Set(((try? modelContext.fetch(watched)) ?? []).lazy.map(\.videoId).filter(ids.contains))
+        kept.formUnion(((try? modelContext.fetch(listed)) ?? []).lazy.map(\.videoId).filter(ids.contains))
+        return kept
     }
 }
 

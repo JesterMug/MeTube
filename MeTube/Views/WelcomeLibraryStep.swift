@@ -113,7 +113,7 @@ struct WelcomeLibraryStep: View {
             }
             .padding(.vertical, 12)
             .padding(.horizontal, 16)
-            .background(.fill.quaternary, in: .rect(cornerRadius: 16, style: .continuous))
+            .quietCard()
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(value.formatted()) \(label)")
         } else {
@@ -135,7 +135,7 @@ struct WelcomeLibraryStep: View {
         .frame(maxWidth: .infinity)
         .padding(.vertical, 16)
         .padding(.horizontal, 8)
-        .background(.fill.quaternary, in: .rect(cornerRadius: 18, style: .continuous))
+        .quietCard()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(value.formatted()) \(label)")
     }
@@ -195,7 +195,7 @@ struct WelcomeLibraryStep: View {
             Spacer(minLength: 0)
         }
         .padding(14)
-        .background(.fill.quaternary, in: .rect(cornerRadius: 18, style: .continuous))
+        .quietCard()
         .accessibilityElement(children: .contain)
     }
 
@@ -233,10 +233,10 @@ struct WelcomeLibraryStep: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
             }
             .padding(14)
-            .background(.fill.quaternary, in: .rect(cornerRadius: 18, style: .continuous))
+            .quietCard()
             .contentShape(.rect(cornerRadius: 18))
         }
         .buttonStyle(.plain)
@@ -294,7 +294,7 @@ struct WelcomeLibraryStep: View {
                     .contentTransition(.opacity)
             }
             .buttonStyle(.glassProminent)
-            .tint(.metubeRed)
+            .tint(.accentFill)
             .keyboardShortcut(.defaultAction)
             .padding(.horizontal, 32)
             .padding(.bottom, 28)
@@ -325,7 +325,7 @@ struct WelcomeLibraryStep: View {
         HStack(alignment: .center, spacing: 120) {
             VStack(spacing: 36) {
                 badge
-                Text(headline).font(.system(size: 64, weight: .bold)).multilineTextAlignment(.center)
+                Text(headline).tvFont(64, weight: .bold, like: .title2, most: 1.3).multilineTextAlignment(.center)
             }
             .frame(maxWidth: 640)
             VStack(alignment: .leading, spacing: 36) {
@@ -334,7 +334,7 @@ struct WelcomeLibraryStep: View {
                 status
                 if !returning { cloudCard }
                 Button { finish() } label: {
-                    Text("Start Watching").font(.system(size: 36, weight: .semibold)).frame(minWidth: 360).padding(.vertical, 6)
+                    Text("Start Watching").tvFont(36, weight: .semibold, like: .headline).frame(minWidth: 360).padding(.vertical, 6)
                 }
                 .actionButtonStyle(prominent: .metubeRed)
                 .focused($startFocused)

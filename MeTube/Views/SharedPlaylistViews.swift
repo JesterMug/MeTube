@@ -16,7 +16,10 @@ enum ShareInvitations {
         joining = metadata.share.recordID
         Task {
             defer { joining = nil }
-            guard let id = await SharedPlaylists.shared.accept(metadata) else { return }
+            guard let id = await SharedPlaylists.shared.accept(metadata) else {
+                if let problem = SharedPlaylists.shared.problem { AppState.front?.alert = .init(title: "Shared Playlist", message: problem) }
+                return
+            }
             DeepLinkRouter.shared.open(.sharedPlaylist(id: id))
         }
     }
@@ -150,7 +153,7 @@ struct SharedPlaylistView: View {
                                        description: Text(store.problem ?? "It may have been deleted, or it isn't shared with you any more."))
             }
         }
-        .navigationTitle(list?.name ?? "Shared Playlist")
+        .navigationTitle(tvUntitled(list?.name ?? "Shared Playlist"))
         .listSearch($query, prompt: "Search \(list?.name ?? "Playlist")")
         #if !os(tvOS)
         .toolbar { if let list { toolbar(list) } }
@@ -228,7 +231,7 @@ struct SharedPlaylistView: View {
                     videos(shown)
                 }
             }
-            .padding(Layout.pagePadding)
+            .padding(.horizontal, Layout.sidePadding).padding(.vertical, Layout.pagePadding)
         }
         #if !os(tvOS)
         .refreshable { await store.refresh() }
@@ -290,8 +293,8 @@ struct SharedPlaylistView: View {
                 .buttonBorderShape(.capsule)
                 .controlSize(.large)
                 .fontWeight(.semibold)
-                .tint(.metubeRed)
-                .foregroundStyle(Color.metubeRed)
+                .tint(.gray)
+                .foregroundStyle(.primary)
                 .padding(.top, 18)
             }
         }
@@ -303,6 +306,7 @@ struct SharedPlaylistView: View {
             NavigationLink(value: Route.playAll(playlistId: id, shuffled: false)) {
                 Label("Play", systemImage: "play.fill").lineLimit(1).fixedSize().frame(maxWidth: .infinity)
             }
+            .leadsPlayRow()
             NavigationLink(value: Route.playAll(playlistId: id, shuffled: true)) {
                 Label("Shuffle", systemImage: "shuffle").lineLimit(1).fixedSize().frame(maxWidth: .infinity)
             }
@@ -340,10 +344,19 @@ struct SharedPlaylistView: View {
     /// iPad and Apple TV: the description, then the count and the buttons, as your own playlists.
     private func wideHeader(_ list: SharedPlaylist) -> some View {
         VStack(alignment: .leading, spacing: 12) {
+            #if os(tvOS)
+            Text(list.name).font(.title2.weight(.bold)).lineLimit(2)
+                .accessibilityAddTraits(.isHeader)
+            #endif
             sharingLine(list)
             if let about = list.about {
                 DescriptionText(text: about).frame(maxWidth: 720, alignment: .leading)
             }
+            #if os(tvOS)
+            Text(summary(list)).foregroundStyle(.muted)
+            // (Room for the one in focus to grow.)
+            if !list.items.isEmpty { HStack(spacing: 28) { playButtons(list, fill: false) }.padding(.vertical, 12).reachableRow() }
+            #else
             // One row when it fits; otherwise the count goes above and the buttons share the width.
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 12) {
@@ -356,7 +369,6 @@ struct SharedPlaylistView: View {
                     if !list.items.isEmpty { HStack(spacing: 12) { playButtons(list, fill: true) } }
                 }
             }
-            #if !os(tvOS)
             .controlSize(.large)
             #endif
         }
@@ -409,7 +421,7 @@ struct SharedPlaylistView: View {
                     Button(list.about == nil ? "Add Description…" : "Edit Description…", systemImage: "text.alignleft") { editingAbout = true }
                     Button(list.cover == nil ? "Choose Cover Image…" : "Change Cover Image…", systemImage: "photo") { pickingCover = true }
                     if list.cover != nil {
-                        Button("Remove Cover Image", systemImage: "trash", role: .destructive) { confirmingRemoveCover = true }
+                        Button("Remove Cover Image…", systemImage: "trash", role: .destructive) { confirmingRemoveCover = true }
                     }
                 }
                 if profiles.count > 1 {
@@ -419,7 +431,7 @@ struct SharedPlaylistView: View {
                     }))
                 }
                 Divider()
-                Button(list.isOwner ? "Delete for Everyone" : "Leave Playlist", systemImage: list.isOwner ? "trash" : "rectangle.portrait.and.arrow.right",
+                Button(list.isOwner ? "Delete for Everyone…" : "Leave Playlist…", systemImage: list.isOwner ? "trash" : "rectangle.portrait.and.arrow.right",
                        role: .destructive) { confirmingDelete = true }
             } label: {
                 Label("More", systemImage: "ellipsis")
@@ -477,6 +489,7 @@ struct SharedPlaylistMenuItems: View {
     let video: VideoSummary
     @Environment(\.modelContext) private var context
     @Environment(\.sharedPlaylistContext) private var sharedContext
+    @Environment(AppState.self) private var appState
     private let store = SharedPlaylists.shared
 
     var body: some View {
@@ -487,6 +500,7 @@ struct SharedPlaylistMenuItems: View {
                     Button(list.name) {
                         let length = context.watchRecord(for: video.id)?.lengthSeconds
                         store.add(video, length: length, to: list.id)
+                        appState.announce("Added to \(list.name)")
                     }
                     .disabled(list.items.contains { $0.videoId == video.id })
                 }
@@ -502,7 +516,7 @@ struct SharedPlaylistMenuItems: View {
 struct SharedPlaylistRows: View {
     private let store = SharedPlaylists.shared
     #if os(iOS)
-    private static let rowsBackground = Color(uiColor: .secondarySystemGroupedBackground)
+    private static let rowsBackground = Color(uiColor: .secondarySystemBackground)
     #else
     private static let rowsBackground = Color.primary.opacity(0.06)
     #endif
@@ -510,7 +524,7 @@ struct SharedPlaylistRows: View {
     var body: some View {
         if !store.shown.isEmpty {
             VStack(alignment: .leading, spacing: 14) {
-                Text("Shared Playlists").font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
+                Text("Shared Playlists").sectionTitle()
                 #if os(tvOS)
                 ForEach(store.shown) { list in
                     NavigationLink(value: Route.sharedPlaylist(list.id)) { tvRow(list).onScreenItem(playlist: list.id) }

@@ -15,6 +15,8 @@ struct GlassPlayer: View {
     /// stay inside it (clear of the Dynamic Island, the home indicator, a MacBook's camera notch).
     var safeInsets = EdgeInsets()
     var cornerRadius: CGFloat = 26
+    /// The page's player, with the full-screen one over it.
+    var isCovered = false
     /// The video being played (iPhone).
     var video: VideoSummary?
     /// Back out of the watch page from the player (iPhone, where the page has no navigation bar).
@@ -174,13 +176,16 @@ struct GlassPlayer: View {
                     .allowsHitTesting(false)
             }
             if let caption = session.captionText ?? session.captionStatus {
+                let style = CaptionStyle.shared
                 Text(caption)
-                    .font(isCompact ? .callout.weight(.semibold) : .title3.weight(.semibold))
+                    .font((isCompact ? Font.callout : .title3).weight(.semibold).scaled(by: style.scale))
                     .multilineTextAlignment(.center)
                     // A status ("Getting captions ready…") is quieter than a caption.
-                    .foregroundStyle(session.captionText == nil ? .white.opacity(0.75) : .white)
+                    .foregroundStyle(session.captionText == nil ? .white.opacity(0.75) : style.text)
+                    .shadow(color: .black.opacity(style.isOutlined ? 0.9 : 0), radius: 1)
+                    .shadow(color: .black.opacity(style.isOutlined ? 0.7 : 0), radius: 3)
                     .padding(.horizontal, 12).padding(.vertical, 6)
-                    .background(.black.opacity(0.6), in: .rect(cornerRadius: 8, style: .continuous))
+                    .background(session.captionText == nil ? .black.opacity(0.6) : style.background, in: .rect(cornerRadius: 8, style: .continuous))
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     .padding(.horizontal, 40)
                     .padding(.bottom, showControls ? controlsHeight + 16 : 28)
@@ -247,8 +252,9 @@ struct GlassPlayer: View {
                 .animation(.smooth, value: showControls)
             }
             .environment(\.colorScheme, .dark)
-            .opacity(showingChapters ? 0 : 1)
-            .allowsHitTesting(!showingChapters)
+            .opacity(noticesShow ? 1 : 0)
+            .allowsHitTesting(noticesShow)
+            .animation(.easeInOut(duration: 0.25), value: noticesShow)
         }
         .clipShape(.rect(cornerRadius: isFullScreen ? 0 : cornerRadius, style: .continuous))
         // The controls sit on the picture at a fixed scale: large text sizes mustn't push them into each other.
@@ -296,7 +302,8 @@ struct GlassPlayer: View {
                 withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) { dragY = 0 }
             },
             // The chapter list has the touches while it's up: going through it isn't dragging the video.
-            including: showingChapters ? .subviews : .all)
+            // On iPad's page neither is swiping up over the video, which scrolls the page.
+            including: showingChapters || !(isCompact || isFullScreen) ? .subviews : .all)
         .onInterruptedDrag(touching) {
             dragVertical = nil
             dragArmed = false
@@ -331,11 +338,16 @@ struct GlassPlayer: View {
             case .ended: hideSoon()
             }
         }
+        // The pointer goes with the controls, and is back as it moves.
+        .pointerVisibility(showControls || !session.isPlaying ? .automatic : .hidden)
         #endif
         .onAppear {
-            focused = true
+            // (Under full screen, the one on top has the keys and the commands.)
+            if !isCovered {
+                focused = true
+                registerCommands()
+            }
             revealControls()
-            registerCommands()
             #if DEBUG && os(iOS)
             // `--demo-double-tap`: a double tap on the right half after 7 s, then the left after 9 s,
             // as two real taps in quick succession (for checking what shows).
@@ -353,6 +365,13 @@ struct GlassPlayer: View {
             #endif
         }
         .onDisappear { hideTask?.cancel() }
+        // Back from full screen: the keys and the menus' commands are this player's again.
+        .onChange(of: isCovered) { _, covered in
+            guard !covered else { return }
+            focused = true
+            registerCommands()
+            revealControls()
+        }
         .sheet(isPresented: $showingShortcuts) { ShortcutsSheet() }
         #if os(iOS)
         .sheet(isPresented: $showingSettings) {
@@ -374,6 +393,8 @@ struct GlassPlayer: View {
         #if DEBUG
         if CommandLine.arguments.contains("--demo-scrub") { return true }
         #endif
+        // (Under the full-screen player, nothing here is seen: its clock and bar needn't follow the video.)
+        if isCovered { return false }
         return controlsVisible || showingSettings || choicesOpen || voiceOver || switchControl
     }
 
@@ -394,14 +415,14 @@ struct GlassPlayer: View {
         #if os(macOS)
         isFullScreen || playerWidth >= 600 || playerWidth == 0 || !(hasSteps || volumeOpen)
         #else
-        true
+        playerWidth >= 480 || playerWidth == 0
         #endif
     }
     private var hasRoomForSteps: Bool {
         #if os(macOS)
         !(volumeOpen && playerWidth < 600)
         #else
-        isFullScreen || playerWidth >= 540 || playerWidth == 0
+        playerWidth >= 540 || playerWidth == 0
         #endif
     }
     /// (The device has its own volume buttons, so mute gives way to captions.)
@@ -409,8 +430,13 @@ struct GlassPlayer: View {
         #if os(macOS)
         true
         #else
-        isFullScreen || playerWidth >= 600 || playerWidth == 0 || session.captionTracks.isEmpty
+        playerWidth >= 600 || playerWidth == 0 || (session.captionTracks.isEmpty && playerWidth >= 400)
         #endif
+    }
+    /// Picture in Picture and AirPlay: in full screen always, but for a screen or window as narrow as an
+    /// iPhone held upright, where the bar would run past its edges and take Exit Full Screen with it.
+    private var hasRoomForExtras: Bool {
+        isFullScreen ? playerWidth >= 540 || playerWidth == 0 : !narrowBar
     }
 
     private var controlsHeight: CGFloat { isCompact ? 56 : 128 }
@@ -446,6 +472,13 @@ struct GlassPlayer: View {
 
     // MARK: Controls
 
+    /// Whether "Skipped Sponsor" and "More like this?" have room. In the small player the skip and play
+    /// buttons are where they'd be, so they come back as the controls go. (VoiceOver reads them either way.)
+    private var noticesShow: Bool {
+        if showingChapters { return false }
+        return !(isCompact && !isFullScreen && showControls) || voiceOver
+    }
+
     @ViewBuilder private var controls: some View {
         ZStack {
             // Dark by the chapter line, the first of the controls: white on a white picture is lost.
@@ -459,7 +492,7 @@ struct GlassPlayer: View {
                     .allowsHitTesting(false)
             } else {
                 // The top bar's glass is clear, and needs the picture darkened behind it as the bottom's has.
-                LinearGradient(stops: [.init(color: .black.opacity(0.5), location: 0), .init(color: .black.opacity(0.3), location: 0.14), .init(color: .clear, location: 0.3)],
+                LinearGradient(stops: [.init(color: .black.opacity(0.6), location: 0), .init(color: .black.opacity(0.52), location: 0.18), .init(color: .clear, location: 0.42)],
                                startPoint: .top, endPoint: .bottom)
                     .allowsHitTesting(false)
             }
@@ -557,9 +590,8 @@ struct GlassPlayer: View {
                         }
                         .foregroundStyle(session.selectedCaption == nil ? Color.white : Color.metubeRed)
                     }
-                    settingsButton
-                    // On iPhone PiP always has room (the total time goes first); a narrow Mac window drops it.
-                    if !narrowBar || isFullScreen {
+                    settingsButton(hasRoomForSkips ? .full : .symbol)
+                    if hasRoomForExtras {
                         if showsAirPlay { AirPlayButton(player: session.player, size: 44) }
                         iconButton("pip.enter", "Picture in Picture") { togglePictureInPicture() }
                     }
@@ -600,32 +632,11 @@ struct GlassPlayer: View {
             VStack {
                 // (Glass beside glass: one container, so they're drawn as one surface.)
                 GlassEffectContainer(spacing: 2) {
-                HStack(spacing: 8) {
-                    VideoStepBar(onClose: onClose, onBack: onBack, onForward: onForward, onUse: { revealControls() })
-                    Spacer()
-                    if showsAirPlay {
-                        AirPlayButton(player: session.player, size: 40)
-                            .glassEffect(.overVideo.interactive(), in: .circle)
-                            .transition(.scale.combined(with: .opacity))
-                    }
-                    if !session.captionTracks.isEmpty {
-                        // On/off at a glance: filled and red when captions are showing.
-                        captionsButton {
-                            Image(systemName: session.selectedCaption == nil ? "captions.bubble" : "captions.bubble.fill")
-                                .font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(session.selectedCaption == nil ? Color.white : Color.metubeRed)
-                                .frame(width: 40, height: 40)
-                                .contentShape(Rectangle().inset(by: -2))
-                                .glassEffect(.overVideo, in: .circle)
-                        }
-                    }
-                    // (30 and its margin: 40 across, as the buttons beside it.)
-                    SleepTimerRing(session: session, size: 30, action: { showingSettings = true; revealControls() }, active: showControls)
-                        .glassEffect(.overVideo.interactive(), in: .circle)
-                    settingsButton
-                        .padding(.horizontal, 2)
-                        .frame(height: 40)
-                        .glassEffect(.overVideo, in: .capsule)
+                // With everything there at once, more than an iPhone's width: the quality says less.
+                ViewThatFits(in: .horizontal) {
+                    compactTopRow(.full)
+                    compactTopRow(.noBadge)
+                    compactTopRow(.symbol)
                 }
                 }
                 Spacer()
@@ -663,6 +674,37 @@ struct GlassPlayer: View {
                 }
             }
             .padding(12)
+        }
+    }
+
+    /// Along the top of the upright iPhone player, with as much of the quality as there is room for.
+    private func compactTopRow(_ quality: SettingsDetail) -> some View {
+        HStack(spacing: 8) {
+            VideoStepBar(onClose: onClose, onBack: onBack, onForward: onForward, onUse: { revealControls() })
+            Spacer()
+            if showsAirPlay {
+                AirPlayButton(player: session.player, size: 40)
+                    .glassEffect(.overVideo.interactive(), in: .circle)
+                    .transition(.scale.combined(with: .opacity))
+            }
+            if !session.captionTracks.isEmpty {
+                // On/off at a glance: filled and red when captions are showing.
+                captionsButton {
+                    Image(systemName: session.selectedCaption == nil ? "captions.bubble" : "captions.bubble.fill")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(session.selectedCaption == nil ? Color.white : Color.metubeRed)
+                        .frame(width: 40, height: 40)
+                        .contentShape(Rectangle().inset(by: -2))
+                        .glassEffect(.overVideo, in: .circle)
+                }
+            }
+            // (30 and its margin: 40 across, as the buttons beside it.)
+            SleepTimerRing(session: session, size: 30, action: { showingSettings = true; revealControls() }, active: showControls)
+                .glassEffect(.overVideo.interactive(), in: .circle)
+            settingsButton(quality)
+                .padding(.horizontal, 2)
+                .frame(height: 40)
+                .glassEffect(.overVideo, in: .capsule)
         }
     }
 
@@ -714,16 +756,19 @@ struct GlassPlayer: View {
         .accessibilityLabel(session.isAtLiveEdge ? "Live" : "Go to live")
     }
 
-    private var settingsButton: some View {
+    /// How much of the quality the settings button shows beside its gear.
+    private enum SettingsDetail { case full, noBadge, symbol }
+
+    private func settingsButton(_ detail: SettingsDetail) -> some View {
         // A tap opens the settings; held (iPhone, iPad) or right-clicked (Mac), just the qualities, to
         // switch in one go.
         #if os(iOS)
         HoldMenuButton(title: "Quality", choices: { qualityList }, action: { showingSettings.toggle() },
                        onMenu: choicesShown,
                        accessibilityLabel: "Playback settings, \(session.qualityLabel)",
-                       accessibilityHint: "Hold for qualities") { settingsLabel }
+                       accessibilityHint: "Hold for qualities") { settingsLabel(detail) }
         #else
-        Button { showingSettings.toggle() } label: { settingsLabel }
+        Button { showingSettings.toggle() } label: { settingsLabel(detail) }
             .buttonStyle(.bouncy)
             .accessibilityLabel("Playback settings, \(session.qualityLabel)")
             .contextMenu { qualityChoices }
@@ -733,11 +778,11 @@ struct GlassPlayer: View {
         #endif
     }
 
-    private var settingsLabel: some View {
+    private func settingsLabel(_ detail: SettingsDetail) -> some View {
         HStack(spacing: 6) {
             Image(systemName: "gearshape.fill")
-            Text(session.qualityLabel).monospacedDigit()
-            if session.isHD {
+            if detail != .symbol { Text(session.qualityLabel).monospacedDigit() }
+            if session.isHD, detail == .full {
                 Text("HD").font(.caption2.weight(.heavy))
                     .padding(.horizontal, 4).padding(.vertical, 1)
                     .background(Color.metubeRed, in: .rect(cornerRadius: 4))
@@ -1194,6 +1239,7 @@ struct PlayerTimeLabel: View {
             let base = "\(now) / \(length)"
             Text(session.currentChapter.map { "\(base) · \($0.title)" } ?? base)
                 .font(.caption.weight(.semibold).monospacedDigit())
+                .lineLimit(1)
         } else {
             let total = Text(short ? "" : " / \(length)").foregroundStyle(.white.opacity(0.6))
             Text("\(now)\(total)")
@@ -1352,8 +1398,10 @@ struct PlayerScrubber: View {
     private struct Segment { let start: Double; let length: Double }
 
     private func segments(duration: Double) -> [Segment] {
-        guard session.chapters.count > 1 else { return [Segment(start: 0, length: duration)] }
-        let starts = session.chapters.map(\.start)
+        // (Not one past the end, as every chapter is until the length is known: the bar would run off its box.)
+        let later = session.chapters.map(\.start).filter { $0 > 0 && $0 < duration }
+        guard session.chapters.count > 1, !later.isEmpty else { return [Segment(start: 0, length: duration)] }
+        let starts = [0] + later
         return starts.enumerated().map { index, start in
             let end = index + 1 < starts.count ? starts[index + 1] : duration
             return Segment(start: start, length: max(end - start, 0.01))
@@ -1411,6 +1459,27 @@ struct PlayerScrubber: View {
 
 // MARK: - Settings panel
 
+/// One choice of a row of them in the settings: filled when it's the one. All of it takes the press.
+private struct PanelChip: View {
+    let title: String
+    let selected: Bool
+    /// As wide as its share of the row.
+    var fills = false
+
+    var body: some View {
+        Text(title)
+            .font(.callout.weight(.semibold).monospacedDigit())
+            .lineLimit(1)
+            .minimumScaleFactor(fills ? 0.7 : 1)
+            .fixedSize(horizontal: !fills, vertical: false)
+            .padding(.horizontal, fills ? 4 : 14)
+            .frame(maxWidth: fills ? .infinity : nil, minHeight: 36)
+            .foregroundStyle(selected ? AnyShapeStyle(.background) : AnyShapeStyle(.primary))
+            .background(selected ? AnyShapeStyle(.primary) : AnyShapeStyle(.primary.opacity(0.1)), in: .capsule)
+            .contentShape(Rectangle().inset(by: -4))
+    }
+}
+
 /// Quality, speed, audio, captions and sponsor skipping: a popover on the Mac, a sheet on iPhone.
 struct PlaybackSettingsPanel: View {
     let session: PlaybackSession
@@ -1437,15 +1506,14 @@ struct PlaybackSettingsPanel: View {
                 header(channelName.isEmpty ? "Speed" : "Speed · remembered for \(channelName)")
                 HStack(spacing: 6) {
                     ForEach(PlaybackPreferences.speeds.filter { $0 >= 0.75 && $0 <= 2 }, id: \.self) { speed in
-                        Button(speed == 1 ? "1×" : speed.formatted(.number.precision(.fractionLength(0...2)))) {
-                            session.setSpeed(speed)
+                        let selected = abs(session.speed - speed) < 0.01
+                        Button { session.setSpeed(speed) } label: {
+                            PanelChip(title: speed == 1 ? "1×" : speed.formatted(.number.precision(.fractionLength(0...2))),
+                                      selected: selected, fills: true)
                         }
                         .buttonStyle(.bouncy)
-                        .font(.callout.weight(.semibold).monospacedDigit())
-                        .frame(maxWidth: .infinity, minHeight: 32)
-                        .background(abs(session.speed - speed) < 0.01 ? AnyShapeStyle(.white) : AnyShapeStyle(.white.opacity(0.1)),
-                                    in: .capsule)
-                        .foregroundStyle(abs(session.speed - speed) < 0.01 ? .black : .white)
+                        .accessibilityLabel(speed == 1 ? "Normal speed" : "\(speed.formatted()) times speed")
+                        .accessibilityAddTraits(selected ? .isSelected : [])
                     }
                 }
                 .padding(.horizontal, 6)
@@ -1507,15 +1575,8 @@ struct PlaybackSettingsPanel: View {
     }
 
     private func chip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(title, action: action)
+        Button(action: action) { PanelChip(title: title, selected: selected) }
             .buttonStyle(.bouncy)
-            .font(.callout.weight(.semibold).monospacedDigit())
-            .lineLimit(1)
-            .fixedSize()
-            .padding(.horizontal, 12)
-            .frame(minHeight: 32)
-            .background(selected ? AnyShapeStyle(.white) : AnyShapeStyle(.white.opacity(0.1)), in: .capsule)
-            .foregroundStyle(selected ? .black : .white)
             .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
@@ -1527,6 +1588,14 @@ struct PlaybackSettingsPanel: View {
             .padding(.top, 4)
     }
 
+    private static var rowHeight: CGFloat {
+        #if os(iOS)
+        44
+        #else
+        34
+        #endif
+    }
+
     private func qualityRow(_ title: String, note: String?, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 10) {
@@ -1536,8 +1605,8 @@ struct PlaybackSettingsPanel: View {
                 if let note { Text(note).font(.caption).foregroundStyle(.secondary) }
             }
             .padding(.horizontal, 10)
-            .frame(height: 34)
-            .background(selected ? AnyShapeStyle(.white.opacity(0.12)) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 9))
+            .frame(minHeight: Self.rowHeight)
+            .background(selected ? AnyShapeStyle(.primary.opacity(0.1)) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 10, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.bouncy)

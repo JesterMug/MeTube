@@ -246,12 +246,16 @@ final class PlaybackSession {
         if !followsGroup, let start = Self.start(for: details.id) {
             player.seek(to: CMTime(seconds: start, preferredTimescale: 600))
             time = start
+            takingUp = TakingUp(place: start, slack: 12)
         } else if !followsGroup, !Self.startsOver(details), let length = details.lengthSeconds, record.position > 5,
            !Watched.isFinished(position: record.position, length: Double(length)) {
             player.seek(to: CMTime(seconds: record.position, preferredTimescale: 600))
             time = record.position
+            takingUp = TakingUp(place: record.position, slack: 12)
         }
+        lastTime = time
         startedFrom = time
+        wasPlayingAtTrouble = autoplay
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [weak self] t in
             MainActor.assumeIsolated { self?.tick(t.seconds) }
         }
@@ -294,7 +298,7 @@ final class PlaybackSession {
                                                                     queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                self.savePosition(self.currentPosition, force: true)
+                self.savePosition(self.place, force: true)
                 self.isAppInBackground = true
                 self.setBehindScreen(true)
             }
@@ -308,7 +312,7 @@ final class PlaybackSession {
                 guard let self, !self.isStopped else { return }
                 self.isAppInBackground = false
                 // (Straight away, rather than at the next quarter-second tick: the page is drawn with the right time.)
-                self.time = self.currentPosition
+                self.time = self.place
                 self.setBehindScreen(false)
                 // Paused, the picture can be blank until a frame is asked for. Playing, the next frame comes by
                 // itself: asking for one then would stop the sound for a moment.
@@ -340,6 +344,9 @@ final class PlaybackSession {
             let watch = StreamWatch(player: player)
             watch.onTrouble = { [weak self] trouble in
                 guard let self, !self.isStopped, !self.hasEnded else { return }
+                // (One that never ran says nothing: what was wanted of it still is. And the player can have
+                // stopped without word of it having come here yet.)
+                if self.hasRun { self.wasPlayingAtTrouble = self.isPlaying || self.wasJustPlaying || (self.isScrubbing && self.resumeAfterScrub) }
                 self.onStreamFailed?(trouble)
             }
             watch.onWaiting = { [weak self] waiting in
@@ -445,6 +452,8 @@ final class PlaybackSession {
         #endif
         // At its end, "play" (the lock screen, headphones, a keyboard) means play it again.
         if hasEnded { replay(); return }
+        isPausedByHand = false
+        wasPlayingAtTrouble = true
         activate()
         player.play()
     }
@@ -452,6 +461,8 @@ final class PlaybackSession {
     func restart() {
         // (A seek that reports back needs a video ready to play. One that failed or is being swapped
         // goes to the start without a report.)
+        takingUp = nil
+        lastTime = 0
         guard player.currentItem?.status == .readyToPlay else {
             player.seek(to: .zero)
             hasEnded = false
@@ -491,10 +502,20 @@ final class PlaybackSession {
 
     func pause() {
         endSoundBridge(playing: false)
-        savePosition(currentPosition, force: true)
+        savePosition(place, force: true)
         player.pause()
+        isPausedByHand = true
         updateStayAwake()
     }
+
+    /// Paused, rather than stopped by a stream that failed: one fetched again meanwhile stays paused.
+    @ObservationIgnored private var isPausedByHand = false
+    @ObservationIgnored private var stoppedAt = Date.distantPast
+
+    /// Stopped by something else, and nothing since has said it should stay so.
+    var waitsToCarryOn: Bool { player.rate == 0 && !isPausedByHand && !hasEnded && !isStopped }
+    /// Playing, or it was until a moment ago: the system stops the player as it takes the sound.
+    var wasJustPlaying: Bool { player.rate != 0 || (waitsToCarryOn && Date.now.timeIntervalSince(stoppedAt) < 2) }
 
     /// Watching together: the group's position, play state and speed come from SharePlay.
     private var followsGroup: Bool { SharePlayModel.shared.isWatching(videoId) }
@@ -503,11 +524,14 @@ final class PlaybackSession {
     /// something about how it's watched; not when carrying on from another device.
     func seek(to seconds: Double, byHand: Bool = true) {
         endSoundBridge()
-        if byHand { noteSeek(from: currentPosition, to: seconds) }
+        if byHand { noteSeek(from: place, to: seconds) }
         hasEnded = false
         movedSinceSave = true
         let clamped = max(0, min(seconds, (duration ?? seconds) - 1))
+        // (While its stream is still coming, or is being fetched again, that's where the next one starts.)
+        takingUp = player.currentItem?.status == .readyToPlay ? nil : TakingUp(place: clamped)
         time = clamped
+        lastTime = clamped
         updateCurrentChapter()
         // The caption for where it lands, at once (paused, nothing else would change it).
         updateCaption(at: clamped)
@@ -550,7 +574,7 @@ final class PlaybackSession {
                 TasteSignals.note(.skippedThrough, videoId: videoId, text: details.title)
             }
         }
-        let target = currentPosition + delta
+        let target = place + delta
         seek(to: target)
         if delta < 0 { showCaptionsBriefly(from: max(0, target)) }
     }
@@ -733,7 +757,7 @@ final class PlaybackSession {
         // Its picture lets go of the player, unless it's floating in Picture in Picture.
         if !isInPictureInPicture { pictureHostIfMade?.layer.player = nil }
         #endif
-        savePosition(currentPosition, force: true)
+        savePosition(place, force: true)
         SharePlayModel.shared.unregister(player: player)
         // Leaving the page shouldn't pause everyone in SharePlay: detach the item before stopping.
         if SharePlayModel.shared.isWatching(details.id) { player.replaceCurrentItem(with: nil) }
@@ -779,6 +803,18 @@ final class PlaybackSession {
 
     private func tick(_ seconds: Double) {
         guard seconds.isFinite else { return }
+        var seconds = seconds
+        if var place = takingUp {
+            if place.isThere(at: seconds, playing: player.timeControlStatus == .playing, rate: Double(player.rate)) {
+                takingUp = nil
+            } else {
+                // (Until then it's as good as there: what's shown and saved doesn't go back meanwhile.)
+                takingUp = place
+                seconds = max(seconds, place.place)
+            }
+        }
+        if takingUp == nil, seconds > lastTime, player.timeControlStatus == .playing { hasRun = true }
+        lastTime = seconds
         if player.rate != 0 { movedSinceSave = true }
         // Nothing of it on screen (sound alone, behind a locked screen or another app): only what keeps
         // its place, counts the watching and skips sponsors, once a second. Nothing is redrawn four times
@@ -982,6 +1018,8 @@ final class PlaybackSession {
         guard abs(place - currentPosition) > 5, let length = duration ?? details.lengthSeconds.map(Double.init),
               !Watched.isFinished(position: place, length: length) else { return }
         lastSaved = place
+        takingUp = nil
+        lastTime = place
         player.seek(to: CMTime(seconds: place, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
         time = place
         updateCurrentChapter()
@@ -1198,8 +1236,8 @@ final class PlaybackSession {
         fresh.lockedHeight = source.lockedHeight
         fresh.onQualitiesLoaded = source.onQualitiesLoaded
         source = fresh
-        // (A stream that has failed leaves the player not playing: it was.)
-        reloadItem(playing: true)
+        // (A stream that has failed leaves the player not playing: it was, unless it was paused.)
+        reloadItem(playing: carriesOnPlaying)
         updateAutoLimit()
     }
 
@@ -1228,8 +1266,7 @@ final class PlaybackSession {
 
     private func reloadItem(playing: Bool? = nil) {
         endSoundBridge()
-        // (An item that failed before it was ready is at nought, not where the video was to be taken up.)
-        let position = player.currentItem?.status == .readyToPlay ? currentPosition : max(currentPosition, time)
+        let position = place
         let wasPlaying = playing ?? (player.rate != 0)
         // Playing a stream that works: its sound goes on, alone, while the new one loads. Not over
         // AirPlay (the bridge would play here), from a file (nothing to wait for), or live (a seek near
@@ -1243,7 +1280,7 @@ final class PlaybackSession {
                 if let at {
                     self.replaceItem(at: at, playing: true)
                 } else {
-                    self.replaceItem(at: self.currentPosition, playing: self.player.rate != 0)
+                    self.replaceItem(at: self.place, playing: self.player.rate != 0)
                 }
             }
             return
@@ -1257,18 +1294,39 @@ final class PlaybackSession {
         guard let bridge = soundBridge else { return }
         soundBridge = nil
         if !bridge.cancel(), !isStopped {
-            replaceItem(at: currentPosition, playing: playing ?? (player.rate != 0))
+            replaceItem(at: place, playing: playing ?? (player.rate != 0))
         }
     }
+
+    /// Where a new stream of it is to carry on from, until it does. Loading, the player says it's at the start
+    /// of the piece that place is in: were it to fail there, the next try would go back a few seconds.
+    @ObservationIgnored private var takingUp: TakingUp?
+    /// The last the player's clock said, in the background too (where `time`, which is for the page, stands still).
+    @ObservationIgnored private var lastTime = 0.0
+    /// Where it is, or is to carry on from. (An item that failed is at nought, or at the start of a piece.)
+    var place: Double {
+        if let takingUp { return takingUp.place }
+        return player.currentItem?.status == .readyToPlay ? currentPosition : max(currentPosition, lastTime)
+    }
+
+    /// Whether it was playing when its stream went wrong (a failed stream stops the player), and nobody has
+    /// paused it since. Paused before then, by the remote, Picture in Picture or headphones taken off, it stays so.
+    @ObservationIgnored private var wasPlayingAtTrouble = true
+    /// The stream it has now has played, if only for a moment.
+    @ObservationIgnored private var hasRun = false
+    var carriesOnPlaying: Bool { wasPlayingAtTrouble && !isPausedByHand }
 
     private func replaceItem(at position: Double, playing wasPlaying: Bool) {
         let item = source.makePlayerItem(audioOnly: isAudioOnly)
         item.preferredMaximumResolution = resolution(forCap: qualityCap)
         observe(item)
         player.replaceCurrentItem(with: item)
+        hasRun = false
         countedBytes = 0
         applyBuffer()
         if position.isFinite, position > 0 {
+            takingUp = TakingUp(place: position)
+            Log.playback.info("new stream, from \(Int(position))")
             player.seek(to: CMTime(seconds: position, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
         }
         if wasPlaying { player.play() }
@@ -1284,7 +1342,7 @@ final class PlaybackSession {
         return option?.label ?? "\(height)p"
     }
 
-    var isHD: Bool { playingHeight >= 720 }
+    var isHD: Bool { !isAudioOnly && playingHeight >= 720 }
 
     // MARK: Audio, captions, volume
 
@@ -1292,11 +1350,21 @@ final class PlaybackSession {
         guard let asset = player.currentItem?.asset else { return }
         if let group = try? await asset.loadMediaSelectionGroup(for: .audible) {
             audioOptions = group.options
-            selectedAudio = player.currentItem?.currentMediaSelection.selectedMediaOption(in: group)
+            // (A new stream of the same video: in the language picked for the one before it.)
+            if let chosenAudio, let item = player.currentItem, item.asset === asset, let same = group.options.first(where: { $0.displayName == chosenAudio }) {
+                item.select(same, in: group)
+                selectedAudio = same
+            } else {
+                selectedAudio = player.currentItem?.currentMediaSelection.selectedMediaOption(in: group)
+            }
         }
     }
 
+    /// The soundtrack picked by hand, by its name.
+    @ObservationIgnored private var chosenAudio: String?
+
     func selectAudio(_ option: AVMediaSelectionOption) {
+        chosenAudio = option.displayName
         Task {
             guard let item = player.currentItem, let group = try? await item.asset.loadMediaSelectionGroup(for: .audible) else { return }
             item.select(option, in: group)
@@ -1523,6 +1591,7 @@ final class PlaybackSession {
         if handingOver, rate != 0 { player.pause(); return }
         #endif
         isPlaying = rate != 0
+        if rate != 0 { isPausedByHand = false; wasPlayingAtTrouble = true } else { stoppedAt = .now }
         updateStayAwake()
         #if os(tvOS)
         if !isStopped { TVHandover.shared.changed(self) }
@@ -1566,7 +1635,7 @@ final class PlaybackSession {
         guard !isScrubbing else { return }
         endSoundBridge()
         isScrubbing = true
-        scrubStart = currentPosition
+        scrubStart = place
         resumeAfterScrub = player.rate != 0
         if resumeAfterScrub && !followsGroup { player.pause() }
     }

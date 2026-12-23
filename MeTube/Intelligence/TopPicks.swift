@@ -266,7 +266,8 @@ final class TopPicksModel {
         if CommandLine.arguments.contains("--demo-picks") { return }
         #endif
         let profile = Profiles.currentId
-        let key = (profile, feed.count)
+        // (Which videos, not how many: a full feed has as many after a refresh as before it.)
+        let key = (profile, feed.map(\.id).hashValue)
         if !anew, let builtFor, builtFor == key, Date.now.timeIntervalSince(builtAt) < Self.maxAge { return }
         if picksProfile != profile, !picks.isEmpty { picks = [] }
         generation += 1
@@ -355,7 +356,7 @@ struct TopPicksRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Top Picks for You").font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
+            Text("Top Picks for You").sectionTitle()
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: Self.spacing) {
                     ForEach(picks) { pick in
@@ -443,6 +444,9 @@ private struct TopPickCard: View {
             #if os(tvOS)
             NavigationLink(value: Route.video(pick.video)) { VideoThumbnail(video: pick.video, progress: progress) }
                 .buttonStyle(.card)
+                .accessibilityLabel(pick.video.spokenName)
+                .speaksMarks(of: pick.video)
+                .accessibilityHint(pick.reason)
                 .videoMenu(pick.video, note: pick.reason)
             captions
             #else
@@ -466,8 +470,10 @@ private struct TopPickCard: View {
             .videoMenu(pick.video, note: pick.reason)
             #endif
         }
+        #if !os(tvOS)
         .accessibilityElement(children: .combine)
         .accessibilityHint(pick.reason)
+        #endif
     }
 
     private var captions: some View {

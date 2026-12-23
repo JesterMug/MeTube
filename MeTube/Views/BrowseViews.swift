@@ -278,7 +278,7 @@ struct BrowsePage: View {
                             } description: {
                                 Text("Check your connection and try again.")
                             } actions: {
-                                Button("Try Again") { Task { await load(force: true) } }
+                                Button("Try Again") { Task { await load(force: true) } }.actionButtonStyle()
                             }
                         } else {
                             ContentUnavailableView("Nothing New Yet", systemImage: "sparkles",
@@ -289,7 +289,7 @@ struct BrowsePage: View {
                     ProgressView().frame(maxWidth: .infinity, minHeight: 200)
                 }
             }
-            .padding(Layout.pagePadding)
+            .padding(.horizontal, Layout.sidePadding).padding(.vertical, Layout.pagePadding)
         }
         .navigationTitle(title)
         #if os(macOS)
@@ -367,7 +367,7 @@ struct BrowseHome: View {
                     BrowseGrid()
                 }
             }
-            .padding(Layout.pagePadding)
+            .padding(.horizontal, Layout.sidePadding).padding(.vertical, Layout.pagePadding)
         }
         .navigationTitle("Browse")
         .navigationSubtitle("Picked by what you watch")

@@ -184,7 +184,7 @@ final class DownloadManager: NSObject {
                 for item in self.items where (item.state == .downloading || item.state == .preparing) && self.tasks[item.id] == nil && self.attempts[item.id] == nil {
                     self.update(item.id) { $0.state = .failed; $0.error = "The download was interrupted." }
                 }
-                self.tidyWatched()
+                Task { await self.tidyWatched() }
                 self.startNextQueued()
                 self.keepMissingPictures()
                 #if DEBUG
@@ -307,6 +307,7 @@ final class DownloadManager: NSObject {
         } catch {
             guard isCurrent else { return }
             update(video.id) { $0.state = .failed; $0.error = Self.plainMessage(error) }
+            if let group = item(video.id)?.group { groupMayHaveFinished(group) }
             startNextQueued()
         }
     }
@@ -325,10 +326,17 @@ final class DownloadManager: NSObject {
             task.resume()
             update(id) { $0.state = .downloading }
         } else {
-            // The task is gone (failed, or lost while the app was closed): start again.
-            remove(id)
-            download(item.summary, height: item.height)
+            // The task is gone (failed, stopped from the Lock Screen, or lost while the app was closed):
+            // from the start again, in its own place and with the list it came with.
+            startOver(id, as: .preparing)
+            Task { await start(item.summary, height: item.height) }
         }
+    }
+
+    /// Nothing of it is kept.
+    private func startOver(_ id: String, as state: State) {
+        if let path = item(id)?.packagePath { try? FileManager.default.removeItem(at: Self.resolve(path)) }
+        update(id) { $0.state = state; $0.packagePath = nil; $0.progress = 0; $0.error = nil }
     }
 
     /// Its page loaded YouTube's own description and chapters: if they've changed since, the saved copy
@@ -367,11 +375,16 @@ final class DownloadManager: NSObject {
     /// Ones already downloaded or on their way are left as they are.
     func download(all videos: [VideoSummary], height: Int, group: String? = nil) {
         let start = Date.now
-        var added = 0
+        var added = 0, waiting = false
         for video in videos {
             if let existing = item(video.id) {
+                // (Paused earlier: it goes on from where it was, when its turn comes.)
+                if existing.state == .paused {
+                    if tasks[video.id] == nil { startOver(video.id, as: .queued) } else { update(video.id) { $0.state = .queued } }
+                    waiting = true
+                }
                 guard existing.state == .failed else { continue }
-                remove(video.id)
+                discard(video.id)
             }
             // A step apart, so the queue keeps the list's order however they're shown.
             var item = Item(summary: video, height: height, state: .queued)
@@ -380,14 +393,15 @@ final class DownloadManager: NSObject {
             items.insert(item, at: 0)
             added += 1
         }
-        guard added > 0 else { return }
+        guard added > 0 || waiting else { return }
         save()
         startNextQueued()
     }
 
     /// Cancels what's still to come of a list's downloads (finished ones stay).
     func cancel(_ ids: some Sequence<String>) {
-        for id in ids where item(id).map({ $0.state != .finished }) == true { remove(id) }
+        let waiting = ids.filter { item($0).map { $0.state != .finished } == true }
+        if !waiting.isEmpty { remove(all: waiting) }
     }
 
     /// The last of a list has downloaded: bumped, so the app can say so (see `RootView`).
@@ -396,7 +410,9 @@ final class DownloadManager: NSObject {
     private func groupMayHaveFinished(_ group: String) {
         let mine = items.filter { $0.group == group }
         guard mine.allSatisfy({ $0.state == .finished || $0.state == .failed }) else { return }
-        finishedGroup = (group, mine.count { $0.state == .finished }, (finishedGroup?.serial ?? 0) + 1)
+        let finished = mine.count { $0.state == .finished }
+        // (All of them failed: each says so in Downloads, and there's nothing to say is done.)
+        if finished > 0 { finishedGroup = (group, finished, (finishedGroup?.serial ?? 0) + 1) }
         // Said once: the list is done, and what's added to it later is a run of its own.
         for item in mine { update(item.id) { $0.group = nil } }
     }
@@ -405,6 +421,10 @@ final class DownloadManager: NSObject {
     private func startNextQueued() {
         guard !items.contains(where: { $0.state == .preparing || $0.state == .downloading }),
               let next = items.filter({ $0.state == .queued }).min(by: { $0.addedAt < $1.addedAt }) else { return }
+        if let paused = tasks[next.id] {
+            paused.resume()
+            return update(next.id) { $0.state = .downloading }
+        }
         update(next.id) { $0.state = .preparing }
         Task { await start(next.summary, height: next.height) }
     }
@@ -431,10 +451,14 @@ final class DownloadManager: NSObject {
         remove(id)
     }
 
-    /// Auto-tidy for videos finished while the app wasn't running (or on another device).
-    func tidyWatched(progress: [String: Double] = [:]) {
-        guard autoTidy else { return }
-        for item in items where item.state == .finished && Watched.isFinished(progress: progress[item.id], length: nil) { remove(item.id) }
+    /// Auto-tidy for videos finished while the app wasn't running (or on another device). Not one downloaded
+    /// after it was finished, to watch again, nor the one that's open now.
+    func tidyWatched() async {
+        let done = items.filter { $0.state == .finished }
+        guard autoTidy, !done.isEmpty else { return }
+        let watched = await LibraryMaintenance.home().finished(among: Dictionary(done.map { ($0.id, $0.addedAt) }, uniquingKeysWith: max), profile: Profiles.currentId)
+        let gone = watched.filter { $0 != NowPlaying.shared.model?.summary.id && isDownloaded($0) }
+        if autoTidy, !gone.isEmpty { remove(all: Array(gone)) }
     }
 
     // MARK: Size estimates
@@ -535,10 +559,10 @@ final class DownloadManager: NSObject {
 
     private func save() {
         lastSaved = .now
-        // (Written off the main thread, one at a time and in order.)
-        if let data = try? JSONEncoder().encode(items) {
-            let url = Self.indexURL
-            Self.writing.async { try? data.write(to: url, options: .atomic) }
+        // (Made and written off the main thread, one at a time and in order.)
+        let items = items, url = Self.indexURL
+        Self.writing.async {
+            if let data = try? JSONEncoder().encode(items) { try? data.write(to: url, options: .atomic) }
         }
         #if os(iOS)
         DownloadActivity.shared.update(items)
@@ -658,12 +682,20 @@ extension DownloadManager: AVAssetDownloadDelegate {
     nonisolated func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         let id = task.taskDescription
         let cancelled = (error as? URLError)?.code == .cancelled
+        // Stopped from the system's own download notice, on the Lock Screen: it waits as if paused.
+        let stopped = (error as? CocoaError)?.code == .userCancelled
         let message = error.map(Self.plainMessage)
         MainActor.assumeIsolated {
             // (Only this task's own ending: one cancelled and started again has a new task under the same name.)
             guard let id, tasks[id] == nil || tasks[id] === task else { return }
             tasks[id] = nil
             guard !cancelled else { return }  // removed by the user
+            if stopped {
+                // (What it had can't be gone on with.)
+                startOver(id, as: .paused)
+                startNextQueued()
+                return
+            }
             if let message {
                 // YouTube refuses a link now and then (HTTP 401 or 403), at the start or partway through:
                 // a fresh one, a little later, usually works. What was fetched is let go (a new link is a new
@@ -681,6 +713,7 @@ extension DownloadManager: AVAssetDownloadDelegate {
                 }
                 retried[id] = nil
                 update(id) { $0.state = .failed; $0.error = message }
+                if let group = item(id)?.group { groupMayHaveFinished(group) }
             } else {
                 retried[id] = nil
                 update(id) { $0.state = .finished; $0.progress = 1 }

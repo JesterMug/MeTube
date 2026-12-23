@@ -587,6 +587,15 @@ actor LibraryMaintenance {
     }
 
     /// How far through each watched video the profile is (0...1), for progress bars everywhere.
+    func finished(among videos: [String: Date], profile: String) -> Set<String> {
+        let ids = Set(videos.keys)
+        let records = (try? modelContext.fetch(FetchDescriptor<WatchRecord>(predicate: #Predicate { ids.contains($0.videoId) && $0.profileId == profile }))) ?? []
+        return Set(records.lazy.filter { record in
+            guard let since = videos[record.videoId], record.lastWatched > since else { return false }
+            return Watched.isFinished(progress: record.shownProgress, length: record.lengthSeconds)
+        }.map(\.videoId))
+    }
+
     func progressByVideo(profile: String) -> [String: Double] {
         var descriptor = FetchDescriptor<WatchRecord>(predicate: #Predicate { $0.profileId == profile })
         descriptor.propertiesToFetch = [\.videoId, \.position, \.lengthSeconds]

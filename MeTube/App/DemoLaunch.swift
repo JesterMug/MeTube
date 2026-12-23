@@ -217,7 +217,7 @@ enum DemoLaunch {
     /// (a song's square cover, say). Only when there's no playlist yet.
     @MainActor
     static func seedPlaylist(_ context: ModelContext) {
-        guard let ids = value("--demo-playlist")?.split(separator: ",").map(String.init), !ids.isEmpty,
+        guard let ids = value("--demo-playlist")?.split(separator: ",").map(String.init), !ids.isEmpty, ids != ["watch-later"],
               ((try? context.fetch(FetchDescriptor<Playlist>())) ?? []).allSatisfy(\.isBuiltIn) else { return }
         // (Its ID is the option's own text, so the same option opens it.)
         let list = Playlist(playlistId: ids.joined(separator: ","), name: "Seeded Playlist", details: value("--demo-about"))

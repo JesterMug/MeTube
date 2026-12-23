@@ -48,6 +48,14 @@ struct VideoSections<Card: View, Item: Identifiable>: View {
     private static var rowSpacing: CGFloat { Layout.gridSpacing * 1.4 }
     #if os(tvOS)
     private static var tvCardWidth: CGFloat { 500 }
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// A card's width on a shelf as wide as this: three across and a third of the next, or two and a
+    /// third at the accessibility text sizes.
+    private func tvCard(of width: CGFloat, more: Bool) -> CGFloat {
+        let across: CGFloat = typeSize.isAccessibilitySize ? 2 : 3
+        return more ? (width - across * Layout.gridSpacing) / (across + 0.3)
+                    : min(Self.tvCardWidth * 3 / across, (width - (across - 1) * Layout.gridSpacing) / across)
+    }
     /// How many shelves are made: the next few are always there to move down to, and more are added as they
     /// come near. (All of them at once was a shelf for every day of a long History.)
     @State private var made = 8
@@ -63,11 +71,11 @@ struct VideoSections<Card: View, Item: Identifiable>: View {
                     header(section.title, index: index)
                     ScrollView(.horizontal) {
                         LazyHStack(alignment: .top, spacing: Layout.gridSpacing) {
-                            // Three cards and a third of the next across, so a shelf with more to see
-                            // shows it peeking in at the edge (as Apple TV's own shelves do).
+                            // Part of the next card shows, so a shelf with more to see says so at the
+                            // edge (as Apple TV's own shelves do).
                             ForEach(section.items) { item in
                                 card(item).containerRelativeFrame(.horizontal) { width, _ in
-                                    section.items.count > 3 ? (width - 3 * Layout.gridSpacing) / 3.3 : min(Self.tvCardWidth, (width - 2 * Layout.gridSpacing) / 3)
+                                    tvCard(of: width, more: section.items.count > (typeSize.isAccessibilitySize ? 2 : 3))
                                 }
                             }
                         }
@@ -158,6 +166,10 @@ struct HistoryView: View {
     @State private var confirmClearToday = false
     @Environment(AppState.self) private var appState
     #if !os(tvOS)
+    /// Several picked to go, while that's being asked about.
+    @State private var doomed: [HistoryEntry] = []
+    /// How many are asked about (still said while the question closes).
+    @State private var doomedCount = 0
     @State private var query = ""
     /// What the search found, and what for (worked out off the main thread).
     @State private var found: (query: String, list: HistoryList)?
@@ -241,6 +253,10 @@ struct HistoryView: View {
         #if os(iOS)
         .sensoryFeedback(.impact(weight: .light), trigger: removals)
         #endif
+        #if !os(tvOS)
+        // (While selecting, the Remove button asks: the question points at it.)
+        .modifier(removeQuestion(here: !isSelecting))
+        #endif
         #if os(tvOS)
         // Apple TV asks in the middle of the screen; elsewhere the question belongs to the button that
         // asked it (see the toolbar).
@@ -257,7 +273,8 @@ struct HistoryView: View {
                         // No title: the sidebar's pill already says History.
                         HStack {
                             Spacer()
-                            Button("Clear History", systemImage: "trash", role: .destructive) { confirmClear = true }
+                            Button("Clear History…", systemImage: "trash", role: .destructive) { confirmClear = true }
+                                .actionButtonStyle()
                         }
                         .focusSection()
                         #endif
@@ -269,7 +286,7 @@ struct HistoryView: View {
                             card(record)
                         }
                     }
-                    .padding(Layout.pagePadding)
+                    .padding(.horizontal, Layout.sidePadding).padding(.vertical, Layout.pagePadding)
                 }
     }
 
@@ -287,7 +304,7 @@ struct HistoryView: View {
             ForEach(groups, id: \.day) { group in
                 Section {
                     ForEach(group.entries) { record in
-                        HistoryRow(entry: record, isSelecting: isSelecting) { remove([record]) }
+                        HistoryRow(entry: record, isSelecting: isSelecting) { removeOne(record) }
                             .tag(record.id)
                             .listRowInsets(EdgeInsets(top: 6, leading: Layout.pagePadding, bottom: 6, trailing: Layout.pagePadding))
                             .listRowSeparator(.hidden)
@@ -295,7 +312,7 @@ struct HistoryView: View {
                             // the tapped row can let go of its grey.)
                             .listRowBackground(isSelecting ? nil : Color.clear)
                             .swipeActions(edge: .trailing) {
-                                Button("Remove", systemImage: "trash", role: .destructive) { remove([record]) }
+                                Button("Remove", systemImage: "trash", role: .destructive) { removeOne(record) }
                                     .tint(.red)
                             }
                     }
@@ -342,7 +359,7 @@ struct HistoryView: View {
                                         .contentTransition(.symbolEffect(.replace))
                                         .accessibilityHidden(true)
                                 }
-                                HistoryRow(entry: record, isSelecting: true) { remove([record]) }
+                                HistoryRow(entry: record, isSelecting: true) { removeOne(record) }
                             }
                             .contentShape(Rectangle())
                             // In Select, a click adds or takes away the row (the list's own selection would
@@ -363,15 +380,15 @@ struct HistoryView: View {
             }
             .listStyle(.inset)
             .scrollContentBackground(.hidden)
-            .onDeleteCommand { remove(selectedRecords) }
+            .onDeleteCommand { askToRemove(selectedRecords) }
             .contextMenu(forSelectionType: String.self) { ids in
                 let chosen = visibleRecords.filter { ids.contains($0.id) }
                 if chosen.count == 1, let record = chosen.first {
-                    Button("Remove from History", systemImage: "minus.circle", role: .destructive) { remove([record]) }
+                    Button("Remove from History", systemImage: "minus.circle", role: .destructive) { removeOne(record) }
                     Divider()
                     VideoContextMenu(video: record.summary)
                 } else if !chosen.isEmpty {
-                    Button("Remove \(chosen.count) from History", systemImage: "minus.circle", role: .destructive) { remove(chosen) }
+                    Button("Remove \(chosen.count) from History", systemImage: "minus.circle", role: .destructive) { askToRemove(chosen) }
                 }
             } primaryAction: { ids in
                 // Double-click or Return: the video (the first, when several are picked).
@@ -385,7 +402,7 @@ struct HistoryView: View {
                         HistoryUnfinishedCard(records: unfinishedThisWeek)
                     }
                     .padding(.vertical, 12)
-                    .padding(.trailing, Layout.pagePadding)
+                    .padding(.trailing, Layout.sidePadding)
                 }
                 .scrollIndicators(.never)
                 .frame(width: 300)
@@ -407,11 +424,11 @@ struct HistoryView: View {
 
     @ViewBuilder private func card(_ record: HistoryEntry) -> some View {
         #if os(tvOS)
-        HistoryCard(entry: record) { remove([record]) }
+        HistoryCard(entry: record) { removeOne(record) }
         #else
         HistoryCard(entry: record, isSelecting: isSelecting,
                     isSelected: selection.contains(record.id),
-                    toggle: { toggle(record) }) { remove([record]) }
+                    toggle: { toggle(record) }) { removeOne(record) }
             .transition(.scale(scale: 0.9).combined(with: .opacity))
         #endif
     }
@@ -463,6 +480,8 @@ struct HistoryView: View {
                                                                                      : #Predicate { $0.profileId == profile }))) ?? []
         let byVideo = Dictionary(grouping: records.lazy.filter { videos.contains($0.videoId) }, by: \.videoId)
         var forgotten: [(id: String, days: Set<Date>?)] = []
+        // (Gathered, and each done once for all of them.)
+        var leaving: [String] = [], unlogged: [String] = [], notesGone: [String] = []
         withAnimation(.smooth) {
             for gone in Dictionary(grouping: items, by: \.videoId).values {
                 let id = gone[0].videoId, goneDays = Set(gone.map(\.day))
@@ -470,7 +489,7 @@ struct HistoryView: View {
                 // (Every copy of it: another device's may not have been made one with this yet.)
                 let copies = byVideo[id] ?? []
                 // (Its latest day gone, or all of it: a player still holding it doesn't put it back.)
-                if left.isEmpty || gone.contains(where: \.isLatest) { WatchLog.leave([id]) }
+                if left.isEmpty || gone.contains(where: \.isLatest) { leaving.append(id) }
                 if let latest = left.max(by: { $0.at < $1.at }) {
                     WatchLog.forget(videoId: id, days: goneDays, in: context)
                     if gone.contains(where: \.isLatest) {
@@ -479,13 +498,19 @@ struct HistoryView: View {
                     }
                 } else {
                     // The last of it: everything in the log goes, seen here yet or not.
-                    WatchLog.forget(videoIds: [id], in: context)
+                    unlogged.append(id)
                     copies.forEach(context.delete)
                 }
                 forgotten.append((id, left.isEmpty ? nil : goneDays))
                 // Its quick note to the other devices goes too, and a late one can't put it back.
-                if left.isEmpty || gone.contains(where: \.isLatest) { NowWatching.shared.removed([id], profile: profile) }
+                if left.isEmpty || gone.contains(where: \.isLatest) { notesGone.append(id) }
             }
+            if !leaving.isEmpty { WatchLog.leave(leaving) }
+            // (A few hundred names at a time: the library asks for them all in one question.)
+            for start in stride(from: 0, to: unlogged.count, by: 400) {
+                WatchLog.forget(videoIds: Array(unlogged[start..<min(start + 400, unlogged.count)]), in: context)
+            }
+            NowWatching.shared.removed(notesGone, profile: profile)
             history.remove(Set(items.map(\.id)))
             context.saveOrLog()
         }
@@ -498,6 +523,11 @@ struct HistoryView: View {
         LibraryIndex.rebuild()
         #endif
         removals += 1
+    }
+
+    private func removeOne(_ item: HistoryEntry) {
+        remove([item])
+        appState.announce("Removed from History")
     }
 
     private func clearAll() {
@@ -527,9 +557,31 @@ struct HistoryView: View {
         LibraryIndex.rebuild()  // nothing cleared stays findable in Spotlight
         #endif
         removals += 1
+        appState.announce("History Cleared")
     }
 
     #if !os(tvOS)
+    /// One goes at once (it's a single thing, named in the menu). Several are asked about first, and so is
+    /// whatever was picked in Select.
+    private func askToRemove(_ items: [HistoryEntry]) {
+        if items.count > 1 || isSelecting {
+            doomed = items
+            doomedCount = items.count
+        } else if let one = items.first {
+            removeOne(one)
+        }
+    }
+
+    private func removeQuestion(here: Bool) -> RemoveQuestion {
+        RemoveQuestion(count: doomedCount, isPresented: Binding(get: { here && !doomed.isEmpty }, set: { if !$0 { doomed = [] } })) {
+            let items = doomed
+            doomed = []
+            selection = []
+            remove(items)
+            appState.announce("Removed from History")
+        }
+    }
+
     private var todayRecords: [HistoryEntry] { history.list.days.first.flatMap { Calendar.current.isDateInToday($0.day) ? $0.entries : nil } ?? [] }
     private var selectedRecords: [HistoryEntry] { visibleRecords.filter { selection.contains($0.id) } }
     private var allSelected: Bool { !visibleRecords.isEmpty && selectedRecords.count == visibleRecords.count }
@@ -593,9 +645,7 @@ struct HistoryView: View {
             }
             .buttonStyle(.glass)
             Button(role: .destructive) {
-                let items = selectedRecords
-                selection = []
-                remove(items)
+                askToRemove(selectedRecords)
             } label: {
                 Label(selectedRecords.isEmpty ? "Remove" : "Remove \(selectedRecords.count)", systemImage: "trash")
                     .contentTransition(.numericText())
@@ -604,6 +654,7 @@ struct HistoryView: View {
             .buttonStyle(.glassProminent)
             .tint(.red)
             .disabled(selectedRecords.isEmpty)
+            .modifier(removeQuestion(here: isSelecting))
         }
     }
 
@@ -624,6 +675,21 @@ struct HistoryView: View {
 }
 
 #if !os(tvOS)
+/// Videos picked to go from History.
+private struct RemoveQuestion: ViewModifier {
+    let count: Int
+    @Binding var isPresented: Bool
+    let remove: () -> Void
+
+    func body(content: Content) -> some View {
+        content.confirmationDialog("Remove \(videoCount(count)) from History?", isPresented: $isPresented, titleVisibility: .visible) {
+            Button("Remove \(count)", role: .destructive, action: remove)
+        } message: {
+            Text(count == 1 ? "It's removed from History on all your devices." : "They're removed from History on all your devices.")
+        }
+    }
+}
+
 /// History on iPhone and the Mac: the time it was watched, the picture with how far you got, the
 /// title, and how much is left (or that it's been watched).
 private struct HistoryRow: View {
@@ -790,7 +856,7 @@ private struct HistoryWeekCard: View {
             .padding(.horizontal, 18)
             .padding(.vertical, 16)
             #if os(iOS)
-            .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 22, style: .continuous))
+            .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 22, style: .continuous))
             #else
             .background(Color.primary.opacity(0.06), in: .rect(cornerRadius: 18, style: .continuous))
             #endif
@@ -895,6 +961,9 @@ private struct HistoryCard: View {
     @Environment(\.channelAvatars) private var avatars
     #if os(iOS)
     @Environment(\.videoTransition) private var transition
+    /// The words follow the text size chosen in Settings, as every other card's do.
+    @ScaledMetric(relativeTo: .subheadline) private var textScale: CGFloat = 1
+    private var wordScale: CGFloat { min(textScale, 1.45) }
     #endif
 
     private var video: VideoSummary { record.summary }
@@ -904,6 +973,8 @@ private struct HistoryCard: View {
         VStack(alignment: .leading, spacing: 14) {
             NavigationLink(value: Route.video(video)) { VideoThumbnail(video: video, progress: entry.isLatest ? record.progress : nil) }
                 .buttonStyle(.card)
+                .accessibilityLabel(video.spokenName)
+                .speaksMarks(of: video)
                 .contextMenu { menu }
             captions
         }
@@ -918,6 +989,7 @@ private struct HistoryCard: View {
                 VStack(alignment: .leading, spacing: Self.captionSpacing) {
                     NavigationLink(value: Route.video(video)) { thumbnail.contentShape(Rectangle()) }
                         .buttonStyle(.plain)
+                        .accessibilityHidden(true)
                     HStack(alignment: .top, spacing: 12) {
                         ChannelAvatarLink(video: video)
                         NavigationLink(value: Route.video(video)) {
@@ -928,6 +1000,7 @@ private struct HistoryCard: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .speaksMarks(of: video)
                     }
                 }
                 .videoMenu(video) {
@@ -973,7 +1046,7 @@ private struct HistoryCard: View {
                     Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                         .font(.system(size: 26, weight: .semibold))
                         .symbolRenderingMode(.palette)
-                        .foregroundStyle(.white, isSelected ? Color.accentColor : .clear)
+                        .foregroundStyle(.white, isSelected ? Color.accentFill : .clear)
                         .background(Circle().fill(.black.opacity(isSelected ? 0 : 0.35)).padding(2))
                         .shadow(color: .black.opacity(0.4), radius: 4, y: 1)
                         .contentTransition(.symbolEffect(.replace))
@@ -981,8 +1054,9 @@ private struct HistoryCard: View {
                         .transition(.scale.combined(with: .opacity))
                 }
             }
-            .scaleEffect(isSelecting && isSelected ? 0.95 : 1)
+            // (Before the shrink: what's behind the picture gets smaller with it.)
             .cardShadow()
+            .scaleEffect(isSelecting && isSelected ? 0.95 : 1)
             .hoverLift()
             .animation(.smooth(duration: 0.25), value: isSelected)
             .animation(.smooth(duration: 0.25), value: isSelecting)
@@ -999,7 +1073,7 @@ private struct HistoryCard: View {
         VStack(alignment: .leading, spacing: 5) {
             Text(video.displayTitle)
                 #if os(iOS)
-                .font(.system(size: 15.5, weight: .semibold))
+                .font(.system(size: 15.5 * wordScale, weight: .semibold))
                 .lineSpacing(2.5)
                 #else
                 .font(.headline)
@@ -1029,7 +1103,7 @@ private struct HistoryCard: View {
     private func detailText(_ text: String) -> some View {
         Text(text)
             #if os(iOS)
-            .font(.system(size: 13))
+            .font(.system(size: 13 * wordScale))
             #else
             .font(.subheadline)
             #endif
@@ -1090,6 +1164,8 @@ struct ChannelView: View {
     /// Lists already loaded this visit, by tab and sort, so switching back is instant.
     @State private var loaded: [String: (videos: [VideoSummary], next: String?)] = [:]
     @State private var isSwitching = false
+    /// The next page couldn't be fetched.
+    @State private var moreFailed = false
     /// The tab and sort the videos on the page belong to: what the picker goes back to when another
     /// couldn't be loaded, so its label never names a list that isn't there.
     @State private var shownList = ListChoice(shorts: false, sort: .latest)
@@ -1123,9 +1199,15 @@ struct ChannelView: View {
                             }
                             .opacity(isSwitching ? 0.4 : 1)
                             .animation(.easeOut(duration: 0.15), value: isSwitching)
+                            if videos.isEmpty, !isSwitching, !isRefreshing, failedList == nil {
+                                ContentUnavailableView(showingShorts ? "No Shorts" : "No Videos", systemImage: "play.square.stack",
+                                                       description: Text(showingShorts ? "This channel has no Shorts to show." : "This channel has no videos to show."))
+                                    .frame(maxWidth: .infinity, minHeight: 240)
+                            }
                             if isLoadingMore { ProgressView().frame(maxWidth: .infinity) }
+                            if moreFailed, !isLoadingMore { MoreFailedNote { Task { await loadMore() } } }
                         }
-                        .padding(.horizontal, Layout.pagePadding)
+                        .padding(.horizontal, Layout.sidePadding)
                     }
                     .padding(.bottom, Layout.pagePadding)
                 }
@@ -1141,7 +1223,7 @@ struct ChannelView: View {
                 } description: {
                     Text(errorMessage)
                 } actions: {
-                    Button("Try Again") { Task { await refresh() } }
+                    Button("Try Again") { Task { await refresh() } }.actionButtonStyle()
                 }
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1237,7 +1319,7 @@ struct ChannelView: View {
                     ExpandableText(text: RichText.tidied(description), lineLimit: 3).foregroundStyle(.muted)
                 }
             }
-            .padding(.horizontal, Layout.pagePadding)
+            .padding(.horizontal, Layout.sidePadding)
             #else
             HStack(alignment: .center, spacing: 18) {
                 AvatarView(url: page.avatar, size: avatarSize)
@@ -1250,7 +1332,8 @@ struct ChannelView: View {
                 Spacer(minLength: 12)
                 SubscribeButton(channelId: page.id, name: page.name, avatarURL: page.avatar)
             }
-            .padding(.horizontal, Layout.pagePadding)
+            .padding(.horizontal, Layout.sidePadding)
+            .reachableRow()
 
             if let description = page.description, !description.isEmpty {
                 #if os(tvOS)
@@ -1258,12 +1341,12 @@ struct ChannelView: View {
                     .lineLimit(3)
                     .foregroundStyle(.muted)
                     .frame(maxWidth: Layout.readableWidth, alignment: .leading)
-                    .padding(.horizontal, Layout.pagePadding)
+                    .padding(.horizontal, Layout.sidePadding)
                 #else
                 ExpandableText(text: RichText.tidied(description), lineLimit: 2)
                     .foregroundStyle(.muted)
                     .frame(maxWidth: Layout.readableWidth, alignment: .leading)
-                    .padding(.horizontal, Layout.pagePadding)
+                    .padding(.horizontal, Layout.sidePadding)
                     .selectableText()
                 #endif
             }
@@ -1364,7 +1447,7 @@ struct ChannelView: View {
                 .fixedSize()
                 .accessibilityLabel("Videos or Shorts")
             } else {
-                Text("Videos").font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                Text("Videos").sectionTitle()
             }
             if isRefreshing || isSwitching {
                 ProgressView().controlSize(.small).transition(.opacity)
@@ -1375,6 +1458,7 @@ struct ChannelView: View {
             Button { Task { await refresh() } } label: {
                 Label("Refresh", systemImage: "arrow.clockwise")
             }
+            .buttonStyle(TVActionButtonStyle(compact: true))
             .disabled(isRefreshing)
             #endif
             Menu {
@@ -1388,6 +1472,7 @@ struct ChannelView: View {
             .accessibilityLabel("Sort by")
             .accessibilityValue(sort.label)
         }
+        .reachableRow()
         .onChange(of: sort) { Task { await switchList() } }
         .onChange(of: showingShorts) { Task { await switchList() } }
         .onChange(of: shortsEnabled) { if !shortsEnabled, showingShorts { showingShorts = false } }
@@ -1404,9 +1489,7 @@ struct ChannelView: View {
                 sort = choice.sort
                 showingShorts = choice.shorts
             }
-            #if !os(tvOS)
-            .buttonStyle(.bordered)
-            #endif
+            .actionButtonStyle()
         }
         .transition(.opacity)
     }
@@ -1414,6 +1497,7 @@ struct ChannelView: View {
     /// Shows the chosen tab and sort: from this visit's cache if seen, otherwise loaded (the current list
     /// stays, dimmed, until the new one arrives).
     private func switchList() async {
+        moreFailed = false
         let key = listKey, chosen = ListChoice(shorts: showingShorts, sort: sort)
         guard chosen != shownList else { isSwitching = false; return }
         if failedList != nil { withAnimation(.smooth(duration: 0.25)) { failedList = nil } }
@@ -1451,15 +1535,23 @@ struct ChannelView: View {
         isLoadingMore = true
         defer { isLoadingMore = false }
         next = nil
+        moreFailed = false
         let key = listKey
-        if let more = try? await YouTubeEngine.shared.channelVideos(continuation: token), listKey == key {
-            let known = Set(videos.map(\.id))
-            videos += more.videos.filter { !known.contains($0.id) }
+        var asking = token
+        // (A page can hold nothing new, and with no card to scroll to, nothing would ask for the one after.)
+        for _ in 0..<3 {
+            guard let more = try? await YouTubeEngine.shared.channelVideos(continuation: asking) else {
+                // Not answered (offline for a moment): there's still more to ask for.
+                if listKey == key { next = asking; moreFailed = true }
+                return
+            }
+            guard listKey == key else { return }
+            let known = Set(videos.map(\.id)), new = more.videos.filter { !known.contains($0.id) }
+            videos += new
             next = more.next
             loaded[key] = (videos, next)
-        } else if listKey == key {
-            // Not answered (offline for a moment): there's still more to ask for.
-            next = token
+            guard new.isEmpty, let after = more.next else { return }
+            asking = after
         }
     }
 }

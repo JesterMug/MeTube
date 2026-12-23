@@ -29,8 +29,10 @@ struct VideoEntity: AppEntity {
 struct VideoEntityQuery: EntityStringQuery {
     @MainActor
     func entities(for identifiers: [String]) async throws -> [VideoEntity] {
-        let context = LibraryStore.shared.mainContext
-        return identifiers.compactMap { context.knownSummary(for: $0).map(VideoEntity.init) }
+        // (From the feed or a search too, not only what's kept in the library.)
+        var found: [VideoEntity] = []
+        for id in identifiers { if let video = await SiriSearch.video(id) { found.append(VideoEntity(video)) } }
+        return found
     }
 
     /// Titles and channels across history and every playlist.
@@ -56,7 +58,7 @@ struct VideoEntityQuery: EntityStringQuery {
     func suggestedEntities() async throws -> [VideoEntity] {
         let context = LibraryStore.shared.mainContext
         let summaries = context.inProgressRecords(limit: 8).map(\.summary)
-            + context.items(in: Playlist.watchLaterId).prefix(12).map(\.summary)
+            + context.items(in: Playlist.watchLaterId, limit: 12).map(\.summary)
         var seen = Set<String>()
         return summaries.filter { seen.insert($0.id).inserted }.map(VideoEntity.init)
     }

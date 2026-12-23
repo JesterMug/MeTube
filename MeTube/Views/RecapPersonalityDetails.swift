@@ -168,7 +168,7 @@ struct RecapPersonalityDetails: View {
                         .font(RecapMetrics.font(13))
                         .opacity(0.7)
                 } else {
-                    Text("Videos by YouTube's own category; music and podcasts as a share of everything.")
+                    Text("Videos by YouTube's own category. Music and podcasts as a share of everything.")
                         .font(RecapMetrics.font(13))
                         .opacity(0.7)
                 }

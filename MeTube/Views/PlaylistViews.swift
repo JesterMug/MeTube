@@ -26,6 +26,7 @@ struct SaveMenuItems: View {
         let saved = !inWatchLater.isEmpty
         Button(saved ? "Remove from Watch Later" : "Save to Watch Later", systemImage: saved ? "clock.badge.checkmark" : "clock") {
             context.toggleWatchLater(video)
+            appState.announce(saved ? "Removed from Watch Later" : "Saved to Watch Later")
         }
         Menu("Add to Playlist", systemImage: "text.badge.plus") {
             ForEach(playlists.filter { !$0.isBuiltIn }) { list in
@@ -186,7 +187,9 @@ struct PlaylistView: View {
                 .frame(maxWidth: fill ? .infinity : nil)
         }
         .actionButtonStyle()
-        #if !os(tvOS)
+        #if os(tvOS)
+        optionsMenu.actionButtonStyle()
+        #else
         PlaylistDownloadButton(playlistId: playlistId, videos: items.map(\.summary))
         #endif
     }
@@ -204,7 +207,7 @@ struct PlaylistView: View {
                         .font(.subheadline).foregroundStyle(.muted)
                 }
                 Spacer(minLength: 0)
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -214,7 +217,7 @@ struct PlaylistView: View {
                         in: .rect(cornerRadius: 18, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(.primary.opacity(0.08)))
             #else
-            .background(.quaternary.opacity(0.55), in: .rect(cornerRadius: 18, style: .continuous))
+            .quietCard()
             #endif
             .contentShape(Rectangle())
         }
@@ -237,12 +240,19 @@ struct PlaylistView: View {
     var body: some View {
         Group {
             if items.isEmpty {
-                ContentUnavailableView(isWatchLater ? "Nothing Saved Yet" : isLiked ? "No Liked Videos" : "Empty Playlist",
-                                       systemImage: isWatchLater ? "clock" : isLiked ? "hand.thumbsup" : "list.and.film",
-                                       description: Text(isWatchLater ? "Save videos from their menu to watch them later."
-                                                         : isLiked ? "Like a video and it's kept here, on all your devices."
-                                                         : "Add videos from their menu with Add to Playlist."))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                ContentUnavailableView {
+                    Label(isWatchLater ? "Nothing Saved Yet" : isLiked ? "No Liked Videos" : "Empty Playlist",
+                          systemImage: isWatchLater ? "clock" : isLiked ? "hand.thumbsup" : "list.and.film")
+                } description: {
+                    Text(isWatchLater ? "Save videos from their menu to watch them later."
+                         : isLiked ? "Like a video and it's kept here, on all your devices."
+                         : "Add videos from their menu with Add to Playlist.")
+                } actions: {
+                    #if os(tvOS)
+                    if !isWatchLater, !isLiked { optionsMenu.actionButtonStyle() }
+                    #endif
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 #if os(iOS)
                 // (An iPad puts its pictures in order as a list: rows can be dragged and removed there.)
@@ -281,7 +291,8 @@ struct PlaylistView: View {
         }
         // Watch Later and Liked are sidebar pages on Apple TV (the pill names them); a playlist opened
         // from Playlists keeps its name.
-        .navigationTitle(isWatchLater || isLiked ? tvUntitled(pageTitle) : pageTitle)
+        // (Apple TV: the page has its own heading, except with nothing in it.)
+        .navigationTitle(items.isEmpty && !isWatchLater && !isLiked ? pageTitle : tvUntitled(pageTitle))
         .onScreen(PlaylistEntity.self, id: playlistId, title: pageTitle)
         // The playlist is gone (deleted here, or on another device while this page was open): the page
         // goes with it, rather than staying up as an empty "Playlist". Watch Later and Liked Videos
@@ -314,92 +325,9 @@ struct PlaylistView: View {
                 .disabled(items.isEmpty)
             }
             #endif
-            ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    Button("Add All to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") {
-                        for item in items.reversed() { PlayQueue.shared.add(item.summary) }
-                        appState.announce(items.count == 1 ? "1 Video Queued" : "\(items.count) Videos Queued")
-                    }
-                    .disabled(items.isEmpty)
-                    #if !os(tvOS)
-                    Menu("Download All", systemImage: "arrow.down.circle") {
-                        ForEach(DownloadManager.heights, id: \.self) { height in
-                            Button { DownloadManager.shared.download(all: items.map(\.summary), height: height, group: playlistId) } label: {
-                                Text(verbatim: "\(height)p")
-                            }
-                        }
-                        // A playlist of music, as music.
-                        Button("Audio Only", systemImage: "music.note") {
-                            DownloadManager.shared.download(all: items.map(\.summary), height: DownloadManager.audio, group: playlistId)
-                        }
-                    }
-                    .disabled(items.isEmpty)
-                    #endif
-                    Divider()
-                    // (Not for Liked Videos: a like says you enjoyed it, and watching it doesn't take that back.)
-                    if !isLiked {
-                        Button("Remove Watched Videos", systemImage: "checkmark.circle") { confirmRemoveWatched = true }
-                    }
-                    if isWatchLater {
-                        Button("Clear Watch Later…", systemImage: "trash", role: .destructive) { confirmClear = true }
-                            .disabled(items.isEmpty)
-                    }
-                    if !isWatchLater, !isLiked, let playlist {
-                        #if !os(tvOS)
-                        Button("Share Playlist…", systemImage: "person.crop.circle.badge.plus") { confirmShare = true }
-                            .disabled(isSharing || !canShare)
-                        #endif
-                        Button("Rename…", systemImage: "pencil") { newName = playlist.name; renaming = true }
-                        Button(playlist.about == nil ? "Add Description…" : "Edit Description…", systemImage: "text.alignleft") { editingAbout = true }
-                        #if !os(tvOS)
-                        Button(playlist.cover == nil ? "Choose Cover Image…" : "Change Cover Image…", systemImage: "photo") { pickingCover = true }
-                        if playlist.cover != nil {
-                            Button("Remove Cover Image", systemImage: "trash", role: .destructive) { confirmRemoveCover = true }
-                        }
-                        #endif
-                        Button("Delete Playlist", systemImage: "trash", role: .destructive) { confirmDelete = true }
-                    }
-                } label: {
-                    Label("Playlist Options", systemImage: "ellipsis")
-                }
-                // Asked from the button that opened the menu, so each question appears beside it
-                // rather than at the bottom of the page.
-                .confirmationDialog("Remove the cover image?", isPresented: $confirmRemoveCover, titleVisibility: .visible) {
-                    Button("Remove Cover Image", role: .destructive) { setCover(nil) }
-                } message: {
-                    Text("The cover goes back to the playlist's videos, on all your devices.")
-                }
-                .confirmationDialog("Delete “\(playlist?.name ?? "")”?", isPresented: $confirmDelete, titleVisibility: .visible) {
-                    Button("Delete Playlist", role: .destructive) { if let playlist { context.deletePlaylist(playlist) } }
-                } message: {
-                    Text("The videos stay on YouTube; only this list is removed, on all your devices.")
-                }
-                #if !os(tvOS)
-                .confirmationDialog("Share “\(playlist?.name ?? "")”?", isPresented: $confirmShare, titleVisibility: .visible) {
-                    Button("Share and Keep a Copy") { if let playlist { share(playlist, keepingCopy: true) } }
-                    Button("Share Without a Copy") { if let playlist { share(playlist, keepingCopy: false) } }
-                } message: {
-                    Text("Everyone you share it with sees its videos, description and cover. Keep a copy to have your own as well, which only you change.")
-                }
-                #endif
-                .confirmationDialog("Clear Watch Later?", isPresented: $confirmClear, titleVisibility: .visible) {
-                    Button("Remove All \(items.count) Videos", role: .destructive) {
-                        withAnimation(.smooth) { for item in items { context.delete(item) } }
-                        context.saveOrLog()
-                    }
-                } message: {
-                    Text("This removes them on all your devices.")
-                }
-                .confirmationDialog("Remove videos you've finished?", isPresented: $confirmRemoveWatched, titleVisibility: .visible) {
-                    Button("Remove Watched Videos", role: .destructive) {
-                        let watched = items.filter { watchedIds.contains($0.videoId) }
-                        withAnimation(.smooth) { for item in watched { context.delete(item) } }
-                        context.saveOrLog()
-                        appState.announce(watched.isEmpty ? "Nothing Watched to Remove"
-                                          : watched.count == 1 ? "1 Watched Video Removed" : "\(watched.count) Watched Videos Removed")
-                    }
-                }
-            }
+            #if !os(tvOS)
+            ToolbarItem(placement: .primaryAction) { optionsMenu }
+            #endif
         }
         #if os(tvOS)
         // Full screen, as the other editors on Apple TV: a sheet there is too narrow for its title.
@@ -427,10 +355,108 @@ struct PlaylistView: View {
             Button("Cancel", role: .cancel) {}
             Button("Rename") {
                 let name = newName.trimmingCharacters(in: .whitespaces)
-                guard let playlist, !name.isEmpty else { return }
+                guard let playlist, !name.isEmpty, name != playlist.name else { return }
                 playlist.name = name
                 playlist.updatedAt = .now
                 context.saveOrLog()
+                appState.announce("Playlist Renamed")
+            }
+        }
+    }
+
+    /// Rename, delete and the rest. In the bar above the page, except on Apple TV: focus can't get up to
+    /// a bar from Play All, so there it's in the same row.
+    private var optionsMenu: some View {
+        Menu {
+            Button("Add All to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") {
+                for item in items { PlayQueue.shared.add(item.summary) }
+                appState.announce(items.count == 1 ? "1 Video Queued" : "\(items.count) Videos Queued")
+            }
+            .disabled(items.isEmpty)
+            #if !os(tvOS)
+            // (Left out rather than dimmed: a menu within a menu is drawn as if it were available.)
+            if !items.isEmpty {
+                Menu("Download All", systemImage: "arrow.down.circle") {
+                    ForEach(DownloadManager.heights, id: \.self) { height in
+                        Button { DownloadManager.shared.download(all: items.map(\.summary), height: height, group: playlistId) } label: {
+                            Text(verbatim: "\(height)p")
+                        }
+                    }
+                    // A playlist of music, as music.
+                    Button("Audio Only", systemImage: "music.note") {
+                        DownloadManager.shared.download(all: items.map(\.summary), height: DownloadManager.audio, group: playlistId)
+                    }
+                }
+            }
+            #endif
+            Divider()
+            // (Not for Liked Videos: a like says you enjoyed it, and watching it doesn't take that back.)
+            if !isLiked {
+                Button("Remove Watched Videos…", systemImage: "checkmark.circle") { confirmRemoveWatched = true }
+                    .disabled(items.isEmpty)
+            }
+            if isWatchLater {
+                Button("Clear Watch Later…", systemImage: "trash", role: .destructive) { confirmClear = true }
+                    .disabled(items.isEmpty)
+            }
+            if !isWatchLater, !isLiked, let playlist {
+                #if !os(tvOS)
+                Button("Share Playlist…", systemImage: "person.crop.circle.badge.plus") { confirmShare = true }
+                    .disabled(isSharing || !canShare)
+                #endif
+                Button("Rename…", systemImage: "pencil") { newName = playlist.name; renaming = true }
+                Button(playlist.about == nil ? "Add Description…" : "Edit Description…", systemImage: "text.alignleft") { editingAbout = true }
+                #if !os(tvOS)
+                Button(playlist.cover == nil ? "Choose Cover Image…" : "Change Cover Image…", systemImage: "photo") { pickingCover = true }
+                if playlist.cover != nil {
+                    Button("Remove Cover Image…", systemImage: "trash", role: .destructive) { confirmRemoveCover = true }
+                }
+                #endif
+                Button("Delete Playlist…", systemImage: "trash", role: .destructive) { confirmDelete = true }
+            }
+        } label: {
+            Label("Playlist Options", systemImage: "ellipsis")
+        }
+        // Asked from the button that opened the menu, so each question appears beside it
+        // rather than at the bottom of the page.
+        .confirmationDialog("Remove the cover image?", isPresented: $confirmRemoveCover, titleVisibility: .visible) {
+            Button("Remove Cover Image", role: .destructive) { setCover(nil) }
+        } message: {
+            Text("The cover goes back to the playlist's videos, on all your devices.")
+        }
+        .confirmationDialog("Delete “\(playlist?.name ?? "")”?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Delete Playlist", role: .destructive) {
+                guard let playlist else { return }
+                context.deletePlaylist(playlist)
+                appState.announce("Playlist Deleted")
+            }
+        } message: {
+            Text("Only this list is removed, on all your devices. The videos stay on YouTube.")
+        }
+        #if !os(tvOS)
+        .confirmationDialog("Share “\(playlist?.name ?? "")”?", isPresented: $confirmShare, titleVisibility: .visible) {
+            Button("Share and Keep a Copy") { if let playlist { share(playlist, keepingCopy: true) } }
+            Button("Share Without a Copy") { if let playlist { share(playlist, keepingCopy: false) } }
+        } message: {
+            Text("Everyone you share it with sees its videos, description and cover. Keep a copy to have your own as well, which only you change.")
+        }
+        #endif
+        .confirmationDialog("Clear Watch Later?", isPresented: $confirmClear, titleVisibility: .visible) {
+            Button("Remove All \(items.count) Videos", role: .destructive) {
+                withAnimation(.smooth) { for item in items { context.delete(item) } }
+                context.saveOrLog()
+                appState.announce("Watch Later Cleared")
+            }
+        } message: {
+            Text("This removes them on all your devices.")
+        }
+        .confirmationDialog("Remove videos you've finished?", isPresented: $confirmRemoveWatched, titleVisibility: .visible) {
+            Button("Remove Watched Videos", role: .destructive) {
+                let watched = items.filter { watchedIds.contains($0.videoId) }
+                withAnimation(.smooth) { for item in watched { context.delete(item) } }
+                context.saveOrLog()
+                appState.announce(watched.isEmpty ? "Nothing Watched to Remove"
+                                  : watched.count == 1 ? "1 Watched Video Removed" : "\(watched.count) Watched Videos Removed")
             }
         }
     }
@@ -438,11 +464,23 @@ struct PlaylistView: View {
     private var gridPage: some View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
+                        #if os(tvOS)
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(pageTitle).font(.title2.weight(.bold)).lineLimit(2)
+                                .accessibilityAddTraits(.isHeader)
+                            Text(summaryLine).foregroundStyle(.muted)
+                        }
+                        #endif
                         if let about = playlist?.about {
                             DescriptionText(text: about).frame(maxWidth: 720, alignment: .leading)
                         }
                         #if os(macOS)
                         HStack(spacing: 10) { playButtons(fill: false) }.controlSize(.large)
+                        #elseif os(tvOS)
+                        // (Room for the one in focus to grow.)
+                        HStack(spacing: 28) { playButtons(fill: false) }
+                            .padding(.vertical, 12)
+                            .reachableRow()
                         #else
                         // One row when it fits; otherwise the count goes above and the buttons share the
                         // width. Buttons never shrink or wrap their labels.
@@ -457,9 +495,7 @@ struct PlaylistView: View {
                                 HStack(spacing: 12) { playButtons(fill: true) }
                             }
                         }
-                        #if !os(tvOS)
                         .controlSize(.large)
-                        #endif
                         #endif
                         if isWatchLater { pickForMeButton }
                         if shownItems.isEmpty {
@@ -468,7 +504,7 @@ struct PlaylistView: View {
                             VideoGrid(videos: shownItems.map(\.summary))
                         }
                     }
-                    .padding(Layout.pagePadding)
+                    .padding(.horizontal, Layout.sidePadding).padding(.vertical, Layout.pagePadding)
                 }
     }
 
@@ -478,7 +514,7 @@ struct PlaylistView: View {
     private var macTable: some View {
         VStack(spacing: 0) {
             macHeader
-                .padding(.horizontal, Layout.pagePadding)
+                .padding(.horizontal, Layout.sidePadding)
                 .padding(.top, 8)
                 .padding(.bottom, 18)
             // (Before the first build has landed, the rows are built here once.)
@@ -815,8 +851,8 @@ struct PlaylistView: View {
             .buttonBorderShape(.capsule)
             .controlSize(.large)
             .fontWeight(.semibold)
-            .tint(.metubeRed)
-            .foregroundStyle(Color.metubeRed)
+            .tint(.gray)
+            .foregroundStyle(.primary)
             .padding(.top, 18)
             if isWatchLater { pickForMeButton.padding(.top, 12) }
         }
@@ -829,6 +865,7 @@ struct PlaylistView: View {
             Button { playAll(shuffled: false) } label: {
                 Label("Play", systemImage: "play.fill").lineLimit(1).fixedSize().frame(maxWidth: .infinity)
             }
+            .leadsPlayRow()
             Button { playAll(shuffled: true) } label: {
                 Label("Shuffle", systemImage: "shuffle").lineLimit(1).fixedSize().frame(maxWidth: .infinity)
             }
@@ -907,14 +944,17 @@ struct LibraryView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack {
                         #if !os(tvOS)
-                        Text("Playlists").font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
+                        Text("Playlists").sectionTitle()
                         #endif
                         if appState.importingPlaylist { ProgressView().padding(.leading, 6) }
                         Spacer()
-                        Button("New") { appState.requestNewPlaylist(adding: nil) }.font(.headline)
+                        Button("New Playlist", systemImage: "plus") { appState.requestNewPlaylist(adding: nil) }
+                            .labelStyle(.titleAndIcon)
+                            .font(.subheadline.weight(.semibold))
+                            .actionButtonStyle()
                     }
                     if !playlists.contains(where: { !$0.isBuiltIn }) {
-                        Text("No playlists yet. Use Add to Playlist on any video, or New to start one or to paste a YouTube playlist link.")
+                        Text("No playlists yet. Use Add to Playlist on any video, or New Playlist to start one or paste a YouTube playlist link.")
                             .foregroundStyle(.muted)
                             .padding(.vertical, 8)
                     }
@@ -922,6 +962,8 @@ struct LibraryView: View {
                     ForEach(playlists.filter { !$0.isBuiltIn }) { list in
                         NavigationLink(value: Route.playlist(list.playlistId)) { playlistRow(list).onScreenItem(playlist: list.playlistId) }
                             .buttonStyle(.tvRow)
+                            // (The row's own margin, so its picture is in line with the page.)
+                            .padding(.horizontal, -24)
                     }
                     #else
                     // One column on iPhone, more side by side where there's room.
@@ -935,12 +977,8 @@ struct LibraryView: View {
                 }
                 SharedPlaylistRows()
             }
-            .padding(Layout.pagePadding)
+            .padding(.horizontal, Layout.sidePadding).padding(.vertical, Layout.pagePadding)
         }
-        #if os(iOS)
-        // Grouped, so the list's card stands out from the page in either appearance.
-        .background(Color(uiColor: .systemGroupedBackground))
-        #endif
         .navigationTitle("Library")
         #if os(tvOS)
         .toolbar(.hidden, for: .navigationBar)  // the tab bar already says where you are
@@ -985,7 +1023,7 @@ struct LibraryView: View {
     #endif
 
     #if os(tvOS)
-    private var rowBadgeFont: Font { .system(size: 24, weight: .bold) }
+    private var rowBadgeFont: Font { .caption2.weight(.bold) }
     #else
     private var rowBadgeFont: Font { .system(size: 11, weight: .bold) }
     #endif
@@ -1038,7 +1076,7 @@ struct LibraryView: View {
     @State private var tilesAcross = 2
 
     #if os(iOS)
-    private static let rowsBackground = Color(uiColor: .secondarySystemGroupedBackground)
+    private static let rowsBackground = Color(uiColor: .secondarySystemBackground)
     #else
     private static let rowsBackground = Color.primary.opacity(0.06)
     #endif
@@ -1134,7 +1172,7 @@ struct LibraryView: View {
             }
             Spacer()
             #if !os(tvOS)
-            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+            Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
             #endif
         }
         .contentShape(Rectangle())

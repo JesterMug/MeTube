@@ -64,6 +64,8 @@ struct SettingsWindow: View {
 
     var body: some View {
         SettingsView()
+            // (Its lists are the profile's: made anew when another is chosen.)
+            .id(ProfileState.shared.currentId)
             .environment(appState)
             // (With every other window closed, there's nowhere else to say it.)
             .alert(item: Binding(get: { AppState.front == nil ? appState.alert : nil }, set: { appState.alert = $0 })) { alert in
@@ -97,6 +99,97 @@ struct LibraryCommands: Commands {
             Button("Back Up Library…") { window?.chooseBackupDestination() }
             Button("Restore from Backup…") { window?.chooseBackupToRestore() }
         }
+    }
+}
+#endif
+
+#if os(iOS)
+/// The iPad's menu bar (and the keys of a keyboard on iPhone or iPad): they act on the window in front.
+struct LibraryCommands: Commands {
+    private var window: AppState? { AppState.front }
+
+    var body: some Commands {
+        CommandGroup(replacing: .appSettings) {
+            Button("Settings…", systemImage: "gearshape") { window?.open(.settings) }
+                .keyboardShortcut(",")
+        }
+        CommandGroup(after: .newItem) {
+            Button("New Playlist…", systemImage: "plus") { window?.requestNewPlaylist(adding: nil) }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
+        }
+        CommandMenu("Go") {
+            Button("Home", systemImage: "play.square.stack") { window?.goTo(.feed) }
+                .keyboardShortcut("1")
+            Button("Library", systemImage: "books.vertical") { window?.goTo(.library) }
+                .keyboardShortcut("2")
+            Button("Channels", systemImage: "person.2") { window?.goTo(.channels) }
+                .keyboardShortcut("3")
+            Button("Search", systemImage: "magnifyingglass") { window?.goTo(.search) }
+                .keyboardShortcut("4")
+            Divider()
+            Button("Watch Later", systemImage: "clock") { window?.open(.playlist(Playlist.watchLaterId)) }
+            Button("History", systemImage: "clock.arrow.circlepath") { window?.open(.history) }
+            Button("Downloads", systemImage: "arrow.down.circle") { window?.open(.downloads) }
+            Divider()
+            Button("Go To…", systemImage: "arrow.right.circle") { window?.showPalette = true }
+                .keyboardShortcut("k")
+            Button("Refresh", systemImage: "arrow.clockwise") { window?.requestFeedRefresh() }
+                .keyboardShortcut("r")
+        }
+    }
+}
+#endif
+
+#if !os(tvOS)
+/// The Playback menu, on Mac and iPad. Single-key shortcuts (Space, J/K/L, arrows) work on the watch page
+/// itself; menu items use modifiers so they never steal keys from the search field.
+struct PlaybackCommands: Commands {
+    var body: some Commands {
+        CommandMenu("Playback") {
+            PlaybackMenuItems()
+        }
+    }
+}
+
+/// (A view, so the items follow whether there's a video.)
+private struct PlaybackMenuItems: View {
+    var body: some View {
+        Group {
+            Button("Play/Pause") { NowPlaying.shared.playing?.togglePlayPause() }
+                .keyboardShortcut("k", modifiers: [.command, .option])
+            Divider()
+            Button("Back 10 Seconds") { NowPlaying.shared.playing?.skip(by: -10) }
+                .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
+            Button("Forward 10 Seconds") { NowPlaying.shared.playing?.skip(by: 10) }
+                .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
+            Button("Previous Chapter") { PlaybackSession.current?.previousChapter() }
+                .keyboardShortcut("[", modifiers: [.command, .option])
+            Button("Next Chapter") { PlaybackSession.current?.nextChapter() }
+                .keyboardShortcut("]", modifiers: [.command, .option])
+            Divider()
+            #if os(macOS)
+            Button("Theatre Mode") { PlaybackSession.current?.perform(.theatre) }
+                .keyboardShortcut("t", modifiers: [.command, .option])
+            #endif
+            Button("Full Screen") { PlaybackSession.current?.perform(.fullScreen) }
+                .keyboardShortcut("f", modifiers: [.command, .control])
+            Button("Picture in Picture") {
+                if let embedded = NowPlaying.shared.playing as? EmbeddedPlayback { embedded.togglePictureInPicture() } else { PlaybackSession.current?.perform(.pictureInPicture) }
+            }
+            .keyboardShortcut("i", modifiers: [.command, .option])
+            Button("Captions") { PlaybackSession.current?.toggleCaptions() }
+            Button("Mute") { NowPlaying.shared.playing?.toggleMute() }
+                .keyboardShortcut("m", modifiers: [.command, .option])
+            Divider()
+            Button("Faster") { PlaybackSession.current?.changeSpeed(by: 1) }
+                .keyboardShortcut(".", modifiers: [.command, .option])
+            Button("Slower") { PlaybackSession.current?.changeSpeed(by: -1) }
+                .keyboardShortcut(",", modifiers: [.command, .option])
+            Divider()
+            Button("Keyboard Shortcuts") { PlaybackSession.current?.perform(.help) }
+                .keyboardShortcut("/", modifiers: [.command])
+        }
+        .disabled(NowPlaying.shared.model == nil)
     }
 }
 #endif

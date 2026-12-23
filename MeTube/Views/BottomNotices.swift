@@ -49,6 +49,8 @@ struct BottomNotices: View {
     /// (At the foot because the top is where every page's title and buttons are.)
     private var clearance: CGFloat {
         let playing = NowPlaying.shared.showsMiniPlayer
+        // Above History's Select All and Remove, which take the place of the tab bar and the mini player.
+        if NowPlaying.shared.isTuckedAway { return 72 }
         #if os(iOS)
         // iPhone's tab bar is at the foot. An iPad's is at the top, unless its window is narrow.
         return (sizeClass == .compact && !tabsAtSide ? 62 : 14) + (playing ? 64 : 0) + videoLift
@@ -160,7 +162,8 @@ struct OfflinePill: View {
                     #if os(tvOS)
                     .font(.headline)
                     .padding(.horizontal, 32)
-                    .frame(height: 64)
+                    .padding(.vertical, 8)
+                    .frame(minHeight: 64)
                     #else
                     .font(.subheadline.weight(.semibold))
                     .padding(.horizontal, 16)
@@ -189,7 +192,8 @@ struct DoneNotice: View {
                 Label(notice, systemImage: "checkmark.circle.fill")
                     .font(.headline)
                     .padding(.horizontal, 32)
-                    .frame(height: 72)
+                    .padding(.vertical, 12)
+                    .frame(minHeight: 72)
                     .glassEffect(.regular, in: .capsule)
                     .arrivesAsNotice()
             }

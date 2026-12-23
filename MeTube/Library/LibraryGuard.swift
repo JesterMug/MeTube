@@ -39,8 +39,13 @@ enum LibraryGuard {
         #if !os(tvOS)
         let last = UserDefaults.standard.double(forKey: backedUpKey)
         guard now.timeIntervalSince1970 - last > 20 * 3600 else { return }
+        // (A library that's only for now, or has nothing in it yet, isn't worth a place: a week of those
+        // would push out every good backup there is.)
+        if case .temporary = LibraryStore.openProblem { return }
         do {
-            let data = try await LibraryMaintenance.background().makeBackup()
+            let maintenance = await LibraryMaintenance.background()
+            guard await maintenance.hasAnythingToKeep() else { return }
+            let data = try await maintenance.makeBackup()
             try await Task.detached(priority: .utility) {
                 let packed = try (data as NSData).compressed(using: .lzfse) as Data
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -152,7 +157,8 @@ enum LibraryGuard {
         } else if waiting.isEmpty {
             Log.sync.info("iCloud check-up: iCloud has everything")
         }
-        return CheckUp(resent: report.resent, waiting: waiting.count)
+        report.waiting = waiting.count
+        return report
     }
 
     /// Something was seen missing and an import has worked since: looked at again now, not tomorrow.

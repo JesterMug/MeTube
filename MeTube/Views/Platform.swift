@@ -74,6 +74,7 @@ extension View {
             .environment(\.pageRoute, route)
             .modifier(MacMiniPlayer(route: route))
             .besideFloatingSidebar()
+            .modifier(KeepsWindowHistory())
             #endif
         }
     }
@@ -87,6 +88,7 @@ private struct ReloadsOnRequest: ViewModifier {
     @State private var onScreen = false
     #if os(macOS)
     @Environment(\.pageRoute) private var route
+    @Environment(\.windowHistory) private var windowHistory
     #endif
 
     func body(content: Content) -> some View {
@@ -99,7 +101,7 @@ private struct ReloadsOnRequest: ViewModifier {
     private var isCovered: Bool {
         #if os(macOS)
         // (A page opened over another doesn't make it disappear.)
-        guard let history = WindowHistory.current else { return false }
+        guard let history = windowHistory ?? WindowHistory.current else { return false }
         return history.front != route
         #else
         false
@@ -232,10 +234,12 @@ struct TVActionButtonStyle: ButtonStyle {
 private struct PlateShape: ViewModifier {
     let compact: Bool
     let round: Bool
+    /// With its symbol, which follows the text size.
+    @ScaledMetric(relativeTo: .headline) private var circle: CGFloat = 74
 
     func body(content: Content) -> some View {
         if round {
-            content.labelStyle(.iconOnly).frame(width: 74, height: 74)
+            content.labelStyle(.iconOnly).frame(width: circle, height: circle)
         } else {
             content.padding(.horizontal, compact ? 28 : 36).padding(.vertical, compact ? 12 : 18)
         }
@@ -325,8 +329,31 @@ extension Color {
     /// The app's accent (selected tabs, progress, prominent actions): the colour of the profile
     /// showing. Read in a view's body, so a view follows the profile's colour as it changes.
     @MainActor static var metubeRed: Color { ProfileState.shared.accent }
+    /// The accent behind white words: a prominent button, a picked row.
+    @MainActor static var accentFill: Color { ProfileState.shared.deepAccent }
     /// SponsorBlock segments on the scrubber.
     static let sponsorGreen = Color(red: 0.19, green: 0.82, blue: 0.35)
+}
+
+/// The accent as small words or a small symbol: deeper on a light page and lighter on a dark one, so they
+/// can be read (4.5 to 1).
+struct AccentWords: ShapeStyle {
+    let onLight: Color, onDark: Color
+    func resolve(in environment: EnvironmentValues) -> Color { environment.colorScheme == .dark ? onDark : onLight }
+}
+
+extension ShapeStyle where Self == AccentWords {
+    @MainActor static var accentWords: AccentWords {
+        let index = ProfileState.shared.shownIndex
+        return AccentWords(onLight: Profiles.wordsOnLight[index], onDark: Profiles.wordsOnDark[index])
+    }
+}
+
+extension View {
+    /// Play, first and solid, beside Shuffle and the rest, which are quiet.
+    func leadsPlayRow() -> some View {
+        buttonStyle(.borderedProminent).tint(.accentFill).foregroundStyle(.white)
+    }
 }
 
 extension ButtonRole {
@@ -371,9 +398,61 @@ enum Layout {
     static let sectionSpacing: CGFloat = 44
     static let thumbnailRadius: CGFloat = 18
     #endif
+    /// A page's side margins, beyond the screen's own. Apple TV's safe area is a margin already (Home, whose
+    /// hero runs to the edges, has `pagePadding` in its place).
+    #if os(tvOS)
+    static let sidePadding: CGFloat = 0
+    #else
+    static let sidePadding = pagePadding
+    #endif
+    /// The quiet cards words and controls sit on, and the pictures in a list's rows.
+    static let cardRadius: CGFloat = 18
+    #if os(tvOS)
+    static let rowPictureRadius: CGFloat = 12
+    #else
+    static let rowPictureRadius: CGFloat = 10
+    #endif
     /// Comfortable reading width for descriptions and comments.
     static let readableWidth: CGFloat = 820
+
+    /// The narrowest a video's card gets in a grid. Apple TV's cards are wider, so fewer across, at the
+    /// accessibility text sizes: two words to a line is no way to read a title.
+    static func gridMinimum(for size: DynamicTypeSize) -> CGFloat {
+        #if os(tvOS)
+        size.isAccessibilitySize ? 500 : gridMinimum
+        #else
+        gridMinimum
+        #endif
+    }
 }
+
+#if os(tvOS)
+/// Words in a size of the app's own that still follow Apple TV's Text Size setting, as the system's text
+/// styles do. `most` is the most they grow, where there's only so much room.
+private struct ScaledTVFont: ViewModifier {
+    @ScaledMetric private var scale: CGFloat
+    let size: CGFloat
+    let weight: Font.Weight
+    let most: CGFloat
+
+    init(size: CGFloat, weight: Font.Weight, style: Font.TextStyle, most: CGFloat) {
+        _scale = ScaledMetric(wrappedValue: 1, relativeTo: style)
+        self.size = size
+        self.weight = weight
+        self.most = most
+    }
+
+    func body(content: Content) -> some View {
+        content.font(.system(size: size * min(scale, most), weight: weight))
+    }
+}
+
+extension View {
+    func tvFont(_ size: CGFloat, weight: Font.Weight = .regular, like style: Font.TextStyle = .body, most: CGFloat = 2) -> some View {
+        modifier(ScaledTVFont(size: size, weight: weight, style: style, most: most))
+    }
+}
+#endif
 
 /// Apple TV plays through the system player (HIG: tvOS playback); Mac and iPhone use `GlassPlayer`.
 #if os(tvOS)
@@ -902,9 +981,10 @@ extension ShapeStyle where Self == Color {
     static var muted: Color { Color.white.opacity(0.8) }
 }
 #else
-extension ShapeStyle where Self == HierarchicalShapeStyle {
-    /// Secondary text (the system's own on Mac and iPhone).
-    static var muted: HierarchicalShapeStyle { .secondary }
+extension ShapeStyle where Self == Color {
+    /// Secondary text. A shade firmer than the system's grey, which is hard to read over a page tinted by its
+    /// video's or playlist's picture.
+    static var muted: Color { Color.primary.opacity(0.64) }
 }
 #endif
 
@@ -964,8 +1044,19 @@ extension ButtonStyle where Self == PressableButtonStyle {
 extension View {
     /// The title of a tab's own page: large, on the leading side, in the navigation bar itself, on the
     /// same row as its buttons, rather than in a band of its own below them.
-    func tabPageTitle() -> some View {
-        toolbarTitleDisplayMode(.inlineLarge)
+    func tabPageTitle(hasSearch: Bool = false) -> some View {
+        modifier(TabPageTitle(hasSearch: hasSearch))
+    }
+}
+
+private struct TabPageTitle: ViewModifier {
+    let hasSearch: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    func body(content: Content) -> some View {
+        // (At the accessibility text sizes iOS leaves a search field under this title blank until the page
+        // is first scrolled: there the title has its own row.)
+        content.toolbarTitleDisplayMode(hasSearch && typeSize.isAccessibilitySize ? .large : .inlineLarge)
     }
 }
 #endif
@@ -975,10 +1066,10 @@ extension View {
     /// is given); on Apple TV a plate that reads clearly focused or not (see `TVActionButtonStyle`).
     @ViewBuilder func actionButtonStyle(prominent tint: Color? = nil) -> some View {
         #if os(tvOS)
-        buttonStyle(TVActionButtonStyle(fill: tint))
+        buttonStyle(TVActionButtonStyle(fill: tint == .metubeRed ? .accentFill : tint))
         #else
         if let tint {
-            buttonStyle(.glassProminent).tint(tint)
+            buttonStyle(.glassProminent).tint(tint == .metubeRed ? .accentFill : tint)
         } else {
             buttonStyle(.glass)
         }
@@ -1094,7 +1185,8 @@ struct TVSidebarBackHook: UIViewRepresentable {
             var view: UIView? = focused
             while let current = view {
                 let frame = current.convert(current.bounds, to: window)
-                if current is UIScrollView, frame.minX < window.bounds.width * 0.05, frame.width < window.bounds.width * 0.25,
+                // (A quarter of the screen across; wider with large text.)
+                if current is UIScrollView, frame.minX < window.bounds.width * 0.05, frame.width < window.bounds.width * 0.4,
                    frame.height > window.bounds.height * 0.5 { return current }
                 view = current.superview
             }
@@ -1124,6 +1216,20 @@ struct TVSidebarBackHook: UIViewRepresentable {
 extension EnvironmentValues {
     /// The page this is on, as the window's stack has it (nil for a sidebar choice's own page).
     @Entry var pageRoute: Route?
+    /// The window this page was opened in, as its pages and Back and Forward are kept.
+    @Entry var windowHistory: WindowHistory?
+}
+
+/// Pages opened in a window's stack don't always get what the window sets for them. They're opened in the
+/// window in front, so its history is theirs from then on, whichever window is in front later.
+struct KeepsWindowHistory: ViewModifier {
+    @State private var home: WindowHistory?
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.windowHistory, home ?? WindowHistory.current)
+            .onAppear { if home == nil { home = WindowHistory.current } }
+    }
 }
 #endif
 
@@ -1135,7 +1241,8 @@ private struct PageShowing: ViewModifier {
     @State private var told = false
     #if os(macOS)
     @Environment(\.pageRoute) private var route
-    private var isCovered: Bool { WindowHistory.current.map { $0.front != route } ?? false }
+    @Environment(\.windowHistory) private var windowHistory
+    private var isCovered: Bool { (windowHistory ?? WindowHistory.current).map { $0.front != route } ?? false }
     #else
     private var isCovered: Bool { false }
     #endif
@@ -1218,6 +1325,36 @@ extension View {
                 .padding(1)
                 .accessibilityHidden(true)
         }
+    }
+
+    #if os(tvOS)
+    /// A list starts a little below the page's name, which floats over the top left corner.
+    func clearOfPageName() -> some View { contentMargins(.top, 40, for: .scrollContent) }
+    #endif
+
+    /// On Apple TV, a row with buttons at only one end is reached from anywhere above or below it.
+    /// Without this, focus only moves straight up or down, and stops where there's no button in line.
+    @ViewBuilder func reachableRow() -> some View {
+        #if os(tvOS)
+        frame(maxWidth: .infinity, alignment: .leading).focusSection()
+        #else
+        self
+        #endif
+    }
+
+    /// A section's title on a page, the same on every page.
+    func sectionTitle() -> some View {
+        font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
+    }
+
+    /// A title within a section, or in a narrow column.
+    func subsectionTitle() -> some View {
+        font(.title3.weight(.bold)).accessibilityAddTraits(.isHeader)
+    }
+
+    /// The quiet surface that groups a few words or controls on a page.
+    func quietCard(cornerRadius: CGFloat = Layout.cardRadius) -> some View {
+        background(.fill.quaternary, in: .rect(cornerRadius: cornerRadius, style: .continuous))
     }
 
     func collapsesInPlace(isOpen: Bool) -> some View { modifier(CollapsesInPlace(isOpen: isOpen)) }

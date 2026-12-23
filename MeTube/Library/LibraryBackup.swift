@@ -100,6 +100,8 @@ struct LibraryBackup: Sendable {
         var added: [(noun: BackupNoun, count: Int)] = []
         var updated = 0
         var restoredSettings = false
+        /// Shared playlists not here, that iCloud couldn't be asked about.
+        var sharedLeftOut = 0
 
         var summary: String {
             let listed = added.filter { $0.count > 0 }.map { counted($0.count, $0.noun.one, $0.noun.many) }
@@ -107,6 +109,9 @@ struct LibraryBackup: Sendable {
                                         : "Added \(listed.formatted(.list(type: .and)))."]
             if updated > 0 { lines.append("Brought \(counted(updated, "item")) up to date from the backup.") }
             if restoredSettings { lines.append("Settings were restored too.") }
+            if sharedLeftOut > 0 {
+                lines.append("\(counted(sharedLeftOut, "shared playlist")) couldn't be checked with iCloud. Restore again when you're online to bring back any that are gone.")
+            }
             return lines.joined(separator: "\n\n")
         }
     }
@@ -513,7 +518,8 @@ extension Playlist: Backupable {
         guard LibraryBackup.isLater(backup.updatedAt, than: updatedAt) else { return false }
         name = backup.name
         details = backup.details
-        cover = backup.cover
+        // (A copy from before playlists had pictures of their own says nothing of one.)
+        cover = backup.cover ?? cover
         updatedAt = backup.updatedAt
         return true
     }
@@ -694,6 +700,17 @@ extension LibraryMaintenance {
         return try LibraryBackup.encoder().encode(backup)
     }
 
+    /// Whether there's a library to back up at all.
+    func hasAnythingToKeep() -> Bool {
+        func any<M: PersistentModel>(_ type: M.Type) -> Bool {
+            var descriptor = FetchDescriptor<M>()
+            descriptor.fetchLimit = 1
+            return ((try? modelContext.fetchCount(descriptor)) ?? 1) > 0
+        }
+        return any(Subscription.self) || any(WatchRecord.self) || any(PlaylistItem.self) || any(WatchSession.self)
+            || any(ChannelGroup.self) || !SharedPlaylists.savedCopy().isEmpty
+    }
+
     /// Shared playlists from a backup that this iCloud account no longer has (deleted, left, or a new
     /// account): each made again as your own playlist, with its name, description, cover and videos, so
     /// nothing in the backup is lost. One still there isn't copied. Returns how many were made.
@@ -722,7 +739,8 @@ extension LibraryMaintenance {
     }
 
     /// Merges a backup into the library. Its settings are returned for the caller to apply.
-    func restore(_ data: Data) throws -> (result: LibraryBackup.Result, preferences: [String: LibraryBackup.Preference]) {
+    /// `copiesShared`: shared playlists that aren't here are known to be gone, and come back as copies.
+    func restore(_ data: Data, copiesShared: Bool = true) throws -> (result: LibraryBackup.Result, preferences: [String: LibraryBackup.Preference]) {
         let backup: LibraryBackup
         do {
             backup = try LibraryBackup.decoder().decode(LibraryBackup.self, from: data)
@@ -746,7 +764,12 @@ extension LibraryMaintenance {
                 }
             }
             backup.learned?.restore()
-            let sharedBack = restoreShared(backup.learned?.sharedPlaylists ?? [])
+            let shared = backup.learned?.sharedPlaylists ?? []
+            let sharedBack = copiesShared ? restoreShared(shared) : 0
+            if !copiesShared {
+                let here = Set(SharedPlaylists.savedCopy().map(\.id))
+                result.sharedLeftOut = shared.count { !here.contains($0.id) }
+            }
             if sharedBack > 0 { result.added.append((BackupNoun("shared playlist"), sharedBack)) }
             for section in backup.sections {
                 let section = (section as? BackupRecords<RecapNote>).map { $0.withoutErased() } ?? section

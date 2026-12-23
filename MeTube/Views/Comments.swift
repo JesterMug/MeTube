@@ -300,8 +300,8 @@ struct ExpandableText: View {
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
                 }
             if expanded || isTruncated {
-                Button(expanded ? "Show less" : "Read more") {
-                    withAnimation(.smooth) { expanded.toggle() }
+                Button { withAnimation(.smooth) { expanded.toggle() } } label: {
+                    Text(expanded ? "Show less" : "Read more").contentShape(Rectangle().inset(by: -12))
                 }
                 .buttonStyle(.borderless)
                 .font(.subheadline.weight(.semibold))
@@ -374,7 +374,7 @@ private struct CommentThreadView: View {
             if thread.isExpanded { Task { await thread.loadFirst() } }
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: "chevron.right")
+                Image(systemName: "chevron.forward")
                     .font(.caption.weight(.bold))
                     .rotationEffect(.degrees(thread.isExpanded ? 90 : 0))
                 Text(thread.isExpanded ? "Hide replies" : (comment.repliesLabel ?? "Replies"))
@@ -418,6 +418,7 @@ private struct CommentThreadView: View {
                     Label("Show more replies", systemImage: "arrow.turn.down.right")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.tint)
+                        .contentShape(Rectangle().inset(by: -12))
                 }
                 .buttonStyle(.borderless)
             }
@@ -620,7 +621,7 @@ struct CommentsPreview: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         // Content layer: a quiet fill, not glass (HIG: Materials), matching DescriptionBox.
-        .background(.quaternary.opacity(0.55), in: .rect(cornerRadius: 18, style: .continuous))
+        .quietCard()
         .contentShape(.rect(cornerRadius: 18, style: .continuous))
         .animation(.smooth, value: first?.id)
     }
@@ -702,6 +703,7 @@ struct TVCommentsShelf: View {
                             ProgressView().frame(width: 200, height: 260)
                         } else if feed.moreFailed {
                             Button("Couldn't load more. Try Again") { Task { await feed.loadMore(retry: true) } }
+                                .actionButtonStyle()
                                 .frame(height: 260)
                         }
                     }
@@ -712,6 +714,7 @@ struct TVCommentsShelf: View {
                 Text("Comments are turned off for this video.").foregroundStyle(.muted)
             } else if feed?.failed == true {
                 Button("Comments couldn't be loaded. Try Again") { Task { await feed?.loadMore(retry: true) } }
+                    .actionButtonStyle()
             } else if feed?.loaded == true && feed?.isLoading == false {
                 Text("No comments yet.").foregroundStyle(.muted)
             } else {
@@ -728,6 +731,9 @@ struct TVCommentsShelf: View {
 private struct TVCommentCard: View {
     let comment: Comment
     var height: CGFloat = 300
+    /// The card grows with its words (in the player there's only the panel's height for it).
+    @ScaledMetric(relativeTo: .callout) private var textScale: CGFloat = 1
+    private var isInPlayer: Bool { height < 300 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -738,7 +744,7 @@ private struct TVCommentCard: View {
             if !comment.text.isEmpty {
                 Text(comment.text)
                     .font(.callout)
-                    .lineLimit(comment.image == nil ? (height < 300 ? 3 : 4) : 1)
+                    .lineLimit(comment.image == nil ? (isInPlayer ? 3 : 4) : 1)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .topLeading)
             }
@@ -756,11 +762,12 @@ private struct TVCommentCard: View {
             .foregroundStyle(.muted)
         }
         .padding(28)
-        .frame(width: 560, height: height, alignment: .topLeading)
+        .frame(width: isInPlayer ? 560 : 560 * min(textScale, 1.8), height: isInPlayer ? height : height * textScale, alignment: .topLeading)
         // A dark frosted backing, so the text reads over a bright, moving video as well as on a page.
         .background(.black.opacity(0.45))
         .background(.ultraThinMaterial)
         .environment(\.colorScheme, .dark)
+        .dynamicTypeSize(...(isInPlayer ? DynamicTypeSize.large : .accessibility5))
     }
 }
 
@@ -786,9 +793,11 @@ private struct TVCommentDetail: View {
                         ProgressView().frame(maxWidth: .infinity)
                     } else if thread.failed {
                         Button("Try Again") { Task { await thread.retry() } }
+                            .actionButtonStyle()
                             .padding(.leading, 96)
                     } else if thread.next != nil {
                         Button("Show More Replies") { Task { await thread.loadMore() } }
+                            .actionButtonStyle()
                             .padding(.leading, 96)
                     }
                 }

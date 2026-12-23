@@ -13,7 +13,7 @@ struct ChannelResultGrid: View {
 
     var body: some View {
         let followed = Set(subscriptions.map(\.channelId))
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: Self.minimum), spacing: Layout.gridSpacing, alignment: .top)],
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: narrowest), spacing: Layout.gridSpacing, alignment: .top)],
                   alignment: .leading, spacing: Self.rowSpacing) {
             ForEach(channels) { channel in
                 NavigationLink(value: Route.channel(id: channel.id, name: channel.name)) {
@@ -35,10 +35,10 @@ struct ChannelResultGrid: View {
         #if os(tvOS)
         VStack(spacing: 12) {
             AvatarView(url: channel.avatar, name: channel.name, size: 160)
-            Text(channel.name).font(.system(size: 26, weight: .semibold)).lineLimit(1)
-            Text(detail(channel, subscribed: subscribed)).font(.system(size: 22)).foregroundStyle(.muted).lineLimit(1)
+            Text(channel.name).tvFont(26, weight: .semibold, like: .caption).lineLimit(1)
+            Text(detail(channel, subscribed: subscribed)).tvFont(22, like: .caption2).foregroundStyle(.muted).lineLimit(1)
         }
-        .frame(width: 250)
+        .frame(width: narrowest - 10)
         #else
         HStack(spacing: 14) {
             AvatarView(url: channel.avatar, name: channel.name, size: Self.avatarSize)
@@ -61,14 +61,15 @@ struct ChannelResultGrid: View {
     }
 
     #if os(tvOS)
-    private static let minimum: CGFloat = 260
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private var narrowest: CGFloat { typeSize.isAccessibilitySize ? 400 : 260 }
     private static let rowSpacing: CGFloat = 56
     #elseif os(iOS)
-    private static let minimum: CGFloat = 300
+    private let narrowest: CGFloat = 300
     private static let rowSpacing: CGFloat = 12
     private static let avatarSize: CGFloat = 56
     #else
-    private static let minimum: CGFloat = 280
+    private let narrowest: CGFloat = 280
     private static let rowSpacing: CGFloat = 14
     private static let avatarSize: CGFloat = 52
     #endif
@@ -81,9 +82,10 @@ struct ChannelResultGrid: View {
 struct PlaylistResultGrid: View {
     let playlists: [PlaylistResult]
     var onReachEnd: (() -> Void)? = nil
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: Layout.gridMinimum), spacing: Self.spacing, alignment: .top)],
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: Layout.gridMinimum(for: typeSize)), spacing: Self.spacing, alignment: .top)],
                   alignment: .leading, spacing: Self.spacing * 1.4) {
             ForEach(playlists) { list in
                 card(list)
@@ -188,9 +190,13 @@ struct YouTubePlaylistView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: Layout.sectionSpacing / 2) {
                         header(playlist)
+                        if playlist.videos.isEmpty {
+                            ContentUnavailableView("No Videos", systemImage: "play.square.stack", description: Text("This playlist is empty, or its videos are private."))
+                                .frame(maxWidth: .infinity, minHeight: 240)
+                        }
                         VideoGrid(videos: playlist.videos)
                     }
-                    .padding(Layout.pagePadding)
+                    .padding(.horizontal, Layout.sidePadding).padding(.vertical, Layout.pagePadding)
                 }
             } else if let errorMessage {
                 ContentUnavailableView {
@@ -249,6 +255,7 @@ struct YouTubePlaylistView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .reachableRow()
     }
 
     private func load() async {

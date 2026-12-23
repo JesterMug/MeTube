@@ -50,11 +50,9 @@ struct SettingsView: View {
             EngineSection()
         }
         .formStyle(.grouped)
+        .clearOfPageName()
         .navigationTitle("Settings")
         .toolbar(.hidden, for: .navigationBar)  // the sidebar's pill already says where you are
-        // A focused row turns white: buttons take the text colour (dark there), not the app's white tint,
-        // which left their words invisible.
-        .tint(Color.primary)
         #endif
     }
 
@@ -841,12 +839,13 @@ struct ChoiceSetting<Selection: Hashable, Choices: View>: View {
             Picker(title, selection: $selection, content: choices)
                 .pickerStyle(.inline)
         } label: {
-            LabeledContent(title, value: value)
+            // (A menu's own margin is wider than a row's: in line with the rows around it.)
+            LabeledContent(title, value: value).padding(.leading, -10)
         }
         // The menu is the row, rather than a button inside one.
         .listRowBackground(Color.clear)
         .listRowInsets(EdgeInsets())
-        // The system's own colours: the form's text-coloured tint left a focused row's words white on white.
+        // The system's own colours: with a tint, a focused row's words stayed white on white.
         .tint(nil)
         #else
         Picker(title, selection: $selection, content: choices)

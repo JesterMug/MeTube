@@ -782,8 +782,88 @@ extension EngineCheck {
                 UserDefaults.standard.set(refusedBefore, forKey: "captions.refusedUntil")
                 UserDefaults.standard.removeObject(forKey: "captions.caughtUp")
                 let deep = NSError(domain: "a", code: 1, userInfo: [NSUnderlyingErrorKey: NSError(domain: "CoreMediaErrorDomain", code: -16845)])
+                expect("streams: waited for less when its requests keep failing",
+                       [StreamWatch.patience(refused: false, faults: 0), StreamWatch.patience(refused: false, faults: 1), StreamWatch.patience(refused: false, faults: 3), StreamWatch.patience(refused: true, faults: 0)], [9.0, 9.0, 3.0, 2.0])
+                expect("streams: a dropped request is a fault, a refused one isn't", [-1005, -15628, 503, 403, 0].map(StreamWatch.isFault), [true, true, true, false, false])
                 expect("streams: busy, refused and failed are told apart", [StreamWatch.Trouble.of(deep), .of(NSError(domain: "b", code: -12660)), .of(NSError(domain: "c", code: 5))].map(\.rawValue),
                        ["busy", "refused", "failed"])
+                // A stream that keeps going wrong: fetched again while that can help, and only then given up on.
+                func recover(_ troubles: [(StreamWatch.Trouble, Double)], full: Bool = true, length: Int? = 1000) -> [String] {
+                    var recovery = StreamRecovery()
+                    return troubles.enumerated().map { index, what in
+                        switch recovery.step(for: what.0, at: what.1, length: length, isFull: full, now: t1 + Double(index) * 12) {
+                        case .again(let wait, let plain): "again \(Int(wait))" + (plain ? " plain" : "")
+                        case .nextRoute: "next"
+                        case .finish: "finish"
+                        }
+                    }
+                }
+                expect("streams: refused at one place, three more goes and then another way", recover([(.refused, 60), (.refused, 63), (.refused, 65), (.refused, 65)]), ["again 0", "again 2", "again 6", "next"])
+                expect("streams: a slow connection isn't taken for a refusal", recover([(.stuck, 60), (.stuck, 60), (.stuck, 61), (.stuck, 61)]), ["again 0", "again 3", "again 8", "next"])
+                expect("streams: carrying on further each time is never given up on", recover([(.refused, 60), (.refused, 400), (.refused, 700)]), ["again 0", "again 0", "again 0"])
+                expect("streams: a format that won't play, offered in H.264 alone", recover([(.failed, 55), (.failed, 55), (.failed, 55), (.failed, 55)]), ["again 0", "again 2 plain", "again 6 plain", "next"])
+                expect("streams: cut off twice near the end is the end", recover([(.cutOff, 950), (.cutOff, 951)]), ["again 0", "finish"])
+                expect("streams: too many requests, longer between each", recover([(.busy, 9), (.busy, 9), (.busy, 9), (.busy, 9), (.busy, 9)]), ["again 8", "again 20", "again 45", "again 90", "next"])
+                expect("streams: a route that stops part way gets one more go", recover([(.refused, 60), (.refused, 61)], full: false), ["again 0", "next"])
+                // The engine's troubles, told apart.
+                let dropped = EngineTrouble.marked(URLError(.timedOut))
+                expect("engine: a dropped connection is known for one, in any language",
+                       [EngineTrouble.connection(in: "Error: " + dropped)?.code == .timedOut, EngineTrouble.connection(in: "[net -1100] no file") == nil, EngineTrouble.connection(in: "no HLS manifest") == nil], [true, true, true])
+                expect("engine: asked again after a hiccup, never after a no",
+                       ["hls: " + dropped, "hls: no HLS manifest", "hls: Request to x failed with status code 503", "hls: Request to x failed with status code 429",
+                        "hls: Sign in to confirm you're not a bot", "hls: This video is not available", "ios: no HLS manifest"].map { EngineTrouble.missedFullStreams([$0]) },
+                       [true, true, true, false, false, false, false])
+                expect("playback: a connection's trouble is said as that, and never goes to YouTube's player",
+                       [PlaybackProblem(URLError(.timedOut), afterStreamFailure: false), PlaybackProblem(URLError(.networkConnectionLost), afterStreamFailure: true)].map(\.triesYouTubePlayer), [false, false])
+                // Asked too much: the background rests, longer each time it's refused again.
+                let rest1 = EngineRest.next(after: nil, now: t1), rest2 = EngineRest.next(after: rest1, now: t1 + 60)
+                let rest3 = EngineRest.next(after: rest1, now: t1 + 1000), rest4 = EngineRest.next(after: rest3, now: t1 + day)
+                expect("engine: rests after a refusal, longer after another", [rest1.length, rest2.length, rest3.length, rest4.length].map { Int($0 / 60) }, [15, 15, 30, 15])
+                let botCheck = Data(#"{"playabilityStatus":{"status":"LOGIN_REQUIRED","reason":"Sign in to confirm you’re not a bot"}}"#.utf8)
+                let fine = Data((#"{"playabilityStatus":{"status":"OK"}}"# + String(repeating: " ", count: 2000) + "not a bot").utf8)
+                expect("engine: the bot check is known among answers",
+                       [EngineRest.isRefusal(status: 200, path: "/youtubei/v1/player", body: botCheck), EngineRest.isRefusal(status: 200, path: "/youtubei/v1/player", body: fine),
+                        EngineRest.isRefusal(status: 200, path: "/youtubei/v1/search", body: botCheck), EngineRest.isRefusal(status: 429, path: "/x", body: Data())], [true, false, false, true])
+                expect("streams: H.264 alone, when there is any",
+                       [HLSSource.plainOnly("#EXT-X-STREAM-INF:CODECS=\"vp09\"\nhttps://a\n#EXT-X-STREAM-INF:CODECS=\"avc1\"\nhttps://b"), HLSSource.plainOnly("#EXT-X-STREAM-INF:CODECS=\"vp09\"\nhttps://a")],
+                       ["#EXT-X-STREAM-INF:CODECS=\"avc1\"\nhttps://b", "#EXT-X-STREAM-INF:CODECS=\"vp09\"\nhttps://a"])
+                // Every profile's colour takes white words, and stays itself where it already did.
+                let deepShades = Profiles.shades.map { $0.deepened() }
+                expect("colours: white reads on every profile's", deepShades.allSatisfy { $0.contrastWithWhite >= 3.4 }, true)
+                expect("colours: deepened only where needed", zip(deepShades, Profiles.shades).map { $0 == $1 }, Profiles.shades.map { $0.contrastWithWhite >= 3.4 })
+                var taking = TakingUp(place: 42)
+                expect("resume: the clock jumping to the piece's start isn't there yet",
+                       [(0.0, true), (42, true), (42, false), (36, true), (36.2, true), (36.2, false), (36.4, true)].contains { taking.isThere(at: $0.0, playing: $0.1) }, false)
+                expect("resume: there once it plays on from the place",
+                       [42.0, 42.25, 42.5].map { taking.isThere(at: $0, playing: true) }, [false, false, true])
+                var short = TakingUp(place: 42)
+                expect("resume: a stream that plays on short of it is let go on",
+                       (0..<8).map { short.isThere(at: 10 + Double($0) * 0.25, playing: true) }.last == true, true)
+                var openingAt = TakingUp(place: 42, slack: 12)
+                expect("resume: a video opening is there from the start of the piece",
+                       [36.0, 36.2, 36.4].map { openingAt.isThere(at: $0, playing: true) }, [false, false, true])
+                var quick = TakingUp(place: 42)
+                expect("resume: at double speed its longer steps count too",
+                       [42.0, 44, 46].contains { quick.isThere(at: $0, playing: true, rate: 2) }, true)
+                expect("colours: small words read on a light page and a dark one",
+                       Profiles.shades.allSatisfy { $0.deepened(to: 4.9).contrastWithWhite >= 4.9 && 21 / $0.lightened().contrastWithWhite >= 5.5 }, true)
+                expect("colours: contrast is worked out as WCAG does", [AccentShade(0, 0, 0), AccentShade(1, 1, 1)].map { Int($0.contrastWithWhite.rounded()) }, [21, 1])
+                // Downloads tidied once watched, a library worth backing up, and what a deleted playlist's videos leave.
+                let tidyBox = try ModelContainer(for: LibraryStore.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+                let tidyWorker = LibraryMaintenance(modelContainer: tidyBox)
+                let emptyKeeps = await tidyWorker.hasAnythingToKeep()
+                for (id, position, watched) in [("tidyDone", 595.0, t3), ("tidyBefore", 595.0, t1), ("tidyHalf", 200.0, t3)] {
+                    let record = WatchRecord(videoId: id, title: id, author: nil, channelId: nil, lengthSeconds: 600, position: position, lastWatched: watched)
+                    record.profileId = profile
+                    tidyBox.mainContext.insert(record)
+                }
+                try tidyBox.mainContext.save()
+                let fullKeeps = await tidyWorker.hasAnythingToKeep()
+                expect("backup: an empty library isn't one to keep", [emptyKeeps, fullKeeps], [false, true])
+                let tidied = await tidyWorker.finished(among: ["tidyDone": t2, "tidyBefore": t2, "tidyHalf": t2, "tidyUnknown": t2], profile: profile)
+                expect("downloads: only what was finished after it was downloaded is tidied", tidied.sorted(), ["tidyDone"])
+                let stillListed = await tidyWorker.keptVideos(among: ["tidyDone", "gone"], profile: profile)
+                expect("playlists: a video still in History keeps its place", stillListed.sorted(), ["tidyDone"])
                 // Audio only carries on along what's offered, past a video that isn't music, and ends anywhere else.
                 let carry = AudioOnlyCarry()
                 carry.began("song1")
@@ -1379,8 +1459,9 @@ extension EngineCheck {
                         WhatsNew.isDue(seen: "0.30.6"), WhatsNew.isDue(seen: "0.30.7"), WhatsNew.isDue(seen: "0.31.0"),
                         WhatsNew.isDue(seen: "0.40.0"), WhatsNew.isDue(seen: "0.41.0"), WhatsNew.isDue(seen: "0.42.1"), WhatsNew.isDue(seen: "0.43.0"),
                         WhatsNew.isDue(seen: "0.43.1"), WhatsNew.isDue(seen: "0.43.2"), WhatsNew.isDue(seen: "0.44.0"),
-                        WhatsNew.isDue(seen: "0.45.0"), WhatsNew.isDue(seen: "0.46.0"), WhatsNew.isDue(seen: "0.46.1"), WhatsNew.isDue(seen: "0.46.2")],
-                       [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, false])
+                        WhatsNew.isDue(seen: "0.45.0"), WhatsNew.isDue(seen: "0.46.0"), WhatsNew.isDue(seen: "0.46.1"), WhatsNew.isDue(seen: "0.46.2"),
+                        WhatsNew.isDue(seen: "0.46.3")],
+                       [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, false])
 
                 // Moving videos in a playlist by hand: the new order is the order of their dates.
                 func orderCheck(_ dates: [TimeInterval], moving: [String], at index: Int) -> [String] {

@@ -15,6 +15,8 @@ final class DeArrow {
     final class Entry {
         fileprivate(set) var title: String?
         fileprivate(set) var thumbnailTime: Double?
+        /// The question never got an answer (no connection, a slow one): worth asking again later.
+        @ObservationIgnored fileprivate var failedAt: Date?
     }
 
     private var entries: [String: Entry] = [:]
@@ -40,7 +42,14 @@ final class DeArrow {
     }
 
     private func entry(_ id: String) -> Entry {
-        if let entry = entries[id] { return entry }
+        if let entry = entries[id] {
+            if let failed = entry.failedAt, Date.now.timeIntervalSince(failed) > 60, Connection.isUp {
+                entry.failedAt = nil
+                queue.append(id)
+                Task { self.pump() }
+            }
+            return entry
+        }
         let entry = Entry()
         entries[id] = entry
         queue.append(id)
@@ -69,9 +78,12 @@ final class DeArrow {
 
     private func load(_ id: String) async {
         let digest = SHA256.hash(data: Data(id.utf8)).map { String(format: "%02x", $0) }.joined()
-        guard let url = URL(string: "https://sponsor.ajay.app/api/branding/\(digest.prefix(4))"),
-              let (data, response) = try? await session.data(from: url),
-              (response as? HTTPURLResponse)?.statusCode == 200,
+        guard let url = URL(string: "https://sponsor.ajay.app/api/branding/\(digest.prefix(4))") else { return }
+        guard let (data, response) = try? await session.data(from: url), (response as? HTTPURLResponse).map({ $0.statusCode < 500 }) == true else {
+            entries[id]?.failedAt = .now
+            return
+        }
+        guard (response as? HTTPURLResponse)?.statusCode == 200,
               let all = try? JSONDecoder().decode([String: Branding].self, from: data),
               let branding = all[id], let entry = entries[id] else { return }
         // The best-voted submission that isn't YouTube's own (negative votes have been voted down).

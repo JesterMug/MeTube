@@ -26,7 +26,7 @@ struct PersonalisationSection: View {
                 NavigationLink("What KoTube Knows") { TasteProfilePage() }
                 #else
                 Button { showing = true } label: {
-                    LabeledContent("What KoTube Knows") { Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary) }
+                    LabeledContent("What KoTube Knows") { Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary) }
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)

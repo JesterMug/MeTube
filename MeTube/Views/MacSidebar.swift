@@ -318,9 +318,10 @@ struct MacSplitView: View {
     private var detail: some View {
         NavigationStack(path: $feedPath) {
             // (The mini player, too, starts beside the floating sidebar.)
-            root.modifier(MacMiniPlayer(route: nil)).besideFloatingSidebar().withRoutes()
+            root.modifier(MacMiniPlayer(route: nil)).besideFloatingSidebar().environment(\.windowHistory, history).withRoutes()
         }
         .environment(history)
+        .environment(\.windowHistory, history)
         .onChange(of: selection) { if !history.isRevisiting { feedPath = [] } }
         .onChange(of: WindowHistory.Place(selection: selection, path: feedPath), initial: true) {
             history.note { WindowHistory.Place(selection: selection, path: feedPath) }
@@ -461,12 +462,15 @@ struct MacMiniPlayer: ViewModifier {
     /// The page's place in the window's stack (nil for a sidebar choice's own page).
     let route: Route?
 
-    private var isShown: Bool { NowPlaying.shared.showsMiniPlayer && WindowHistory.current?.front == route }
+    @Environment(\.windowHistory) private var windowHistory
+    private var history: WindowHistory? { windowHistory ?? WindowHistory.current }
+
+    private var isShown: Bool { NowPlaying.shared.showsMiniPlayer && history?.front == route }
 
     func body(content: Content) -> some View {
         content
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if isShown { MacMiniPlayerBar(onOpen: { WindowHistory.current?.openNowPlaying() }) }
+                if isShown { MacMiniPlayerBar(onOpen: { history?.openNowPlaying() }) }
             }
             .animation(.smooth(duration: 0.3), value: NowPlaying.shared.showsMiniPlayer)
     }

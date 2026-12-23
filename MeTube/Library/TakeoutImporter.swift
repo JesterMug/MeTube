@@ -119,6 +119,12 @@ enum TakeoutImporter {
             result.olderThanLast = true
             previous = nil
         }
+        // Another YouTube account's export (hardly a channel in common): it adds to the library, and takes
+        // nothing of the first one's away.
+        if let known = previous?.subscriptions, known.count >= 10, let exported = files.first(where: { $0.lastPathComponent.lowercased() == "subscriptions.csv" }).flatMap(csvRows).map({ Set(channels(in: $0).keys) }), exported.count >= 5,
+           exported.intersection(known).count * 5 < min(exported.count, known.count) {
+            previous = nil
+        }
         var snapshot = Snapshot(importedAt: now, subscriptions: previous?.subscriptions, playlists: previous?.playlists ?? [:], newest: newest)
         var found = false
 
@@ -208,15 +214,21 @@ enum TakeoutImporter {
 
     // MARK: Subscriptions
 
-    private static func importSubscriptions(from file: URL, into context: ModelContext, profile: String, previous: Snapshot?,
-                                            snapshot: inout Snapshot, result: inout Result) {
-        // Unreadable: leave the library (and the snapshot) as they are rather than read it as "none".
-        guard let rows = csvRows(file), !rows.isEmpty else { return }
+    /// The channels a subscriptions file lists: ID and name.
+    private static func channels(in rows: [[String]]) -> [String: String] {
         var exported: [String: String] = [:]
         for row in rows.dropFirst() where row.count >= 3 {
             let id = row[0].trimmingCharacters(in: .whitespaces)
             if id.hasPrefix("UC"), exported[id] == nil { exported[id] = row[2] }
         }
+        return exported
+    }
+
+    private static func importSubscriptions(from file: URL, into context: ModelContext, profile: String, previous: Snapshot?,
+                                            snapshot: inout Snapshot, result: inout Result) {
+        // Unreadable: leave the library (and the snapshot) as they are rather than read it as "none".
+        guard let rows = csvRows(file), !rows.isEmpty else { return }
+        let exported = channels(in: rows)
         let existing = (try? context.fetch(FetchDescriptor<Subscription>(predicate: #Predicate { $0.profileId == profile }))) ?? []
         var have = Set(existing.map(\.channelId))
         if previous == nil, !have.isDisjoint(with: exported.keys) { result.removalsStartNextTime = true }
@@ -588,6 +600,10 @@ enum TakeoutImporter {
         guard let oldest = viewings.compactMap(\.watched).min(), let newest = viewings.compactMap(\.watched).max() else { return }
         let removed = logged.filter { $0.startedAt >= oldest && $0.startedAt <= newest && !exportedIds.contains($0.sessionId) }
         guard !removed.isEmpty else { return }
+        // Nearly nothing in common with what's here from those days: another account's export, which says
+        // nothing of what was taken out of this one's.
+        let covered = logged.count { $0.startedAt >= oldest && $0.startedAt <= newest }
+        guard covered < 20 || (covered - removed.count) * 5 >= covered else { return }
         let removedIds = Set(removed.map(\.sessionId))
         let removedTimes = Dictionary(grouping: removed, by: \.videoId).mapValues { Set($0.map { Int($0.startedAt.timeIntervalSince1970) }) }
         removed.forEach { context.delete($0) }
@@ -736,6 +752,37 @@ extension LibraryMaintenance {
 /// background, a few requests at a time, and only touches items still missing the information.
 @MainActor
 enum TakeoutBackfill {
+    private static let askedKey = "takeout.asked", askedAtKey = "takeout.askedAt"
+
+    /// Titles still missing from an import that was cut short (the app closed, the connection lost): a
+    /// hundred more, once a day, a while after launch. A video asked for twice with no answer is gone.
+    static func resumeIfNeeded(in context: ModelContext) async {
+        let defaults = UserDefaults.standard
+        guard Connection.isUp, !DataSaver.isActive,
+              Date.now.timeIntervalSince1970 - defaults.double(forKey: askedAtKey) > 20 * 3600 else { return }
+        var descriptor = FetchDescriptor<PlaylistItem>(predicate: #Predicate { $0.title == "" })
+        descriptor.fetchLimit = 2000
+        var asked = defaults.dictionary(forKey: askedKey) as? [String: Int] ?? [:]
+        let untitled = ((try? context.fetch(descriptor)) ?? []).filter { asked[$0.videoId, default: 0] < 2 }.prefix(100)
+        guard !untitled.isEmpty else { return }
+        defaults.set(Date.now.timeIntervalSince1970, forKey: askedAtKey)
+        // (Once for each video, however many playlists it's in.)
+        for (id, items) in Dictionary(grouping: untitled, by: \.videoId) {
+            guard Connection.isUp else { break }
+            if let info = await OEmbed.fetch(id) {
+                for item in items where !item.isDeleted && item.modelContext != nil {
+                    item.title = info.title
+                    item.author = info.author_name
+                }
+            } else if Connection.isUp {
+                asked[id, default: 0] += 1
+            }
+            try? await Task.sleep(for: .milliseconds(400))
+        }
+        defaults.set(asked, forKey: askedKey)
+        context.saveOrLog()
+    }
+
     ///
     /// Saved every few dozen titles, not after each handful: every save has the whole app look at the
     /// library again, and a save every second or so for minutes on end is what made the app seize up
@@ -748,7 +795,9 @@ enum TakeoutBackfill {
             for batch in stride(from: 0, to: untitled.count, by: 6).map({ Array(untitled[$0..<min($0 + 6, untitled.count)]) }) {
                 progress(filled, untitled.count)
                 let resolved = await withTaskGroup(of: (String, OEmbed?).self) { group in
-                    for item in batch { group.addTask { (item.videoId, await OEmbed.fetch(item.videoId)) } }
+                    // (Only their IDs go along: the library's own records are read here and nowhere else.)
+                    let ids = batch.filter { !$0.isDeleted && $0.modelContext != nil }.map(\.videoId)
+                    for id in ids { group.addTask { (id, await OEmbed.fetch(id)) } }
                     var found: [String: OEmbed] = [:]
                     for await (id, info) in group { if let info { found[id] = info } }
                     return found

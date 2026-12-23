@@ -19,23 +19,28 @@ struct MacMiniPlayerBar: View {
     private let nowPlaying = NowPlaying.shared
 
     var body: some View {
-        if let model = nowPlaying.model, let video = model.miniTransport {
+        if let model = nowPlaying.model {
+            let video = model.miniTransport
             HStack(spacing: 14) {
                 Group {
                     if let embedded = model.embedded {
                         EmbeddedTileVideo(playback: embedded)
                     } else if let session = model.playback {
                         MiniVideo(session: session)
+                    } else {
+                        MiniLoading(videoId: model.summary.id, failed: model.problem != nil)
                     }
                 }
                 .frame(width: 142, height: 80)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(model.title).font(.system(size: 13.5, weight: .semibold)).lineLimit(1)
-                    Text(model.author).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+                    Text(model.title).font(.body.weight(.semibold)).lineLimit(1)
+                    Text(model.problem?.title ?? model.author).font(.callout).foregroundStyle(.secondary).lineLimit(1)
                 }
                 .frame(maxWidth: 360, alignment: .leading)
-                barButton(video.playSymbol, video.playLabel) {
-                    video.togglePlayPause()
+                if let video {
+                    barButton(video.playSymbol, video.playLabel) { video.togglePlayPause() }
+                } else if model.problem?.canRetry == true {
+                    barButton("arrow.clockwise", "Try again") { nowPlaying.tryAgain() }
                 }
                 if model.upNext != nil {
                     barButton("forward.fill", "Next video") { nowPlaying.playNext() }
@@ -150,6 +155,30 @@ private struct MiniTime: View {
     }
 }
 
+/// In the picture's place while the next video loads: its artwork.
+struct MiniLoading: View {
+    let videoId: String
+    var failed = false
+
+    var body: some View {
+        Color.black
+            .overlay {
+                RemoteImage(url: URL(string: thumbnailURL(for: videoId)), maxPixels: 320, trimsBars: true) { Color.black }
+                    .scaledToFill()
+                    .opacity(failed ? 0.4 : 0.7)
+            }
+            .overlay {
+                if failed {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.white)
+                } else {
+                    ProgressView().tint(.white)
+                }
+            }
+            .clipped()
+            .accessibilityHidden(true)
+    }
+}
+
 struct MiniVideo: View {
     let session: PlaybackSession
     @State private var slot = PictureSlot(.mini)
@@ -187,7 +216,11 @@ struct MiniVideo: View {
 extension WatchModel {
     /// Collapsed, the video floats over the page in its own window. Not for a song (the player bar
     /// is enough) or sound alone (there's no picture).
-    var floatsVideo: Bool { embedded != nil || (playback.map { !$0.isAudioOnly } == true && !isMusic) }
+    /// While the next one loads, as the one before it did.
+    var floatsVideo: Bool {
+        guard hasPlayer else { return problem == nil && NowPlaying.shared.model === self && NowPlaying.shared.carriesOn && NowPlaying.shared.keepsFloating }
+        return embedded != nil || (playback.map { !$0.isAudioOnly } == true && !isMusic)
+    }
 }
 
 /// The player bar: the tab bar's own accessory, above the tabs, and between them once the tab bar
@@ -203,8 +236,8 @@ struct MiniPlayerAccessory: View {
 
     var body: some View {
         Group {
-            if let model = nowPlaying.model, let session = model.miniTransport {
-                bar(model, session)
+            if let model = nowPlaying.model {
+                bar(model, model.miniTransport)
                     // With no floating video (a song, or sound only), the video page zooms out of the bar instead.
                     .zoomSource(id: MiniPlayer.zoomID, in: model.floatsVideo ? nil : transition)
             }
@@ -218,24 +251,33 @@ struct MiniPlayerAccessory: View {
         }
     }
 
-    private func bar(_ model: WatchModel, _ session: any VideoTransport) -> some View {
-        HStack(spacing: 12) {
-            if !isInline {
-                RemoteImage(url: URL(string: thumbnailURL(for: session.videoId)), maxPixels: 120, trimsBars: true) { Color.secondary.opacity(0.2) }
-                    .scaledToFill()
-                    .frame(width: 32, height: 32)
-                    .clipShape(.rect(cornerRadius: 6, style: .continuous))
-                    .accessibilityHidden(true)
-            }
+    /// `session` is nil while the next video loads, and when it can't play.
+    private func bar(_ model: WatchModel, _ session: (any VideoTransport)?) -> some View {
+        HStack(spacing: 10) {
+            // (Between the tabs too: coming in as the bar opened, it was there before the title had moved
+            // out of its way, one over the other.)
+            RemoteImage(url: URL(string: thumbnailURL(for: model.summary.id)), maxPixels: 120, trimsBars: true) { Color.secondary.opacity(0.2) }
+                .scaledToFill()
+                .frame(width: 32, height: 32)
+                .clipShape(.rect(cornerRadius: 6, style: .continuous))
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 0) {
-                Text(model.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                if !model.author.isEmpty {
-                    Text(model.author).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                Text(model.title).font(.footnote.weight(.semibold)).lineLimit(1)
+                if let line = model.problem?.title ?? (model.author.isEmpty ? nil : model.author) {
+                    Text(line).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
+            // (The bar is the system's height, whatever the text size.)
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
             .frame(maxWidth: .infinity, alignment: .leading)
-            control(session.playSymbol, size: 17, label: session.playLabel) { session.togglePlayPause() }
-                .contentTransition(.symbolEffect(.replace))
+            if let session {
+                control(session.playSymbol, size: 17, label: session.playLabel) { session.togglePlayPause() }
+                    .contentTransition(.symbolEffect(.replace))
+            } else if let problem = model.problem {
+                if problem.canRetry { control("arrow.clockwise", size: 16, label: "Try Again") { nowPlaying.tryAgain() } }
+            } else {
+                ProgressView().frame(width: 44, height: 44).accessibilityLabel("Loading")
+            }
             if !isInline {
                 if model.upNext != nil {
                     control("forward.fill", size: 17, label: "Next video") { nowPlaying.playNext() }
@@ -253,14 +295,14 @@ struct MiniPlayerAccessory: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Now playing: \(model.title)")
         .accessibilityAction(named: "Open Video", onOpen)
-        .sensoryFeedback(.impact(weight: .light), trigger: session.isPlaying)
+        .sensoryFeedback(.impact(weight: .light), trigger: session?.isPlaying)
     }
 
     private func control(_ symbol: String, size: CGFloat, label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: size, weight: .semibold))
-                .frame(width: 40, height: 40)
+                .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.bouncy)
@@ -352,6 +394,8 @@ struct FloatingVideo: View {
                 PlaybackLine(session: session)
                     .padding(.horizontal, 12)
                     .padding(.bottom, 6)
+            } else {
+                MiniLoading(videoId: model.summary.id)
             }
         }
         .frame(width: width, height: height)
@@ -360,7 +404,11 @@ struct FloatingVideo: View {
             RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
                 .strokeBorder(.white.opacity(0.18), lineWidth: 0.5)
         }
-        .shadow(color: .black.opacity(0.28), radius: 14, y: 6)
+        // (A plain shape's shadow: the picture's own was worked out again for every frame.)
+        .background {
+            RoundedRectangle(cornerRadius: Self.radius, style: .continuous).fill(.black)
+                .shadow(color: .black.opacity(0.28), radius: 14, y: 6)
+        }
         .zoomSource(id: MiniPlayer.zoomID, in: transition)
         .contentShape(.rect(cornerRadius: Self.radius, style: .continuous))
         .onTapGesture(perform: onOpen)

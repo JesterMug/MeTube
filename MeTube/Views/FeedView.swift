@@ -135,14 +135,20 @@ struct FeedView: View {
         #endif
         let stamp = "\(version)|\(activeGroup?.groupId ?? "")|\(activeGroup?.channelIds.hashValue ?? 0)|\(hideWatched)|\(watched.hashValue)"
         if memo.visibleStamp == stamp { return memo.visible }
+        let videos = filtered(all, watched: watched)
+        memo.visibleStamp = stamp
+        memo.visible = videos
+        return videos
+    }
+
+    /// Of the group chosen, without what's been watched if that's hidden.
+    private func filtered(_ all: [VideoSummary], watched: Set<String>) -> [VideoSummary] {
         var videos = all
         if let group = activeGroup {
             let ids = Set(group.channelIds)
             videos = videos.filter { $0.channelId.map(ids.contains) ?? false }
         }
         if hideWatched { videos = videos.filter { !watched.contains($0.id) } }
-        memo.visibleStamp = stamp
-        memo.visible = videos
         return videos
     }
 
@@ -207,7 +213,11 @@ struct FeedView: View {
         .sensoryFeedback(.selection, trigger: groupId)
         .sensoryFeedback(.selection, trigger: hideWatched)
         #endif
-        .task(id: subscriptions.count) { await feed.refreshIfStale(channels: channels) }
+        // As channels are followed or left, and on coming back to the app after a while.
+        .task(id: [Set(subscriptions.map(\.channelId)).hashValue, scenePhase == .background ? 0 : 1]) {
+            guard scenePhase != .background else { return }
+            await feed.refreshIfStale(channels: channels)
+        }
         .onChange(of: Connection.shared.isConnected) { _, isBack in
             if isBack { Task { await feed.connectionReturned(channels: channels) } }
         }
@@ -266,7 +276,8 @@ struct FeedView: View {
                 // New videos waiting while you were down the page: up to them, and they're in.
                 .overlay(alignment: .top) {
                     if let held = heldVideos {
-                        let count = Set(feed.videos.map(\.id)).subtracting(held.map(\.id)).count
+                        // (Those that will be shown: not another group's, nor watched ones that are hidden.)
+                        let count = Set(filtered(feed.videos, watched: hideWatched ? watchedIds : []).map(\.id)).subtracting(held.map(\.id)).count
                         if count > 0 {
                             Button {
                                 withAnimation(.smooth) { heldVideos = nil }
@@ -276,7 +287,7 @@ struct FeedView: View {
                                     .font(.subheadline.weight(.semibold))
                             }
                             .buttonStyle(.glassProminent)
-                            .tint(.metubeRed)
+                            .tint(.accentFill)
                             .padding(.top, 10)
                             .transition(.move(edge: .top).combined(with: .opacity))
                         }
@@ -396,7 +407,7 @@ struct FeedView: View {
         if showsTopPicks { TopPicksRow(picks: topPicks) }
         if activeGroup == nil {
             VStack(alignment: .leading, spacing: 14) {
-                Text("New from Your Channels").font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
+                Text("New from Your Channels").sectionTitle()
                 ChannelStrip(subscriptions: subscriptions, videos: feed.videos, watched: watchedIds)
             }
         }
@@ -404,7 +415,7 @@ struct FeedView: View {
         #elseif os(tvOS)
         VStack(alignment: .leading, spacing: 18) {
             HStack(spacing: 16) {
-                Text("New from Your Channels").font(.title3.weight(.bold)).accessibilityAddTraits(.isHeader)
+                Text("New from Your Channels").subsectionTitle()
                 if feed.isLoading { ProgressView() }
             }
             ChannelStrip(subscriptions: subscriptions, videos: feed.videos, watched: watchedIds)
@@ -417,7 +428,7 @@ struct FeedView: View {
         // Your channels first, then what's picked for you. Unwatched and the groups' editor are in
         // the toolbar's filter menu; the group chips stay here, one tap from the timeline.
         VStack(alignment: .leading, spacing: 14) {
-            Text("New from Your Channels").font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
+            Text("New from Your Channels").sectionTitle()
             ChannelStrip(subscriptions: subscriptions, videos: feed.videos, watched: watchedIds)
         }
         if showsTopPicks { TopPicksRow(picks: topPicks) }
@@ -432,6 +443,17 @@ struct FeedView: View {
         #endif
         if visibleVideos.isEmpty, !hideWatched, activeGroup == nil, !Connection.shared.isConnected {
             ContentUnavailableView("No Connection", systemImage: "wifi.slash", description: Text("New videos show up here when you're back online."))
+        } else if feed.videos.isEmpty, !feed.failedChannels.isEmpty {
+            // Not one channel answered: said, with a way on, rather than an empty page.
+            ContentUnavailableView {
+                Label("Couldn't Load New Videos", systemImage: "exclamationmark.triangle")
+            } description: {
+                Text("None of your channels answered. Try again in a moment.")
+            } actions: {
+                Button("Try Again") { Task { await feed.refresh(channels: channels) } }
+                    .actionButtonStyle()
+                    .disabled(feed.isLoading)
+            }
         } else if visibleVideos.isEmpty {
             ContentUnavailableView(hideWatched ? "All Caught Up" : "No Videos",
                                    systemImage: hideWatched ? "checkmark.circle" : "folder",
@@ -442,7 +464,7 @@ struct FeedView: View {
                 VideoCard(video: video, progress: progress[video.id])
             }
         }
-        if !feed.failedChannels.isEmpty {
+        if !feed.failedChannels.isEmpty, !feed.videos.isEmpty {
             failedChannelsNote
         }
     }
@@ -456,9 +478,7 @@ struct FeedView: View {
                 .font(.callout).foregroundStyle(.muted)
             Button("Try Again") { Task { await feed.retryFailed() } }
                 .disabled(feed.isLoading)
-                #if !os(tvOS)
-                .buttonStyle(.bordered)
-                #endif
+                .actionButtonStyle()
         }
     }
 
@@ -623,12 +643,11 @@ struct FeedView: View {
             #if os(macOS)
             Button("Import from FreeTube") { appState.importFromFreeTube(into: context) }
                 .buttonStyle(.glassProminent)
-                .tint(.metubeRed)
+                .tint(.accentFill)
             #else
             // A way to the first channel: Search, with the field ready.
             Button("Find Channels", systemImage: "magnifyingglass") { DeepLinkRouter.shared.open(.search("")) }
-                .buttonStyle(.glassProminent)
-                .tint(.metubeRed)
+                .actionButtonStyle(prominent: .metubeRed)
             #endif
         }
     }
@@ -710,7 +729,7 @@ struct ContinueListeningRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Continue Listening").font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
+            Text("Continue Listening").sectionTitle()
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: 14) {
                     ForEach(mixes, id: \.playlistId) { mix in MixTile(mix: mix, side: Self.side) }
@@ -829,6 +848,7 @@ private struct HeroPage: View {
     @Environment(\.modelContext) private var context
     /// The page's own appearance (the hero itself is always dark).
     @Environment(\.colorScheme) private var pageScheme
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         // The page's own size decides; the picture fills it, cropped (filling must not widen the page).
@@ -843,11 +863,12 @@ private struct HeroPage: View {
             // Dark at the top for the title and status bar, and at the foot for the words.
             .overlay {
                 // Dark enough at the top for the white title over any picture (white lettering too).
+                // Large words reach most of the way up, so there it's dark all the way down.
+                let tall = typeSize.isAccessibilitySize
                 LinearGradient(stops: [.init(color: .black.opacity(0.72), location: 0),
-                                       .init(color: .black.opacity(0.3), location: 0.16),
-                                       .init(color: .clear, location: 0.3),
-                                       .init(color: .clear, location: 0.32),
-                                       .init(color: .black.opacity(0.65), location: 0.6),
+                                       .init(color: .black.opacity(0.5), location: 0.18),
+                                       .init(color: .black.opacity(tall ? 0.55 : 0.05), location: 0.34),
+                                       .init(color: .black.opacity(tall ? 0.75 : 0.65), location: 0.6),
                                        .init(color: .black.opacity(0.92), location: 1)],
                                startPoint: .top, endPoint: .bottom)
             }
@@ -1074,7 +1095,7 @@ struct MacContinueHero: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text(["Continue Watching", remaining(record)].compactMap { $0 }.joined(separator: " · "))
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Color.metubeRed)
+                    .foregroundStyle(.accentWords)
                 Text(record.summary.displayTitle)
                     .font(.system(size: 26, weight: .bold))
                     .lineLimit(3)
@@ -1094,7 +1115,7 @@ struct MacContinueHero: View {
                     }
                     .simultaneousGesture(TapGesture().onEnded { SiriLearning.continuedWatching() })
                     .buttonStyle(.glassProminent)
-                    .tint(.metubeRed)
+                    .tint(.accentFill)
                     // (Its symbol alone where the card is too narrow for the words.)
                     ViewThatFits(in: .horizontal) {
                         WatchLaterButton(video: record.summary).fixedSize()
@@ -1179,12 +1200,13 @@ struct ChannelStrip: View {
     #if os(tvOS)
     private let size: CGFloat = 120
     private var strideSpacing: CGFloat { 56 }
+    @ScaledMetric(relativeTo: .caption) private var nameWidth: CGFloat = 190
     #elseif os(macOS)
     private let size: CGFloat = 62
     private var strideSpacing: CGFloat { 28 }
     #else
     private let size: CGFloat = 62
-    private var strideSpacing: CGFloat { size * 0.28 }
+    private var strideSpacing: CGFloat { 10 }
     #endif
 
     var body: some View {
@@ -1206,19 +1228,23 @@ struct ChannelStrip: View {
                                 }
                             Text(sub.name)
                                 #if os(tvOS)
-                                .font(.system(size: 26, weight: .medium))
-                                .lineLimit(1)
+                                .tvFont(26, weight: .medium, like: .caption)
+                                .lineLimit(2, reservesSpace: true)
                                 .multilineTextAlignment(.center)
-                                .frame(width: size + 70)
+                                .frame(width: nameWidth)
                                 #elseif os(macOS)
                                 // The Mac has room: names get the gap between pictures too.
                                 .font(.system(size: 11.5))
-                                .lineLimit(1)
+                                .lineLimit(2, reservesSpace: true)
+                                .multilineTextAlignment(.center)
                                 .frame(width: size + strideSpacing - 4)
                                 #else
-                                .font(.system(size: 11.5))
-                                .lineLimit(1)
-                                .frame(width: size + 6)
+                                .font(.caption)
+                                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                                // (Room for two lines in each: the row is as tall as its first.)
+                                .lineLimit(2, reservesSpace: true)
+                                .multilineTextAlignment(.center)
+                                .frame(width: size + 16)
                                 #endif
                                 .foregroundStyle(.muted)
                         }
@@ -1239,6 +1265,7 @@ struct ChannelStrip: View {
         }
         .scrollIndicators(.hidden)
         .shelfScrolling()
+        .reachableRow()
     }
 
     /// Channels with an unwatched upload in the last 24 hours.
@@ -1295,7 +1322,7 @@ struct TVHomeHero: View {
                             .font(.headline).foregroundStyle(.white.opacity(0.9))
                     }
                     Text(record.summary.displayTitle)
-                        .font(.system(size: 68, weight: .heavy))
+                        .tvFont(68, weight: .heavy, like: .title2, most: 1.3)
                         .lineLimit(3)
                         .minimumScaleFactor(0.8)
                         // Within the darkened side of the picture.

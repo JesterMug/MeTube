@@ -2,6 +2,14 @@
 
 What each version of KoTube brought, as told in the app's What's New. Fixes and smaller changes are in the commit history.
 
+## 0.46.3
+
+- **Videos keep going.** When a stream drops, KoTube picks it up where you were.
+- **Easier to read.** Clearer buttons and headings, in every profile colour.
+- **All within reach on Apple TV.** Subscribe and Playlist Options are easy to get to from any video.
+- **Text as large as you like.** On Apple TV, KoTube follows Text Size in the Accessibility settings, and makes room for the words.
+- **A menu bar on iPad.** Swipe down from the top to go anywhere or control what's playing. The keyboard shortcuts are there too.
+
 ## 0.46.2
 
 - **Your library, back from iCloud.** On a new device, watch your channels, playlists and history come back. Settings › iCloud shows how syncing is going.

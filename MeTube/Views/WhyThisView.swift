@@ -58,16 +58,21 @@ struct WhyThisSheet: View {
     #endif
 
     var body: some View {
+        #if os(iOS)
+        // (At the largest text sizes it's taller than the screen.)
+        ScrollView { content.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 } }
+            .scrollBounceBehavior(.basedOnSize)
+            .task { said = TasteFeedback.said(why.video.id) }
+            // As tall as what it says.
+            .presentationDetents([.height(height)])
+            .presentationDragIndicator(.visible)
+        #else
         content
             .task { said = TasteFeedback.said(why.video.id) }
             #if os(macOS)
             .frame(width: 400)
-            #elseif os(iOS)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
-            // As tall as what it says.
-            .presentationDetents([.height(height)])
-            .presentationDragIndicator(.visible)
             #endif
+        #endif
     }
 
     private var content: some View {

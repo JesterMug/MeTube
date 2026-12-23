@@ -118,7 +118,7 @@ struct WelcomeLibraryCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(16)
-        .background(.fill.quaternary, in: .rect(cornerRadius: 18, style: .continuous))
+        .quietCard()
         .accessibilityElement(children: .combine)
         .animation(.smooth, value: found)
         .animation(.smooth, value: done)

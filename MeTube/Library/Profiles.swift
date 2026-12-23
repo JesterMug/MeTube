@@ -49,12 +49,18 @@ enum Profiles {
     /// The profile this device is showing. Read anywhere (model initialisers stamp new records with it).
     static var currentId: String { UserDefaults.standard.string(forKey: currentKey) ?? mainId }
 
-    static let palette: [Color] = [
-        Color(red: 0.95, green: 0.27, blue: 0.27), Color(red: 0.2, green: 0.52, blue: 0.98),
-        Color(red: 0.2, green: 0.72, blue: 0.4), Color(red: 0.98, green: 0.62, blue: 0.1),
-        Color(red: 0.62, green: 0.38, blue: 0.95), Color(red: 0.1, green: 0.72, blue: 0.78),
-        Color(red: 0.95, green: 0.35, blue: 0.65), Color(red: 0.55, green: 0.55, blue: 0.6),
+    static let shades: [AccentShade] = [
+        AccentShade(0.95, 0.27, 0.27), AccentShade(0.2, 0.52, 0.98), AccentShade(0.2, 0.72, 0.4), AccentShade(0.98, 0.62, 0.1),
+        AccentShade(0.62, 0.38, 0.95), AccentShade(0.1, 0.72, 0.78), AccentShade(0.95, 0.35, 0.65), AccentShade(0.55, 0.55, 0.6),
     ]
+    static let palette: [Color] = shades.map(\.color)
+    /// The same colours, deep enough for white words on them (and to be read as words on white).
+    static let deepPalette: [Color] = shades.map { $0.deepened().color }
+
+    /// The accent as words on a light page and on a dark one. (Red is KoTube's own, as the accent is.)
+    private static let wordShades = [AccentShade(1.0, 0.27, 0.23)] + shades.dropFirst()
+    static let wordsOnLight: [Color] = wordShades.map { $0.deepened(to: 4.9).color }
+    static let wordsOnDark: [Color] = wordShades.map { $0.lightened().color }
 
     static let colorNames = ["Red", "Blue", "Green", "Orange", "Purple", "Teal", "Pink", "Gray"]
 
@@ -76,6 +82,34 @@ enum Profiles {
     static func needsSetUp(_ profile: Profile) -> Bool { !profile.isSetUp && !askedHere }
 }
 
+/// A colour by its parts, so how well white reads on it can be worked out.
+struct AccentShade: Equatable {
+    var red: Double, green: Double, blue: Double
+    init(_ red: Double, _ green: Double, _ blue: Double) { (self.red, self.green, self.blue) = (red, green, blue) }
+
+    var color: Color { Color(red: red, green: green, blue: blue) }
+
+    /// White's contrast against it (WCAG): 1 is none, 21 the most there is.
+    var contrastWithWhite: Double {
+        func linear(_ part: Double) -> Double { part <= 0.04045 ? part / 12.92 : pow((part + 0.055) / 1.055, 2.4) }
+        return 1.05 / (0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue) + 0.05)
+    }
+
+    /// Darkened, the hue kept, only as far as it needs. (KoTube's own red already is deep enough.)
+    func deepened(to least: Double = 3.4) -> AccentShade {
+        var shade = self
+        while shade.contrastWithWhite < least { shade = AccentShade(shade.red * 0.98, shade.green * 0.98, shade.blue * 0.98) }
+        return shade
+    }
+
+    /// Towards white, until it reads as words on a dark page.
+    func lightened(to least: Double = 5.5) -> AccentShade {
+        var shade = self
+        while 21 / shade.contrastWithWhite < least { shade = AccentShade(1 - (1 - shade.red) * 0.97, 1 - (1 - shade.green) * 0.97, 1 - (1 - shade.blue) * 0.97) }
+        return shade
+    }
+}
+
 /// Which profile is showing, observed by the root view (which rebuilds every page when it changes).
 @MainActor @Observable
 final class ProfileState {
@@ -88,14 +122,19 @@ final class ProfileState {
     private static let accentKey = "profile.accentIndex"
 
     /// The app's accent: the profile's colour. Red is KoTube's own red, as it always was.
-    var accent: Color {
+    var accent: Color { shownIndex == 0 ? .brandRed : Profiles.color(shownIndex) }
+
+    /// The accent under white words (a prominent button), and as words on a white page.
+    var deepAccent: Color { shownIndex == 0 ? .brandRed : Profiles.deepPalette[shownIndex] }
+
+    var shownIndex: Int { ((index % Profiles.shades.count) + Profiles.shades.count) % Profiles.shades.count }
+
+    private var index: Int {
         #if DEBUG
         // `--demo-accent N`: the app in palette colour N, to check how each looks.
-        if let flag = CommandLine.arguments.firstIndex(of: "--demo-accent"), let index = CommandLine.arguments.dropFirst(flag + 1).first.flatMap(Int.init) {
-            return index == 0 ? .brandRed : Profiles.color(index)
-        }
+        if let flag = CommandLine.arguments.firstIndex(of: "--demo-accent"), let index = CommandLine.arguments.dropFirst(flag + 1).first.flatMap(Int.init) { return index }
         #endif
-        return accentIndex == 0 ? .brandRed : Profiles.color(accentIndex)
+        return accentIndex
     }
 
     /// The profiles as they are now (at launch, after a switch, an edit, or a sync): the accent

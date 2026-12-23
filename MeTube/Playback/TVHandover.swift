@@ -193,8 +193,10 @@ struct TVHandoverPill: View {
                 handover.take(playing)
                 onContinue(playing)
             }
-            .buttonStyle(.glassProminent)
-            .tint(.metubeRed)
+            // (Solid, as the pill it sits on is the glass.)
+            .buttonStyle(.borderedProminent)
+            .buttonBorderShape(.capsule)
+            .tint(.accentFill)
             .font(.subheadline.weight(.semibold))
             .fixedSize()
             Button("Close", systemImage: "xmark", action: handover.dismiss)

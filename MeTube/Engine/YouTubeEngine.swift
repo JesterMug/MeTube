@@ -18,11 +18,13 @@ final class YouTubeEngine: @unchecked Sendable {
     static let shared = YouTubeEngine()
 
     enum EngineError: LocalizedError {
-        case missingScript, badResult, js(String)
+        /// `noAnswer`: it was asked and never said anything (asking again would only wait as long again).
+        case missingScript, badResult, noAnswer, js(String)
         var errorDescription: String? {
             switch self {
             case .missingScript: "engine.js is missing from the app bundle."
             case .badResult: "The engine returned an unexpected result."
+            case .noAnswer: "YouTube took too long to answer."
             case .js(let message): message
             }
         }
@@ -107,6 +109,8 @@ final class YouTubeEngine: @unchecked Sendable {
         do {
             json = try await turns.take { try await answer(to: function, argsJSON) }
         } catch {
+            // (The connection failed, whatever the script made of it.)
+            if case EngineError.js(let message) = error, let failure = EngineTrouble.connection(in: message) { throw failure }
             if isApps, error is EngineError, EngineHealth.isEngines(error) { EngineHealth.shared.failed(function) }
             throw error
         }
@@ -132,7 +136,7 @@ final class YouTubeEngine: @unchecked Sendable {
                     self.nextCallId += 1
                     self.calls[id] = continuation
                     // Never answered (the engine was replaced, an answer was lost): not waited for for ever.
-                    self.queue.asyncAfter(deadline: .now() + 75) { self.calls.removeValue(forKey: id)?.resume(throwing: URLError(.timedOut)) }
+                    self.queue.asyncAfter(deadline: .now() + 75) { self.calls.removeValue(forKey: id)?.resume(throwing: EngineError.noAnswer) }
                     context.objectForKeyedSubscript("__engineCall").call(withArguments: [id, function, argsJSON])
                 } catch {
                     continuation.resume(throwing: error)
@@ -272,7 +276,7 @@ final class YouTubeEngine: @unchecked Sendable {
                 let message = String(decoding: data, as: UTF8.self)
                 (name, arguments) = ("__hostReply", text.map { [id, message, $0] } ?? [id, message])
             } catch {
-                (name, arguments) = ("__hostFail", [id, error.localizedDescription])
+                (name, arguments) = ("__hostFail", [id, EngineTrouble.marked(error)])
             }
             queue.async {
                 SpeedLog.timed("engine reads an answer of \(arguments.compactMap { ($0 as? String)?.utf8.count }.reduce(0, +) / 1024) KB") {
@@ -332,6 +336,7 @@ final class YouTubeEngine: @unchecked Sendable {
         EngineReplay.keep(data, (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type"), for: url)
         #endif
         let http = response as? HTTPURLResponse
+        if EngineRest.isRefusal(status: http?.statusCode ?? 200, path: url.path(), body: data) { EngineRest.shared.refused() }
         var headers: [String: String] = [:]
         for (key, value) in http?.allHeaderFields ?? [:] {
             guard let name = key as? String, !Self.droppedResponseHeaders.contains(name.lowercased()) else { continue }

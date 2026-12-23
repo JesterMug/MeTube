@@ -262,7 +262,9 @@ struct EmbeddedScrubber: View {
             .onInterruptedDrag(touching) { dragTime = nil }
             .animation(.smooth(duration: 0.2), value: dragTime == nil)
         }
-        .frame(height: 24)
+        // (Pressed anywhere in 40, in the space of 24.)
+        .frame(height: 40)
+        .padding(.vertical, -8)
         .accessibilityElement()
         .accessibilityLabel("Position")
         .accessibilityValue("\(formatDuration(Int(playback.time))) of \(formatDuration(Int(playback.duration ?? 0)))")

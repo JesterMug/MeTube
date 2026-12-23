@@ -25,12 +25,14 @@ struct SkipNotice: View {
             HStack(spacing: 10) {
                 Image(systemName: "forward.end.fill").foregroundStyle(.muted)
                 Text("Skipped \(skip.category.label)").font(.callout.weight(.semibold))
-                Button("Undo") { session.undoSkip() }
-                    .buttonStyle(.borderless)
-                    .font(.callout.weight(.semibold))
+                Button { session.undoSkip() } label: {
+                    Text("Undo").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .font(.callout.weight(.semibold))
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
+            .padding(.leading, 14)
+            .padding(.trailing, 6)
             .glassEffect(.overPicture, in: .capsule)
             .padding(14)
             .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -47,7 +49,7 @@ struct TastePrompt: View {
     @Environment(AppState.self) private var appState
 
     var body: some View {
-        if session.asksTaste, session.lastSkip == nil {
+        if session.asksTaste, session.lastSkip == nil, session.jumpedFrom == nil {
             HStack(spacing: compact ? 2 : 6) {
                 Text("More like this?").font((compact ? Font.footnote : .callout).weight(.semibold)).padding(.leading, 4)
                 button("plus.circle", "More Like This") { answer(true) }
@@ -96,7 +98,7 @@ struct ChaptersRow: View {
     #endif
 
     /// Where cards stop on the right, past the row's own edge: the gap before Up Next beside it on
-    /// iPad and Mac. On iPhone the row runs to the screen's edge, so nothing is cut there.
+    /// iPad and Mac. On iPhone the row runs on to the screen's edge, and past it.
     private var reachAfter: CGFloat? {
         #if os(iOS)
         sizeClass == .regular ? 40 : nil
@@ -104,6 +106,9 @@ struct ChaptersRow: View {
         40
         #endif
     }
+
+    /// A long list of chapters: each card is made as it's scrolled to, all of one height.
+    private var isLong: Bool { session.chapters.count > 16 }
 
     /// The row's mask: everything shows, with room above and below for lifted cards and to the left
     /// for cards scrolled past, and the right end fades out over the last stretch when more follow.
@@ -132,17 +137,28 @@ struct ChaptersRow: View {
                 .accessibilityAddTraits(.isHeader)
                 ScrollViewReader { proxy in
                     ScrollView(.horizontal) {
-                        HStack(alignment: .top, spacing: 12) {
+                        let layout = Group {
                             ForEach(session.chapters) { chapter in
-                                ChapterCard(chapter: chapter, isCurrent: chapter == session.currentChapter) {
+                                ChapterCard(chapter: chapter, isCurrent: chapter == session.currentChapter, evenHeight: isLong) {
                                     session.jump(to: chapter)
                                 }
                                 .id(chapter.start)
                             }
                         }
+                        Group {
+                            if isLong {
+                                LazyHStack(alignment: .top, spacing: 12) { layout }
+                            } else {
+                                HStack(alignment: .top, spacing: 12) { layout }
+                            }
+                        }
                         .scrollTargetLayout()
                     }
                     .scrollIndicators(.hidden)
+                    #if os(iOS)
+                    // Cards run on past the text's margins: to the screen's edges, or into the fade.
+                    .scrollClipDisabled()
+                    #endif
                     .onScrollGeometryChange(for: Bool.self) { geo in
                         geo.contentOffset.x + geo.containerSize.width < geo.contentSize.width - 1
                     } action: { _, more in
@@ -174,6 +190,8 @@ struct ChapterCard: View {
     let chapter: Chapter
     let isCurrent: Bool
     var width: CGFloat = ChapterCard.width
+    /// Room for a title of three lines whatever its own takes, so every card in a row is as tall.
+    var evenHeight = false
     let action: () -> Void
 
     var body: some View {
@@ -192,14 +210,14 @@ struct ChapterCard: View {
                     .clipShape(.rect(cornerRadius: 8, style: .continuous))
                     .overlay {
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(isCurrent ? Color.accentColor : .clear, lineWidth: 2.5)
+                            .strokeBorder(isCurrent ? Color.metubeRed : .clear, lineWidth: 2.5)
                     }
                 Text(formatDuration(Int(chapter.start)))
                     .font(.caption.monospacedDigit().weight(.semibold))
-                    .foregroundStyle(isCurrent ? Color.accentColor : .secondary)
+                    .foregroundStyle(isCurrent ? AnyShapeStyle(.accentWords) : AnyShapeStyle(.muted))
                 Text(chapter.title)
                     .font(.caption)
-                    .lineLimit(3)
+                    .lineLimit(3, reservesSpace: evenHeight)
                     .multilineTextAlignment(.leading)
             }
             .frame(width: width, alignment: .leading)
@@ -245,16 +263,16 @@ struct ChapterPanel: View {
                             .contentShape(.circle)
                     }
                     .buttonStyle(.plain)
-                    .glassEffect(.regular.interactive(), in: .circle)
+                    .glassEffect(.overPicture.interactive(), in: .circle)
                     .keyboardShortcut(.cancelAction)
                     .accessibilityLabel("Close Chapters")
                 }
                 ScrollViewReader { proxy in
                     ScrollView(.horizontal) {
-                        HStack(alignment: .top, spacing: compact ? 10 : 16) {
+                        LazyHStack(alignment: .top, spacing: compact ? 10 : 16) {
                             ForEach(session.chapters) { chapter in
                                 ChapterCard(chapter: chapter, isCurrent: chapter == session.currentChapter,
-                                            width: compact ? 120 : 200) { onPick(chapter) }
+                                            width: compact ? 120 : 200, evenHeight: true) { onPick(chapter) }
                                     .id(chapter.start)
                             }
                         }
@@ -287,6 +305,7 @@ struct UpNextOverlay: View {
     let onCancel: () -> Void
 
     @State private var progress: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let seconds = 5.0
 
     var body: some View {
@@ -323,14 +342,14 @@ struct UpNextOverlay: View {
                         .noSquish()
                     }
                     .buttonStyle(.glassProminent)
-                    .tint(.metubeRed)
+                    .tint(.accentFill)
                 }
                 .controlSize(compact ? .regular : .large)
             }
             .foregroundStyle(.white)
             .padding()
         }
-        .transition(.opacity.combined(with: .scale(scale: 1.04)))
+        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 1.04)))
         // (Counted again for whichever video the card now shows: never the one it showed before.)
         .task(id: video.id) {
             progress = 0
@@ -534,7 +553,7 @@ struct QueueSection: View {
             }
         }
         .padding(14)
-        .background(.quaternary.opacity(0.55), in: .rect(cornerRadius: 18, style: .continuous))
+        .quietCard()
     }
 }
 

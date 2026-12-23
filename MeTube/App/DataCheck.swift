@@ -236,6 +236,16 @@ extension EngineCheck {
                        ["\(firstBack) \(againBack)", backList?.name ?? "-", backList?.about ?? "-", "\(backList?.cover?.count ?? 0)",
                         sharedBack.items(in: "shared-copy:shared-gonecheck").map(\.videoId).sorted().joined(separator: ",")],
                        ["1 0", "Gone Shared", "What it was for", "4", "sharedgone1,sharedgone2"])
+                // With iCloud not to be asked, whether they're gone isn't known: none is copied, and it's said.
+                var unsure = LibraryBackup.Result()
+                unsure.sharedLeftOut = 2
+                expect("backup: shared playlists that couldn't be checked are mentioned", unsure.summary.contains("2 shared playlists couldn't be checked"), true)
+                // A library of nothing but groups is worth a backup too.
+                let groupsBox = try ModelContainer(for: LibraryStore.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+                let groupsOnly = ModelContext(groupsBox)
+                groupsOnly.makeGroup(name: "Alone", channelIds: [])
+                try groupsOnly.save()
+                expect("backup: groups alone are kept", await LibraryMaintenance(modelContainer: groupsBox).hasAnythingToKeep(), true)
                 // Saved by an earlier version, before descriptions and covers: still read.
                 let olderSaved = Data(#"[{"zoneName":"shared-old","ownerName":"o","name":"Old","items":[],"isOwner":true,"canEdit":false,"people":[]}]"#.utf8)
                 let readOld = (try? JSONDecoder().decode([SharedPlaylist].self, from: olderSaved))?.first

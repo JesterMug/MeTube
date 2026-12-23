@@ -1,6 +1,9 @@
 import Foundation
 
 struct VideoSummary: Codable, Identifiable, Hashable {
+    /// How long ago it came out, as of now: a feed kept since this morning doesn't still say "2 min ago".
+    var age: String? { publishedDate.map { relativeDate($0) } ?? published }
+
     let id: String
     let title: String
     let author: String?
@@ -114,6 +117,9 @@ struct VideoDetails: Codable {
     var captions: [CaptionTrack] = []
     /// Preview frames for scrubbing.
     var storyboard: Storyboard?
+
+    /// From a route whose streams play to the end. (The others stop about a minute in.)
+    var playsInFull: Bool { route.map { $0 == "hls" || $0 == "pot" } ?? true }
 
     private enum CodingKeys: String, CodingKey {
         case id, title, author, channelId, description, lengthSeconds, viewCount, isLive, hlsManifestUrl, formats, captions, storyboard, route
@@ -479,15 +485,31 @@ extension YouTubeEngine {
             if isShared { for kind in ["video", "page"] { RequestCache.shared.forget("\(kind)|\(id)") } }
             return try await fetchVideo(id, avoid: avoid, route: route, embeds: embeds)
         }
-        // (One without streams is kept only for who asked so.)
-        return try await cached(embeds ? "page|\(id)" : "video|\(id)", lasting: 180, keepIf: { !$0.isLive }) { try await self.fetchVideo(id, avoid: [], route: nil, embeds: embeds) }
+        // (One without streams is kept only for who asked so. One without the full streams isn't kept: it may
+        // have them the next time it's opened.)
+        return try await cached(embeds ? "page|\(id)" : "video|\(id)", lasting: 180, keepIf: { !$0.isLive && $0.playsInFull }) { try await self.fetchVideo(id, avoid: [], route: nil, embeds: embeds) }
     }
 
     private func fetchVideo(_ id: String, avoid: [String], route: String?, embeds: Bool) async throws -> VideoDetails {
         var args: [String: Any] = ["id": id, "avoid": avoid]
         if let route { args["route"] = route }
         if embeds { args["embeds"] = true }
-        return try await call("video", args)
+        let details: VideoDetails
+        do {
+            details = try await call("video", args)
+        } catch where Connection.isUp && (EngineTrouble.isConnection(error) || EngineTrouble.isPassing(error.localizedDescription)) {
+            // It didn't get through, or came back empty: once more, a moment later.
+            try await Task.sleep(for: .seconds(1))
+            return try await call("video", args)
+        }
+        // The full streams were missed for a passing reason: asked for once more, before settling for a way
+        // that stops part way (or for YouTube's own player).
+        guard route == nil, !details.playsInFull, EngineTrouble.missedFullStreams(details.skippedRoutes) else { return details }
+        try await Task.sleep(for: .milliseconds(700))
+        args = ["id": id, "avoid": [String](), "route": "hls"]
+        guard let full: VideoDetails = try? await call("video", args) else { return details }
+        Log.playback.notice("full streams came on asking again")
+        return full
     }
 
     func watchExtras(_ id: String) async throws -> WatchExtras {

@@ -373,9 +373,20 @@ final class GetToKnow {
     /// plays (it waits for the next time), and not for this device's own changes.
     private var followedRows: Date?
     private var lastFollow = Date.distantPast
+    @ObservationIgnored private var followLater: Task<Void, Never>?
 
     func syncedChanged() async {
-        guard TasteProfile.isEnabled, !PlaybackSession.anythingPlaying, Date.now.timeIntervalSince(lastFollow) > 60 else { return }
+        guard TasteProfile.isEnabled else { return }
+        guard !PlaybackSession.anythingPlaying, Date.now.timeIntervalSince(lastFollow) > 60 else {
+            // Not now, but not forgotten either: looked at again in a couple of minutes.
+            guard followLater == nil else { return }
+            followLater = Task { [weak self] in
+                repeat { try? await Task.sleep(for: .seconds(120)) } while !Task.isCancelled && PlaybackSession.anythingPlaying
+                self?.followLater = nil
+                await self?.syncedChanged()
+            }
+            return
+        }
         let profile = Profiles.currentId
         let library = await LibraryMaintenance.background()
         await followNotes(profile: profile, library: library)
@@ -417,13 +428,14 @@ final class GetToKnow {
     /// `themes`: also gathered under a few names, by Apple Intelligence (a daily job, not after every word).
     func rebuild(_ profile: String, themes: Bool = false) async {
         guard TasteProfile.isEnabled else { return }
+        let before = erased
         var record = await LibraryMaintenance.background().buildTasteProfile(profile: profile)
         #if !os(tvOS)
         // Once a day (or where there are none yet), and never beside a video: it's the model's longest question.
         let themesKey = "taste.themesDay.\(profile)"
         let today = Int(Date.now.timeIntervalSince1970 / 86_400)
         if themes, record.isWorthUsing, record.themes.isEmpty || UserDefaults.standard.integer(forKey: themesKey) != today, AppleIntelligence.mayWorkNow,
-           let named = await TasteThemes.named(for: record), profile == Profiles.currentId {
+           let named = await TasteThemes.named(for: record), profile == Profiles.currentId, erased == before {
             UserDefaults.standard.set(today, forKey: themesKey)
             // (The record as it stands now: it may have been built again, or erased, while the model thought.)
             var latest = TasteProfile.saved(profile)
@@ -456,9 +468,15 @@ final class GetToKnow {
         await refreshStatus()
     }
 
+    /// Counts the times something was erased: work begun before one isn't kept after it.
+    @ObservationIgnored private var erased = 0
+
     /// Everything learned about a profile goes, here and on its other devices.
     func erase(_ profile: String) async {
         stop()
+        erased += 1
+        // (A run under way finishes its last step first, so nothing it still held is written after.)
+        await task?.value
         TasteProfile.erase(profile)
         TasteSync.forgetMade(profile)
         let library = await LibraryMaintenance.background()

@@ -95,6 +95,25 @@ final class SharedPlaylists {
     @ObservationIgnored private var refreshing: Task<Void, Never>?
     /// Bumped by every local change: a read from iCloud that began before one doesn't overwrite it.
     @ObservationIgnored private var edits = 0
+    /// Changes on their way to iCloud, and each playlist's latest: one follows another in the order made.
+    @ObservationIgnored private var inFlight = 0
+    @ObservationIgnored private var latestChange: [String: Task<Void, Never>] = [:]
+    /// What was read couldn't be used (a change was on its way): read again after the last of them.
+    @ObservationIgnored private var missedRead = false
+
+    private func changeBegan() {
+        edits += 1
+        inFlight += 1
+    }
+
+    /// (Counted at its end too: what was read while it was on its way may be from before it.)
+    private func changeEnded() {
+        edits += 1
+        inFlight -= 1
+        guard inFlight == 0, missedRead else { return }
+        missedRead = false
+        Task { await refresh(fresh: true) }
+    }
 
     private enum RecordType {
         static let playlist = "SharedPlaylist"
@@ -170,6 +189,15 @@ final class SharedPlaylists {
         if refreshing == task { refreshing = nil }
     }
 
+    /// The changes made here have reached iCloud (or it's been long enough): what's read next can be used.
+    func changesSent() async {
+        let began = ContinuousClock.now
+        while inFlight > 0, began.duration(to: .now) < .seconds(15) { try? await Task.sleep(for: .milliseconds(200)) }
+    }
+
+    /// iCloud couldn't be asked, so a playlist that isn't known here may still be shared.
+    private(set) var isUnsure = false
+
     /// Where each database was last read up to: the next look asks only what changed since.
     @ObservationIgnored private var tokens: [CKDatabase.Scope: CKServerChangeToken] = [:]
 
@@ -211,6 +239,7 @@ final class SharedPlaylists {
             // account's stays (its playlists, and the people on them, aren't this person's to see).
             Log.library.info("shared playlists: refresh failed: \(error.logged, privacy: .public)")
             problem = Self.words(for: error)
+            isUnsure = (error as? CKError)?.code != .notAuthenticated
             if (error as? CKError)?.code == .notAuthenticated {
                 tokens = [:]
                 set([])
@@ -221,14 +250,15 @@ final class SharedPlaylists {
         }
         // Something was changed here while this was being read: what was read is already out of date.
         // (Read once more, so the change made elsewhere meanwhile isn't missed until the next visit.)
-        guard startedAt == edits else {
-            if !again { await load(again: true) }
+        guard startedAt == edits, inFlight == 0 else {
+            if again || inFlight > 0 { missedRead = true } else { await load(again: true) }
             return
         }
         tokens = newTokens
         found.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         set(found)
         problem = nil
+        isUnsure = false
     }
 
     /// The zones changed (or new) and deleted in a database since `token`; every zone, with none.
@@ -548,13 +578,14 @@ final class SharedPlaylists {
     /// Mine: deleted for everyone. Someone else's: I leave it, and it stays for the others.
     func deleteOrLeave(_ id: String) {
         guard isAvailable, let list = list(id) else { return }
-        edits += 1
+        changeBegan()
         set(lists.filter { $0.id != id })
         #if !os(tvOS)
         LibraryIndex.forget(playlists: [id])
         #endif
         let database = database(for: list)
         Task {
+            defer { changeEnded() }
             do {
                 if list.isOwner {
                     _ = try await database.modifyRecordZones(saving: [], deleting: [list.zoneID])
@@ -564,7 +595,9 @@ final class SharedPlaylists {
                 }
                 setBelonging(list.zoneName, nil)
                 problem = nil
+                AppState.front?.announce(list.isOwner ? "Playlist Deleted" : "You Left the Playlist")
             } catch {
+                AppState.front?.announce(list.isOwner ? "Couldn't Delete the Playlist" : "Couldn't Leave the Playlist")
                 Log.library.error("shared playlists: deleting failed: \(error.logged, privacy: .public)")
                 problem = Self.words(for: error)
                 // Still there after all: back in the list, and the truth read again.
@@ -583,10 +616,13 @@ final class SharedPlaylists {
     private func change(_ list: SharedPlaylist, _ work: @escaping @Sendable (CKDatabase) async throws -> Void,
                         undo: @escaping @MainActor (inout SharedPlaylist) -> Void) {
         guard isAvailable else { return }
-        edits += 1
+        changeBegan()
         let database = database(for: list)
         let id = list.id
-        Task {
+        let before = latestChange[id]
+        latestChange[id] = Task {
+            await before?.value
+            defer { changeEnded() }
             do {
                 try await work(database)
                 problem = nil
@@ -630,19 +666,26 @@ final class SharedPlaylists {
         guard isAvailable else { return nil }
         let profile = Profiles.currentId
         do {
-            let before = Set(lists.map(\.id))
-            _ = try await CKContainer(identifier: metadata.containerIdentifier).accept(metadata)
-            await refresh(fresh: true)
             // The share's own ID names the zone it shares.
             let zoneID = metadata.share.recordID.zoneID
-            guard let joined = lists.first(where: { $0.zoneName == zoneID.zoneName && $0.ownerName == zoneID.ownerName }) else { return nil }
-            if !before.contains(joined.id) {
-                keep(joined.id, to: profile)
-            } else if let owner = belonging[joined.zoneName], owner != profile {
+            func found() -> SharedPlaylist? { lists.first { $0.zoneName == zoneID.zoneName && $0.ownerName == zoneID.ownerName } }
+            let wasHere = found() != nil
+            _ = try await CKContainer(identifier: metadata.containerIdentifier).accept(metadata)
+            // (Whose it is goes by its zone: known whether or not it can be read yet.)
+            if !wasHere {
+                setBelonging(zoneID.zoneName, profile)
+            } else if let owner = belonging[zoneID.zoneName], owner != profile {
                 // Joined before, in another profile, and opened again in this one: wanted in both.
-                keep(joined.id, to: nil)
+                setBelonging(zoneID.zoneName, nil)
             }
-            return joined.id
+            await changesSent()
+            await refresh(fresh: true)
+            if found() == nil {
+                try? await Task.sleep(for: .seconds(2))
+                await refresh(fresh: true)
+            }
+            if found() == nil { problem = "You joined the playlist, but it couldn't be opened yet. It shows in your library once iCloud answers." }
+            return found()?.id
         } catch {
             Log.library.error("shared playlists: accepting failed: \(error.logged, privacy: .public)")
             problem = Self.words(for: error)

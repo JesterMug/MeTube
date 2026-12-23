@@ -101,9 +101,10 @@ struct CommandPalette: View {
                     // A plain stack: results are capped, and LazyVStack left stale rows behind while filtering.
                     VStack(spacing: 2) {
                         ForEach(Array(list.enumerated()), id: \.element.id) { index, item in
-                            row(item, selected: index == selection)
+                            Button { finish(item.action) } label: { row(item, selected: index == selection) }
+                                .buttonStyle(.plain)
+                                .accessibilityAddTraits(index == selection ? .isSelected : [])
                                 .id(index)
-                                .onTapGesture { finish(item.action) }
                         }
                     }
                     .padding(8)
@@ -111,7 +112,9 @@ struct CommandPalette: View {
                 .onChange(of: selection) { _, value in proxy.scrollTo(value) }
             }
         }
+        #if os(macOS)
         .frame(minWidth: 560, idealWidth: 620, minHeight: 360, idealHeight: 440)
+        #endif
         .onAppear {
             fieldFocused = true
             #if DEBUG
@@ -156,7 +159,7 @@ struct CommandPalette: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
         .foregroundStyle(selected ? .white : .primary)
-        .background(selected ? Color.accentColor : .clear, in: .rect(cornerRadius: 8))
+        .background(selected ? Color.accentFill : .clear, in: .rect(cornerRadius: 8))
         .contentShape(Rectangle())
     }
 

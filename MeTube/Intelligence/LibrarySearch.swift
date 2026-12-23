@@ -333,7 +333,7 @@ struct LibraryMatchesSection: View {
             if !matches.isEmpty {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 8) {
-                        Text("In Your Library").font(.title3.weight(.bold)).accessibilityAddTraits(.isHeader)
+                        Text("In Your Library").subsectionTitle()
                         if understood {
                             Image(systemName: "apple.intelligence").foregroundStyle(.muted)
                                 .accessibilityLabel("Understood with Apple Intelligence")

@@ -98,7 +98,7 @@ enum SiriSearch {
     /// What you were watching, then Watch Later.
     @MainActor static func continuing() -> [VideoSummary] {
         let context = LibraryStore.shared.mainContext
-        let videos = context.inProgressRecords(limit: 8).map(\.summary) + context.items(in: Playlist.watchLaterId).prefix(12).map(\.summary)
+        let videos = context.inProgressRecords(limit: 8).map(\.summary) + context.items(in: Playlist.watchLaterId, limit: 12).map(\.summary)
         var seen = Set<String>()
         return videos.filter { seen.insert($0.id).inserted }
     }

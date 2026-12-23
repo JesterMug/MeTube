@@ -8,9 +8,10 @@ struct VideoGrid: View {
     var onReachEnd: (() -> Void)? = nil
 
     @Environment(\.watchProgress) private var progress
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: Layout.gridMinimum), spacing: Layout.gridSpacing, alignment: .top)],
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: Layout.gridMinimum(for: typeSize)), spacing: Layout.gridSpacing, alignment: .top)],
                   alignment: .leading, spacing: Layout.gridSpacing * 1.4) {
             ForEach(videos) { video in
                 VideoCard(video: video, progress: progress[video.id])
@@ -43,6 +44,8 @@ struct VideoCard: View {
         VStack(alignment: .leading, spacing: 14) {
             NavigationLink(value: Route.video(video)) { VideoThumbnail(video: video, progress: progress) }
                 .buttonStyle(.card)
+                .accessibilityLabel(video.spokenName)
+                .speaksMarks(of: video)
                 .focused($focused)
                 .videoMenu(video)
             captions
@@ -57,6 +60,8 @@ struct VideoCard: View {
             }
             .buttonStyle(.plain)
             .videoMenu(video)
+            // (The words below open the same video, and say which it is.)
+            .accessibilityHidden(true)
             HStack(alignment: .top, spacing: 12) {
                 channelAvatar
                 NavigationLink(value: Route.video(video)) {
@@ -67,6 +72,7 @@ struct VideoCard: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .speaksMarks(of: video)
                 Menu {
                     VideoContextMenu(video: video)
                 } label: {
@@ -93,6 +99,8 @@ struct VideoCard: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            // (The words below open the same video, and say which it is.)
+            .accessibilityHidden(true)
             HStack(alignment: .top, spacing: 12) {
                 channelAvatar
                 NavigationLink(value: Route.video(video)) {
@@ -101,6 +109,7 @@ struct VideoCard: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .speaksMarks(of: video)
             }
         }
         .videoMenu(video)
@@ -140,7 +149,7 @@ struct VideoCard: View {
             // Channel, then views and age: each on one line, never broken mid-phrase.
             VStack(alignment: .leading, spacing: 1) {
                 if showsChannel, let author = video.author { Text(author).lineLimit(1) }
-                let stats = [video.views, video.published].compactMap { $0 }.joined(separator: " · ")
+                let stats = [video.views, video.age].compactMap { $0 }.joined(separator: " · ")
                 if !stats.isEmpty { Text(stats).lineLimit(1) }
             }
             #if os(iOS)
@@ -537,9 +546,10 @@ struct VideoContextMenu: View {
         }
         // Next and the queue only mean something while a video is playing or paused.
         if NowPlaying.shared.model != nil {
-            Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { PlayQueue.shared.playNext(video) }
+            Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { PlayQueue.shared.playNext(video); appState.announce("Plays Next") }
             Button(PlayQueue.shared.contains(video.id) ? "In Queue" : "Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") {
                 PlayQueue.shared.add(video)
+                appState.announce("Added to Queue")
             }
             .disabled(PlayQueue.shared.contains(video.id))
         }
@@ -642,6 +652,9 @@ struct SubscribeButton: View {
 
     #if !os(tvOS)
     @Namespace private var glassSpace
+    /// The words follow the text size chosen in Settings, to a point: the channel's name is beside them.
+    @ScaledMetric(relativeTo: .footnote) private var textScale: CGFloat = 1
+    private var pillScale: CGFloat { max(1, min(textScale, 1.3)) }
     @State private var urgent = false
     private var notifies: Bool { allChannels || settings.first?.notifies == true }
 
@@ -652,7 +665,7 @@ struct SubscribeButton: View {
                 Text("Subscribe")
             }
             .foregroundStyle(.white)
-            .glassCapsule(tint: Color.metubeRed)
+            .glassCapsule(tint: Color.accentFill)
             .glassEffectID("subscribe", in: glassSpace)
         }
         .buttonStyle(.plain)
@@ -707,10 +720,10 @@ struct SubscribeButton: View {
     /// The capsule both states share, so changing state reads as the same piece of glass changing.
     private func pill<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         HStack(spacing: 6) { content() }
-            .font(.system(size: 14.5, weight: .semibold))
+            .font(.system(size: 14.5 * pillScale, weight: .semibold))
             .noSquish()
             .padding(.horizontal, 16)
-            .frame(height: 38)
+            .frame(height: 38 * pillScale)
             .contentShape(Capsule())
     }
 
@@ -764,14 +777,18 @@ struct ShortsGrid: View {
 
     #if os(tvOS)
     private static let minimum: CGFloat = 240
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private var narrowest: CGFloat { typeSize.isAccessibilitySize ? 360 : Self.minimum }
     #elseif os(iOS)
     private static let minimum: CGFloat = 150
+    private var narrowest: CGFloat { Self.minimum }
     #else
     private static let minimum: CGFloat = 170
+    private var narrowest: CGFloat { Self.minimum }
     #endif
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: Self.minimum), spacing: Layout.gridSpacing * 0.6, alignment: .top)],
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: narrowest), spacing: Layout.gridSpacing * 0.6, alignment: .top)],
                   alignment: .leading, spacing: Layout.gridSpacing) {
             ForEach(videos) { video in
                 ShortCard(video: video)
@@ -850,7 +867,11 @@ private struct UnavailableBadge: View {
                     Image(systemName: label == "Private" ? "lock.fill" : "video.slash.fill")
                     Text(label).lineLimit(1)
                 }
+                #if os(tvOS)
+                .font(.caption2.weight(.semibold))
+                #else
                 .font(.system(size: small ? 10 : 12, weight: .semibold))
+                #endif
                 .foregroundStyle(.white)
                 .fixedSize()
                 .accessibilityElement(children: .combine)
@@ -862,4 +883,52 @@ private struct UnavailableBadge: View {
             .allowsHitTesting(false)
         }
     }
+}
+
+/// At the foot of a list whose next page didn't arrive.
+struct MoreFailedNote: View {
+    let retry: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Label("Couldn't load more.", systemImage: "exclamationmark.triangle")
+                .font(.callout).foregroundStyle(.muted)
+            Button("Try Again", action: retry).actionButtonStyle()
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
+extension VideoSummary {
+    /// What a picture alone can't tell VoiceOver: the title and the channel. (`speaksMarks` has the rest.)
+    @MainActor var spokenName: String { [displayTitle, author].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ") }
+}
+
+/// What's drawn on a video's picture, for VoiceOver: its length, whether it can still be watched, and its
+/// download. Worked out only while VoiceOver is on.
+private struct SpokenMarks: ViewModifier {
+    let video: VideoSummary
+    @Environment(\.accessibilityVoiceOverEnabled) private var isOn
+
+    func body(content: Content) -> some View {
+        content.accessibilityValue(isOn ? words : "")
+    }
+
+    private var words: String {
+        var parts = [UnavailableVideos.shared.label(for: video.id), video.duration ?? DurationStore.shared.text(for: video.id)]
+        #if !os(tvOS)
+        switch DownloadManager.shared.mark(for: video.id).state {
+        case .queued?: parts.append("Waiting to download")
+        case .preparing?, .downloading?: parts.append("Downloading")
+        case .paused?: parts.append("Download paused")
+        case .finished?: parts.append("Downloaded")
+        default: break
+        }
+        #endif
+        return parts.compactMap { $0 }.joined(separator: ", ")
+    }
+}
+
+extension View {
+    func speaksMarks(of video: VideoSummary) -> some View { modifier(SpokenMarks(video: video)) }
 }

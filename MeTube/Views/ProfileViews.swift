@@ -313,6 +313,7 @@ struct ProfileEditor: View {
     @State private var saved = false
     #if !os(tvOS)
     @State private var photoItem: PhotosPickerItem?
+    @State private var photoFailed = false
     /// A photo just picked, being moved and scaled before it's used.
     @State private var cropping: PickedPhoto?
     #endif
@@ -387,7 +388,7 @@ struct ProfileEditor: View {
     private var tvBody: some View {
         VStack(spacing: 56) {
             Text(isSetup ? "Set Up Your Profile" : existing == nil ? "New Profile" : "Edit Profile")
-                .font(.system(size: 64, weight: .bold))
+                .tvFont(64, weight: .bold, like: .title2, most: 1.3)
             HStack(alignment: .top, spacing: 110) {
                 VStack(spacing: 32) {
                     ProfileAvatar(photo: photo, color: Profiles.color(colorIndex), name: trimmedName, size: 300)
@@ -395,20 +396,20 @@ struct ProfileEditor: View {
                         .animation(.smooth, value: colorIndex)
                     Text(isSetup ? "Your name and picture show on Home and in your Recap. Add a photo from KoTube on iPhone, iPad or Mac."
                                  : "Add or change the photo from KoTube on iPhone, iPad or Mac.")
-                        .font(.system(size: 26))
+                        .tvFont(26, like: .caption, most: 1.6)
                         .foregroundStyle(.white.opacity(0.7))
                         .multilineTextAlignment(.center)
                         .frame(width: 460)
                 }
                 VStack(alignment: .leading, spacing: 40) {
                     VStack(alignment: .leading, spacing: 14) {
-                        Text("Name").font(.system(size: 28, weight: .semibold)).foregroundStyle(.white.opacity(0.7))
+                        Text("Name").tvFont(28, weight: .semibold).foregroundStyle(.white.opacity(0.7))
                         TextField(isSetup ? "Your name" : "Name", text: $name)
                             .focused($nameFocused)
                             .frame(width: 760)
                     }
                     VStack(alignment: .leading, spacing: 18) {
-                        Text("Color").font(.system(size: 28, weight: .semibold)).foregroundStyle(.white.opacity(0.7))
+                        Text("Color").tvFont(28, weight: .semibold).foregroundStyle(.white.opacity(0.7))
                         HStack(spacing: 26) {
                             ForEach(Profiles.palette.indices, id: \.self) { index in
                                 Button { colorIndex = index } label: {
@@ -552,12 +553,13 @@ struct ProfileEditor: View {
             guard let item = photoItem else { return }
             photoItem = nil
             Task {
-                guard let data = try? await item.loadTransferable(type: Data.self) else { return }
+                guard let data = try? await item.loadTransferable(type: Data.self) else { photoFailed = true; return }
                 // Decoding a full-size photo is real work: keep it off the main thread.
-                guard let image = await Task.detached(priority: .userInitiated, operation: { ProfilePhoto.load(data) }).value else { return }
+                guard let image = await Task.detached(priority: .userInitiated, operation: { ProfilePhoto.load(data) }).value else { photoFailed = true; return }
                 cropping = PickedPhoto(image: image)
             }
         }
+        .photoFailedAlert(isPresented: $photoFailed)
         .sheet(item: $cropping) { picked in
             ProfilePhotoCropper(image: picked.image) { cropped in
                 if let cropped { withAnimation(.smooth) { photo = cropped } }
@@ -666,7 +668,7 @@ struct TVSidebarProfile: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(current?.name ?? Profiles.mainDefaultName).font(.headline).lineLimit(1).foregroundStyle(.primary)
                     // In the profile's colour, as the rest of the app is.
-                    Text("Switch Profile").font(.caption).foregroundStyle(Color.metubeRed)
+                    Text("Switch Profile").font(.caption).foregroundStyle(.accentWords)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -688,7 +690,22 @@ struct WhoIsWatching: View {
 
     var body: some View {
         VStack(spacing: 70) {
-            Text("Who's watching?").font(.system(size: 64, weight: .bold))
+            Text("Who's watching?").tvFont(64, weight: .bold, like: .title2, most: 1.3)
+            // (More than fit across: they scroll.)
+            ViewThatFits(in: .horizontal) {
+                people
+                ScrollView(.horizontal) { people.padding(.horizontal, 80) }
+                    .scrollIndicators(.hidden)
+                    .scrollClipDisabled()
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.black.ignoresSafeArea())
+        // Never an empty screen: the main profile is there even before one is saved.
+        .onAppear { if profiles.isEmpty { context.mainProfile() } }
+    }
+
+    private var people: some View {
             HStack(spacing: 60) {
                 ForEach(profiles.distinct, id: \.profileId) { profile in
                     Button {
@@ -704,11 +721,6 @@ struct WhoIsWatching: View {
                     .buttonStyle(.tvAvatar)
                 }
             }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.black.ignoresSafeArea())
-        // Never an empty screen: the main profile is there even before one is saved.
-        .onAppear { if profiles.isEmpty { context.mainProfile() } }
     }
 }
 #endif
@@ -855,7 +867,7 @@ struct ProfileStrip: View {
         VStack(spacing: 7) {
             picture()
                 .padding(3)
-                .overlay { Circle().strokeBorder(isCurrent ? Color.accentColor : .clear, lineWidth: 2.5) }
+                .overlay { Circle().strokeBorder(isCurrent ? Color.metubeRed : .clear, lineWidth: 2.5) }
             Text(name)
                 .font(.footnote.weight(isCurrent ? .semibold : .regular))
                 .foregroundStyle(isCurrent ? .primary : .secondary)

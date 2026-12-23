@@ -54,6 +54,7 @@ struct MeTubeApp: App {
         #if os(iOS) || os(tvOS)
         // Plays with the silent switch on and keeps audio going in Picture in Picture.
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+        Interruptions.shared.listen()
         #endif
         YouTubeEngine.shared.start()
         #if os(iOS)
@@ -120,44 +121,12 @@ struct MeTubeApp: App {
         #endif
         #if os(macOS)
         .defaultSize(width: 1380, height: 880)
+        #endif
+        #if !os(tvOS)
         .commands {
             // Every toolbar action is also reachable from the menu bar (HIG: toolbars).
             LibraryCommands()
-            // Single-key shortcuts (Space, J/K/L, arrows) work on the watch page itself; menu items use
-            // modifiers so they never steal keys from the search field.
-            CommandMenu("Playback") {
-                Button("Play/Pause") { NowPlaying.shared.playing?.togglePlayPause() }
-                    .keyboardShortcut("k", modifiers: [.command, .option])
-                Divider()
-                Button("Back 10 Seconds") { NowPlaying.shared.playing?.skip(by: -10) }
-                    .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
-                Button("Forward 10 Seconds") { NowPlaying.shared.playing?.skip(by: 10) }
-                    .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
-                Button("Previous Chapter") { PlaybackSession.current?.previousChapter() }
-                    .keyboardShortcut("[", modifiers: [.command, .option])
-                Button("Next Chapter") { PlaybackSession.current?.nextChapter() }
-                    .keyboardShortcut("]", modifiers: [.command, .option])
-                Divider()
-                Button("Theatre Mode") { PlaybackSession.current?.perform(.theatre) }
-                    .keyboardShortcut("t", modifiers: [.command, .option])
-                Button("Full Screen") { PlaybackSession.current?.perform(.fullScreen) }
-                    .keyboardShortcut("f", modifiers: [.command, .control])
-                Button("Picture in Picture") {
-                    if let embedded = NowPlaying.shared.playing as? EmbeddedPlayback { embedded.togglePictureInPicture() } else { PlaybackSession.current?.perform(.pictureInPicture) }
-                }
-                    .keyboardShortcut("i", modifiers: [.command, .option])
-                Button("Captions") { PlaybackSession.current?.toggleCaptions() }
-                Button("Mute") { NowPlaying.shared.playing?.toggleMute() }
-                    .keyboardShortcut("m", modifiers: [.command, .option])
-                Divider()
-                Button("Keyboard Shortcuts") { PlaybackSession.current?.perform(.help) }
-                    .keyboardShortcut("/", modifiers: [.command])
-                Divider()
-                Button("Faster") { PlaybackSession.current?.changeSpeed(by: 1) }
-                    .keyboardShortcut(".", modifiers: [.command, .option])
-                Button("Slower") { PlaybackSession.current?.changeSpeed(by: -1) }
-                    .keyboardShortcut(",", modifiers: [.command, .option])
-            }
+            PlaybackCommands()
         }
         #endif
         #if os(macOS)
@@ -213,6 +182,12 @@ struct MeTubeApp: App {
             try? await Task.sleep(for: .seconds(20))
             await VideoKinds.catchUp()
         }
+        #if !os(tvOS)
+        Task {
+            try? await Task.sleep(for: .seconds(90))
+            await TakeoutBackfill.resumeIfNeeded(in: LibraryStore.shared.mainContext)
+        }
+        #endif
         // The day's backup on this device, with iCloud or without, once launch is well out of the way.
         Task {
             try? await Task.sleep(for: .seconds(45))
@@ -318,6 +293,11 @@ final class AppState {
     /// A page to open (from a menu, where links don't work): pushed on Home, or the Mac's stack.
     private(set) var routeRequest: (route: Route, serial: Int)?
     func open(_ route: Route) { routeRequest = (route, (routeRequest?.serial ?? 0) + 1) }
+    #if os(iOS)
+    /// A tab to go to (from the iPad's menu bar).
+    private(set) var tabRequest: (tab: AppTab, serial: Int)?
+    func goTo(_ tab: AppTab) { tabRequest = (tab, (tabRequest?.serial ?? 0) + 1) }
+    #endif
     /// A query for the Search tab to run (set by the palette).
     private(set) var searchRequest: (query: String, serial: Int)?
     func requestSearch(_ query: String) { searchRequest = (query, (searchRequest?.serial ?? 0) + 1) }
@@ -426,7 +406,11 @@ final class AppState {
                 let data = try await Task.detached { try Data(contentsOf: url) }.value
                 // (A copy made for this restore: gone once read.)
                 if deletingAfter { try? FileManager.default.removeItem(at: url) }
-                let (result, preferences) = try await LibraryMaintenance.background().restore(data)
+                // What's still shared is asked of iCloud first: on a new device nothing is known of it yet,
+                // and each playlist would have come back a second time, as a copy.
+                await SharedPlaylists.shared.changesSent()
+                await SharedPlaylists.shared.refresh(fresh: true)
+                let (result, preferences) = try await LibraryMaintenance.background().restore(data, copiesShared: !SharedPlaylists.shared.isUnsure)
                 if applyingSettings { LibraryBackup.apply(preferences) }
                 await GetToKnow.shared.libraryRestored()
                 alert = AlertMessage(title: "Backup Restored", message: result.summary)
@@ -476,7 +460,7 @@ final class AppState {
     func chooseBackupToRestore() {
         let panel = NSOpenPanel()
         panel.title = "Restore from Backup"
-        panel.message = "Choose a KoTube backup. It's added to your library; nothing there is removed."
+        panel.message = "Choose a KoTube backup. It's added to your library, and nothing there is removed."
         panel.allowedContentTypes = [.json]
         guard panel.runModal() == .OK, let url = panel.url else { return }
         restoreBackup(from: url)

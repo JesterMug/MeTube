@@ -63,8 +63,14 @@ final class NowPlaying {
 
     var showsMiniPlayer: Bool { hasMiniPlayer && (visiblePages == 0 || playerCoverShown) && !isTuckedAway }
 
-    /// Something for the mini player to show: KoTube's player, or YouTube's own.
-    private var hasMiniPlayer: Bool { model?.hasPlayer == true }
+    /// Something for the mini player to show: KoTube's player, or YouTube's own. Or the next video, played
+    /// from the mini player itself: it stays while that one loads, and says so if it can't play.
+    private var hasMiniPlayer: Bool { model.map { $0.hasPlayer || carriesOn } ?? false }
+
+    /// The video was changed with no page showing it (see `play`).
+    private(set) var carriesOn = false
+    /// The one before it was floating over the page, so this one's place there is kept while it loads.
+    private(set) var keepsFloating = false
 
     /// The video playing (or paused), in whichever player has it.
     var playing: (any VideoTransport)? {
@@ -182,6 +188,7 @@ final class NowPlaying {
         guard model !== new else { attachCallbacks(); refreshInfo(); return }
         // Still loading: it would have started, over this one, once it had.
         if let old = model, old.playback == nil { old.retire() } else { model?.playback?.stop() }
+        carriesOn = false
         model = new
         attachCallbacks()
         refreshInfo()
@@ -201,7 +208,11 @@ final class NowPlaying {
         new.isVisible = true  // it should start playing even with no page on screen
         // Playing in Picture in Picture: the next video takes over its window.
         let window = PlaybackSession.pictureInPicture
+        #if os(iOS)
+        keepsFloating = model?.floatsVideo == true
+        #endif
         adopt(new)
+        carriesOn = true
         guard let context else { return }
         #if os(iOS)
         // In the background, finding the next video needs a little time of its own: nothing is playing meanwhile.
@@ -250,8 +261,9 @@ final class NowPlaying {
         return true
     }
 
-    /// Play, pressed on the lock screen for a video that couldn't play: tried again.
-    private func tryAgain() -> Bool {
+    /// Play, pressed on the lock screen (or Try Again in the mini player) for a video that couldn't play: tried again.
+    @discardableResult
+    func tryAgain() -> Bool {
         guard let model, !model.hasPlayer, model.problem?.canRetry == true, let context else { return false }
         model.prepareRetry()
         refreshInfo()
@@ -275,6 +287,7 @@ final class NowPlaying {
     func stop() {
         model?.retire()
         model = nil
+        carriesOn = false
         backVideos = []
         forwardVideos = []
         #if !os(tvOS)
@@ -361,7 +374,7 @@ final class NowPlaying {
             MPNowPlayingInfoPropertyElapsedPlaybackTime: session.currentPosition,
             MPNowPlayingInfoPropertyPlaybackRate: session.isPlaying ? session.speed : 0.0,
             MPNowPlayingInfoPropertyDefaultPlaybackRate: session.speed,
-            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.video.rawValue,
+            MPNowPlayingInfoPropertyMediaType: (session.isAudioOnly ? MPNowPlayingInfoMediaType.audio : .video).rawValue,
             MPNowPlayingInfoPropertyIsLiveStream: session.isLive,
         ]
         if let duration = session.duration, !session.isLive { info[MPMediaItemPropertyPlaybackDuration] = duration }

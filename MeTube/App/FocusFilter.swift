@@ -95,18 +95,27 @@ enum KoTubeFocus {
         }
         let before = base(now: now, kept: kept, profileExists: exists)
         let (profile, keeping) = target(from: before, wanted: wanted.profile, profileExists: exists)
-        if let keeping, let data = try? JSONEncoder().encode(keeping) { defaults.set(data, forKey: keptKey) }
-        else { defaults.removeObject(forKey: keptKey) }
+        // (Kept as the switch is made: one still waiting hasn't changed anything to put back.)
+        func keep() {
+            if let keeping, let data = try? JSONEncoder().encode(keeping) { defaults.set(data, forKey: keptKey) }
+            else { defaults.removeObject(forKey: keptKey) }
+        }
 
         waiting?.cancel()
         waiting = nil
-        guard profile != now else { return }
+        guard profile != now else { return keep() }
         // Switching profile closes the video that's open, playing or paused. So it waits until none is.
-        guard videoOpen else { return ProfileState.shared.switchTo(profile) }
+        guard videoOpen else {
+            keep()
+            return ProfileState.shared.switchTo(profile)
+        }
         waiting = Task {
             while !Task.isCancelled, videoOpen { try? await Task.sleep(for: .seconds(15)) }
             // Still wanted, and the profile wasn't changed by hand meanwhile.
-            guard !Task.isCancelled, ProfileState.shared.currentId == now, exists(profile) else { return }
+            guard !Task.isCancelled else { return }
+            // (Kept either way: with one chosen by hand, the Focus asking again leaves that choice alone.)
+            keep()
+            guard ProfileState.shared.currentId == now, exists(profile) else { return }
             ProfileState.shared.switchTo(profile)
         }
     }

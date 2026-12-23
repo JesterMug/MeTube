@@ -343,14 +343,15 @@ final class WatchModel {
     private func embeddedFailed(code: Int?) {
         embedded?.close()
         embedded = nil
-        fail(code == 100 ? .unavailable : .refused)
+        // (Never having answered is the connection's doing.)
+        fail(code == 100 ? .unavailable : code == nil ? (Connection.isUp ? .unreachable : .offline) : .refused)
     }
     #endif
 
     /// YouTube keeps stopping the stream at the same place, or there's no other way of getting it left:
     /// it stops there, and says so (Mac, iPhone and iPad try YouTube's own player first).
     private func stoppedPartWay() {
-        Log.playback.notice("stream keeps stopping at \(Int(self.stall?.time ?? 0)) for \(self.summary.id); not reloading it again")
+        Log.playback.notice("stream keeps stopping at \(Int(self.playback?.time ?? 0)) for \(self.summary.id); not reloading it again")
         let route = details?.route
         #if !os(tvOS)
         let window = playback?.isInPictureInPicture == true ? PlaybackSession.pictureInPicture?.1 : nil
@@ -371,8 +372,7 @@ final class WatchModel {
                     guard self.problem == nil, self.playback == nil, self.details == nil else { return }
                     Log.playback.notice("HLS route came back for \(self.summary.id)")
                     // A new start on it: its own hiccups get fetched again, as any stream's do.
-                    self.stall = nil
-                    self.refreshes = []
+                    self.recovery.startOver()
                     try self.startSession(fresh, context: context, autoplay: true)
                 } catch {
                     Log.playback.notice("HLS route still refused: \(error.logged, privacy: .public)")
@@ -400,8 +400,7 @@ final class WatchModel {
     func prepareRetry() {
         problem = nil
         failedRoutes = []
-        refreshes = []
-        stall = nil
+        recovery.startOver()
         #if os(tvOS)
         askedForFullRoute = false
         #endif
@@ -417,10 +416,16 @@ final class WatchModel {
     /// It can't play: said on the page, and a private or removed video is remembered for History.
     private func fail(_ problem: PlaybackProblem) {
         self.problem = problem
+        failedAt = .now
         UnavailableVideos.shared.note(problem, for: summary.id)
         // (The lock screen says so too, rather than showing the one before it still playing.)
         if NowPlaying.shared.model === self { NowPlaying.shared.refreshInfo() }
     }
+
+    @ObservationIgnored private var failedAt = Date.distantPast
+    /// It couldn't play for want of a connection, a moment ago: worth starting by itself once there is one.
+    /// (Not much later: nobody expects a video to begin when a sleeping Mac wakes up.)
+    var waitsForConnection: Bool { problem?.isConnection == true && Date.now.timeIntervalSince(failedAt) < 180 }
 
     /// To a moment in it, in whichever player has it (a time written in the description or a comment).
     func seek(to seconds: Double) {
@@ -454,14 +459,9 @@ final class WatchModel {
     }
     #endif
 
-    /// When the stream was last fetched again, and where it had got to.
-    @ObservationIgnored private var refreshes: [(at: Date, time: Double)] = []
+    /// What has gone wrong with its stream so far, on any route, and so what to do next.
+    @ObservationIgnored private var recovery = StreamRecovery()
     @ObservationIgnored private var refreshing = false
-    /// Where the stream last stopped, on any route, and how many times in a row it has stopped there.
-    @ObservationIgnored private var stall: (time: Double, count: Int)?
-    /// Stopped this often at the same place: YouTube has cut it off there (its other routes too), and
-    /// reloading only replays the seconds before it.
-    private static let stallLimit = 3
 
     /// The stream went wrong while playing. Its links are fetched again first, and it carries on from
     /// the same moment; only if that doesn't help is another way of getting it tried.
@@ -469,45 +469,40 @@ final class WatchModel {
         #if !os(tvOS)
         if isOffline { return downloadFailed() }
         #endif
-        guard !isOffline, !refreshing, let playback, let route = details?.route else { return }
-        let time = playback.time
-        Log.playback.notice("stream \(trouble.rawValue, privacy: .public) at \(Int(time)) on \(route, privacy: .public)")
-        // (Too many requests is about this connection, not this place in the video. Nor is a stream
-        // that never got going: failing where it starts (or resumes) on one route after another is no
-        // sign of a cut-off there, and counted, it sent videos to YouTube's player before the next
-        // route was tried.)
-        if trouble != .busy, playback.hasPlayedSome {
-            if let last = stall, abs(time - last.time) < 20 {
-                stall = (max(time, last.time), last.count + 1)
-            } else {
-                stall = (time, 1)
-            }
-            if let stall, stall.count >= Self.stallLimit { return stoppedPartWay() }
+        guard !isOffline, !refreshing, let playback, let details, let route = details.route else { return }
+        let time = playback.place
+        let step = recovery.step(for: trouble, at: time, length: details.lengthSeconds, isFull: details.playsInFull)
+        Log.playback.notice("stream \(trouble.rawValue, privacy: .public) at \(Int(time)) on \(route, privacy: .public): \(String(describing: step), privacy: .public)")
+        switch step {
+        case .finish: playback.finishHere()
+        case .nextRoute: tryNextRoute()
+        case .again(let wait, let plain): fetchAgain(playback, route: route, after: wait, plain: plain)
         }
-        refreshes.removeAll { Date.now.timeIntervalSince($0.at) > 600 }
-        // Fetched again and no further: it's the route.
-        let helped = trouble == .busy || refreshes.last.map { abs(time - $0.time) > 8 } ?? true
-        // Fetched again and over at the same place, near its end: it's simply that long.
-        if trouble == .cutOff, !helped, let length = details?.lengthSeconds, time > Double(length) * 0.9 { return playback.finishHere() }
-        guard refreshes.count < 4, helped, failedRoutes.isEmpty || !failedRoutes.contains(route) else { return tryNextRoute() }
+    }
+
+    /// Fresh links for the stream playing, after `wait` seconds and once there's a connection. A request that
+    /// doesn't get through is made again: it says nothing of the video.
+    private func fetchAgain(_ playback: PlaybackSession, route: String, after wait: Double, plain: Bool) {
         refreshing = true
-        refreshes.append((.now, time))
-        let tries = refreshes.count
         Task { [weak self] in
             defer { self?.refreshing = false }
-            // Waits for a connection, if that's what went.
-            for _ in 0..<60 where !Connection.isUp { try? await Task.sleep(for: .seconds(1)) }
-            // Asked too much from here: a moment first, longer each time.
-            if trouble == .busy { try? await Task.sleep(for: .seconds([8, 20, 45, 90][min(3, max(0, tries - 1))])) }
-            guard let self, self.playback === playback else { return }
-            do {
-                NextVideo.shared.forget()
-                let fresh = try await YouTubeEngine.shared.video(self.summary.id, avoid: self.failedRoutes, route: route, fresh: true)
-                guard self.playback === playback else { return }
-                playback.refresh(with: try self.source(for: fresh))
-            } catch {
-                guard self.playback === playback else { return }
-                self.tryNextRoute()
+            if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+            for pause in [2.0, 5, 10, nil] {
+                for _ in 0..<60 where !Connection.isUp { try? await Task.sleep(for: .seconds(1)) }
+                guard let self, self.playback === playback, !playback.isStopped else { return }
+                do {
+                    NextVideo.shared.forget()
+                    let fresh = try await YouTubeEngine.shared.video(self.summary.id, avoid: self.failedRoutes, route: route, fresh: true)
+                    guard self.playback === playback else { return }
+                    let source = try self.source(for: fresh)
+                    source.isPlain = plain
+                    return playback.refresh(with: source)
+                } catch {
+                    guard self.playback === playback else { return }
+                    guard let pause, EngineTrouble.isConnection(error) else { return self.tryNextRoute() }
+                    Log.playback.notice("stream not fetched again (\(error.logged, privacy: .public)); asking once more")
+                    try? await Task.sleep(for: .seconds(pause))
+                }
             }
         }
     }
@@ -524,8 +519,10 @@ final class WatchModel {
         guard let route = details?.route, !failedRoutes.contains(route), let context = loadContext else { return stoppedPartWay() }
         Log.playback.notice("route \(route, privacy: .public) failed for \(self.summary.id); trying the next one")
         failedRoutes.append(route)
-        let wasPlaying = playback?.isPlaying ?? true
-        playback?.stop(leaving: false)  // saves the position, which the new session resumes from
+        let wasPlaying = playback?.carriesOnPlaying ?? true
+        // (Said outright: a song in a mix would start over, and one near its end would count as finished.)
+        if let playback, playback.place > 0 { PlaybackSession.nextStart = (summary.id, playback.place, .now) }
+        playback?.stop(leaving: false)
         playback = nil
         lastDetails = details
         details = nil
@@ -711,6 +708,7 @@ private struct TVArtwork: View {
 /// tvOS (HIG: Playing video): start playback immediately in full screen; when the viewer exits,
 /// show a detail page for this video with an option to resume.
 struct WatchView: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let summary: VideoSummary
 
     @Environment(\.modelContext) private var context
@@ -724,6 +722,14 @@ struct WatchView: View {
     #else
     @State private var showPlayer = true
     #endif
+
+    /// Bumped to load the same video again.
+    @State private var reloads = 0
+
+    private func retry() {
+        model.prepareRetry()
+        reloads += 1
+    }
 
     init(summary: VideoSummary) {
         self.summary = summary
@@ -774,7 +780,7 @@ struct WatchView: View {
                         Text("Up Next").font(.title3.weight(.semibold))
                         ScrollView(.horizontal) {
                             LazyHStack(alignment: .top, spacing: 48) {
-                                ForEach(related) { VideoCard(video: $0).frame(width: 400) }
+                                ForEach(related) { VideoCard(video: $0).frame(width: typeSize.isAccessibilitySize ? 560 : 400) }
                             }
                             .padding(.vertical, 30)
                         }
@@ -835,13 +841,21 @@ struct WatchView: View {
                         withAnimation(.easeOut(duration: 0.3)) { firstFrameShown = true }
                     }).ignoresSafeArea()
                 } else if let problem = model.problem {
-                    ContentUnavailableView(problem.title, systemImage: problem.symbol, description: Text(problem.message))
+                    ContentUnavailableView {
+                        Label(problem.title, systemImage: problem.symbol)
+                    } description: {
+                        Text(problem.message)
+                    } actions: {
+                        if problem.canRetry { Button("Try Again", systemImage: "arrow.clockwise") { retry() } }
+                    }
                 } else {
                     ProgressView()  // black screen + centered spinner (HIG)
                 }
             }
         }
-        .task(id: model.summary.id) { await model.load(context: context, autoplay: true) }
+        .task(id: "\(model.summary.id)#\(reloads)") { await model.load(context: context, autoplay: true) }
+        // The connection it was waiting for is back.
+        .onChange(of: Connection.shared.isConnected) { _, isUp in if isUp, model.waitsForConnection { retry() } }
         // Near the end the player offers what's next (`TVUpNextProposal`). It's told what that is, and
         // again whenever that changes (more of Up Next loaded, Autoplay switched in its bar).
         .onChange(of: upNextKey, initial: true) { offerUpNext() }
@@ -909,6 +923,8 @@ struct WatchView: View {
     /// Another video in the same player: this one stops (keeping its place) and that one loads.
     private func step(to video: VideoSummary) {
         model.playback?.stop()
+        // (Its artwork until its own first frame, not black.)
+        firstFrameShown = false
         model = WatchModel(summary: video)
     }
 
@@ -964,12 +980,17 @@ struct WatchView: View {
     #if os(macOS)
     @State private var isOnScreen = false
     @Environment(\.pageRoute) private var route
+    @Environment(\.windowHistory) private var windowHistory
+    private var history: WindowHistory? { windowHistory ?? WindowHistory.current }
     /// How many pages deep in the window it was opened.
     @State private var depth: Int?
 
+    /// The player fills the window, over the page.
+    private var fillsWindow: Bool { appState.playerFullScreen && isOnScreen && (model.playback != nil || isLoadingVideo) }
+
     /// On top of the window's pages (the same video can be open further down as well).
     private var isInFront: Bool {
-        guard let route, let history = WindowHistory.current else { return true }
+        guard let route, let history else { return true }
         return history.front == route && (depth == nil || depth == history.depth)
     }
     #endif
@@ -992,7 +1013,13 @@ struct WatchView: View {
         // whichever branch is showing (switching branches would fire onDisappear mid-page).
         ZStack {
             #if os(macOS)
-            if appState.playerFullScreen, isOnScreen, model.playback != nil || isLoadingVideo {
+            // The page stays under full screen, unseen: left, it's where it was, with its description as
+            // open and its comments as loaded.
+            page.returnsOnCollapse()
+                .opacity(fillsWindow ? 0 : 1)
+                .allowsHitTesting(!fillsWindow)
+                .accessibilityHidden(fillsWindow)
+            if fillsWindow {
                 // Full screen: the window itself goes full screen (native animation) showing only the player.
                 GeometryReader { geo in
                     if let playback = model.playback {
@@ -1008,8 +1035,6 @@ struct WatchView: View {
                     }
                 }
                 .transition(.opacity)
-            } else {
-                page.returnsOnCollapse()
             }
             #else
             page.returnsOnCollapse()
@@ -1023,7 +1048,7 @@ struct WatchView: View {
         .background { WatchingActivity(model: model) }
         #endif
         // A time written in the description or a comment jumps there.
-        .environment(\.seekInVideo, SeekInVideo(videoId: summary.id) { [model] seconds in model.seek(to: seconds) })
+        .environment(\.seekInVideo, SeekInVideo(videoId: model.summary.id) { [model] seconds in model.seek(to: seconds) })
         #if os(iOS)
         // iPhone width: the video and its title are the page, with no bars; the player has its own close
         // button. iPad width: the system's bar stays, so its back button is the way out (the player there
@@ -1075,20 +1100,22 @@ struct WatchView: View {
         #if os(macOS)
         // A page opened over this one doesn't make it disappear here: the window's place says so.
         .onChange(of: isInFront, initial: true) { _, inFront in
-            if inFront, depth == nil { depth = WindowHistory.current?.depth }
+            if inFront, depth == nil { depth = history?.depth }
             if inFront { pageAppeared() } else if depth != nil { pageDisappeared() }
         }
         #endif
         // ⌘R: a video that couldn't play, or that's in YouTube's own player, is tried again from the
         // start of the routes (a video playing in KoTube's player is left playing).
         .reloadsOnRequest { retryIfNotPlayingHere() }
+        // The connection it was waiting for is back.
+        .onChange(of: Connection.shared.isConnected) { _, isUp in if isUp, model.waitsForConnection { retryIfNotPlayingHere() } }
         #if os(macOS)
         // The window's Back and Forward step through the videos played here first.
         .onChange(of: [NowPlaying.shared.backVideos.count, NowPlaying.shared.forwardVideos.count, isOnScreen ? 1 : 0], initial: true) {
             guard isOnScreen else { return }
-            WindowHistory.current?.stepsFor = summary.id
-            WindowHistory.current?.pageBack = goBack
-            WindowHistory.current?.pageForward = goForward
+            history?.stepsFor = summary.id
+            history?.pageBack = goBack
+            history?.pageForward = goForward
         }
         #endif
         #if os(iOS)
@@ -1141,14 +1168,47 @@ struct WatchView: View {
                                          onToggleFullScreen: { setPhoneFullScreen(false) })
                             .padding(geo.safeAreaInsets)
                     }
+                    // (The page's own keys are under this, and don't hear of them.)
+                    .onKeyPress(phases: .all) { press in
+                        if press.key == .escape {
+                            if press.phase == .down { setPhoneFullScreen(false) }
+                            return .handled
+                        }
+                        return embedded.handle(press, fullScreen: { setPhoneFullScreen(false) })
+                    }
                     .overlay { upNextOverlay }
                     .opacity(fullScreenTurned ? 1 : 0)
                     .animation(.easeOut(duration: 0.18), value: fullScreenTurned)
                 } else {
+                    // The next video on its way, with the way out there all the same.
                     ProgressView().controlSize(.large).tint(.white)
+                    VStack {
+                        HStack {
+                            Spacer()
+                            Button { setPhoneFullScreen(false) } label: {
+                                Image(systemName: "arrow.down.right.and.arrow.up.left")
+                                    .font(.system(size: 17, weight: .semibold))
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(.circle)
+                            }
+                            .buttonStyle(.bouncy)
+                            .foregroundStyle(.white)
+                            .glassEffect(.overPicture.interactive(), in: .circle)
+                            .accessibilityLabel("Exit Full Screen")
+                        }
+                        Spacer()
+                    }
+                    .padding(16)
+                    .padding(geo.safeAreaInsets)
                 }
             }
             .ignoresSafeArea()
+            }
+            // It can't play: back to the page, which says why.
+            .onChange(of: model.problem != nil, initial: true) { _, stuck in if stuck { setPhoneFullScreen(false) } }
+            // A vertical video after a wide one, or the other way round: the screen turns for it.
+            .onChange(of: model.playback.map { $0.aspectRatio < 1 }) { _, vertical in
+                if let vertical { Orientation.setFullScreen(true, vertical: vertical) }
             }
             .onGeometryChange(for: Bool.self) { $0.size.width > $0.size.height } action: { landscape in
                 if landscape || UIDevice.current.userInterfaceIdiom != .phone { fullScreenTurned = true }
@@ -1220,7 +1280,7 @@ struct WatchView: View {
             appState.playerFullScreen = false
         }
         // (A page in front by now has set its own.)
-        if WindowHistory.current?.stepsFor == summary.id { WindowHistory.current?.clearSteps() }
+        if history?.stepsFor == summary.id { history?.clearSteps() }
         #endif
         appState.immersiveScreens -= 1
         NowPlaying.shared.pageDisappeared()
@@ -1389,6 +1449,15 @@ struct WatchView: View {
     }
     #endif
 
+    /// The player is filling the screen over this page, with an Up Next card of its own.
+    private var isUnderFullScreen: Bool {
+        #if os(iOS)
+        phoneFullScreen
+        #else
+        fillsWindow
+        #endif
+    }
+
     private var isCompact: Bool {
         #if os(iOS)
         sizeClass == .compact
@@ -1478,7 +1547,7 @@ struct WatchView: View {
                         .font(.footnote.weight(.semibold))
                 }
                 .buttonStyle(.borderless)
-                .foregroundStyle(Color.metubeRed)
+                .foregroundStyle(.accentWords)
                 #if os(macOS)
                 .help("Ask YouTube again for this video's streams (⌘R)")
                 #endif
@@ -1490,7 +1559,7 @@ struct WatchView: View {
         .foregroundStyle(.muted)
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 14, style: .continuous))
+        .quietCard()
         .transition(.opacity)
     }
 
@@ -1533,7 +1602,7 @@ struct WatchView: View {
                     .font(.subheadline)
                     .foregroundStyle(.muted)
                     .multilineTextAlignment(.leading)
-                    .contentShape(Rectangle())
+                    .contentShape(Rectangle().inset(by: -12))
             }
             .buttonStyle(.plain)
             .accessibilityLabel(line.isEmpty ? "Description" : line)
@@ -1562,7 +1631,7 @@ struct WatchView: View {
             }
         }
         // A time in the description jumps there, and the sheet goes so you can see it.
-        .environment(\.seekInVideo, SeekInVideo(videoId: summary.id) { [model] seconds in
+        .environment(\.seekInVideo, SeekInVideo(videoId: model.summary.id) { [model] seconds in
             model.seek(to: seconds)
             showDescription = false
         })
@@ -1576,10 +1645,10 @@ struct WatchView: View {
             if let playback = model.playback {
                 #if os(macOS)
                 GlassPlayer(session: playback, channelName: model.author, cornerRadius: isTheatre ? 0 : 26,
-                            isTheatre: isTheatre, onToggleTheatre: { toggleTheatre() }, onToggleFullScreen: { setFullScreen(true) }, onNext: skipToNext,
+                            isCovered: fillsWindow, isTheatre: isTheatre, onToggleTheatre: { toggleTheatre() }, onToggleFullScreen: { setFullScreen(true) }, onNext: skipToNext,
                             onBack: goBack, onForward: goForward)
                 #else
-                GlassPlayer(session: playback, channelName: model.author, cornerRadius: isCompact ? 0 : 26,
+                GlassPlayer(session: playback, channelName: model.author, cornerRadius: isCompact ? 0 : 26, isCovered: phoneFullScreen,
                             video: model.shareSummary, onClose: isCompact ? { if let minimizeVideo { minimizeVideo() } else { dismiss() } } : nil,
                             onToggleFullScreen: { setPhoneFullScreen(true) }, onNext: skipToNext, onBack: goBack, onForward: goForward)
                 #endif
@@ -1635,13 +1704,20 @@ struct WatchView: View {
                 .padding(12)
             }
         }
-        .overlay { upNextOverlay }
+        .overlay { if !isUnderFullScreen { upNextOverlay } }
         // The video's own shape, so there are no black bars at the sides when not full screen. Kept
         // between 4:5 and 2.4:1 so very tall or very wide videos don't take over (or vanish from) the page.
         .aspectRatio(min(max(model.playback?.aspectRatio ?? 16.0 / 9.0, 0.8), 2.4), contentMode: .fit)
         .animation(.smooth(duration: 0.3), value: model.playback?.aspectRatio)
         .clipShape(.rect(cornerRadius: isCompact || isTheatre ? 0 : 26, style: .continuous))
-        .shadow(color: .black.opacity(isCompact || isTheatre ? 0 : 0.5), radius: 40, y: 20)
+        // The shadow of a plain shape behind it: cast by the picture itself, it was worked out again for
+        // every frame of the video.
+        .background {
+            if !isCompact, !isTheatre {
+                RoundedRectangle(cornerRadius: 26, style: .continuous).fill(.black)
+                    .shadow(color: .black.opacity(0.5), radius: 40, y: 20)
+            }
+        }
     }
 
     /// The video's artwork, heavily blurred, glowing behind the player (content layer, not glass).
@@ -1900,7 +1976,7 @@ struct WatchView: View {
                         .foregroundStyle(queue.autoplays ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
                         .padding(.horizontal, 12)
                         .frame(minHeight: 30)
-                        .glassCapsule(tint: queue.autoplays ? Color.metubeRed : nil)
+                        .glassCapsule(tint: queue.autoplays ? Color.accentFill : nil)
                         .contentShape(Rectangle().inset(by: -7))
                 }
                 .buttonStyle(.plain)
@@ -1965,17 +2041,19 @@ struct DescriptionBox: View {
                     ScrollView(.horizontal) {
                         HStack(spacing: 8) {
                             ForEach(tags, id: \.self) { tag in
-                                Button("#\(tag)") { DeepLinkRouter.shared.open(.search("#\(tag)")) }
-                                    .font(.footnote.weight(.semibold))
-                                    .padding(.horizontal, 10).padding(.vertical, 5)
-                                    .background(.tint.opacity(0.14), in: .capsule)
-                                    .buttonStyle(.plain)
-                                    .foregroundStyle(.tint)
+                                Button { DeepLinkRouter.shared.open(.search("#\(tag)")) } label: {
+                                    Text("#\(tag)")
+                                        .font(.footnote.weight(.semibold))
+                                        .padding(.horizontal, 12).padding(.vertical, 7)
+                                        .background(.tint.opacity(0.14), in: .capsule)
+                                        .foregroundStyle(.tint)
+                                        .contentShape(Rectangle().inset(by: -6))
+                                }
+                                .buttonStyle(.plain)
                             }
                         }
                     }
                     .scrollIndicators(.hidden)
-                    .shelfScrolling()
                 }
                 #endif
                 // Collapsed, blank lines would waste the three-line preview. Links, @channels,
@@ -1987,7 +2065,9 @@ struct DescriptionBox: View {
                     .lineLimit(whole ? nil : 3)
                     .selectableText()
                 if !alwaysExpanded {
-                    Button(expanded ? "Show Less" : "Show More") { withAnimation(.smooth) { expanded.toggle() } }
+                    Button { withAnimation(.smooth) { expanded.toggle() } } label: {
+                        Text(expanded ? "Show Less" : "Show More").contentShape(Rectangle().inset(by: -12))
+                    }
                         .buttonStyle(.borderless)
                         .font(.subheadline.weight(.semibold))
                         .tint(.primary)
@@ -1998,7 +2078,7 @@ struct DescriptionBox: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         // Content layer: a quiet fill, not glass (HIG: Materials).
-        .background(.quaternary.opacity(0.55), in: .rect(cornerRadius: 18, style: .continuous))
+        .quietCard()
         .collapsesInPlace(isOpen: expanded)
     }
 }
@@ -2069,7 +2149,7 @@ struct RelatedRow: View {
                         Text("Plays Next")
                             .font(.caption2.weight(.bold))
                             .textCase(.uppercase)
-                            .foregroundStyle(Color.metubeRed)
+                            .foregroundStyle(.accentWords)
                         Spacer(minLength: 0)
                         if let arrangement {
                             // Not this one: the next in Up Next plays instead.
@@ -2155,26 +2235,41 @@ private struct IconPill: ViewModifier {
 
 extension View {
     /// The look of an action pill: 38 pt capsule on a quiet fill. For menus, apply it to the label.
-    func pillStyle() -> some View {
-        self
+    func pillStyle() -> some View { modifier(PillLook()) }
+
+    /// A round action button, the same height as the pills beside it: the symbol alone.
+    func iconPillStyle() -> some View { modifier(IconPillLook()) }
+}
+
+/// (Both larger with the text size chosen in Settings, to a point: they sit in one row.)
+private struct PillLook: ViewModifier {
+    @ScaledMetric(relativeTo: .footnote) private var textScale: CGFloat = 1
+    private var scale: CGFloat { max(1, min(textScale, 1.4)) }
+
+    func body(content: Content) -> some View {
+        content
             .noSquish()
             .labelStyle(.titleAndIcon)
-            .font(.system(size: 13.5, weight: .semibold))
+            .font(.system(size: 13.5 * scale, weight: .semibold))
             .foregroundStyle(.primary)
             .padding(.horizontal, 15)
-            .frame(height: 38)
+            .frame(height: 38 * scale)
             .glassCapsule()
             // (Drawn at 38, pressed anywhere in 44, as the round ones beside it.)
             .contentShape(Rectangle().inset(by: -3))
     }
+}
 
-    /// A round action button, the same height as the pills beside it: the symbol alone.
-    func iconPillStyle() -> some View {
-        self
+private struct IconPillLook: ViewModifier {
+    @ScaledMetric(relativeTo: .footnote) private var textScale: CGFloat = 1
+    private var scale: CGFloat { max(1, min(textScale, 1.4)) }
+
+    func body(content: Content) -> some View {
+        content
             .labelStyle(.iconOnly)
-            .font(.system(size: 15, weight: .semibold))
+            .font(.system(size: 15 * scale, weight: .semibold))
             .foregroundStyle(.primary)
-            .frame(width: 38, height: 38)
+            .frame(width: 38 * scale, height: 38 * scale)
             .glassCapsule()
             .contentShape(Rectangle().inset(by: -3))
     }

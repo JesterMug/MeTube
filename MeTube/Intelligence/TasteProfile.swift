@@ -838,7 +838,7 @@ extension TasteProfile {
                 if word.more { for _ in 0..<2 { addTopic(topic, 1, at: word.at, to: &topics) } } else { addTopic(topic, 1.5, at: word.at, to: &avoid) }
             }
             if !word.more, let author = word.author { add(author.lowercased(), 0.6, at: word.at, to: &avoid) }
-            if word.more, let id = word.channelId, let author = word.author { names[id] = author; add(id, 1, at: word.at, to: &channels) }
+            if word.more, let id = word.channelId, let author = word.author, !removed.contains(author) { names[id] = author; add(id, 1, at: word.at, to: &channels) }
         }
 
         // Small signs: shared, downloaded, searched for, gone back over.
@@ -857,7 +857,7 @@ extension TasteProfile {
                 continue
             }
             // A notification opened: a word for its channel too.
-            if sign.act == .openedAlert, let id = sign.channelId, !id.isEmpty, names[id] != nil { add(id, 0.4 * fade, at: sign.at, to: &channels) }
+            if sign.act == .openedAlert, let id = sign.channelId, !id.isEmpty, let name = names[id], !removed.contains(name) { add(id, 0.4 * fade, at: sign.at, to: &channels) }
             if let seconds = sign.seconds, let length = sign.length {
                 // Come back to since: it wasn't left for good.
                 if sign.act == .leftAt, returned[sign.videoId].map({ $0 > sign.at.addingTimeInterval(600) }) ?? false { continue }
@@ -1216,13 +1216,21 @@ extension LibraryMaintenance {
 
     /// Over all the years there are.
     private func seasons(profile: String) -> [TasteHabits.Season] {
+        // (Years of viewings, and nothing in them changes by the hour: worked out once a day, not at every word.)
+        let day = Int(Date.now.timeIntervalSince1970 / 86_400)
+        let count = (try? modelContext.fetchCount(FetchDescriptor<WatchSession>(predicate: #Predicate { $0.profileId == profile }))) ?? 0
+        if let known = Self.knownSeasons.withLock({ $0[profile] }), known.day == day, count >= known.count, count - known.count < 50 { return known.seasons }
         var all = FetchDescriptor<WatchSession>(predicate: #Predicate { $0.profileId == profile && $0.channelId != nil }, sortBy: [SortDescriptor(\.startedAt, order: .reverse)])
         all.fetchLimit = 20_000
         all.propertiesToFetch = [\.channelId, \.channelName, \.startedAt, \.videoId, \.kind]
-        return TasteHabits.seasons(((try? modelContext.fetch(all)) ?? []).compactMap { session in
+        let found = TasteHabits.seasons(((try? modelContext.fetch(all)) ?? []).compactMap { session in
             session.isShort ? nil : session.channelId.map { ($0, session.channelName ?? "", session.startedAt) }
         }.filter { !$0.0.isEmpty && !$0.1.isEmpty })
+        Self.knownSeasons.withLock { $0[profile] = (day, count, found) }
+        return found
     }
+
+    private static let knownSeasons = OSAllocatedUnfairLock<[String: (day: Int, count: Int, seasons: [TasteHabits.Season])]>(initialState: [:])
 
     /// Builds and saves the record. Plain arithmetic: well under a second, on this background worker.
     func buildTasteProfile(profile: String) -> TasteProfile {

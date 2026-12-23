@@ -24,7 +24,10 @@ struct DownloadButton: View {
             case .finished?:
                 if let item { Text(verbatim: "\(item.qualityLabel) · \(formatBytes(item.bytes))") }
                 if let credit = item?.license { Text(credit) }
-                Button("Delete Download", systemImage: "trash", role: .destructive) { downloads.remove(video.id) }
+                Button("Delete Download", systemImage: "trash", role: .destructive) {
+                    downloads.remove(video.id)
+                    AppState.front?.announce("Download Deleted")
+                }
             case .queued?:
                 Text("Waiting to Download")
                 Button("Cancel Download", systemImage: "xmark", role: .destructive) { downloads.remove(video.id) }
@@ -131,7 +134,10 @@ struct DownloadMenuItems: View {
     var body: some View {
         if let item = downloads.item(video.id) {
             if item.state == .finished {
-                Button("Delete Download", systemImage: "trash", role: .destructive) { downloads.remove(video.id) }
+                Button("Delete Download", systemImage: "trash", role: .destructive) {
+                    downloads.remove(video.id)
+                    AppState.front?.announce("Download Deleted")
+                }
             } else {
                 Button("Cancel Download", systemImage: "xmark") { downloads.remove(video.id) }
             }
@@ -345,6 +351,7 @@ struct DownloadsView: View {
             Button { play(shuffled: false) } label: {
                 Label("Play", systemImage: "play.fill").lineLimit(1).fixedSize().frame(maxWidth: .infinity)
             }
+            .leadsPlayRow()
             Button { play(shuffled: true) } label: {
                 Label("Shuffle", systemImage: "shuffle").lineLimit(1).fixedSize().frame(maxWidth: .infinity)
             }
@@ -354,8 +361,8 @@ struct DownloadsView: View {
         .buttonBorderShape(.capsule)
         .controlSize(.large)
         .fontWeight(.semibold)
-        .tint(.metubeRed)
-        .foregroundStyle(Color.metubeRed)
+        .tint(.gray)
+        .foregroundStyle(.primary)
         .disabled(!pageItems.contains { $0.state == .finished })
         .listRowSeparator(.hidden)
         .listRowBackground(Color.clear)
@@ -374,7 +381,31 @@ struct DownloadsView: View {
     private func row(_ item: DownloadManager.Item) -> some View {
         // The picture above the words at the largest text sizes, which need the row's width.
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(spacing: 14))
-        return NavigationLink(value: Route.video(item.summary)) {
+        return HStack(spacing: 8) {
+            link(item, layout)
+            // What can be done about one that isn't on its way, without knowing to swipe or hold the row.
+            switch item.state {
+            case .downloading: control("Pause", "pause.fill") { downloads.pause(item.id) }
+            case .paused: control("Resume", "arrow.down") { downloads.resume(item.id) }
+            case .failed: control("Try Again", "arrow.clockwise") { downloads.resume(item.id) }
+            case .queued, .preparing, .finished: EmptyView()
+            }
+        }
+    }
+
+    private func control(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(title, systemImage: symbol, action: action)
+            .labelStyle(.iconOnly)
+            .font(.body.weight(.semibold))
+            .foregroundStyle(.accentWords)
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+            .buttonStyle(.borderless)
+            .help(title)
+    }
+
+    private func link(_ item: DownloadManager.Item, _ layout: AnyLayout) -> some View {
+        NavigationLink(value: Route.video(item.summary)) {
             layout {
                 thumbnail(item)
                     .frame(width: 128, height: 72)

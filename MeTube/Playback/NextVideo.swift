@@ -26,7 +26,8 @@ final class NextVideo {
         loading = (id, Task {
             let details = try? await YouTubeEngine.shared.video(id, embeds: Self.embeds)
             guard !Task.isCancelled else { return }
-            if let details { held = (id, details, .now) }
+            // (Without its full streams it isn't held: asked afresh when it's opened, it may have them.)
+            if let details, details.playsInFull { held = (id, details, .now) }
             loading = nil
         })
     }

@@ -305,7 +305,28 @@ struct WelcomeView: View {
                                    detail: "Playlists and channels are a tap away, from any page.", since: "0.44.0"), at: 0)
         }
         #endif
-        return withCloud + forFocus + withSiri + brought
+        return steadier + withCloud + forFocus + withSiri + brought
+    }
+
+    private static var steadier: [Feature] {
+        var new = [Feature(symbol: "play.circle.fill", color: .blue, title: "Videos keep going",
+                           detail: "When a stream drops, KoTube picks it up where you were.", since: "0.46.3")]
+        #if os(tvOS)
+        new.append(Feature(symbol: "textformat.size", color: .teal, title: "Easier to read and reach",
+                           detail: "Clearer buttons and headings. Subscribe and Playlist Options are easy to get to.", since: "0.46.3"))
+        new.append(Feature(symbol: "accessibility.fill", color: .blue, title: "Text as large as you like",
+                           detail: "KoTube follows Text Size in your Apple TV's Accessibility settings, and makes room for the words.", since: "0.46.3"))
+        #else
+        new.append(Feature(symbol: "textformat.size", color: .teal, title: "Easier to read",
+                           detail: "Clearer buttons and headings, in every profile colour.", since: "0.46.3"))
+        #endif
+        #if os(iOS)
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            new.append(Feature(symbol: "menubar.rectangle", color: .indigo, title: "A menu bar on iPad",
+                               detail: "Swipe down from the top to go anywhere or control what's playing. The keyboard shortcuts are there too.", since: "0.46.3"))
+        }
+        #endif
+        return new
     }
 
     private static var withCloud: [Feature] {
@@ -446,12 +467,12 @@ struct WelcomeView: View {
         var body: some View {
             HStack(alignment: .top, spacing: 28) {
                 Image(systemName: feature.symbol)
-                    .font(.system(size: 52, weight: .medium))
+                    .tvFont(52, weight: .medium, like: .headline, most: 1.4)
                     .foregroundStyle(feature.color)
                     .frame(width: 84)
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(feature.title).font(.system(size: 40, weight: .semibold))
-                    Text(feature.detail).font(.system(size: 31)).foregroundStyle(.white.opacity(0.82))
+                    Text(feature.title).tvFont(40, weight: .semibold, like: .headline)
+                    Text(feature.detail).tvFont(31, like: .callout).foregroundStyle(.white.opacity(0.82))
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
@@ -468,7 +489,7 @@ struct WelcomeView: View {
         HStack(alignment: .center, spacing: 120) {
             VStack(spacing: 40) {
                 AppMark().frame(width: 280, height: 280).shadow(color: .black.opacity(0.5), radius: 30, y: 14)
-                Text(title).font(.system(size: 68, weight: .bold)).multilineTextAlignment(.center)
+                Text(title).tvFont(68, weight: .bold, like: .title2, most: 1.3).multilineTextAlignment(.center)
             }
             .frame(maxWidth: 640)
             VStack(alignment: .leading, spacing: 36) {
@@ -494,7 +515,7 @@ struct WelcomeView: View {
                                    startPoint: .top, endPoint: .bottom)
                 }
                 Button { finish() } label: {
-                    Text("Continue").font(.system(size: 36, weight: .semibold)).frame(minWidth: 360).padding(.vertical, 6)
+                    Text("Continue").tvFont(36, weight: .semibold, like: .headline).frame(minWidth: 360).padding(.vertical, 6)
                 }
                 .actionButtonStyle(prominent: .metubeRed)
                 .focused($continueFocused)
@@ -579,7 +600,7 @@ struct WelcomeView: View {
                         .frame(minHeight: buttonHeight)
                 }
                 .buttonStyle(.glassProminent)
-                .tint(.metubeRed)
+                .tint(.accentFill)
                 #if !os(tvOS)
                 .keyboardShortcut(.defaultAction)
                 #endif
@@ -678,7 +699,7 @@ extension View {
 enum WhatsNew {
     static let seenKey = "whatsNew.seenVersion"
     /// The last version with something to tell (the newest `since` in the list).
-    static let introducedIn = "0.46.2"
+    static let introducedIn = "0.46.3"
     static var current: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? introducedIn }
 
     /// Not seen yet: an earlier version's (or no) record of it.

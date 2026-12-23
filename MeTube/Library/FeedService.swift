@@ -98,8 +98,44 @@ final class FeedModel {
     /// Refreshes if the feed is older than `maxAge` (or never loaded).
     func refreshIfStale(channels: [(id: String, name: String)], maxAge: TimeInterval = 15 * 60) async {
         guard !channels.isEmpty, Connection.isUp else { return }
-        if let lastRefresh, Date.now.timeIntervalSince(lastRefresh) < maxAge, !videos.isEmpty { return }
+        if let lastRefresh, Date.now.timeIntervalSince(lastRefresh) < maxAge, !videos.isEmpty, withShorts == PlaybackPreferences.showShorts {
+            return await follow(channels)
+        }
         await refresh(channels: channels)
+    }
+
+    /// The channels the feed is of, and whether it was fetched with Shorts in it.
+    @ObservationIgnored private var asked: Set<String> = []
+    @ObservationIgnored private var withShorts = PlaybackPreferences.showShorts
+
+    /// Up to date, but someone was followed or left since: only the new ones are asked for, and the
+    /// others' videos go.
+    private func follow(_ channels: [(id: String, name: String)]) async {
+        let ids = Set(channels.map(\.id)), profile = profileId
+        drop(asked.subtracting(ids))
+        // A fetch under way began with the channels there were: it's let finish, or what it brings would
+        // put back one just left, and one just followed would go unasked.
+        while let underWay = refreshTask {
+            await underWay.value
+            if refreshTask == underWay { refreshTask = nil }
+        }
+        // (Changed again meanwhile, or another profile: that has a call of its own.)
+        guard !Task.isCancelled, profile == profileId else { return }
+        drop(asked.subtracting(ids))
+        let new = channels.filter { !asked.contains($0.id) }
+        guard !new.isEmpty else { return asked = ids }
+        await run(retrying: true) {
+            self.asked = ids
+            await self.load(channels: new, retrying: true)
+        }
+    }
+
+    /// Channels no longer followed: their videos go.
+    private func drop(_ gone: Set<String>) {
+        guard !gone.isEmpty else { return }
+        let left = videos.filter { video in !(video.channelId.map(gone.contains) ?? false) }
+        if left.count != videos.count { videos = left; save() }
+        failed.removeAll { gone.contains($0.id) }
     }
 
     /// The connection is back: the channels that couldn't be reached without it are asked again, or all
@@ -126,6 +162,8 @@ final class FeedModel {
     /// queries settle) can't cancel the network requests halfway. Concurrent callers share one run.
     func refresh(channels: [(id: String, name: String)]) async {
         await run {
+            self.asked = Set(channels.map(\.id))
+            self.withShorts = PlaybackPreferences.showShorts
             // Right at launch the network can still be coming up; if every channel fails, try once more.
             for attempt in 0..<2 {
                 await self.load(channels: channels)
@@ -165,7 +203,9 @@ final class FeedModel {
             guard let channel = video.channelId else { return false }
             return !reached.contains(channel) && (retrying || asked.contains(channel))
         }
-        return (fetched + kept).sorted { ($0.publishedDate ?? .distantPast) > ($1.publishedDate ?? .distantPast) }
+        // (Once each: a video made by two channels is in both their feeds.)
+        var seen = Set<String>()
+        return (fetched + kept).sorted { ($0.publishedDate ?? .distantPast) > ($1.publishedDate ?? .distantPast) }.filter { seen.insert($0.id).inserted }
     }
 
     private func load(channels: [(id: String, name: String)], retrying: Bool = false) async {
@@ -189,7 +229,10 @@ final class FeedModel {
         guard profile == profileId else { return }
         // The connection went meanwhile: nothing is known about the channels, and the feed is as old as it was.
         guard failed.count < channels.count || Connection.isUp else { return }
-        self.failed = failed.sorted { $0.name < $1.name }
+        // (Only some were asked: the others that couldn't be reached still couldn't.)
+        let askedNow = Set(channels.map(\.id))
+        let still = retrying ? self.failed.filter { !askedNow.contains($0.id) } : []
+        self.failed = (failed + still).sorted { $0.name < $1.name }
         guard failed.count < channels.count || channels.isEmpty else { return }
         var sorted = Self.merged(fetched: collected, old: videos, asked: Set(channels.map(\.id)), retrying: retrying)
         #if DEBUG

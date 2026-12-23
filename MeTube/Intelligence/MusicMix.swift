@@ -507,7 +507,9 @@ final class MusicMixModel {
         // (One radio, of its best: few questions asked of YouTube for it. None of the first's songs again.)
         let found = await fresh(for: second, seeds: 1)
         let taken = Set(first.tracks.map(\.id)).union(gone)
-        guard current == Profiles.currentId, var made = MusicMix.made(second, fresh: found.tracks.filter { !taken.contains($0.id) }, radio: found.radio) else { return setOther(nil) }
+        // (Another profile now: what it shows is left alone.)
+        guard current == Profiles.currentId, current == profile else { return }
+        guard var made = MusicMix.made(second, fresh: found.tracks.filter { !taken.contains($0.id) }, radio: found.radio) else { return setOther(nil) }
         made.title = await MixNames.name(for: .init(mood: second.mood, genre: nil, place: ListeningPlace.current, angle: second.angle), tracks: made.tracks, profile: current)
         made.beside = first.built
         guard current == Profiles.currentId, !isOpen, !isPlaying else { return }
@@ -538,6 +540,7 @@ final class MusicMixModel {
         let current = Profiles.currentId
         if current != profile {
             profile = current
+            triedOther = false
             show(Self.kept(current))
             other = mix == nil ? nil : Self.kept(current, other: true)
         }
@@ -553,7 +556,7 @@ final class MusicMixModel {
         let theirs = await library.syncedMix(profile: current).flatMap { Self.isForNow($0) ? $0 : nil }
         guard current == Profiles.currentId else { return }
         let mine = mix.flatMap { Self.isForNow($0) ? $0 : nil }
-        if let theirs, mine.map({ theirs.built < $0.built || (theirs.built == $0.built && ((theirs.savedAs != nil && $0.savedAs == nil) || (theirs.blurb != nil && $0.blurb == nil))) }) ?? true {
+        if let theirs, mine.map({ theirs.built < $0.built || (theirs.built == $0.built && (theirs.tracks.count < $0.tracks.count || (theirs.savedAs != nil && $0.savedAs == nil) || (theirs.blurb != nil && $0.blurb == nil))) }) ?? true {
             show(theirs)
             keep(theirs)
             await takeOther(beside: theirs, profile: current)

@@ -43,7 +43,7 @@ struct RecapHubView: View {
                     ProgressView().frame(maxWidth: .infinity, minHeight: 240)
                 }
             }
-            .padding(Layout.pagePadding)
+            .padding(.horizontal, Layout.sidePadding).padding(.vertical, Layout.pagePadding)
             // The "getting ready" note goes smoothly, the page sliding up after it rather than jumping.
             .animation(.smooth(duration: 0.4), value: learningKinds || RecapWriter.shared.isWriting)
         }
@@ -228,11 +228,11 @@ struct RecapHubView: View {
                                 .recapTileStyle()
                         }
                     }
-                    .padding(.horizontal, Layout.pagePadding)
+                    .padding(.horizontal, Layout.sidePadding)
                 }
                 .scrollIndicators(.hidden)
                 .shelfScrolling()
-                .padding(.horizontal, -Layout.pagePadding)
+                .padding(.horizontal, -Layout.sidePadding)
                 #endif
             }
         }
@@ -274,7 +274,7 @@ struct RecapHubView: View {
 
     private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(title).font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
+            Text(title).sectionTitle()
             content()
         }
     }
@@ -298,15 +298,15 @@ struct RecapHubView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Still Getting Your Recap Ready").font(.subheadline.weight(.semibold))
                 Text(RecapWriter.shared.isWriting && !learningKinds
-                     ? "Apple Intelligence is adding its touches. You can play it now; they appear when they're done."
-                     : "Your songs, podcasts and personal touches are still being worked out. You can play it now; it fills in as they arrive.")
+                     ? "Apple Intelligence is adding its touches. You can play it now, and they appear when they're done."
+                     : "Your songs, podcasts and personal touches are still being worked out. You can play it now, and it fills in as they arrive.")
                     .font(.footnote)
                     .foregroundStyle(.muted)
             }
             Spacer(minLength: 0)
         }
         .padding(Self.noticePadding)
-        .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 16, style: .continuous))
+        .quietCard()
         .accessibilityElement(children: .combine)
         .transition(.opacity)
     }
@@ -618,24 +618,28 @@ struct RecapBanner: View {
     #else
     fileprivate static let scale: CGFloat = RecapMetrics.scale
     #endif
-    fileprivate static func font(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
-        .system(size: size * scale, weight: weight)
+    /// With the text size, as the tiles below it.
+    @ScaledMetric(relativeTo: .headline) private var textScale: CGFloat = 1
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private func font(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
+        .system(size: size * Self.scale * textScale, weight: weight)
     }
 
     var body: some View {
         HStack(spacing: 14 * RecapMetrics.scale) {
             Image(systemName: "sparkles")
-                .font(RecapBanner.font(26, .semibold))
+                .font(.system(size: 26 * Self.scale * min(textScale, 1.4), weight: .semibold))
                 .symbolEffect(.pulse, options: .repeat(2))
             VStack(alignment: .leading, spacing: 2) {
-                Text("Your \(RecapPeriod.year(of: .now).title) Recap").font(RecapBanner.font(17, .bold))
+                Text("Your \(RecapPeriod.year(of: .now).title) Recap").font(font(17, .bold))
                 Text("Top channels, favourite videos, your viewing personality and more")
-                    .font(RecapBanner.font(13))
+                    .font(font(13))
                     .opacity(0.8)
-                    .lineLimit(2)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
             }
             Spacer(minLength: 0)
-            Image(systemName: "chevron.right").font(RecapBanner.font(14, .semibold)).opacity(0.7)
+            Image(systemName: "chevron.forward").font(.system(size: 14 * Self.scale, weight: .semibold)).opacity(0.7)
         }
         .foregroundStyle(.white)
         .padding(16 * RecapBanner.scale)

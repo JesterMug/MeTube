@@ -345,7 +345,7 @@ extension SiriDownloads {
         return videos.filter { video in
             guard seen.insert(video.id).inserted else { return false }
             guard let item = DownloadManager.shared.item(video.id) else { return true }
-            return item.state == .failed
+            return item.state == .failed || item.state == .paused
         }
     }
 

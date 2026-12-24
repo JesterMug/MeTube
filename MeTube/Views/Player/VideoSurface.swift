@@ -9,6 +9,21 @@ typealias PlatformView = NSView
 typealias PlatformView = UIView
 #endif
 
+#if os(macOS)
+private extension AVPlayerLayer {
+    /// Auto fits the stream to the size the picture is drawn at, in points unless the layer says how many
+    /// pixels each is: on a Retina display a small player got half the quality it has room for. Up to
+    /// 1080 pixels tall: more than that costs far more to fetch and decode than it shows.
+    func fitPixels(of view: NSView) {
+        let height = view.bounds.height
+        guard height > 0 else { return }
+        let most = (max(1, 1080 / height) * 4).rounded(.up) / 4
+        let scale = min(view.window?.backingScaleFactor ?? 2, most)
+        if contentsScale != scale { contentsScale = scale }
+    }
+}
+#endif
+
 /// A place on screen the video's picture can be shown: the floating video, a video page's player,
 /// full screen. A video has one picture layer, handed from place to place, so a page opening or
 /// closing, or full screen, carries on with the frame already showing instead of waiting for a new
@@ -141,6 +156,9 @@ final class PlayerLayerHost: NSObject, AVPictureInPictureControllerDelegate {
         #endif
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        #if os(macOS)
+        layer.fitPixels(of: view)
+        #endif
         if let target, layer.superlayer !== target {
             target.addSublayer(layer)
             target.insertSublayer(backdrop, below: layer)
@@ -518,8 +536,17 @@ struct VideoSurface: NSViewRepresentable {
             super.layout()
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            layer?.sublayers?.forEach { $0.frame = bounds }
+            layer?.sublayers?.forEach {
+                $0.frame = bounds
+                ($0 as? AVPlayerLayer)?.fitPixels(of: self)
+            }
             CATransaction.commit()
+        }
+
+        /// On another display, whose pixels may be a different size.
+        override func viewDidChangeBackingProperties() {
+            super.viewDidChangeBackingProperties()
+            needsLayout = true
         }
     }
 }

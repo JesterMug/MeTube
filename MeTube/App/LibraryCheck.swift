@@ -424,6 +424,21 @@ extension EngineCheck {
                 expect("streams: starts with what the connection carries, 240p at least",
                        [starts(nil), starts(10_000_000), starts(3_000_000), starts(2_100_000), starts(100_000)],
                        ["https://a/1080", "https://a/1080", "https://a/720", "https://a/240", "https://a/240"])
+                func order(_ limit: Double?, atLeast: Int? = nil) -> [String] {
+                    HLSSource.startWithVariant(nearest: 1080, within: limit, atLeast: atLeast, in: startLadder).split(separator: "\n")
+                        .filter { $0.hasPrefix("https") }.map { String($0.dropFirst("https://a/".count)) }
+                }
+                expect("streams: 720p first on Wi-Fi, more when there's room",
+                       [order(nil, atLeast: 720).first, order(100_000, atLeast: 720).first, order(3_000_000, atLeast: 720).first, order(10_000_000, atLeast: 720).first].compactMap(\.self),
+                       ["720", "720", "720", "1080"])
+                expect("streams: the next size down follows the first, and none is lost", [order(10_000_000), order(nil, atLeast: 720), order(100_000)],
+                       [["1080", "720", "720vp9", "240", "144"], ["720", "720vp9", "240", "144", "1080"], ["240", "144", "720vp9", "720", "1080"]])
+                expect("streams: a recent video is believed over the 720p start, small downloads aren't",
+                       [HLSSource.opening(estimate: 1_000_000, lastVideo: nil, atLeast: 720), HLSSource.opening(estimate: nil, lastVideo: nil, atLeast: 720),
+                        HLSSource.opening(estimate: nil, lastVideo: 1_000_000, atLeast: 720), HLSSource.opening(estimate: 1_000_000, lastVideo: 1_000_000, atLeast: nil),
+                        HLSSource.opening(estimate: nil, lastVideo: 1_000_000, atLeast: nil)],
+                       [HLSSource.Opening(limit: 900_000, atLeast: 720), HLSSource.Opening(atLeast: 720), HLSSource.Opening(limit: 900_000),
+                        HLSSource.Opening(limit: 900_000), HLSSource.Opening()])
                 // Pick for Me by mood: only videos whose titles carry the mood's words, and none when none do.
                 let savedForLater = mixed.map { PickForMe.Candidate(video: $0, length: 600, addedAt: .now) }
                 expect("mood: the videos that say so, most words first",

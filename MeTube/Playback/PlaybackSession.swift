@@ -871,6 +871,9 @@ final class PlaybackSession {
             let size = item.presentationSize
             // Named as the quality menu names it (an upright 1080×1920 is "1080p").
             let height = HLSSource.tier(width: Int(size.width.rounded()), height: Int(size.height.rounded()))
+            #if DEBUG
+            if playingHeight != height, CommandLine.arguments.contains("--demo-sample-list") { print("[quality] \(height)p at \(String(format: "%.1f", seconds)) s") }
+            #endif
             if playingHeight != height { playingHeight = height }
             if size.width > 0, size.height > 0 {
                 let ratio = (Double(size.width) / Double(size.height) * 100).rounded() / 100

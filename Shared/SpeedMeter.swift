@@ -24,6 +24,12 @@ final class SpeedMeter: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         }
     }
 
+    /// What the last video managed on this network, for half an hour: a slow one is remembered longer than
+    /// `estimate` holds, so the next video doesn't ask for more than it had.
+    var lastVideo: Double? {
+        state.withLock { state in state.stream.flatMap { Date.now.timeIntervalSince($0.at) < 1800 ? $0.bits : nil } }
+    }
+
     func noteStream(bits: Double) {
         guard bits.isFinite, bits > 10_000 else { return }
         state.withLock { $0.stream = Sample(bits: bits, at: .now) }

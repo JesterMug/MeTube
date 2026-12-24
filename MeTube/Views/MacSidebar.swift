@@ -500,6 +500,9 @@ private struct WindowHistoryButtons: ViewModifier {
                 ToolbarItem(placement: .navigation) {
                     Color.clear
                         .frame(width: panel.map { $0.isBeside(appState) ? $0.toolbarRoom : 6 } ?? 6, height: 1)
+                        // (Measured afresh as the sidebar changes width with the window: the toolbar kept the
+                        // old one, and Back sat across the sidebar's edge.)
+                        .id(panel?.isNarrow)
                         .accessibilityHidden(true)
                 }
                 .sharedBackgroundVisibility(.hidden)

@@ -510,7 +510,8 @@ final class WatchModel {
     private func source(for details: VideoDetails) throws -> HLSSource {
         let picked = PlaybackPreferences.qualityHeight
         return try HLSSource(details: details, startHeight: picked == 0 ? (Connection.shared.isMobile && SpeedMeter.shared.estimate == nil ? 720 : 1080) : picked,
-                             adaptsStart: picked == 0)
+                             adaptsStart: picked == 0,
+                             startsAtLeast: picked == 0 && !Connection.shared.isMobile && !Connection.shared.isLowData ? 720 : nil)
     }
 
     /// Reload on the next route, carrying on from the same point.
@@ -1246,6 +1247,13 @@ struct WatchView: View {
         guard !counted else { return }
         counted = true
         #if DEBUG
+        // `--demo-next <seconds>`: the next video, after that long (Back then has somewhere to go).
+        if let wait = DemoLaunch.value("--demo-next").flatMap(Double.init), DemoLaunch.value("--demo-video") == model.summary.id {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(wait))
+                skipToNext?()
+            }
+        }
         // `--demo-full-screen-flip <seconds>`: full screen on and off a few times, to watch the change.
         if let every = DemoLaunch.value("--demo-full-screen-flip").flatMap(Double.init), DemoLaunch.value("--demo-video") == model.summary.id {
             Task { @MainActor in
@@ -1652,9 +1660,10 @@ struct WatchView: View {
         ZStack {
             if let playback = model.playback {
                 #if os(macOS)
+                // (Back and Forward are the window's own, in its toolbar: they step through the same videos.
+                // In full screen there's no toolbar, so the player has them there.)
                 GlassPlayer(session: playback, channelName: model.author, cornerRadius: isTheatre ? 0 : 26,
-                            isCovered: fillsWindow, isTheatre: isTheatre, onToggleTheatre: { toggleTheatre() }, onToggleFullScreen: { setFullScreen(true) }, onNext: skipToNext,
-                            onBack: goBack, onForward: goForward)
+                            isCovered: fillsWindow, isTheatre: isTheatre, onToggleTheatre: { toggleTheatre() }, onToggleFullScreen: { setFullScreen(true) }, onNext: skipToNext)
                 #else
                 GlassPlayer(session: playback, channelName: model.author, cornerRadius: isCompact ? 0 : 26, isCovered: phoneFullScreen,
                             video: model.shareSummary, onClose: isCompact ? { if let minimizeVideo { minimizeVideo() } else { dismiss() } } : nil,
@@ -1696,20 +1705,19 @@ struct WatchView: View {
                 } else {
                     ProgressView().controlSize(.large).tint(.white)
                 }
+                #if os(iOS)
                 // Still loading, or it can't play: minimise, Back and Forward are there all the same.
+                // (On Mac they're in the window's toolbar.)
                 VStack {
                     HStack {
-                        #if os(iOS)
                         VideoStepBar(onClose: isCompact ? { if let minimizeVideo { minimizeVideo() } else { dismiss() } } : nil,
                                      onBack: goBack, onForward: goForward)
-                        #else
-                        VideoStepBar(onBack: goBack, onForward: goForward)
-                        #endif
                         Spacer()
                     }
                     Spacer()
                 }
                 .padding(12)
+                #endif
             }
         }
         .overlay { if !isUnderFullScreen { upNextOverlay } }

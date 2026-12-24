@@ -5,6 +5,7 @@ What each version of KoTube brought, as told in the app's What's New. Fixes and 
 ## 0.46.3
 
 - **Videos keep going.** When a stream drops, KoTube picks it up where you were.
+- **Sharper from the start.** On Wi-Fi, Auto starts at 720p instead of working its way up.
 - **Easier to read.** Clearer buttons and headings, in every profile colour.
 - **All within reach on Apple TV.** Subscribe and Playlist Options are easy to get to from any video.
 - **Text as large as you like.** On Apple TV, KoTube follows Text Size in the Accessibility settings, and makes room for the words.

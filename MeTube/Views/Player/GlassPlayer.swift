@@ -421,6 +421,12 @@ struct GlassPlayer: View {
         playerWidth >= 480 || playerWidth == 0
         #endif
     }
+    /// In a small bar the quality says less, so that the video's length is there: a long one needs more room.
+    private var settingsDetail: SettingsDetail {
+        guard hasRoomForSkips else { return .symbol }
+        guard !isFullScreen, !session.isLive, barWidth < 600 else { return .full }
+        return (session.duration ?? 0) >= 3600 ? .symbol : .noBadge
+    }
     private var hasRoomForSteps: Bool {
         #if os(macOS)
         !(volumeOpen && playerWidth < 600)
@@ -573,14 +579,19 @@ struct GlassPlayer: View {
                     // The volume's slider takes the time's place where there isn't room for both: the bar
                     // (and the page with it) never grows for it.
                     if !volumeOpen || barWidth > 820 {
-                        // (Left out where there's no room at all: the bar never makes the player wider.)
+                        // With the video's length wherever that fits, else where it is alone. (Left out where
+                        // there's no room at all: the bar never makes the player wider.)
                         ViewThatFits(in: .horizontal) {
-                            Group {
-                                if session.isLive { liveBadge } else { PlayerTimeLabel(session: session, short: narrowBar && !(isFullScreen && Self.isPhone), active: showControls) }
+                            if session.isLive {
+                                liveBadge.padding(.leading, 8)
+                            } else {
+                                PlayerTimeLabel(session: session, active: showControls).padding(.leading, 8)
+                                PlayerTimeLabel(session: session, short: true, active: showControls).padding(.leading, 8)
                             }
-                            .padding(.leading, 8)
                             Color.clear.frame(width: 0, height: 1)
                         }
+                        // (Offered all the room there is, before the gap after it.)
+                        .layoutPriority(1)
                     }
                     Spacer(minLength: 4)
                     if !session.captionTracks.isEmpty {
@@ -593,7 +604,7 @@ struct GlassPlayer: View {
                         }
                         .foregroundStyle(session.selectedCaption == nil ? Color.white : Color.metubeRed)
                     }
-                    settingsButton(hasRoomForSkips ? .full : .symbol)
+                    settingsButton(settingsDetail)
                     if hasRoomForExtras {
                         if showsAirPlay { AirPlayButton(player: session.player, size: 44) }
                         iconButton("pip.enter", "Picture in Picture") { togglePictureInPicture() }
@@ -1352,12 +1363,15 @@ struct PlayerScrubber: View {
                 .onChanged { value in
                     let time = min(max(value.location.x / width, 0), 1) * duration
                     dragTime = time
+                    onScrub()
+                    // Pressed, and not moved yet: a click, so far. (A hand rarely holds a mouse quite still.)
+                    guard session.isScrubbing || abs(value.translation.width) >= 3 else { return }
                     session.beginScrub()
                     session.scrub(to: time)  // the picture follows the drag
-                    onScrub()
                 }
                 .onEnded { value in
-                    session.endScrub(at: min(max(value.location.x / width, 0), 1) * duration)
+                    let time = min(max(value.location.x / width, 0), 1) * duration
+                    if session.isScrubbing { session.endScrub(at: time) } else { session.jump(to: time) }
                     dragTime = nil
                 })
             #endif

@@ -84,6 +84,38 @@ enum DemoLaunch {
     }
 
     #if os(macOS)
+    /// `--demo-scroll <points a second>`: after eight seconds the page scrolls down for five seconds and back up,
+    /// twice, a step at a time as a trackpad moves it (with `--hang-log`, or a trace).
+    @MainActor static func scrollPage() {
+        guard let speed = value("--demo-scroll").flatMap(Double.init) else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(8))
+            func scrollViews(in view: NSView) -> [NSScrollView] { (view as? NSScrollView).map { [$0] } ?? view.subviews.flatMap(scrollViews) }
+            guard let content = NSApp.windows.first(where: { $0.isVisible && $0.frame.width > 400 })?.contentView,
+                  let page = scrollViews(in: content).max(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }) else {
+                print("scroll: no page"); return
+            }
+            for way in [1.0, -1, 1, -1] {
+                let began = Date.now, from = page.contentView.bounds.origin.y
+                var steps = 0, worst = 0.0, late = 0, last = Date.now
+                while Date.now.timeIntervalSince(began) < 5 {
+                    let most = max(0, (page.documentView?.frame.height ?? 0) - page.contentView.bounds.height)
+                    let y = min(max(from + way * speed * Date.now.timeIntervalSince(began), -page.contentInsets.top), most)
+                    page.contentView.scroll(to: NSPoint(x: 0, y: y))
+                    page.reflectScrolledClipView(page.contentView)
+                    steps += 1
+                    try? await Task.sleep(for: .milliseconds(8))
+                    let gap = Date.now.timeIntervalSince(last)
+                    last = .now
+                    worst = max(worst, gap)
+                    if gap > 0.025 { late += 1 }
+                }
+                print("scroll: \(way > 0 ? "down" : "up") to \(Int(page.contentView.bounds.origin.y)), \(steps) steps, \(late) late, worst \(Int(worst * 1000)) ms")
+            }
+            print("scroll: done")
+        }
+    }
+
     /// `--window-shot <png>`: draws the main window's content into a PNG, then quits.
     @MainActor static func shootWindow(to path: String) {
         let delay = value("--window-shot-after").flatMap(Double.init) ?? 10
@@ -402,6 +434,12 @@ enum DemoLaunch {
         return MusicMix(title: "Calm Evening", reason: "Your evening mix", artists: "BIN, 春野 and more", tracks: tracks,
                         part: TasteProfile.part(of: .now), why: [.init(symbol: "moon", text: "Songs you play in the evening")])
     }
+
+    /// `--demo-timeline <click|drag|mixed>`: presses on the player's bar, by themselves.
+    static let timelineTest = value("--demo-timeline")
+
+    /// `--demo-feed-arrivals <seconds>`: a made-up feed on Home, with new videos every so often.
+    static let feedArrivals = value("--demo-feed-arrivals").flatMap(Double.init)
 
     @MainActor
     static func seedIfNeeded(_ context: ModelContext) {

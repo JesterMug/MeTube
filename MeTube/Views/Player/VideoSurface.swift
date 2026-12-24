@@ -201,13 +201,21 @@ final class PlayerLayerHost: NSObject, AVPictureInPictureControllerDelegate {
                 }
             }
         }
-        if pip == nil, AVPictureInPictureController.isPictureInPictureSupported() {
-            pip = AVPictureInPictureController(playerLayer: layer)
-            pip?.delegate = self
-            #if os(iOS)
-            pip?.canStartPictureInPictureAutomaticallyFromInline = startsPictureInPictureAutomatically
-            #endif
-        }
+        #if os(iOS)
+        // Ready beforehand: leaving the app starts it.
+        makePictureInPicture()
+        #endif
+    }
+
+    /// On a Mac it's made when it's asked for, and let go afterwards. It asks the player for its time on
+    /// every seek, and the app waits for the answer until the seek is done.
+    private func makePictureInPicture() {
+        guard pip == nil, AVPictureInPictureController.isPictureInPictureSupported() else { return }
+        pip = AVPictureInPictureController(playerLayer: layer)
+        pip?.delegate = self
+        #if os(iOS)
+        pip?.canStartPictureInPictureAutomaticallyFromInline = startsPictureInPictureAutomatically
+        #endif
     }
 
     private func setKeepsFrames(_ on: Bool) {
@@ -343,7 +351,12 @@ final class PlayerLayerHost: NSObject, AVPictureInPictureControllerDelegate {
     #endif
 
     nonisolated func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
-        MainActor.assumeIsolated { onPictureInPictureChange?(false) }
+        MainActor.assumeIsolated {
+            onPictureInPictureChange?(false)
+            #if os(macOS)
+            pip = nil
+            #endif
+        }
     }
 
     /// Expanding the Picture in Picture window: open the video's page, then let the picture fly back once
@@ -389,7 +402,7 @@ final class PlayerLayerHost: NSObject, AVPictureInPictureControllerDelegate {
     func togglePictureInPicture() async -> Bool {
         if let pip, pip.isPictureInPictureActive { pip.stopPictureInPicture(); return true }
         if pip?.isPictureInPicturePossible != true {
-            renewPictureInPicture()
+            if pip == nil { makePictureInPicture() } else { renewPictureInPicture() }
             for _ in 0..<10 where pip?.isPictureInPicturePossible != true { try? await Task.sleep(for: .milliseconds(100)) }
         }
         guard let pip, pip.isPictureInPicturePossible else { return false }

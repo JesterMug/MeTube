@@ -45,7 +45,35 @@ final class FeedModel {
     /// The profile the feed shown belongs to.
     private var profileId = Profiles.currentId
 
-    init() { SpeedLog.timed("saved feed read") { loadSaved() } }
+    init() {
+        #if DEBUG
+        if let every = DemoLaunch.feedArrivals {
+            startDemoFeed(every: every)
+            return
+        }
+        #endif
+        SpeedLog.timed("saved feed read") { loadSaved() }
+    }
+
+    #if DEBUG
+    /// `--demo-feed-arrivals <seconds>`: a made-up feed, with three new videos every so often (nothing asked
+    /// of YouTube, nothing saved): what Home does with them wherever you are on it.
+    private func startDemoFeed(every: Double) {
+        func made(_ name: String, _ age: TimeInterval) -> VideoSummary {
+            VideoSummary(id: "feed-\(name)", title: "Video \(name)", author: "Sample Channel", channelId: "UCsample", duration: "10:00",
+                         thumbnail: nil, views: nil, published: nil, publishedDate: Date.now.addingTimeInterval(-age))
+        }
+        videos = (1...300).map { made("\($0)", Double($0) * 5400) }
+        lastRefresh = .now
+        Task {
+            for round in 1...20 {
+                try? await Task.sleep(for: .seconds(every))
+                videos = (1...3).map { made("new \(round).\($0)", Double($0)) } + videos
+                print("home: three more arrived (\(round))")
+            }
+        }
+    }
+    #endif
 
     private func loadSaved() {
         if let data = try? Data(contentsOf: Self.cacheFile),
@@ -176,6 +204,9 @@ final class FeedModel {
     private func run(retrying: Bool = false, _ work: @escaping @MainActor () async -> Void) async {
         // With no connection every channel would fail, slowly, and be listed as if something were wrong with it.
         guard Connection.isUp else { return }
+        #if DEBUG
+        guard DemoLaunch.feedArrivals == nil else { return }
+        #endif
         let profile = profileId
         while let underWay = refreshTask {
             let wasRetrying = isRetrying

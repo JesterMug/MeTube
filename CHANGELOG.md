@@ -7,6 +7,10 @@ What each version of KoTube brought, as told in the app's What's New. Fixes and 
 - **Videos keep going.** When a stream drops, KoTube picks it up where you were.
 - **Sharper from the start.** On Wi-Fi, Auto starts at 720p instead of working its way up.
 - **Lighter on memory.** KoTube lets go of each video once you leave it.
+- **No more freezing.** Going quickly from one video to another could lock KoTube up. It no longer does.
+- **Quick on the timeline.** Moving through a video no longer holds KoTube up, with Bluetooth headphones most of all.
+- **New videos by themselves.** They join Home as they come in, at the start of the list.
+- **How long it is.** The player shows a video's length in smaller windows too.
 - **Straight on to the next video.** On Apple TV, Up Next no longer counts down a second time over it.
 - **Easier to read.** Clearer buttons and headings, in every profile colour.
 - **All within reach on Apple TV.** Subscribe and Playlist Options are easy to get to from any video.

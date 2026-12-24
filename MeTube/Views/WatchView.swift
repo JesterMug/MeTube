@@ -533,14 +533,16 @@ final class WatchModel {
     /// Loads it, once: the page showing a video and whatever started it (the next one, from the lock
     /// screen or in the background) may both ask, and then wait for the same load.
     func load(context: ModelContext, autoplay: Bool) async {
-        if let loading {
-            await loading.value
+        while let running = loading {
+            await running.value
             // Loaded; or it failed while the rest of the page was still coming, and another try is wanted.
             guard details == nil, problem == nil, !Task.isCancelled else { return }
             #if !os(tvOS)
             guard embedded == nil else { return }
             #endif
-            if self.loading != nil { return await load(context: context, autoplay: autoplay) }
+            // Over, whether or not whoever began it has had a turn to say so. (Waiting for something that's over
+            // gives nobody a turn: asked again and again, it froze the app.)
+            if loading == running { loading = nil }
         }
         let task = Task { await loadNow(context: context, autoplay: autoplay) }
         loading = task

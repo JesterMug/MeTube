@@ -303,6 +303,9 @@ final class PlaybackSession {
             // Come to by itself in a sleep timer's last quarter hour: heard half asleep, if at all.
             if inTurn, let left = SleepTimer.shared.left(), left.seconds < 15 * 60 { noteAsleep() }
         }
+        #if DEBUG
+        if let way = DemoLaunch.timelineTest { Task { [weak self] in await self?.testTimeline(way) } }
+        #endif
         // Watched further on another device while this one sat paused: it moves to there, so playing on
         // here carries on from the furthest point rather than going back.
         CloudSync.shared.start()
@@ -405,8 +408,48 @@ final class PlaybackSession {
     // MARK: Playback
 
     var currentPosition: Double {
+        // On its way somewhere: that's where it is. Asked for its time meanwhile, the player answers only once
+        // it's there, and the whole app waits (with Bluetooth headphones, a third of a second for each seek).
+        if isArriving, let arriving { return arriving }
+        // (The same as it starts playing again there.)
+        if let arriving, Date.now.timeIntervalSince(arrived) < 0.4 { return arriving }
         let t = player.currentTime().seconds
         return t.isFinite ? t : recordedPosition
+    }
+
+    /// Where a seek under way is going. (One that never reports back stops counting after a moment.)
+    @ObservationIgnored private var arriving: Double?
+    @ObservationIgnored private var leftFor = Date.distantPast
+    @ObservationIgnored private var arrived = Date.distantFuture
+    private var isArriving: Bool { arriving != nil && arrived == .distantFuture && Date.now.timeIntervalSince(leftFor) < 3 }
+    @ObservationIgnored private var moves = 0
+
+    /// Pauses, noting where: asked for its time straight afterwards, the player answers only once the sound
+    /// output has stopped, and the app waits.
+    private func pausePlayer() {
+        // (On its way somewhere, that's already noted.)
+        if !isArriving, player.rate != 0, player.currentItem?.status == .readyToPlay {
+            let now = player.currentTime().seconds
+            if now.isFinite { arriving = now; arrived = .now }
+        }
+        player.pause()
+    }
+
+    /// Seeks, noting where to until it's there. `then` is told whether this was still the latest seek.
+    private func move(to seconds: Double, tolerance: CMTime, then: (@MainActor (_ latest: Bool) -> Void)? = nil) {
+        moves += 1
+        let move = moves
+        arriving = seconds
+        leftFor = .now
+        arrived = .distantFuture
+        player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: tolerance, toleranceAfter: tolerance) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                let latest = self.moves == move
+                if latest { self.arrived = .now }
+                then?(latest)
+            }
+        }
     }
 
     /// Where History has this video. Its record can be deleted while the video plays (two devices' copies
@@ -442,12 +485,19 @@ final class PlaybackSession {
         resume()
     }
 
+    #if DEBUG
+    private static let demoLength = DemoLaunch.value("--demo-length").flatMap(Double.init)
+    #endif
     var duration: Double? {
         // Live: the end of what can be played so far (the bar fills up to the live edge).
         if isLive, let range = player.currentItem?.seekableTimeRanges.last?.timeRangeValue {
             let end = (range.start + range.duration).seconds
             return end.isFinite && end > 0 ? end : nil
         }
+        #if DEBUG
+        // `--demo-length <seconds>`: as if the video were that long (whether the player's times fit).
+        if let length = Self.demoLength { return length }
+        #endif
         let d = player.currentItem?.duration.seconds ?? .nan
         return d.isFinite && d > 0 ? d : details.lengthSeconds.map(Double.init)
     }
@@ -519,8 +569,9 @@ final class PlaybackSession {
 
     func pause() {
         endSoundBridge(playing: false)
+        playsOnArrival = false
         savePosition(place, force: true)
-        player.pause()
+        pausePlayer()
         isPausedByHand = true
         updateStayAwake()
     }
@@ -539,7 +590,11 @@ final class PlaybackSession {
 
     /// `byHand`: moved by the person (the scrubber, a chapter, a time in the description), which says
     /// something about how it's watched; not when carrying on from another device.
-    func seek(to seconds: Double, byHand: Bool = true) {
+    ///
+    /// `thenPlay`: playing on from there, once it's there. (Asked to play while the seek is still under way,
+    /// the player holds the app up until it's done: a third of a second or more with Bluetooth headphones,
+    /// whose sound is stopped and started again by every seek.)
+    func seek(to seconds: Double, byHand: Bool = true, thenPlay: Bool = false) {
         endSoundBridge()
         if byHand { noteSeek(from: place, to: seconds) }
         hasEnded = false
@@ -560,8 +615,23 @@ final class PlaybackSession {
         // exact frame: seeks land almost instantly and are still within a fraction of a second. Not in
         // SharePlay, where everyone must land on exactly the same moment.
         let tolerance = followsGroup ? CMTime.zero : CMTime(seconds: 0.4, preferredTimescale: 600)
-        player.seek(to: CMTime(seconds: clamped, preferredTimescale: 600), toleranceBefore: tolerance, toleranceAfter: tolerance)
+        // (Moved again before it got there, by a skip say: still to play on.)
+        let plays = thenPlay || playsOnArrival
+        guard plays, player.currentItem?.status == .readyToPlay else {
+            move(to: clamped, tolerance: tolerance)
+            if plays { player.play() }
+            playsOnArrival = false
+            return
+        }
+        playsOnArrival = true
+        move(to: clamped, tolerance: tolerance) { [weak self] latest in
+            guard let self, latest, self.playsOnArrival, !self.isStopped else { return }
+            self.playsOnArrival = false
+            self.player.play()
+        }
     }
+    /// Moving, and to play on once there: not if it's paused, or left, on the way.
+    @ObservationIgnored private var playsOnArrival = false
 
     /// Chosen by hand: a part someone wanted.
     func jump(to chapter: Chapter) {
@@ -779,7 +849,7 @@ final class PlaybackSession {
         SharePlayModel.shared.unregister(player: player)
         // Leaving the page shouldn't pause everyone in SharePlay: detach the item before stopping.
         if SharePlayModel.shared.isWatching(details.id) { player.replaceCurrentItem(with: nil) }
-        player.pause()
+        pausePlayer()
         if let timeObserver { player.removeTimeObserver(timeObserver) }
         timeObserver = nil
         heatTasks.forEach { $0.cancel() }
@@ -835,6 +905,8 @@ final class PlaybackSession {
 
     private func tick(_ seconds: Double) {
         guard seconds.isFinite else { return }
+        // (On its way somewhere: a time from before it left would move the bar back for a moment.)
+        if isArriving { return }
         var seconds = seconds
         if var place = takingUp {
             if place.isThere(at: seconds, playing: player.timeControlStatus == .playing, rate: Double(player.rate)) {
@@ -1356,6 +1428,7 @@ final class PlaybackSession {
         item.preferredMaximumResolution = resolution(forCap: qualityCap)
         observe(item)
         player.replaceCurrentItem(with: item)
+        arriving = nil
         hasRun = false
         countedBytes = 0
         applyBuffer()
@@ -1364,7 +1437,8 @@ final class PlaybackSession {
             Log.playback.info("new stream, from \(Int(position))")
             player.seek(to: CMTime(seconds: position, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
         }
-        if wasPlaying { player.play() }
+        if wasPlaying || playsOnArrival { player.play() }
+        playsOnArrival = false
         Task { await loadMediaOptions() }
     }
 
@@ -1671,35 +1745,126 @@ final class PlaybackSession {
         endSoundBridge()
         isScrubbing = true
         scrubStart = place
-        resumeAfterScrub = player.rate != 0
-        if resumeAfterScrub && !followsGroup { player.pause() }
+        // (Taken hold of again before it had got going from the last time: it's still to play on.)
+        resumeAfterScrub = player.rate != 0 || playsOnArrival
+        playsOnArrival = false
+        scrubTarget = nil
+        isScrubSeeking = false
+        if resumeAfterScrub && !followsGroup { pausePlayer() }
     }
 
     func scrub(to seconds: Double) {
-        guard isScrubbing, !followsGroup, Date.now.timeIntervalSince(lastScrubSeek) > 0.07 else { return }
-        lastScrubSeek = .now
-        let target = CMTime(seconds: max(0, min(seconds, (duration ?? seconds) - 1)), preferredTimescale: 600)
-        let tolerance = CMTime(seconds: 1.5, preferredTimescale: 600)  // nearest keyframe: fast enough to follow a finger
-        player.seek(to: target, toleranceBefore: tolerance, toleranceAfter: tolerance)
+        guard isScrubbing, !followsGroup else { return }
+        scrubTarget = seconds
+        moveScrub()
     }
+
+    /// One seek at a time, each to where the drag has got to by then: asked for another while one is under
+    /// way, the player holds the app up until the first is done.
+    private func moveScrub() {
+        // (One that never reports back doesn't end the picture's following.)
+        guard isScrubbing, let seconds = scrubTarget, !isScrubSeeking || Date.now.timeIntervalSince(lastScrubSeek) > 1.5 else { return }
+        scrubTarget = nil
+        isScrubSeeking = true
+        lastScrubSeek = .now
+        let target = max(0, min(seconds, (duration ?? seconds) - 1))
+        // The nearest keyframe: fast enough to follow a finger.
+        move(to: target, tolerance: CMTime(seconds: 1.5, preferredTimescale: 600)) { [weak self] latest in
+            guard let self, latest else { return }
+            self.isScrubSeeking = false
+            self.moveScrub()
+        }
+    }
+    @ObservationIgnored private var scrubTarget: Double?
+    @ObservationIgnored private var isScrubSeeking = false
 
     /// The drag was taken over (an alert, a system gesture): back where it was, playing on if it was.
     func cancelScrub() {
         guard isScrubbing else { return }
         isScrubbing = false
-        seek(to: scrubStart, byHand: false)
-        if resumeAfterScrub && !followsGroup { player.play() }
+        seek(to: scrubStart, byHand: false, thenPlay: resumeAfterScrub && !followsGroup)
         resumeAfterScrub = false
     }
 
     func endScrub(at seconds: Double) {
         guard isScrubbing else { return }
         isScrubbing = false
-        seek(to: seconds)
+        seek(to: seconds, thenPlay: resumeAfterScrub && !followsGroup)
         if abs(seconds - scrubStart) >= Self.jumpWorthUndoing { offerJumpBack(to: scrubStart) }
-        if resumeAfterScrub && !followsGroup { player.play() }
         resumeAfterScrub = false
     }
+
+    /// The bar clicked, without a drag: straight there, playing on as it was. (Taken as a drag it paused, moved
+    /// twice and played again, for one click.)
+    func jump(to seconds: Double) {
+        let from = place
+        seek(to: seconds)
+        if abs(seconds - from) >= Self.jumpWorthUndoing { offerJumpBack(to: from) }
+    }
+
+    #if DEBUG
+    /// `--demo-timeline mixed`: let go of the bar, then something else at once, before the video has got there.
+    private func testMixedPresses() async {
+        func drag(to seconds: Double) async {
+            beginScrub()
+            for step in 0..<10 { scrub(to: seconds + Double(step)); try? await Task.sleep(for: .milliseconds(16)) }
+            endScrub(at: seconds)
+        }
+        func check(_ name: String, plays: Bool, near seconds: Double, _ press: () async -> Void) async {
+            player.play()
+            try? await Task.sleep(for: .seconds(1))
+            await press()
+            try? await Task.sleep(for: .seconds(2.5))
+            let right = (player.rate != 0) == plays && abs(currentPosition - seconds) < 6
+            print("timeline: \(right ? "✓" : "✗") \(name): at \(Int(currentPosition)), wanted about \(Int(seconds)), playing \(player.rate != 0)")
+        }
+        await check("drag, plays on", plays: true, near: 60) { await drag(to: 60) }
+        await check("drag, then skip", plays: true, near: 110) { await drag(to: 100); skip(by: 10) }
+        await check("drag, then pause", plays: false, near: 40) { await drag(to: 40); pause() }
+        await check("drag, then the bar taken again", plays: true, near: 150) { await drag(to: 80); await drag(to: 150) }
+        await check("drag, taken over", plays: true, near: 154) { beginScrub(); scrub(to: 20); cancelScrub() }
+        await check("click, then pause", plays: false, near: 30) { jump(to: 30); pause() }
+        #if !os(tvOS)
+        player.play()
+        let floated = await pictureHostIfMade?.togglePictureInPicture()
+        try? await Task.sleep(for: .seconds(1.5))
+        print("timeline: \(floated == true && isInPictureInPicture ? "✓" : "✗") picture in picture starts")
+        _ = await pictureHostIfMade?.togglePictureInPicture()
+        try? await Task.sleep(for: .seconds(2))
+        print("timeline: \(!isInPictureInPicture && player.rate != 0 ? "✓" : "✗") and ends, playing on")
+        #endif
+        player.pause()
+        try? await Task.sleep(for: .seconds(0.5))
+        await drag(to: 70)
+        try? await Task.sleep(for: .seconds(1.5))
+        print("timeline: \(player.rate == 0 && abs(currentPosition - 70) < 3 ? "✓" : "✗") paused, then dragged: stays paused, at \(Int(currentPosition))")
+    }
+
+    /// `--demo-timeline <click|drag>`: six presses on the bar, three seconds apart, as the mouse makes them
+    /// (with `--hang-log --hang-least 0.03`: how long each holds the app up).
+    private func testTimeline(_ way: String) async {
+        try? await Task.sleep(for: .seconds(8))
+        if way == "mixed" { await testMixedPresses(); return }
+        for round in 1...6 {
+            guard let length = duration, !isStopped else { return }
+            let to = length * (round.isMultiple(of: 2) ? 0.2 : 0.6) + Double(round)
+            print("timeline: \(way) \(round), playing \(player.rate != 0)")
+            if way == "drag" {
+                beginScrub()
+                for step in 0..<40 {
+                    scrub(to: to + Double(step))
+                    try? await Task.sleep(for: .milliseconds(16))
+                }
+                endScrub(at: to + 40)
+            } else {
+                try? await Task.sleep(for: .milliseconds(80))
+                jump(to: to)
+            }
+            try? await Task.sleep(for: .seconds(3))
+            print("timeline: \(way) \(round) done, at \(Int(currentPosition)) wanted about \(Int(to)), playing \(player.rate != 0)")
+        }
+    }
+    #endif
 
     #if !os(tvOS)
     // MARK: Keys held down

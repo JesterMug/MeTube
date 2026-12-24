@@ -920,6 +920,9 @@ struct RootView: View {
         #if !os(tvOS)
         if CommandLine.arguments.contains("--hang-log") { DemoLaunch.logHangs() }
         #if os(macOS)
+        DemoLaunch.scrollPage()
+        #endif
+        #if os(macOS)
         if let path = DemoLaunch.value("--window-shot") { DemoLaunch.shootWindow(to: path) }
         #endif
         if let count = DemoLaunch.value("--demo-history").flatMap(Int.init) { DemoLaunch.fillHistory(count, in: context) }

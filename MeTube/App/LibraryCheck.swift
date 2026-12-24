@@ -2245,6 +2245,21 @@ extension EngineCheck {
                 expect("leaving nothing behind", storeFiles(in: shelf).count, 0)
                 try? FileManager.default.removeItem(at: shelf)
 
+                // Two ask for the same video and the first gives up while it loads: the other loads it, and nothing
+                // waits on for good. (It asked again and again without a pause, and KoTube froze.)
+                if DemoSample.isOn {
+                    let model = WatchModel(summary: VideoSummary(id: "twoasking01", title: "Two Asking", author: nil, channelId: nil,
+                                                                 duration: nil, thumbnail: nil, views: nil, published: nil))
+                    let first = Task { await model.load(context: context, autoplay: false) }
+                    try await Task.sleep(for: .milliseconds(150))
+                    let second = Task { await model.load(context: context, autoplay: false) }
+                    try await Task.sleep(for: .milliseconds(150))
+                    first.cancel()
+                    let began = Date.now
+                    await second.value
+                    expect("watch page: the first to ask gives up, the other still gets the video", [model.details != nil, Date.now.timeIntervalSince(began) < 10], [true, true])
+                    model.retire()
+                }
                 // `--demo-sample --demo-slow 1`: a download paused or cancelled while it prepares stays so.
                 if DemoSample.isOn {
                     let downloads = DownloadManager.shared

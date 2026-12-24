@@ -111,13 +111,13 @@ struct FeedView: View {
     }
 
     #if !os(tvOS)
-    /// How far down the page is (read by the New Videos button and the feed's updates, not by the
-    /// page itself, so scrolling never redraws it).
+    /// Whether the timeline's start has been scrolled past (read by the feed's updates, not by the page
+    /// itself, so scrolling never redraws it).
     @State private var scrollPlace = HomeScrollPlace()
-    /// The timeline as it was when new videos arrived while you were further down: kept, rather than
-    /// the page moving under you, until you go back up or ask for them.
+    /// The timeline as it was when new videos arrived while you were further down it: kept, rather than
+    /// the page moving under you, until you're back at its start (they come in by themselves).
     @State private var heldVideos: [VideoSummary]?
-    private static let topID = "home.top"
+    private static let timelineID = "home.timeline"
     #endif
 
     /// The feed after the group and Hide Watched filters.
@@ -273,7 +273,7 @@ struct FeedView: View {
         #else
         ScrollViewReader { proxy in
             page
-                // New videos waiting while you were down the page: up to them, and they're in.
+                // New videos waiting while you're down the timeline: a short way up to them.
                 .overlay(alignment: .top) {
                     if let held = heldVideos {
                         // (Those that will be shown: not another group's, nor watched ones that are hidden.)
@@ -281,7 +281,7 @@ struct FeedView: View {
                         if count > 0 {
                             Button {
                                 withAnimation(.smooth) { heldVideos = nil }
-                                withAnimation(.smooth) { proxy.scrollTo(Self.topID, anchor: .top) }
+                                withAnimation(.smooth) { proxy.scrollTo(Self.timelineID, anchor: .top) }
                             } label: {
                                 Label(count == 1 ? "1 New Video" : "\(count) New Videos", systemImage: "arrow.up")
                                     .font(.subheadline.weight(.semibold))
@@ -295,7 +295,7 @@ struct FeedView: View {
                 }
                 .animation(.smooth, value: heldVideos == nil)
         }
-        // While you're down the page, what arrives waits (see `heldVideos`); at the top it's shown at once.
+        // Past the timeline's start, what arrives waits (see `heldVideos`); anywhere above, it's shown at once.
         .onChange(of: feed.videos) { old, new in
             guard scrollPlace.isDown, !old.isEmpty else { heldVideos = nil; return }
             let known = Set((heldVideos ?? old).map(\.id))
@@ -315,9 +315,6 @@ struct FeedView: View {
 
     private var pageContent: some View {
         ScrollView {
-            #if !os(tvOS)
-            Color.clear.frame(height: 0).id(Self.topID)
-            #endif
             #if os(tvOS)
             // Full-bleed artwork under the sidebar's pill.
             if !inProgress.isEmpty { TVHomeHero(records: inProgress) }
@@ -338,20 +335,6 @@ struct FeedView: View {
             .padding(.vertical, Layout.pagePadding / 2)
         }
         .scrollClipDisabled()
-        #if !os(tvOS)
-        // Three places, so this fires only on crossing one: at the top, near it, further down.
-        .onScrollGeometryChange(for: Int.self) { geometry in
-            let offset = geometry.contentOffset.y + geometry.contentInsets.top
-            return offset < 40 ? 0 : offset < 400 ? 1 : 2
-        } action: { _, place in
-            #if DEBUG
-            if DemoLaunch.debugRedraws { print("home: scroll place \(place)") }
-            #endif
-            scrollPlace.isDown = place == 2
-            // Back at the top: what was waiting comes in.
-            if place == 0, heldVideos != nil { withAnimation(.smooth) { heldVideos = nil } }
-        }
-        #endif
         #if os(tvOS)
         .ignoresSafeArea(edges: [.top, .horizontal])
         // Black, so the hero's artwork fades straight into the page with no edge where it ends.
@@ -463,6 +446,18 @@ struct FeedView: View {
             VideoSections(sections: sections.map { ($0.title, $0.videos) }, note: feedNote) { video in
                 VideoCard(video: video, progress: progress[video.id])
             }
+            #if !os(tvOS)
+            .id(Self.timelineID)
+            // Its first title scrolled away: from there on, videos added above would move the page.
+            .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView(axis: .vertical)).minY < -40 } action: { past in
+                #if DEBUG
+                if DemoLaunch.debugRedraws { print("home: past the timeline's start \(past)") }
+                #endif
+                scrollPlace.isDown = past
+                if !past, heldVideos != nil { withAnimation(.smooth) { heldVideos = nil } }
+            }
+            .onDisappear { scrollPlace.isDown = false }
+            #endif
         }
         if !feed.failedChannels.isEmpty, !feed.videos.isEmpty {
             failedChannelsNote
@@ -961,7 +956,7 @@ private struct HeroPage: View {
 #endif
 
 #if !os(tvOS)
-/// Whether Home is scrolled well down (see `FeedView.heldVideos`). A class, so setting it as the
+/// Whether Home is scrolled past the start of its timeline (see `FeedView.heldVideos`). A class, so setting it as the
 /// page scrolls redraws nothing.
 @MainActor
 final class HomeScrollPlace {

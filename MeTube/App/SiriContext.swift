@@ -118,7 +118,10 @@ struct WatchingActivity: View {
             Color.clear
                 .accessibilityHidden(true)
                 .appEntityIdentifier(identifier)
-                .userActivity(SiriContext.watchingActivity, element: "\(id)|\(title)|\(moment)|\(playing)") { _, activity in
+                // (Held weakly: SwiftUI never lets go of what an activity's action holds, and each video's page
+                // stayed in memory with its player after it was closed.)
+                .userActivity(SiriContext.watchingActivity, element: "\(id)|\(title)|\(moment)|\(playing)") { [weak model] _, activity in
+                    guard let model else { return }
                     let position = model.playback?.time ?? model.embedded?.position ?? 0
                     activity.title = title
                     activity.appEntityIdentifier = identifier

@@ -750,7 +750,8 @@ struct PlayerView: UIViewControllerRepresentable {
 
         /// Near the end: the video shrinks into a corner beside what's next and a countdown.
         func playerViewController(_ playerViewController: AVPlayerViewController, shouldPresent proposal: AVContentProposal) -> Bool {
-            guard let session, let upNext = session.upNext else { return false }
+            // (Asked again as the video ends and the next one is already on its way: a second countdown, over it.)
+            guard let session, !session.handingOver, let upNext = session.upNext else { return false }
             playerViewController.contentProposalViewController = TVUpNextProposal(upNext: upNext, answer: session.mayAskTaste ? { [weak session] more in session?.answerTaste(more: more) } : nil, remaining: { [weak session] in
                 session.flatMap { session in session.duration.map { max(0, $0 - session.currentPosition) } }
             }, leave: { [weak self] in self?.onClose?() }) { [weak session] in

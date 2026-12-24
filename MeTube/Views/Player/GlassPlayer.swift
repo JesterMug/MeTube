@@ -372,6 +372,9 @@ struct GlassPlayer: View {
             registerCommands()
             revealControls()
         }
+        // Another video in the same player (one that loads at once): the keys and menus are its now.
+        .onChange(of: ObjectIdentifier(session)) { if !isCovered { registerCommands() } }
+        .onDisappear { session.dropCommands(from: commandsId) }
         .sheet(isPresented: $showingShortcuts) { ShortcutsSheet() }
         #if os(iOS)
         .sheet(isPresented: $showingSettings) {
@@ -1057,15 +1060,18 @@ struct GlassPlayer: View {
         controlsVisible = false
     }
 
+    /// This player, to the video it gives its commands to.
+    @State private var commandsId = UUID()
+
     private func registerCommands() {
         // The inline player owns full screen; the full-screen copy only exits it.
         guard !isFullScreen || onToggleFullScreen != nil else { return }
-        session.commands = PlayerCommands(
+        session.take(PlayerCommands(
             toggleTheatre: { onToggleTheatre?() },
             toggleFullScreen: { toggleFullScreen() },
             togglePictureInPicture: { togglePictureInPicture() },
             showShortcuts: { showingShortcuts = true }
-        )
+        ), from: commandsId)
     }
 
     /// The watch page owns full screen (it keeps the player, Up Next and the queue across videos).

@@ -165,11 +165,12 @@ enum DemoLaunch {
         guard fraction != nil || at != nil else { return }
         Task { @MainActor in
             func log(_ label: String) {
-                let item = player.currentItem
-                let size = item?.presentationSize ?? .zero
-                print("[seek] \(label) t=\(Int(player.currentTime().seconds)) rate=\(player.rate) status=\(item?.status.rawValue ?? -1) " +
+                // (Another video has taken over: this one's player has no stream, and no time.)
+                guard let item = player.currentItem, player.currentTime().isNumeric else { return print("[seek] \(label) gone") }
+                let size = item.presentationSize
+                print("[seek] \(label) t=\(Int(player.currentTime().seconds)) rate=\(player.rate) status=\(item.status.rawValue) " +
                       "stalled=\(player.timeControlStatus == .waitingToPlayAtSpecifiedRate) size=\(Int(size.width))x\(Int(size.height)) " +
-                      "err=\(item?.error?.localizedDescription ?? "-")")
+                      "err=\(item.error?.localizedDescription ?? "-")")
                 fflush(stdout)
             }
             try? await Task.sleep(for: .seconds(6))

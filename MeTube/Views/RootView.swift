@@ -989,6 +989,21 @@ struct RootView: View {
         if let id = DemoLaunch.value("--demo-video") {
             show(.video(VideoSummary(id: id, title: "", author: nil, channelId: nil, duration: nil,
                                      thumbnail: nil, views: nil, published: nil)))
+            #if os(macOS)
+            // `--demo-pages <count>`: the page closed and another video's opened, that many times (what's
+            // left in memory of the ones before).
+            if let pages = DemoLaunch.value("--demo-pages").flatMap(Int.init) {
+                Task { @MainActor in
+                    for page in 1...max(1, pages) {
+                        try? await Task.sleep(for: .seconds(3))
+                        feedPath.removeAll()
+                        try? await Task.sleep(for: .seconds(1))
+                        show(.video(VideoSummary(id: "page\(page)", title: "", author: nil, channelId: nil, duration: nil,
+                                                 thumbnail: nil, views: nil, published: nil)))
+                    }
+                }
+            }
+            #endif
         }
     }
     #endif

@@ -153,7 +153,24 @@ final class PlaybackSession {
     @ObservationIgnored private var clearSkipTask: Task<Void, Never>?
     #if !os(tvOS)
     /// Set by the on-screen player so keyboard shortcuts and menu commands reach it.
-    @ObservationIgnored var commands = PlayerCommands()
+    @ObservationIgnored private(set) var commands = PlayerCommands()
+    /// The player on screen that gave them.
+    @ObservationIgnored private var commandsFrom: UUID?
+
+    /// They hold the player's view, which holds this: taken back as it goes (`dropCommands`), or a video
+    /// would never be let go.
+    func take(_ commands: PlayerCommands, from player: UUID) {
+        guard !isStopped else { return }
+        self.commands = commands
+        commandsFrom = player
+    }
+
+    /// `player` has gone. (Another, full screen or the page under it, may have given its own since.)
+    func dropCommands(from player: UUID? = nil) {
+        guard player == nil || player == commandsFrom else { return }
+        commands = PlayerCommands()
+        commandsFrom = nil
+    }
     #endif
     #if os(tvOS)
     @ObservationIgnored private weak var controller: AVPlayerViewController?
@@ -714,6 +731,7 @@ final class PlaybackSession {
         } else if PlaybackSession.pictureInPicture?.0 === self {
             PlaybackSession.pictureInPicture = nil
         }
+        if !active { unload() }
     }
 
     /// The video playing in a Picture in Picture window has been followed by this one, which carries
@@ -794,6 +812,20 @@ final class PlaybackSession {
         #endif
         StayAwake.shared.set(false, for: self)
         if PlaybackSession.current === self { PlaybackSession.current = nil }
+        #if !os(tvOS)
+        dropCommands()
+        #endif
+        unload()
+    }
+
+    /// Stopped for good: its stream goes at once, with what was loaded of it. Paused alone, it stayed
+    /// (and counted towards sharing the connection) for as long as anything still held the player.
+    /// One in Picture in Picture keeps its last frame there until the window is closed or taken over.
+    private func unload() {
+        guard isStopped, !isInPictureInPicture, player.currentItem != nil else { return }
+        // (Where it was is still asked for: without a stream, the player says the start.)
+        lastTime = place
+        player.replaceCurrentItem(with: nil)
     }
 
     @ObservationIgnored private var lastQuietTick = 0.0

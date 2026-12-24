@@ -1248,10 +1248,18 @@ struct WatchView: View {
         counted = true
         #if DEBUG
         // `--demo-next <seconds>`: the next video, after that long (Back then has somewhere to go).
+        // `--demo-next-times <count>`: and again. `--demo-skips <count>`: skipping about in each first.
         if let wait = DemoLaunch.value("--demo-next").flatMap(Double.init), DemoLaunch.value("--demo-video") == model.summary.id {
+            let times = DemoLaunch.value("--demo-next-times").flatMap(Int.init) ?? 1, skips = DemoLaunch.value("--demo-skips").flatMap(Int.init) ?? 0
             Task { @MainActor in
-                try? await Task.sleep(for: .seconds(wait))
-                skipToNext?()
+                for _ in 0..<times {
+                    try? await Task.sleep(for: .seconds(wait))
+                    for skip in 0..<skips {
+                        model.playback?.skip(by: skip % 3 == 2 ? -5 : 5)
+                        try? await Task.sleep(for: .milliseconds(350))
+                    }
+                    skipToNext?()
+                }
             }
         }
         // `--demo-full-screen-flip <seconds>`: full screen on and off a few times, to watch the change.

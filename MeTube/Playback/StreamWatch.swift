@@ -79,7 +79,7 @@ final class StreamWatch {
             NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main) { [weak self] note in
                 MainActor.assumeIsolated {
                     guard let self, let item = self.player.currentItem, self.endedEarly(item) else { return }
-                    Log.playback.notice("stream ended at \(Int(item.currentTime().seconds)) of \(Int(self.length ?? 0))")
+                    Log.playback.notice("stream ended at \(item.currentTime().seconds, format: .fixed(precision: 0)) of \(Int(self.length ?? 0))")
                     self.report(.cutOff)
                 }
             },

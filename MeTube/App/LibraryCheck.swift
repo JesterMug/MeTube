@@ -830,6 +830,7 @@ extension EngineCheck {
                        [true, true, true, false, false, false, false])
                 expect("playback: a connection's trouble is said as that, and never goes to YouTube's player",
                        [PlaybackProblem(URLError(.timedOut), afterStreamFailure: false), PlaybackProblem(URLError(.networkConnectionLost), afterStreamFailure: true)].map(\.triesYouTubePlayer), [false, false])
+                RefusalCheck.results().forEach { expect($0.name, $0.actual, $0.wanted) }
                 // Asked too much: the background rests, longer each time it's refused again.
                 let rest1 = EngineRest.next(after: nil, now: t1), rest2 = EngineRest.next(after: rest1, now: t1 + 60)
                 let rest3 = EngineRest.next(after: rest1, now: t1 + 1000), rest4 = EngineRest.next(after: rest3, now: t1 + day)
@@ -1488,8 +1489,8 @@ extension EngineCheck {
                         WhatsNew.isDue(seen: "0.40.0"), WhatsNew.isDue(seen: "0.41.0"), WhatsNew.isDue(seen: "0.42.1"), WhatsNew.isDue(seen: "0.43.0"),
                         WhatsNew.isDue(seen: "0.43.1"), WhatsNew.isDue(seen: "0.43.2"), WhatsNew.isDue(seen: "0.44.0"),
                         WhatsNew.isDue(seen: "0.45.0"), WhatsNew.isDue(seen: "0.46.0"), WhatsNew.isDue(seen: "0.46.1"), WhatsNew.isDue(seen: "0.46.2"),
-                        WhatsNew.isDue(seen: "0.46.3")],
-                       [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, false])
+                        WhatsNew.isDue(seen: "0.46.3"), WhatsNew.isDue(seen: "0.46.4")],
+                       [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, false])
 
                 // Moving videos in a playlist by hand: the new order is the order of their dates.
                 func orderCheck(_ dates: [TimeInterval], moving: [String], at index: Int) -> [String] {
@@ -2138,6 +2139,10 @@ extension EngineCheck {
                 expect("play just this: forgotten once another video is opened instead", aloneQueue.list?.videos.count ?? 0, 3)
                 aloneQueue.opening("alone1")
                 expect("audio only: a video from elsewhere isn't one of the playlist's", [aloneQueue.isInList("alone2"), aloneQueue.isInList("elsewhere")], [true, false])
+
+                // The search on every page: what's found, in what order, and what Return does.
+                for check in FinderCheck.results() { expect(check.name, check.actual, check.wanted) }
+                await FinderCheck.library(context, expect: { expect($0, $1, $2) })
 
                 // Up Next, dragged: a video lands just before the one it's dropped on, wherever it came from.
                 let dragged = ["A", "B", "C", "D"].map { VideoSummary(id: $0, title: $0, author: nil, channelId: nil, duration: nil, thumbnail: nil, views: nil, published: nil) }

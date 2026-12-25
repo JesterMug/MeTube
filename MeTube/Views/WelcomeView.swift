@@ -305,7 +305,16 @@ struct WelcomeView: View {
                                    detail: "Playlists and channels are a tap away, from any page.", since: "0.44.0"), at: 0)
         }
         #endif
-        return steadier + withCloud + forFocus + withSiri + brought
+        return finding + steadier + withCloud + forFocus + withSiri + brought
+    }
+
+    private static var finding: [Feature] {
+        #if os(macOS)
+        [Feature(symbol: "magnifyingglass", color: .blue, title: "Search from any page",
+                 detail: "Go to a page, find something in your library or search YouTube. Press ⌘F, or ⌘K to look everywhere.", since: "0.46.4")]
+        #else
+        []
+        #endif
     }
 
     private static var steadier: [Feature] {
@@ -699,7 +708,7 @@ extension View {
 enum WhatsNew {
     static let seenKey = "whatsNew.seenVersion"
     /// The last version with something to tell (the newest `since` in the list).
-    static let introducedIn = "0.46.3"
+    static let introducedIn = "0.46.4"
     static var current: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? introducedIn }
 
     /// Not seen yet: an earlier version's (or no) record of it.

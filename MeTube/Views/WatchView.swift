@@ -357,12 +357,13 @@ final class WatchModel {
         if isWanted { NowPlaying.shared.adopt(self) }
     }
 
-    /// YouTube's player refused it too, or never answered. Its code 100 means removed or private.
+    /// YouTube's player refused it too, or never answered.
     private func embeddedFailed(code: Int?) {
+        Log.playback.notice("YouTube's player failed for \(self.summary.id): code \(code.map(String.init) ?? "none", privacy: .public), connection refused \(self.isRefusedForNow, privacy: .public)")
         embedded?.close()
         embedded = nil
         // (Never having answered is the connection's doing.)
-        fail(code == 100 ? .unavailable : code == nil ? (Connection.isUp ? .unreachable : .offline) : .refused)
+        fail(PlaybackProblem(embedCode: code, isRefusedForNow: isRefusedForNow, isUp: Connection.isUp))
     }
     #endif
 
@@ -611,6 +612,14 @@ final class WatchModel {
         let package = DownloadManager.shared.localPackage(for: summary.id)
         #endif
         async let extrasTask = try? YouTubeEngine.shared.watchExtras(summary.id)
+        #if DEBUG
+        // `--demo-refusal now|embed|owner`: what's said when YouTube refuses, without asking it.
+        if let refusal = DemoLaunch.value("--demo-refusal") {
+            extras = await extrasTask
+            fail(["now": .refusedForNow, "embed": .refusedAndNotEmbeddable, "owner": .onlyOnYouTube][refusal] ?? .refused)
+            return
+        }
+        #endif
         do {
             let details: VideoDetails
             #if !os(tvOS)
@@ -1111,11 +1120,18 @@ struct WatchView: View {
             // With no title in the toolbar, keep the actions at the trailing edge (Back stays leading).
             ToolbarSpacer(.flexible)
             ToolbarItemGroup(placement: .primaryAction) {
-                Menu { SaveMenuItems(video: model.shareSummary) } label: { Label("Save", systemImage: "bookmark") }
-                DownloadButton(video: model.shareSummary, details: model.details)
-                SharePlayButton(video: model.shareSummary)
-                ShareLink(item: model.summary.watchURL) { Label("Share", systemImage: "square.and.arrow.up") }
-                    .simultaneousGesture(TapGesture().onEnded { TasteSignals.note(.shared, videoId: model.summary.id, text: model.title) })
+                // (Symbols, with their names on pointing at them: the search field needs the room.)
+                Group {
+                    Menu { SaveMenuItems(video: model.shareSummary) } label: { Label("Save", systemImage: "bookmark") }
+                        .help("Save")
+                    DownloadButton(video: model.shareSummary, details: model.details)
+                    SharePlayButton(video: model.shareSummary)
+                        .help("SharePlay")
+                    ShareLink(item: model.summary.watchURL) { Label("Share", systemImage: "square.and.arrow.up") }
+                        .simultaneousGesture(TapGesture().onEnded { TasteSignals.note(.shared, videoId: model.summary.id, text: model.title) })
+                        .help("Share")
+                }
+                .labelStyle(.iconOnly)
             }
         }
         .labelStyle(.titleAndIcon)

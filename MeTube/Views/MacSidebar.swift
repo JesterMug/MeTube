@@ -8,6 +8,8 @@ struct MacSplitView: View {
     @Binding var selection: AppTab
     @Binding var feedPath: [Route]
     var onOpenNowPlaying: () -> Void = {}
+    /// Goes to what's chosen in the window's search.
+    var onChoose: (PaletteAction) -> Void = { _ in }
 
     @Environment(FeedModel.self) private var feed
     @Environment(AppState.self) private var appState
@@ -27,6 +29,8 @@ struct MacSplitView: View {
     @State private var history = WindowHistory()
     /// The floating sidebar's state (each window its own).
     @State private var panel = FloatingSidebar()
+    /// The search field in its toolbar, on every page.
+    @State private var search = WindowSearch()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.appearsActive) private var appearsActive
 
@@ -47,6 +51,7 @@ struct MacSplitView: View {
         .onGeometryChange(for: Bool.self) { $0.size.width < MacSidebarStyle.narrowWindow } action: { panel.isNarrow = $0 }
         .onAppear { panel.toggle = toggleFloatingSidebar }
         .overlay(alignment: .topLeading) { morphingSidebar }
+        .overlay { WindowSearchPanel(search: search) }
         .onChange(of: panel.isBeside(appState) ? panel.pageRoom : 0, initial: true) { _, room in appState.sidebarRoom = room }
         .onChange(of: selection) { closeFloatingSidebar() }
         .onChange(of: feedPath) { closeFloatingSidebar() }
@@ -322,15 +327,21 @@ struct MacSplitView: View {
         }
         .environment(history)
         .environment(\.windowHistory, history)
+        .environment(\.windowSearch, search)
         .onChange(of: selection) { if !history.isRevisiting { feedPath = [] } }
+        .onChange(of: selection) { search.showing(feedPath.last) }
         .onChange(of: WindowHistory.Place(selection: selection, path: feedPath), initial: true) {
             history.note { WindowHistory.Place(selection: selection, path: feedPath) }
         }
-        .onChange(of: feedPath, initial: true) { history.showing(feedPath) }
+        .onChange(of: feedPath, initial: true) { history.showing(feedPath); search.showing(feedPath.last) }
         // The window in front is the one the pages without a history of their own go by.
-        .onChange(of: appearsActive) { _, active in if active { WindowHistory.current = history } }
+        .onChange(of: appearsActive) { _, active in if active { WindowHistory.current = history; search.isFront() } }
+        // Full screen has no toolbar: nothing is left typing into a field out of sight.
+        .onChange(of: appState.playerFullScreen) { _, full in if full, search.isEditing { search.leave() } }
         .onAppear {
             WindowHistory.current = history
+            search.isFront()
+            search.choose = onChoose
             history.openNowPlaying = onOpenNowPlaying
             history.apply = { place in
                 selection = place.selection
@@ -507,9 +518,32 @@ private struct WindowHistoryButtons: ViewModifier {
     @Environment(WindowHistory.self) private var given: WindowHistory?
     @Environment(AppState.self) private var appState
     @Environment(FloatingSidebar.self) private var panel: FloatingSidebar?
+    @Environment(\.windowSearch) private var givenSearch
+    @Environment(\.pageRoute) private var route
 
     func body(content: Content) -> some View {
-        content.toolbar {
+        // The window's search and the profile, the last in the toolbar on every page: after whatever the page
+        // has of its own.
+        // (From a view over the page, not the page itself: a toolbar puts an outer view's items before an inner one's.)
+        content.overlay(alignment: .topTrailing) {
+            Color.clear
+                .frame(width: 0, height: 0)
+                .accessibilityHidden(true)
+                .toolbar {
+                    if let search = givenSearch ?? WindowSearch.current {
+                        ToolbarSpacer(.fixed)
+                        ToolbarItem(placement: .primaryAction) {
+                            WindowSearchField(search: search, isInFront: (given ?? WindowHistory.current)?.front == route, width: panel?.isNarrow == true ? 190 : 270)
+                        }
+                        // (Short of room, a page's own buttons go into the » menu first.)
+                        .visibilityPriority(.high)
+                        ToolbarItem(placement: .primaryAction) { ProfileMenu(size: 26) }
+                            .visibilityPriority(.high)
+                            .sharedBackgroundVisibility(.hidden)
+                    }
+                }
+        }
+        .toolbar {
             // The sidebar's own button, drawn on its glass like the window's buttons (the split view's
             // button brings a glass bubble of its own, out of place there).
             if let panel {

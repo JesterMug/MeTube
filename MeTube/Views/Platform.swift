@@ -47,7 +47,7 @@ extension View {
                 case .sharedPlaylist(let id): SharedPlaylistView(id: id)
                 case .history: HistoryView()
                 case .settings: SettingsView()
-                case .search(let query): SearchView(initialQuery: query)
+                case .search(let query): SearchView(initialQuery: query).id(query)
                 case .playAll(let id, let shuffled): PlayAllView(playlistId: id, shuffled: shuffled)
                 case .recap: RecapHubView()
                 case .browse(let destination): BrowsePage(destination: destination)
@@ -1024,11 +1024,14 @@ enum ListSearch {
 
 extension View {
     /// The list's search field (Apple TV has none: its lists are browsed, and searched from Search).
-    @ViewBuilder func listSearch(_ query: Binding<String>, prompt: String) -> some View {
+    /// `name`: the list's, "History" say. The Mac searches it from the window's own field, under that name.
+    @ViewBuilder func listSearch(_ query: Binding<String>, in name: String) -> some View {
         #if os(tvOS)
         self
+        #elseif os(macOS)
+        pageSearch(name, text: query)
         #else
-        searchable(text: query, prompt: prompt)
+        searchable(text: query, prompt: "Search \(name)")
         #endif
     }
 }
@@ -1233,14 +1236,19 @@ extension EnvironmentValues {
 }
 
 /// Pages opened in a window's stack don't always get what the window sets for them. They're opened in the
-/// window in front, so its history is theirs from then on, whichever window is in front later.
+/// window in front, so its history and its search are theirs from then on, whichever window is in front later.
 struct KeepsWindowHistory: ViewModifier {
     @State private var home: WindowHistory?
+    @State private var search: WindowSearch?
 
     func body(content: Content) -> some View {
         content
             .environment(\.windowHistory, home ?? WindowHistory.current)
-            .onAppear { if home == nil { home = WindowHistory.current } }
+            .environment(\.windowSearch, search ?? WindowSearch.current)
+            .onAppear {
+                if home == nil { home = WindowHistory.current }
+                if search == nil { search = WindowSearch.current }
+            }
     }
 }
 #endif

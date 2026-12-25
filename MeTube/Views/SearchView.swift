@@ -56,7 +56,11 @@ struct SearchView: View {
     var body: some View {
         resultsPage
             // Always "Search": what was searched is already in the field.
+            #if os(macOS)
+            .navigationTitle(submitted.isEmpty ? "Search" : submitted)
+            #else
             .navigationTitle(tvUntitled("Search"))
+            #endif
             #if os(iOS)
             .tabPageTitle(hasSearch: true)
             #endif
@@ -68,10 +72,12 @@ struct SearchView: View {
             .searchScopes($filters.kind) {
                 ForEach(SearchFilters.Kind.allCases) { kind in Text(kind.label).tag(kind) }
             }
-            #else
+            #elseif os(iOS)
             .searchable(text: $query, isPresented: $searchActive, placement: Self.fieldPlacement, prompt: "Search YouTube")
             .searchFocused($fieldFocused)
             #endif
+            // (The Mac's field is the window's own: see `WindowSearch`.)
+            #if !os(macOS)
             .searchSuggestions {
                 ForEach(query.isEmpty ? recentSuggestions : suggestions, id: \.self) { text in
                     // Plain rows: the accent tint would otherwise paint every suggestion red.
@@ -85,6 +91,7 @@ struct SearchView: View {
                 }
             }
             .onSubmit(of: .search) { submit(query) }
+            #endif
             .task(id: query) { await loadSuggestions() }
             // ⌘R: the results searched again.
             .reloadsOnRequest { if !submitted.isEmpty { submit(submitted, record: false) } }
@@ -93,16 +100,6 @@ struct SearchView: View {
                 runPendingSearch()  // the palette may have asked before this tab first appeared
             }
             .onChange(of: appState.searchRequest?.serial) { runPendingSearch() }
-            #if os(macOS)
-            // Opened with nothing to look for yet: ready to type.
-            .task {
-                guard initialQuery?.isEmpty == true else { return }
-                // (The toolbar has its field a moment after the page.)
-                try? await Task.sleep(for: .milliseconds(300))
-                searchActive = true
-                fieldFocused = true
-            }
-            #endif
             #if os(iOS)
             // Apple's own dictation in the search field: no permission prompt, the system handles it.
             .searchDictationBehavior(.inline(activation: .onSelect))

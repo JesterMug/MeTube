@@ -154,7 +154,7 @@ struct SharedPlaylistView: View {
             }
         }
         .navigationTitle(tvUntitled(list?.name ?? "Shared Playlist"))
-        .listSearch($query, prompt: "Search \(list?.name ?? "Playlist")")
+        .listSearch($query, in: list?.name ?? "Playlist")
         #if !os(tvOS)
         .toolbar { if let list { toolbar(list) } }
         #endif

@@ -6,6 +6,9 @@ import SwiftUI
 struct FeedView: View {
     @Environment(FeedModel.self) private var feed
     @Environment(AppState.self) private var appState
+    #if os(macOS)
+    @Environment(FloatingSidebar.self) private var panel: FloatingSidebar?
+    #endif
     @Environment(\.modelContext) private var context
     @Environment(\.channelAvatars) private var channelAvatars
     @Query(filter: Subscription.inProfile, sort: \Subscription.name) private var subscriptions: [Subscription]
@@ -517,19 +520,26 @@ struct FeedView: View {
 
     /// The Continue Watching hero heads Home when something's started (not while a group is picked).
     private var showsHero: Bool { !inProgress.isEmpty && activeGroup == nil }
+    #endif
 
+    #if !os(tvOS)
     /// Unwatched, the group, and the groups' editor, in one menu; filled while a filter is on.
     private var filterMenu: some View {
         Menu {
             Toggle("Unwatched Only", systemImage: "eye.slash", isOn: $filters.hideWatched.animation(.smooth))
                 .toggleStyle(.automatic)  // a menu's checkmark, not the app's red switch
             if !groupList.isEmpty {
+                #if os(macOS)
+                Divider()
+                groupChoices
+                #else
                 Picker("Group", selection: $filters.groupId.animation(.smooth)) {
                     Text("All Channels").tag("")
                     ForEach(groupList.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) { group in
                         Text(group.name).tag(group.groupId)
                     }
                 }
+                #endif
             }
             Divider()
             Button(groupList.isEmpty ? "New Group…" : "Edit Groups…", systemImage: "folder.badge.plus") { editingGroups = true }
@@ -581,43 +591,48 @@ struct FeedView: View {
         return count == 1 ? "1 channel" : "\(count) channels"
     }
 
+    private var groupChoices: some View {
+        MenuChoices("Group", [""] + groupList.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }.map(\.groupId),
+                    selection: $filters.groupId.animation(.smooth)) { id in
+            Text(id.isEmpty ? "All Channels" : groupList.first { $0.groupId == id }?.name ?? "")
+        }
+    }
+
     @ToolbarContentBuilder private var macToolbar: some ToolbarContent {
-        ToolbarItem(placement: .primaryAction) {
-            Picker("Show", selection: $filters.hideWatched.animation(.smooth)) {
-                Text("All").tag(false)
-                Text("Unwatched").tag(true)
+        // A small window: one button for both, so they and the search all fit.
+        let isNarrow = panel?.isNarrow == true
+        if !isNarrow {
+            ToolbarItem(placement: .primaryAction) {
+                Picker("Show", selection: $filters.hideWatched.animation(.smooth)) {
+                    Text("All").tag(false)
+                    Text("Unwatched").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .fixedSize()
+                .help("Show every video, or only the ones you haven't watched")
             }
-            .pickerStyle(.segmented)
-            .fixedSize()
-            .help("Show every video, or only the ones you haven't watched")
         }
         ToolbarItemGroup(placement: .primaryAction) {
-            Menu {
-                MenuChoices("Group", [""] + groupList.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }.map(\.groupId),
-                            selection: $filters.groupId.animation(.smooth)) { id in
-                    Text(id.isEmpty ? "All Channels" : groupList.first { $0.groupId == id }?.name ?? "")
+            if isNarrow {
+                filterMenu
+                    .menuIndicator(.hidden)
+                    .help("Show only unwatched videos, or one group of channels")
+            } else {
+                Menu {
+                    groupChoices
+                    Divider()
+                    Button(groupList.isEmpty ? "New Group…" : "Edit Groups…", systemImage: "folder.badge.plus") { editingGroups = true }
+                } label: {
+                    Label(activeGroup?.name ?? "Groups", systemImage: activeGroup == nil ? "folder" : "folder.fill")
+                        .labelStyle(.titleAndIcon)
                 }
-                Divider()
-                Button(groupList.isEmpty ? "New Group…" : "Edit Groups…", systemImage: "folder.badge.plus") { editingGroups = true }
-            } label: {
-                Label(activeGroup?.name ?? "Groups", systemImage: activeGroup == nil ? "folder" : "folder.fill")
-                    .labelStyle(.titleAndIcon)
+                .help("Show one group of channels, or edit the groups")
             }
-            .help("Show one group of channels, or edit the groups")
             Button("Refresh", systemImage: "arrow.clockwise") { Task { await feed.refresh(channels: channels) } }
                 .symbolEffect(.rotate, isActive: feed.isLoading)
                 .disabled(feed.isLoading)
                 .help("Refresh")
         }
-        ToolbarSpacer(.fixed)
-        ToolbarItem(placement: .primaryAction) {
-            Button { appState.showPalette = true } label: {
-                Label("Search or Jump To…", systemImage: "magnifyingglass")
-            }
-            .help("Search or jump to (⌘K)")
-        }
-        ToolbarItem(placement: .primaryAction) { ProfileMenu(size: 26) }
-            .sharedBackgroundVisibility(.hidden)
     }
     #endif
 

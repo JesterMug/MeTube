@@ -315,7 +315,7 @@ struct PlaylistView: View {
         } message: {
             Text("iCloud couldn't make the shared playlist. Your playlist is unchanged. Try again in a moment.")
         }
-        .listSearch($query, prompt: "Search \(pageTitle)")
+        .listSearch($query, in: pageTitle)
         .toolbar {
             #if os(macOS)
             ToolbarItem(placement: .primaryAction) {

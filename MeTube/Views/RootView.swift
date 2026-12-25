@@ -411,15 +411,15 @@ struct RootView: View {
             revealPages()
             if query.isEmpty {
                 #if os(macOS)
-                // (The Mac's sidebar has no Search page: it opens over the page you're on.)
-                if frontRoute != .search("") { show(.search("")) }
+                // (The Mac has no Search page: its field is on every page.)
+                WindowSearch.focusFront()
                 #else
                 selection = .search
                 appState.focusSearch()
                 #endif
             } else {
                 #if os(macOS)
-                show(.search(query))
+                perform(.search(query))
                 #else
                 selection = .search
                 appState.requestSearch(query)
@@ -449,7 +449,7 @@ struct RootView: View {
     /// Mac: a split view with a floating glass sidebar. iPhone, iPad and Apple TV: a tab view.
     @ViewBuilder private var navigationRoot: some View {
         #if os(macOS)
-        MacSplitView(selection: $selection, feedPath: $feedPath, onOpenNowPlaying: openNowPlaying)
+        MacSplitView(selection: $selection, feedPath: $feedPath, onOpenNowPlaying: openNowPlaying, onChoose: perform)
             // The Recap story fills the window, toolbar and all, as it fills the screen elsewhere.
             // What it covers is out of reach of VoiceOver and other assistive apps while it's up.
             .accessibilityHidden(appState.presentedRecap != nil)
@@ -690,9 +690,16 @@ struct RootView: View {
             selection = .feed
         case .route(let route):
             show(route)
+        case .settings:
+            #if os(macOS)
+            openSettings()
+            #else
+            show(.settings)
+            #endif
         case .search(let query):
             #if os(macOS)
-            show(.search(query))
+            // (Another search takes the place of the one showing: Back goes through them, one page each.)
+            if case .search? = feedPath.last { feedPath[feedPath.count - 1] = .search(query) } else { show(.search(query)) }
             #else
             selection = .search
             appState.requestSearch(query)
@@ -946,6 +953,18 @@ struct RootView: View {
         if let folder = DemoLaunch.value("--demo-takeout") { appState.importFromTakeout(at: URL(fileURLWithPath: folder), into: context) }
         #endif
         if DemoLaunch.value("--demo-palette") != nil { appState.showPalette = true }
+        #if os(macOS)
+        // `--demo-find <text>`: the search field, with that typed ("-" for nothing). `--demo-find-page`: in the page.
+        if let text = DemoLaunch.value("--demo-find") {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(3))
+                WindowSearch.current?.focus(everywhere: !CommandLine.arguments.contains("--demo-find-page"))
+                try? await Task.sleep(for: .seconds(0.5))
+                if text != "-" { WindowSearch.current?.typed(text) }
+                print("find: editing \(WindowSearch.current?.isEditing == true), open \(WindowSearch.current?.isOpen == true), narrowed \(WindowSearch.current?.isNarrowed == true)")
+            }
+        }
+        #endif
         #if !os(tvOS)
         if CommandLine.arguments.contains("--demo-downloads") {
             DownloadManager.shared.showDemo()
@@ -1088,7 +1107,7 @@ struct ChannelListView: View {
         .searchable(text: $query, placement: searchPlacement, prompt: "Find a Channel")
         #elseif os(macOS)
         .navigationSubtitle(subscriptions.count == 1 ? "1 channel" : "\(subscriptions.count) channels")
-        .searchable(text: $query, placement: .toolbar, prompt: "Find a Channel")
+        .pageSearch("Channels", text: $query)
         #endif
     }
 

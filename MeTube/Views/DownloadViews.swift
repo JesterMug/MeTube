@@ -245,7 +245,7 @@ struct DownloadsView: View {
         }
         .navigationTitle(music == true ? "Music" : music == false ? "Videos" : "Downloads")
         .navigationSubtitle(pageItems.isEmpty ? "" : summaryLine)
-        .listSearch($query, prompt: music == true ? "Search Music" : music == false ? "Search Videos" : "Search Downloads")
+        .listSearch($query, in: music == true ? "Music" : music == false ? "Videos" : "Downloads")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {

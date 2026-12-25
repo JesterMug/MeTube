@@ -1949,7 +1949,7 @@ final class PlaybackSession {
             print("timeline: \(WindowHistory.current?.front == nil ? "✓" : "✗") and from the first one, opened again")
             DeepLinkRouter.shared.open(.search(""))
             try? await Task.sleep(for: .seconds(1.5))
-            print("timeline: \(WindowHistory.current?.front == .search("") ? "✓" : "✗") Search, asked for, opens Search")
+            print("timeline: \(WindowSearch.current?.isEditing == true && WindowSearch.current?.isOpen == true ? "✓" : "✗") Search, asked for, is the field, open")
             print("timeline: \(WindowControl.isTyping ? "✓" : "✗") and it's ready to type in")
             DeepLinkRouter.shared.open(.video(id: "sample0000y", title: "From Search"))
             try? await Task.sleep(for: .seconds(4))

@@ -15,7 +15,13 @@ enum PlaybackProblem: Equatable, Sendable {
     case unreachable
     /// It started, then YouTube refused the rest on every route (videos made for children).
     case stoppedPartWay
-    /// YouTube wouldn't serve it to KoTube (the bot check, a refused stream), or anything else.
+    /// YouTube is turning this connection away for now (the bot check, too many requests).
+    case refusedForNow
+    /// The same, and its owner doesn't let it play in YouTube's embedded player either.
+    case refusedAndNotEmbeddable
+    /// Its owner lets it play on YouTube and nowhere else.
+    case onlyOnYouTube
+    /// YouTube wouldn't serve it to KoTube (a refused stream), or anything else.
     case refused
     /// The downloaded file can't be played, and there's no connection to stream it instead.
     case damagedDownload
@@ -39,8 +45,21 @@ enum PlaybackProblem: Equatable, Sendable {
             self = .notStarted
         } else if says("offline|not connected|internet connection") {
             self = .offline
+        } else if EngineTrouble.isRefusal(text) {
+            self = .refusedForNow
         } else {
             self = afterStreamFailure ? .stoppedPartWay : .refused
+        }
+    }
+
+    /// YouTube's embedded player couldn't play it either. Its codes: 100 for removed or private, 101 and 150 for
+    /// an owner who doesn't allow it there. (None at all: it never answered, which is the connection's doing.)
+    init(embedCode code: Int?, isRefusedForNow: Bool, isUp: Bool) {
+        self = switch code {
+        case nil: isUp ? .unreachable : .offline
+        case 100: .unavailable
+        case 101, 150: isRefusedForNow ? .refusedAndNotEmbeddable : .onlyOnYouTube
+        default: isRefusedForNow ? .refusedForNow : .refused
         }
     }
 
@@ -53,6 +72,8 @@ enum PlaybackProblem: Equatable, Sendable {
         case .notStarted: "Not Started Yet"
         case .offline: "You're Offline"
         case .unreachable: "Can't Reach YouTube"
+        case .refusedForNow, .refusedAndNotEmbeddable: "Can't Play This Right Now"
+        case .onlyOnYouTube: "Only Plays on YouTube"
         case .stoppedPartWay, .refused: "Can't Play This Video"
         case .damagedDownload: "Download Is Damaged"
         }
@@ -68,6 +89,9 @@ enum PlaybackProblem: Equatable, Sendable {
         case .offline: "Connect to the internet to watch it."
         case .unreachable: "Your connection dropped or is too slow. Check it, then try again."
         case .stoppedPartWay: "YouTube stopped this video part way. Some videos, like ones made for children, only play in full on YouTube."
+        case .refusedForNow: "YouTube has had too many requests from your connection, so it's refusing videos. This usually passes by itself."
+        case .refusedAndNotEmbeddable: "YouTube is refusing your connection for now, and this video's owner doesn't allow it in other players. This usually passes by itself."
+        case .onlyOnYouTube: "Its owner doesn't let it play anywhere else."
         case .refused: "YouTube isn't letting KoTube play this video right now."
         case .damagedDownload: "Connect to the internet to watch it, then download it again."
         }
@@ -82,18 +106,20 @@ enum PlaybackProblem: Equatable, Sendable {
         case .notStarted: "clock.fill"
         case .offline: "wifi.slash"
         case .unreachable: "wifi.exclamationmark"
+        case .refusedForNow, .refusedAndNotEmbeddable: "hourglass"
+        case .onlyOnYouTube: "play.rectangle.fill"
         case .stoppedPartWay, .refused, .damagedDownload: "exclamationmark.triangle.fill"
         }
     }
 
     /// Worth asking again (it may play in a moment).
-    var canRetry: Bool { [.notStarted, .offline, .unreachable, .stoppedPartWay, .refused, .damagedDownload].contains(self) }
+    var canRetry: Bool { [.notStarted, .offline, .unreachable, .stoppedPartWay, .refusedForNow, .refusedAndNotEmbeddable, .refused, .damagedDownload].contains(self) }
 
     /// YouTube itself may play it (signed in, a member, or simply its own player).
     var opensOnYouTube: Bool { ![.unavailable, .offline, .unreachable, .damagedDownload].contains(self) }
 
     /// YouTube's embedded player is tried before saying anything.
-    var triesYouTubePlayer: Bool { self == .stoppedPartWay || self == .refused }
+    var triesYouTubePlayer: Bool { [.stoppedPartWay, .refusedForNow, .refused].contains(self) }
 
     /// The connection's doing: tried again by itself once it's back.
     var isConnection: Bool { self == .offline || self == .unreachable }

@@ -372,6 +372,10 @@ struct GlassPlayer: View {
             registerCommands()
             revealControls()
         }
+        #if os(macOS)
+        // Done with the search field: the keys are the player's again.
+        .keysAfterSearch { if !isCovered { takeKeys() } }
+        #endif
         // Another video in the same player (one that loads at once): the keys and menus are its now.
         .onChange(of: ObjectIdentifier(session)) { if !isCovered { registerCommands() } }
         .onDisappear { session.dropCommands(from: commandsId) }

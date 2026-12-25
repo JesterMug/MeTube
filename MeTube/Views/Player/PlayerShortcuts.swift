@@ -184,6 +184,9 @@ struct TakesPlayerKeys: ViewModifier {
                 #endif
                 focused = true
             }
+            #if os(macOS)
+            .keysAfterSearch { focused = true }
+            #endif
     }
 }
 

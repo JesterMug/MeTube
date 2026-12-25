@@ -86,8 +86,14 @@ struct LibraryCommands: Commands {
             Button("New Playlist…") { window?.requestNewPlaylist(adding: nil) }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
         }
+        CommandGroup(after: .pasteboard) {
+            Divider()
+            // On a page that can be searched, that page first.
+            Button("Find…") { search(everywhere: false) }
+                .keyboardShortcut("f")
+        }
         CommandMenu("Library") {
-            Button("Go To…") { window?.showPalette = true }
+            Button("Go To…") { search(everywhere: true) }
                 .keyboardShortcut("k")
             Divider()
             Button("Refresh") { window?.requestFeedRefresh() }
@@ -98,6 +104,18 @@ struct LibraryCommands: Commands {
             Divider()
             Button("Back Up Library…") { window?.chooseBackupDestination() }
             Button("Restore from Backup…") { window?.chooseBackupToRestore() }
+        }
+    }
+
+    /// The field in the window's toolbar. Full screen has none: Go To comes up over the video instead.
+    private func search(everywhere: Bool) {
+        guard let window, window.presentedRecap == nil else { return }
+        guard !window.playerFullScreen, let search = WindowSearch.current else { window.showPalette = true; return }
+        search.focus(everywhere: everywhere)
+        // No field to type in (a window too small to show it): Go To instead, never nothing.
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(0.4))
+            if !search.isEditing { search.taken(); window.showPalette = true }
         }
     }
 }
@@ -124,8 +142,11 @@ struct LibraryCommands: Commands {
                 .keyboardShortcut("2")
             Button("Channels", systemImage: "person.2") { window?.goTo(.channels) }
                 .keyboardShortcut("3")
-            Button("Search", systemImage: "magnifyingglass") { window?.goTo(.search) }
+            // (Asked for from a keyboard: ready to type.)
+            Button("Search", systemImage: "magnifyingglass") { window?.goTo(.search); window?.focusSearch() }
                 .keyboardShortcut("4")
+            Button("Find…", systemImage: "text.magnifyingglass") { window?.goTo(.search); window?.focusSearch() }
+                .keyboardShortcut("f")
             Divider()
             Button("Watch Later", systemImage: "clock") { window?.open(.playlist(Playlist.watchLaterId)) }
             Button("History", systemImage: "clock.arrow.circlepath") { window?.open(.history) }

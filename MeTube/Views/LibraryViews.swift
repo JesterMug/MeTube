@@ -228,7 +228,7 @@ struct HistoryView: View {
         #if os(tvOS)
         .toolbar(.hidden, for: .navigationBar)
         #else
-        .searchable(text: $query, prompt: "Search History")
+        .listSearch($query, in: "History")
         #if os(iOS)
         // Searching keeps the bar's buttons: Select works on what was found, and Done ends it.
         .searchPresentationToolbarBehavior(.avoidHidingContent)

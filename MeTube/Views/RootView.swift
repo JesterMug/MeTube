@@ -632,7 +632,7 @@ struct RootView: View {
                 } label: { Label("Watch Later", systemImage: "clock.fill") }
                 Tab(value: AppTab.liked) {
                     NavigationStack(path: sidebarPath(.liked)) { PlaylistView(playlistId: Playlist.likedId).withRoutes() }
-                } label: { Label("Liked", systemImage: "heart.fill") }
+                } label: { Label("Liked", systemImage: "hand.thumbsup.fill") }
                 Tab(value: AppTab.history) {
                     NavigationStack(path: sidebarPath(.history)) { HistoryView().withRoutes() }
                 } label: { Label("History", systemImage: "clock.arrow.circlepath") }
@@ -1096,13 +1096,14 @@ struct ChannelListView: View {
                 LibraryEmptyState {
                     EmptyPage("No Channels Yet", symbol: "person.2", "Subscribe from any channel page.") { FindSomethingButton(title: "Find Channels") }
                 }
+                .houseLights()
             } else {
                 #if os(iOS)
                 if sizeClass == .compact { phoneList } else { ChannelWall(subscriptions: subscriptions, query: query) }
                 #elseif os(macOS)
                 ChannelWall(subscriptions: subscriptions, query: query)
                 #else
-                List(subscriptions) { row($0) }.clearOfPageName()
+                TVChannelWall(subscriptions: subscriptions)
                 #endif
             }
         }
@@ -1112,8 +1113,6 @@ struct ChannelListView: View {
         #elseif os(macOS)
         .namesItself(!subscriptions.isEmpty)
         .pageSearch("Channels", text: $query)
-        #else
-        .houseLights()
         #endif
     }
 

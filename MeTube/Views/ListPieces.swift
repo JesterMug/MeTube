@@ -31,28 +31,56 @@ enum TimeFit {
     }
 }
 
-#if !os(tvOS)
+/// The first few videos, fanned out like cards in a hand.
+struct PictureFan: View {
+    let videos: [VideoSummary]
+    var width: CGFloat = 220
+
+    private static let poses: [(x: CGFloat, y: CGFloat, turn: Double)] = [(0, 0, -3), (0.064, 0.064, 3.5), (-0.027, 0.136, -8)]
+
+    var body: some View {
+        ZStack {
+            ForEach(videos.prefix(3).enumerated(), id: \.element.id) { place, video in
+                let pose = Self.poses[place]
+                Color.clear
+                    .frame(width: width, height: width * 9 / 16)
+                    .overlay {
+                        RemoteImage(url: URL(string: "https://i.ytimg.com/vi/\(video.id)/hq720.jpg"), maxPixels: 720,
+                                    fallback: URL(string: thumbnailURL(for: video.id))) { Rectangle().fill(.quaternary) }
+                            .scaledToFill()
+                    }
+                    .clipShape(.rect(cornerRadius: Corner.card, style: .continuous))
+                    .shadow(color: .black.opacity(0.4), radius: 18, y: 12)
+                    .rotationEffect(.degrees(pose.turn))
+                    .offset(x: pose.x * width, y: pose.y * width)
+                    .zIndex(Double(-place))
+                    .transition(.scale(scale: 0.7).combined(with: .opacity))
+            }
+        }
+        .frame(width: width * 1.14, height: width * 0.82)
+        .animation(.click, value: videos.prefix(3).map(\.id))
+        .accessibilityHidden(true)
+    }
+}
 
 // MARK: - The dial
 
-/// How long have you got? Turned like a kitchen timer: five minutes a step to two hours, then any length.
-struct TimeDial: View {
-    /// Nil: any length.
-    @Binding var minutes: Int?
-    var size: CGFloat = 232
+/// The dial's steps: five minutes each to two hours, then any length.
+enum DialStep {
+    static let minutes = 5, most = 120
+    static let count = most / minutes + 1
+    static func place(of minutes: Int?) -> Int { minutes.map { $0 / Self.minutes } ?? count }
+    static func minutes(at place: Int) -> Int? { place >= count ? nil : max(1, place) * minutes }
+}
 
-    @State private var isTurning = false
-    @FocusState private var isFocused: Bool
-    /// Last turned by hand: no ring round it then.
-    @State private var isByHand = false
-    /// Where the finger came down, and whether it has turned the dial yet.
-    @State private var began: CGPoint?
-    @State private var hasTurned = false
-
-    static let step = 5, most = 120
-    private static let places = most / step + 1
-    private var place: Int { minutes.map { $0 / Self.step } ?? Self.places }
-    private var turn: Double { Double(place) / Double(Self.places) }
+/// The marks, the dot and the time in the middle.
+struct DialFace: View {
+    let minutes: Int?
+    let size: CGFloat
+    /// Under a finger: the dot keeps up with it.
+    var isTurning = false
+    private var place: Int { DialStep.place(of: minutes) }
+    private var turn: Double { Double(place) / Double(DialStep.count) }
 
     var body: some View {
         ZStack {
@@ -74,6 +102,53 @@ struct TimeDial: View {
             }
         }
         .frame(width: size, height: size)
+    }
+}
+
+/// The marks round the dial: lit as far as it's turned, and longest where it points.
+private struct DialTicks: View {
+    let turn: Double
+    let size: CGFloat
+    private static let count = 48
+
+    var body: some View {
+        let at = turn * Double(Self.count)
+        ForEach(0..<Self.count, id: \.self) { tick in
+            let near = max(0, 1 - abs(Double(tick) - at) / 2.2)
+            Capsule()
+                .fill(.primary)
+                .opacity(Double(tick) <= at ? 1 : 0.28)
+                .frame(width: 3, height: size * 0.09)
+                .scaleEffect(y: 0.47 + 0.38 * near + (tick % 4 == 0 ? 0.13 : 0), anchor: .bottom)
+                .offset(y: -size * 0.453)
+                .rotationEffect(.degrees(Double(tick) * 360 / Double(Self.count)))
+        }
+        .animation(.click, value: turn)
+        .accessibilityHidden(true)
+    }
+}
+
+#if !os(tvOS)
+
+/// How long have you got? Turned like a kitchen timer: five minutes a step to two hours, then any length.
+struct TimeDial: View {
+    /// Nil: any length.
+    @Binding var minutes: Int?
+    var size: CGFloat = 232
+
+    @State private var isTurning = false
+    @FocusState private var isFocused: Bool
+    /// Last turned by hand: no ring round it then.
+    @State private var isByHand = false
+    /// Where the finger came down, and whether it has turned the dial yet.
+    @State private var began: CGPoint?
+    @State private var hasTurned = false
+
+    private var place: Int { DialStep.place(of: minutes) }
+    private var turn: Double { Double(place) / Double(DialStep.count) }
+
+    var body: some View {
+        DialFace(minutes: minutes, size: size, isTurning: isTurning)
         // (Its middle isn't part of what turns, so a page can be scrolled from there.)
         .contentShape(DialRing(), eoFill: true)
         .highPriorityGesture(DragGesture(minimumDistance: 0)
@@ -116,15 +191,15 @@ struct TimeDial: View {
             guard min(apart, 360 - apart) > 8 else { return }
             hasTurned = true
         }
-        set(Int((angle / 360 * Double(Self.places)).rounded()))
+        set(Int((angle / 360 * Double(DialStep.count)).rounded()))
     }
 
     private func move(_ by: Int) { set(place + by) }
 
     private func set(_ new: Int) {
-        let new = max(1, min(Self.places, new))
+        let new = max(1, min(DialStep.count, new))
         guard new != place else { return }
-        minutes = new == Self.places ? nil : new * Self.step
+        minutes = DialStep.minutes(at: new)
     }
 }
 
@@ -136,28 +211,7 @@ private struct DialRing: Shape {
     }
 }
 
-/// The marks round the dial: lit as far as it's turned, and longest where it points.
-private struct DialTicks: View {
-    let turn: Double
-    let size: CGFloat
-    private static let count = 48
-
-    var body: some View {
-        let at = turn * Double(Self.count)
-        ForEach(0..<Self.count, id: \.self) { tick in
-            let near = max(0, 1 - abs(Double(tick) - at) / 2.2)
-            Capsule()
-                .fill(.primary)
-                .opacity(Double(tick) <= at ? 1 : 0.28)
-                .frame(width: 3, height: size * 0.09)
-                .scaleEffect(y: 0.47 + 0.38 * near + (tick % 4 == 0 ? 0.13 : 0), anchor: .bottom)
-                .offset(y: -size * 0.453)
-                .rotationEffect(.degrees(Double(tick) * 360 / Double(Self.count)))
-        }
-        .animation(.click, value: turn)
-        .accessibilityHidden(true)
-    }
-}
+#endif
 
 // MARK: - The strip
 
@@ -232,27 +286,35 @@ private struct StripPiece: View {
     @State private var isOver = false
 
     var body: some View {
-        Button(action: choose) {
-            Color.clear
-                .overlay {
-                    RemoteImage(url: item.picture ?? URL(string: thumbnailURL(for: item.id)), maxPixels: 320, fallback: item.picture == nil ? nil : URL(string: thumbnailURL(for: item.id)), trimsBars: true) { Rectangle().fill(.quaternary) }
-                        .scaledToFill()
-                }
-                .clipShape(.rect(cornerRadius: Corner.picture, style: .continuous))
-                .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
+        #if os(tvOS)
+        // (Only to look at: the dial is what the remote turns.)
+        piece
+        #else
+        Button(action: choose) { piece }
+            .buttonStyle(.plain)
+            .onHover { isOver = $0 }
+            .help("\(item.title), \(item.detail)")
+        #endif
+    }
+
+    private var piece: some View {
+        Color.clear
+            .overlay {
+                RemoteImage(url: item.picture ?? URL(string: thumbnailURL(for: item.id)), maxPixels: 320, fallback: item.picture == nil ? nil : URL(string: thumbnailURL(for: item.id)), trimsBars: true) { Rectangle().fill(.quaternary) }
+                    .scaledToFill()
+            }
+            .clipShape(.rect(cornerRadius: Corner.picture, style: .continuous))
+            .contentShape(.rect)
         .frame(height: height)
         .scaleEffect(y: isLit ? (isOver || isPicked ? 1.12 : 1) : 0.46)
         .opacity(isLit ? (isPicked || isOver ? 1 : 0.86) : 0.38)
         .animation(.click, value: isLit)
         .animation(.pop, value: isOver)
-        .onHover { isOver = $0 }
-        .help("\(item.title), \(item.detail)")
         .accessibilityLabel("\(item.title), \(item.detail)")
     }
 }
 
+#if !os(tvOS)
 // MARK: - The top of a list
 
 extension View {
@@ -267,38 +329,6 @@ extension View {
         navigationBarTitleDisplayMode(isOn ? .inline : .automatic)
             .toolbar(removing: isOn ? .title : nil)
         #endif
-    }
-}
-
-/// The first few videos, fanned out like cards in a hand.
-struct PictureFan: View {
-    let videos: [VideoSummary]
-    var width: CGFloat = 220
-
-    private static let poses: [(x: CGFloat, y: CGFloat, turn: Double)] = [(0, 0, -3), (0.064, 0.064, 3.5), (-0.027, 0.136, -8)]
-
-    var body: some View {
-        ZStack {
-            ForEach(videos.prefix(3).enumerated(), id: \.element.id) { place, video in
-                let pose = Self.poses[place]
-                Color.clear
-                    .frame(width: width, height: width * 9 / 16)
-                    .overlay {
-                        RemoteImage(url: URL(string: "https://i.ytimg.com/vi/\(video.id)/hq720.jpg"), maxPixels: 720,
-                                    fallback: URL(string: thumbnailURL(for: video.id))) { Rectangle().fill(.quaternary) }
-                            .scaledToFill()
-                    }
-                    .clipShape(.rect(cornerRadius: Corner.card, style: .continuous))
-                    .shadow(color: .black.opacity(0.4), radius: 18, y: 12)
-                    .rotationEffect(.degrees(pose.turn))
-                    .offset(x: pose.x * width, y: pose.y * width)
-                    .zIndex(Double(-place))
-                    .transition(.scale(scale: 0.7).combined(with: .opacity))
-            }
-        }
-        .frame(width: width * 1.14, height: width * 0.82)
-        .animation(.click, value: videos.prefix(3).map(\.id))
-        .accessibilityHidden(true)
     }
 }
 

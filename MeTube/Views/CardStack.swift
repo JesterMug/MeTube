@@ -168,19 +168,6 @@ private struct StackCard: View {
     }
 }
 
-/// How much of a video has been watched, on its picture.
-struct ProgressLine: View {
-    let progress: Double
-
-    var body: some View {
-        GeometryReader { space in
-            Capsule().fill(.white.opacity(0.34))
-            Capsule().fill(Color.metubeRed).frame(width: max(space.size.height, space.size.width * min(1, progress)))
-        }
-        .accessibilityHidden(true)
-    }
-}
-
 /// Where a card's place in the stack puts it, and how far it has come forward as the front one is dragged away.
 private struct StackPose: ViewModifier {
     let rank: Int

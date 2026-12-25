@@ -51,17 +51,17 @@ struct LibraryPlaces: View {
         Group {
             if typeSize.isAccessibilitySize {
                 // The largest text: one under the other, each with the page's width.
-                VStack(spacing: 12) { Group { later; history; kept; hearts; recap }.frame(minHeight: 128) }
+                VStack(spacing: 12) { Group { later; history; kept; likedVideos; recap }.frame(minHeight: 128) }
             } else if isWide {
                 VStack(spacing: 16) {
                     HStack(spacing: 16) { later.containerRelativeFrame(.horizontal) { width, _ in width * 0.4 }; history; kept }.frame(height: 210)
-                    HStack(spacing: 16) { hearts; recap }.frame(height: 128)
+                    HStack(spacing: 16) { likedVideos; recap }.frame(height: 128)
                 }
             } else {
                 VStack(spacing: 12) {
                     later.frame(height: 156)
                     HStack(spacing: 12) { history; kept }.frame(height: 156)
-                    HStack(spacing: 12) { hearts; recap }.frame(height: 116)
+                    HStack(spacing: 12) { likedVideos; recap }.frame(height: 116)
                 }
             }
         }
@@ -91,7 +91,7 @@ struct LibraryPlaces: View {
         Place(title: "Downloads", detail: downloads, route: .downloads) { DownloadsRing(size: isWide ? 96 : 68) }
     }
 
-    private var hearts: some View {
+    private var likedVideos: some View {
         Place(title: "Liked", detail: videoCount(liked), route: .playlist(Playlist.likedId), isOnPicture: newestLiked != nil) {
             if let newestLiked {
                 Color.clear
@@ -101,7 +101,7 @@ struct LibraryPlaces: View {
                     .overlay { LinearGradient(colors: [.black.opacity(0.1), .black.opacity(0.68)], startPoint: .top, endPoint: .bottom) }
                     .clipped()
             } else {
-                PlaceSymbol(name: "heart")
+                PlaceSymbol(name: "hand.thumbsup")
             }
         }
     }

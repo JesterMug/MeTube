@@ -122,57 +122,52 @@ struct BrowseGrid: View {
             ForEach(model.tiles) { tile in
                 NavigationLink(value: Route.browse(tile.destination)) { BrowseTileView(tile: tile) }
                     .buttonStyle(.tvTile)
+                    .lightsRoom(.video(tile.artwork?.id))
             }
             if model.isFinding { FindingTopicsTile().transition(.opacity.combined(with: .scale(scale: 0.94))) }
         }
     }
 
-    private static let minimum: CGFloat = 400
-    private static let spacing: CGFloat = 48
+    private static let minimum: CGFloat = 390
+    private static let spacing: CGFloat = 40
 }
 
-/// A tile: the artwork in one colour (a duotone), its name over the bottom.
+/// A tile: a picture of the topic, its name over the bottom.
 struct BrowseTileView: View {
     let tile: BrowseModel.Tile
+    private static let shape = RoundedRectangle(cornerRadius: 33, style: .continuous)
 
     var body: some View {
-        // The shape sets the size; the artwork fills it without ever widening the tile.
+        // The shape sets the size. The artwork fills it without ever widening the tile.
         Color.clear
-            .aspectRatio(1.6, contentMode: .fit)
+            .aspectRatio(16 / 9, contentMode: .fit)
             .overlay {
                 ZStack {
-                    tile.color
+                    Rectangle().fill(tile.color.mix(with: .black, by: 0.22).gradient)
                     if let artwork = tile.artwork {
-                        // The picture's light and shade, in the tile's colour.
-                        RemoteImage(url: URL(string: "https://i.ytimg.com/vi/\(artwork.id)/hq720.jpg"), maxPixels: 640,
-                                    fallback: URL(string: thumbnailURL(for: artwork.id))) { Color.clear }
-                            .blendMode(.luminosity)
-                            .opacity(0.9)
+                        RemoteImage(url: URL(string: "https://i.ytimg.com/vi/\(artwork.id)/hq720.jpg"), maxPixels: 900,
+                                    fallback: URL(string: thumbnailURL(for: artwork.id)), trimsBars: true) { Color.clear }
+                            .scaledToFill()
                     }
-                    // Dark enough under the name for any picture, busy or white.
-                    LinearGradient(stops: [.init(color: .clear, location: 0.25), .init(color: .black.opacity(0.55), location: 0.62),
-                                           .init(color: .black.opacity(0.82), location: 1)], startPoint: .top, endPoint: .bottom)
+                    LinearGradient(stops: [.init(color: .clear, location: 0.25), .init(color: .black.opacity(0.76), location: 1)], startPoint: .top, endPoint: .bottom)
                 }
-                .compositingGroup()
             }
             .overlay(alignment: .bottomLeading) {
                 Text(tile.title)
-                    .font(Self.titleFont)
+                    .tvFont(35, weight: .bold, like: .headline, most: 1.4)
+                    .tracking(-0.6)
                     .foregroundStyle(.white)
                     .lineLimit(2)
                     .minimumScaleFactor(0.75)
-                    .shadow(color: .black.opacity(0.6), radius: 5, y: 1)
-                    .padding(Self.padding)
+                    .shadow(color: .black.opacity(0.5), radius: 8, y: 1)
+                    .padding(26)
             }
-            .clipShape(.rect(cornerRadius: Corner.card, style: .continuous))
-            .contentShape(.rect(cornerRadius: Corner.card, style: .continuous))
+            .clipShape(Self.shape)
+            .contentShape(Self.shape)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(tile.title)
             .accessibilityAddTraits(.isButton)
     }
-
-    private static let titleFont = Font.title2.weight(.bold)
-    private static let padding: CGFloat = 22
 }
 #endif
 

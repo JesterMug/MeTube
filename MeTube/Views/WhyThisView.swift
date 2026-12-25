@@ -37,7 +37,7 @@ struct WhyThis: Identifiable {
         let text = text.lowercased()
         if text.contains("saved in") { return "clock" }
         if text.contains("missed") { return "clock.arrow.circlepath" }
-        if text.contains("like ") && text.hasPrefix("because") { return "heart" }
+        if text.contains("like ") && text.hasPrefix("because") { return "hand.thumbsup" }
         if text.contains("been watching more") { return "chart.line.uptrend.xyaxis" }
         if text.contains("listen") { return "music.note" }
         if text.contains("beyond your channels") || text.contains("don't follow") { return "safari" }

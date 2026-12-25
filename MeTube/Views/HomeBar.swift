@@ -88,7 +88,7 @@ struct ChannelBubbles: View {
         let fresh = fresh, posted = Set(videos.compactMap(\.channelId))
         ScrollView(.horizontal) {
             LazyHStack(spacing: Self.gap) {
-                ForEach(ordered) { sub in
+                ForEach(ChannelNews.latestFirst(subscriptions, videos: videos)) { sub in
                     let isNew = fresh.contains(sub.channelId), isPicked = filters.channelId == sub.channelId
                     Button {
                         // (Nothing of its own in the timeline: its page has the rest.)
@@ -136,14 +136,6 @@ struct ChannelBubbles: View {
         return Set(videos.filter { ($0.publishedDate ?? .distantPast) > cutoff && !watched.contains($0.id) }.compactMap(\.channelId))
     }
 
-    /// Most recent uploader first; channels without recent uploads keep alphabetical order after them.
-    private var ordered: [Subscription] {
-        var rank: [String: Int] = [:]
-        for (index, video) in videos.enumerated() {
-            if let id = video.channelId, rank[id] == nil { rank[id] = index }
-        }
-        return subscriptions.sorted { (rank[$0.channelId] ?? .max, $0.name) < (rank[$1.channelId] ?? .max, $1.name) }
-    }
 }
 
 struct BubbleStyle: ButtonStyle {

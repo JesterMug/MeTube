@@ -378,7 +378,7 @@ struct MusicMix: Codable, Sendable, Equatable {
         if let genre = choice.genre { all.append(.init(symbol: "guitars", text: "\(genre.prefix(1).uppercased() + genre.dropFirst()), which you play most \(at)")) }
         add("calendar", chosen.count(where: \.isSeasonal), "you played this time of year", "you played this time of year")
         add("arrow.counterclockwise", chosen.count(where: \.isRested), "you haven't played in a while", "you haven't played in a while")
-        add("heart", chosen.count(where: \.isLiked), "you liked", "you liked")
+        add("hand.thumbsup", chosen.count(where: \.isLiked), "you liked", "you liked")
         add("plus.circle", chosen.count(where: \.isWanted), "you asked for more like", "you asked for more like")
         if let place = choice.place { add("headphones", chosen.count(where: \.isPlayedHere), "you play \(placeName(place))", "you play \(placeName(place))") }
         add("music.note.house", chosen.count(where: \.isLibraryArtist), "by an artist in your Apple Music library", "by artists in your Apple Music library")

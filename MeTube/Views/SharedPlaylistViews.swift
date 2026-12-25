@@ -121,6 +121,9 @@ enum CloudSharing {
 // MARK: - A shared playlist's page
 
 struct SharedPlaylistView: View {
+    #if os(tvOS)
+    @Environment(\.watchProgress) private var progress
+    #endif
     let id: String
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
@@ -215,6 +218,25 @@ struct SharedPlaylistView: View {
 
     /// The same page as one of your own playlists: its cover, name, description, Play, Shuffle and
     /// Download, then its videos. Above the videos, who it's shared with.
+    #if os(tvOS)
+    private func page(_ list: SharedPlaylist) -> some View {
+        TVSidePage {
+            TVSideArt(side: 420) { PlaylistCover(videos: Array(list.videos.prefix(4)), image: list.cover, corner: 51, seed: list.name).frame(width: $0, height: $0) }
+                .shadow(color: .black.opacity(0.45), radius: 50, y: 28)
+                .padding(.bottom, 20)
+            TVSideTitle(title: list.name, detail: summary(list), about: list.about)
+            sharingLine(list)
+            if let problem = store.problem { Label(problem, systemImage: "exclamationmark.icloud").font(.caption).foregroundStyle(.muted) }
+            if !list.items.isEmpty { TVButtonRow { playButtons(list) }.padding(.top, 14) }
+        } list: {
+            if list.items.isEmpty {
+                EmptyPage("No Videos Yet", symbol: "list.and.film", list.canEdit ? "Add videos from their menu with Add to Playlist. Everyone on the playlist sees them." : "Nothing has been added yet.")
+                    .frame(maxWidth: .infinity, minHeight: 700)
+            }
+            ForEach(list.items) { item in TVVideoRow(video: item.summary, progress: progress[item.videoId]) }
+        }
+    }
+    #else
     private func page(_ list: SharedPlaylist) -> some View {
         let shown = list.items.filter { ListSearch.matches(query, title: $0.title, author: $0.author) }
         return ScrollView {
@@ -235,16 +257,11 @@ struct SharedPlaylistView: View {
             }
             .padding(.horizontal, Layout.sidePadding).padding(.vertical, Layout.pagePadding)
         }
-        #if !os(tvOS)
         .refreshable { await store.refresh() }
         .reloadsOnRequest { await store.refresh() }
-        #endif
     }
 
     private func header(_ list: SharedPlaylist) -> some View {
-        #if os(tvOS)
-        wideHeader(list)
-        #else
         VStack(alignment: .leading, spacing: 22) {
             heading(list)
             if strip(list).count > 1 {
@@ -252,10 +269,8 @@ struct SharedPlaylistView: View {
             }
         }
         .padding(.bottom, 6)
-        #endif
     }
 
-    #if !os(tvOS)
     private var isCompact: Bool {
         #if os(iOS)
         sizeClass == .compact
@@ -296,19 +311,6 @@ struct SharedPlaylistView: View {
     }
 
     #if os(tvOS)
-    private func wideHeader(_ list: SharedPlaylist) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(list.name).font(.title2.weight(.bold)).lineLimit(2)
-                .accessibilityAddTraits(.isHeader)
-            sharingLine(list)
-            if let about = list.about {
-                DescriptionText(text: about).frame(maxWidth: 720, alignment: .leading)
-            }
-            Text(summary(list)).foregroundStyle(.muted)
-            if !list.items.isEmpty { HStack(spacing: 28) { playButtons(list) }.padding(.vertical, 12).reachableRow() }
-        }
-    }
-
     @ViewBuilder private func playButtons(_ list: SharedPlaylist) -> some View {
         NavigationLink(value: Route.playAll(playlistId: id, shuffled: false)) {
             Label("Play All", systemImage: "play.fill").lineLimit(1).fixedSize()
@@ -321,6 +323,7 @@ struct SharedPlaylistView: View {
     }
     #endif
 
+    #if !os(tvOS)
     @ViewBuilder private func videos(_ shown: [SharedPlaylist.Item]) -> some View {
         #if os(iOS)
         if sizeClass == .compact {
@@ -334,6 +337,7 @@ struct SharedPlaylistView: View {
         VideoGrid(videos: shown.map(\.summary))
         #endif
     }
+    #endif
 
     private func summary(_ list: SharedPlaylist) -> String {
         let total = list.items.compactMap(\.lengthSeconds).reduce(0, +)
@@ -457,10 +461,14 @@ struct SharedPlaylistRows: View {
             VStack(alignment: .leading, spacing: 14) {
                 Text("Shared Playlists").sectionTitle()
                 #if os(tvOS)
-                ForEach(store.shown) { list in
-                    NavigationLink(value: Route.sharedPlaylist(list.id)) { tvRow(list).onScreenItem(playlist: list.id) }
-                        .buttonStyle(.tvRow)
+                LazyVGrid(columns: TVCoverGrid.columns, alignment: .leading, spacing: 56) {
+                    ForEach(store.shown) { list in
+                        TVCoverTile(name: list.name, videos: Array(list.videos.prefix(4)), cover: list.cover, route: .sharedPlaylist(list.id),
+                                    detail: videoCount(list.items.count) + " · " + list.sharingLine)
+                        .onScreenItem(playlist: list.id)
+                    }
                 }
+                .padding(.top, 22)
                 #else
                 // As your own playlists are listed above.
                 LazyVGrid(columns: PlaylistTile.columns, alignment: .leading, spacing: 20) {
@@ -478,27 +486,6 @@ struct SharedPlaylistRows: View {
     /// The same tile as one of your own playlists, saying who it's shared with.
     private func tile(_ list: SharedPlaylist) -> some View {
         PlaylistTile(name: list.name, videos: Array(list.videos.prefix(4)), cover: list.cover, detail: videoCount(list.items.count), sharing: list.sharingLine)
-    }
-    #else
-    private func tvRow(_ list: SharedPlaylist) -> some View {
-        HStack(spacing: 14) {
-            Group {
-                if let newest = list.items.first {
-                    VideoThumbnail(video: newest.summary, cornerRadius: Corner.picture, showsDuration: false, namesVideo: false)
-                } else {
-                    RoundedRectangle(cornerRadius: Corner.picture, style: .continuous).fill(.quaternary)
-                        .aspectRatio(16 / 9, contentMode: .fit)
-                        .overlay { Image(systemName: "person.2.fill").foregroundStyle(.muted) }
-                }
-            }
-            .frame(width: 128)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(list.name).font(.headline).lineLimit(2)
-                Text(videoCount(list.items.count) + " · " + list.sharingLine).font(.subheadline).foregroundStyle(.muted).lineLimit(2)
-            }
-            Spacer(minLength: 0)
-        }
-        .contentShape(.rect)
     }
     #endif
 }

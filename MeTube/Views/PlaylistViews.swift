@@ -88,7 +88,6 @@ struct PlaylistView: View {
     /// Chosen in Pick for Me; played once the sheet has closed.
     @State private var pickedVideo: VideoSummary?
     @State private var query = ""
-    #if !os(tvOS)
     /// Watch Later's dial: how long there is (nil: any length).
     @State private var minutes: Int?
     /// Every video with a known length, for the strip. (Kept: each is read from its encrypted fields.)
@@ -98,7 +97,7 @@ struct PlaylistView: View {
     /// The ones that fit in the time on the dial (nil with any length).
     @State private var fitting: Set<String>?
     @State private var stripRebuild: Task<Void, Never>?
-    /// A short window, or a narrow one: a smaller heading, so the videos have the room.
+    #if !os(tvOS)
     /// How much of the heading there's room for: all of it, all of it smaller, or no pictures beside the dial.
     private enum HeadingRoom { case full, tight, least }
     @State private var headingRoom = HeadingRoom.full
@@ -201,44 +200,8 @@ struct PlaylistView: View {
     private var playlist: Playlist? { lists.first }
     private var pageTitle: String { playlist?.name ?? (isWatchLater ? "Watch Later" : isLiked ? "Liked Videos" : "Playlist") }
 
-    #if os(tvOS)
-    @ViewBuilder private var playButtons: some View {
-        NavigationLink(value: Route.playAll(playlistId: playlistId, shuffled: false)) {
-            Label("Play All", systemImage: "play.fill").lineLimit(1).fixedSize()
-        }
-        .actionButtonStyle(prominent: .metubeRed)
-        NavigationLink(value: Route.playAll(playlistId: playlistId, shuffled: true)) {
-            Label("Shuffle", systemImage: "shuffle").lineLimit(1).fixedSize()
-        }
-        .actionButtonStyle()
-        optionsMenu.actionButtonStyle()
-    }
-    #endif
     private var isWatchLater: Bool { playlistId == Playlist.watchLaterId }
 
-    #if os(tvOS)
-    /// Watch Later's way to choose: something that fits the time you have (and, with Apple
-    /// Intelligence, your mood).
-    private var pickForMeButton: some View {
-        Button { pickingForMe = true } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "wand.and.stars").font(.title3.weight(.semibold))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Pick for Me").font(.headline)
-                    Text(AppleIntelligence.isReady ? "Fits your time and your mood" : "Something that fits the time you have")
-                        .font(.subheadline).foregroundStyle(.muted)
-                }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-            }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .quietCard()
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.card)
-    }
-    #endif
 
     private func playPicked() {
         guard let video = pickedVideo else { return }
@@ -247,7 +210,6 @@ struct PlaylistView: View {
     }
     private var isLiked: Bool { playlistId == Playlist.likedId }
 
-    #if !os(tvOS)
     private func rebuildStrip(after delay: Duration = .zero) {
         stripRebuild?.cancel()
         stripRebuild = Task {
@@ -310,6 +272,15 @@ struct PlaylistView: View {
         return shown.filter { fitting.contains($0.videoId) } + shown.filter { !fitting.contains($0.videoId) }
     }
 
+    #if os(tvOS)
+    /// The same from the copies already read: the dial asks at every step.
+    private var listedVideos: [VideoSummary] {
+        guard summaries.count == items.count else { return listed.map(\.summary) }
+        guard let fitting else { return summaries }
+        return summaries.filter { fitting.contains($0.id) } + summaries.filter { !fitting.contains($0.id) }
+    }
+    #endif
+
     /// Plays what's chosen from the top, or shuffled.
     private func play(shuffled: Bool) {
         let name = context.playable(playlistId).name
@@ -320,12 +291,13 @@ struct PlaylistView: View {
     /// A piece of the strip pressed: in Watch Later the dial turns to its length, elsewhere it plays from there.
     private func chose(_ item: LengthStrip.Item) {
         if isWatchLater {
-            withAnimation(.click) { minutes = min(TimeDial.most, max(TimeDial.step, Int((Double(item.seconds) / 300).rounded(.up)) * TimeDial.step)) }
+            withAnimation(.click) { minutes = min(DialStep.most, max(DialStep.minutes, Int((Double(item.seconds) / 300).rounded(.up)) * DialStep.minutes)) }
         } else {
             DeepLinkRouter.shared.open(.video(id: item.id, title: item.title))
         }
     }
 
+    #if !os(tvOS)
     private func heading(isCentred: Bool) -> some View {
         ListHeading(title: isLiked ? "Liked" : pageTitle, summary: isWatchLater || isLiked ? headingLine : "Playlist · \(headingLine)",
                     about: playlist?.about, isCentred: isCentred, isTight: isTight) {
@@ -385,7 +357,7 @@ struct PlaylistView: View {
         Group {
             if items.isEmpty {
                 EmptyPage(isWatchLater ? "Nothing Saved Yet" : isLiked ? "No Liked Videos" : "No Videos Yet",
-                          symbol: isWatchLater ? "clock" : isLiked ? "heart" : "list.and.film",
+                          symbol: isWatchLater ? "clock" : isLiked ? "hand.thumbsup" : "list.and.film",
                           isWatchLater ? "Save videos from their menu to watch them later."
                               : isLiked ? "Like a video and it's kept here, on all your devices."
                               : "Add videos from their menu with Add to Playlist.") {
@@ -403,7 +375,7 @@ struct PlaylistView: View {
                 #elseif os(macOS)
                 if showsTable { macTable } else { gridPage }
                 #else
-                gridPage
+                tvPage
                 #endif
             }
         }
@@ -413,12 +385,12 @@ struct PlaylistView: View {
         .onGeometryChange(for: HeadingRoom.self) { space in
             space.size.width < 790 ? .least : space.size.width < 980 || space.size.height < 600 ? .tight : .full
         } action: { headingRoom = $0 }
+        #endif
         .onAppear { rebuildStrip() }
         .onChange(of: items.count) { rebuildStrip() }
         .onReceive(NotificationCenter.libraryShapeChanged) { rebuildStrip(after: .milliseconds(400)) }
         .onChange(of: minutes) { withAnimation(.soft) { refit() } }
         .onDisappear { stripRebuild?.cancel() }
-        #endif
         // A video opened from this page plays the playlist from there. (Changes to a playlist while
         // it plays are followed from the root view, whether or not its page is open.)
         .onChange(of: items.map(\.videoId)) {
@@ -505,7 +477,11 @@ struct PlaylistView: View {
             if let playlist { PlaylistAboutEditor(playlist: playlist) }
         }
         #endif
-        #if !os(tvOS)
+        #if os(tvOS)
+        .fullScreenCover(isPresented: $pickingCover) {
+            TVCoverChooser(name: pageTitle, videos: items.prefix(4).map(\.summary), current: playlist?.cover) { setCover($0) }
+        }
+        #else
         .coverChoosing(isPresented: $pickingCover, videos: items.map(\.summary), current: playlist?.cover) { setCover($0) }
         #endif
         #if DEBUG
@@ -567,12 +543,10 @@ struct PlaylistView: View {
                 #endif
                 Button("Rename…", systemImage: "pencil") { newName = playlist.name; renaming = true }
                 Button(playlist.about == nil ? "Add Description…" : "Edit Description…", systemImage: "text.alignleft") { editingAbout = true }
-                #if !os(tvOS)
                 Button(playlist.cover == nil ? "Choose Cover Image…" : "Change Cover Image…", systemImage: "photo") { pickingCover = true }
                 if playlist.cover != nil {
                     Button("Remove Cover Image…", systemImage: "trash", role: .destructive) { confirmRemoveCover = true }
                 }
-                #endif
                 Button("Delete Playlist…", systemImage: "trash", role: .destructive) { confirmDelete = true }
             }
         } label: {
@@ -622,41 +596,46 @@ struct PlaylistView: View {
         }
     }
 
+    #if os(tvOS)
+    /// Watch Later has its dial. The rest have their cover and buttons on the left and their videos on the right.
+    @ViewBuilder private var tvPage: some View {
+        if isWatchLater {
+            TVLaterPage(minutes: $minutes, fan: fanned, summary: headingLine, strip: strip, fitting: fitting, playTitle: playTitle,
+                        videos: listedVideos, progress: progress, play: { play(shuffled: $0) }, pick: { pickingForMe = true }) { optionsMenu }
+        } else {
+            TVSidePage {
+                TVSideArt(side: 420) { PlaylistCover(videos: items.prefix(4).map(\.summary), image: playlist?.cover, corner: 51).frame(width: $0, height: $0) }
+                    .shadow(color: .black.opacity(0.45), radius: 50, y: 28)
+                    .padding(.bottom, 20)
+                TVSideTitle(title: isLiked ? "Liked" : pageTitle, detail: summaryLine, about: playlist?.about)
+                TVButtonRow {
+                    Button { play(shuffled: false) } label: { Label("Play All", systemImage: "play.fill").lineLimit(1).fixedSize() }
+                        .actionButtonStyle(prominent: .metubeRed)
+                    Button { play(shuffled: true) } label: { Label("Shuffle", systemImage: "shuffle").lineLimit(1).fixedSize() }
+                        .actionButtonStyle()
+                    optionsMenu.buttonStyle(TVActionButtonStyle(round: true))
+                }
+                .padding(.top, 14)
+            } list: {
+                ForEach(items, id: \.videoId) { item in TVVideoRow(video: item.summary, progress: progress[item.videoId]) }
+            }
+        }
+    }
+    #else
     private var gridPage: some View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
-                        #if os(tvOS)
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(pageTitle).font(.title2.weight(.bold)).lineLimit(2)
-                                .accessibilityAddTraits(.isHeader)
-                            Text(summaryLine).foregroundStyle(.muted)
-                        }
-                        #endif
-                        #if os(tvOS)
-                        if let about = playlist?.about {
-                            DescriptionText(text: about).frame(maxWidth: 720, alignment: .leading)
-                        }
-                        // (Room for the one in focus to grow.)
-                        HStack(spacing: 28) { playButtons }
-                            .padding(.vertical, 12)
-                            .reachableRow()
-                        if isWatchLater { pickForMeButton }
-                        #else
                         wideHeading.padding(.bottom, 8)
-                        #endif
                         if shownItems.isEmpty {
                             ContentUnavailableView.search(text: query).frame(maxWidth: .infinity, minHeight: 240)
                         } else {
-                            #if os(tvOS)
-                            VideoGrid(videos: shownItems.map(\.summary))
-                            #else
                             VideoGrid(videos: listed.map(\.summary), lit: fitting)
-                            #endif
                         }
                     }
                     .padding(.horizontal, Layout.sidePadding).padding(.vertical, Layout.pagePadding)
                 }
     }
+    #endif
 
     #if os(macOS)
     /// The cover, the name and the buttons, then the videos as a table: double-click (or Return) plays
@@ -1103,11 +1082,12 @@ struct LibraryView: View {
                               liked: count(Playlist.likedId), newestLiked: stats[Playlist.likedId]?.newest,
                               lastWatched: latestWatched == nil ? nil : latestWatchedAt, downloads: downloadsDetail)
                 #endif
+                #if os(tvOS)
+                tvPlaylists
+                #else
                 VStack(alignment: .leading, spacing: 14) {
                     HStack {
-                        #if !os(tvOS)
                         Text("Playlists").sectionTitle()
-                        #endif
                         if appState.importingPlaylist { ProgressView().padding(.leading, 6) }
                         Spacer()
                         Button("New Playlist", systemImage: "plus") { appState.requestNewPlaylist(adding: nil) }
@@ -1120,14 +1100,6 @@ struct LibraryView: View {
                             .foregroundStyle(.muted)
                             .padding(.vertical, 8)
                     }
-                    #if os(tvOS)
-                    ForEach(playlists.filter { !$0.isBuiltIn }) { list in
-                        NavigationLink(value: Route.playlist(list.playlistId)) { playlistRow(list).onScreenItem(playlist: list.playlistId) }
-                            .buttonStyle(.tvRow)
-                            // (The row's own margin, so its picture is in line with the page.)
-                            .padding(.horizontal, -24)
-                    }
-                    #else
                     // As covers: two across on iPhone, more where there's room.
                     LazyVGrid(columns: PlaylistTile.columns, alignment: .leading, spacing: 20) {
                         ForEach(playlists.filter { !$0.isBuiltIn }) { list in
@@ -1135,8 +1107,8 @@ struct LibraryView: View {
                                 .buttonStyle(.pressable)
                         }
                     }
-                    #endif
                 }
+                #endif
                 SharedPlaylistRows()
             }
             .padding(.horizontal, Layout.sidePadding).padding(.vertical, Layout.pagePadding)
@@ -1162,10 +1134,6 @@ struct LibraryView: View {
         #endif
     }
 
-    #if os(tvOS)
-    private let rowThumbWidth: CGFloat = 224, rowThumbHeight: CGFloat = 126
-    #endif
-
     #if !os(tvOS)
     private var downloadsDetail: String {
         let downloads = DownloadManager.shared
@@ -1173,12 +1141,6 @@ struct LibraryView: View {
         let done = downloads.items.filter { $0.state == .finished }
         return done.isEmpty ? "Watch offline" : "\(done.count) · \(formatBytes(downloads.totalBytes))"
     }
-    #endif
-
-    #if os(tvOS)
-    private var rowTitleFont: Font { .title3.weight(.semibold) }
-    private var rowDetailFont: Font { .callout }
-    private var rowBadgeFont: Font { .caption2.weight(.bold) }
     #endif
 
     private func count(_ id: String) -> Int { stats[id]?.count ?? 0 }
@@ -1220,38 +1182,26 @@ struct LibraryView: View {
     #endif
 
     #if os(tvOS)
-    private func playlistRow(_ list: Playlist) -> some View {
-        let listStats = stats[list.playlistId] ?? PlaylistStats()
-        let total = listStats.seconds
-        return HStack(spacing: 14) {
-            Group {
-                if let newest = listStats.newest {
-                    VideoThumbnail(video: newest, cornerRadius: Corner.picture, showsDuration: false, namesVideo: false)
-                } else {
-                    RoundedRectangle(cornerRadius: Corner.picture, style: .continuous).fill(.quaternary)
-                        .aspectRatio(16 / 9, contentMode: .fit)
-                        .overlay { Image(systemName: "list.and.film").foregroundStyle(.muted) }
+    /// As covers, with the way to a new one after them.
+    private var tvPlaylists: some View {
+        VStack(alignment: .leading, spacing: 30) {
+            if appState.importingPlaylist { ProgressView() }
+            LazyVGrid(columns: TVCoverGrid.columns, alignment: .leading, spacing: 56) {
+                ForEach(playlists.filter { !$0.isBuiltIn }) { list in
+                    let listStats = stats[list.playlistId] ?? PlaylistStats(), total = listStats.seconds
+                    // ("+" while some lengths are still being looked up: the total so far, not the whole.)
+                    TVCoverTile(name: list.name, videos: listStats.covers, cover: list.cover, route: .playlist(list.playlistId),
+                                detail: videoCount(listStats.count) + (total > 0 ? " · " + playlistLength(total, more: listStats.unknownLengths > 0) : ""))
+                    .onScreenItem(playlist: list.playlistId)
                 }
+                TVNewPlaylistTile { appState.requestNewPlaylist(adding: nil) }
             }
-            .frame(width: rowThumbWidth, height: rowThumbHeight)
-            .clipShape(.rect(cornerRadius: Corner.picture, style: .continuous))
-            .overlay(alignment: .bottomTrailing) {
-                Text("\(listStats.count)")
-                    .font(rowBadgeFont)
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 6).padding(.vertical, 2)
-                    .background(.black.opacity(0.55), in: .rect(cornerRadius: Corner.small, style: .continuous))
-                    .padding(5)
+            if !playlists.contains(where: { !$0.isBuiltIn }) {
+                Text("No playlists yet. Use Add to Playlist on any video, or New Playlist to start one or paste a YouTube playlist link.")
+                    .foregroundStyle(.muted)
             }
-            VStack(alignment: .leading, spacing: 3) {
-                Text(list.name).font(rowTitleFont).lineLimit(2)
-                // "+" while some lengths are still being looked up: the total so far, not the whole.
-                Text(videoCount(listStats.count) + (total > 0 ? " · " + playlistLength(total, more: listStats.unknownLengths > 0) : ""))
-                    .font(rowDetailFont).foregroundStyle(.muted)
-            }
-            Spacer()
         }
-        .contentShape(Rectangle())
+        .padding(.top, 20)
     }
     #endif
 }
@@ -1296,7 +1246,7 @@ struct LikeMenuItem: View {
     }
 
     var body: some View {
-        Button(matches.isEmpty ? "Like" : "Unlike", systemImage: matches.isEmpty ? "heart" : "heart.slash") {
+        Button(matches.isEmpty ? "Like" : "Unlike", systemImage: matches.isEmpty ? "hand.thumbsup" : "hand.thumbsup.fill") {
             context.toggleLike(video)
         }
     }
@@ -1323,8 +1273,6 @@ func playlistLength(_ seconds: Int, more: Bool) -> String {
     return more ? text + "+" : text
 }
 
-#if !os(tvOS)
-/// A playlist's square cover: four of its videos' pictures, or one filling it when there are fewer.
 #if !os(tvOS)
 /// A playlist's download button, beside Play All and Shuffle: downloads the videos one at a time from
 /// the top, shows how far along that is as a ring, and cancels them all or one by one.
@@ -1481,6 +1429,7 @@ struct PlaylistStack: View {
 }
 #endif
 
+/// A playlist's square cover: four of its videos' pictures, or one filling it when there are fewer.
 struct PlaylistCover: View {
     let videos: [VideoSummary]
     /// A picture chosen for it: shown in place of its videos'.
@@ -1519,7 +1468,6 @@ struct PlaylistCover: View {
             .clipped()
     }
 }
-#endif
 
 #if os(macOS)
 /// One video of a playlist as the Mac's table shows it, with the values its columns sort by.

@@ -275,12 +275,12 @@ final class FinderModel {
         typealias Place = Finder.Place
         #if os(macOS)
         func page(_ name: String, _ symbol: String, _ tab: AppTab) -> Place { Place(id: "tab-\(name)", name: name, kind: .page, symbol: symbol, action: .tab(tab)) }
-        var all = [page("Home", "house", .feed), page("Browse", "square.grid.2x2", .browse), page("Watch Later", "clock", .watchLater), page("Liked Videos", "heart", .liked),
+        var all = [page("Home", "house", .feed), page("Browse", "square.grid.2x2", .browse), page("Watch Later", "clock", .watchLater), page("Liked Videos", "hand.thumbsup", .liked),
                    page("History", "clock.arrow.circlepath", .history), page("Downloads", "arrow.down.circle", .downloads), page("Recap", "sparkles", .recap), page("All Channels", "person.2", .channels)]
         #else
         func page(_ name: String, _ symbol: String, _ action: PaletteAction) -> Place { Place(id: "tab-\(name)", name: name, kind: .page, symbol: symbol, action: action) }
         var all = [page("Home", "house", .tab(.feed)), page("Library", "books.vertical", .tab(.library)), page("Channels", "person.2", .tab(.channels)),
-                   page("Watch Later", "clock", .route(.playlist(Playlist.watchLaterId))), page("Liked Videos", "heart", .route(.playlist(Playlist.likedId))),
+                   page("Watch Later", "clock", .route(.playlist(Playlist.watchLaterId))), page("Liked Videos", "hand.thumbsup", .route(.playlist(Playlist.likedId))),
                    page("History", "clock.arrow.circlepath", .route(.history)), page("Downloads", "arrow.down.circle", .route(.downloads)), page("Recap", "sparkles", .route(.recap))]
         #endif
         all.append(Place(id: "settings", name: "Settings", kind: .page, symbol: "gearshape", action: .settings))

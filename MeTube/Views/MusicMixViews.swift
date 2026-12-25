@@ -92,67 +92,6 @@ struct MixTile: View {
 }
 #endif
 
-/// Top Picks' second card on Apple TV: the music mix.
-struct MusicMixCard: View {
-    let mix: MusicMix
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(mix.reason).font(.caption.weight(.semibold)).foregroundStyle(.muted).lineLimit(1).minimumScaleFactor(0.8)
-            #if os(tvOS)
-            NavigationLink(value: Route.playlist(mix.playlistId)) { drawer }.buttonStyle(MixDrawerStyle())
-            captions
-            #else
-            NavigationLink(value: Route.playlist(mix.playlistId)) {
-                VStack(alignment: .leading, spacing: 10) {
-                    drawer.hoverLift()
-                    captions.frame(height: TopPicksRow.captionHeight, alignment: .top)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .contextMenu {
-                NavigationLink(value: Route.playAll(playlistId: mix.playlistId, shuffled: false)) { Label("Play", systemImage: "play.fill") }
-                NavigationLink(value: Route.playAll(playlistId: mix.playlistId, shuffled: true)) { Label("Shuffle", systemImage: "shuffle") }
-            }
-            #endif
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityHint("\(mix.reason), \(counted(mix.tracks.count, "song"))")
-    }
-
-    /// Exactly as tall as the other cards' pictures, covers behind and all, and as wide as its card.
-    private var drawer: some View {
-        Color.clear
-            .aspectRatio(TopPicksRow.mixFront, contentMode: .fit)
-            .frame(maxWidth: .infinity)
-            .overlay {
-                GeometryReader { geo in CoverDrawer(tracks: mix.tracks, side: geo.size.width, rise: max(0, geo.size.height - geo.size.width)) }
-            }
-    }
-
-    private var captions: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(mix.title).font(.headline).lineLimit(2).minimumScaleFactor(0.8).multilineTextAlignment(.leading)
-            Text(mix.shortArtists).font(.subheadline).foregroundStyle(.muted).lineLimit(1).minimumScaleFactor(0.8)
-        }
-    }
-}
-
-#if os(tvOS)
-/// The drawer lifts as a whole, with no plate behind it.
-private struct MixDrawerStyle: ButtonStyle {
-    @Environment(\.isFocused) private var focused
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(focused ? (configuration.isPressed ? 1.02 : 1.06) : 1)
-            .shadow(color: .black.opacity(focused ? 0.5 : 0), radius: 24, y: 14)
-            .animation(.press, value: focused)
-    }
-}
-#endif
-
 /// The mix: its songs, to play from the top, shuffled, or from any of them, and to keep.
 ///
 /// iPhone: everything centred under the covers. iPad and Mac: the covers with the name and buttons
@@ -211,33 +150,30 @@ struct MusicMixPage: View {
 
     #if os(tvOS)
     private func page(_ mix: MusicMix) -> some View {
-        HStack(alignment: .top, spacing: 100) {
-            VStack(spacing: 34) {
-                CoverDrawer(tracks: mix.tracks, side: 420, rise: 84)
-                titles(mix, .center)
-                HStack(spacing: 24) { playButtons(fill: false) }
-                HStack(spacing: 24) {
+        TVSidePage {
+            if let first = mix.tracks.first {
+                TVSideArt(side: 400) { RecordSleeve(cover: first, side: $0, isPlaying: isPlaying) }.padding(.bottom, 22)
+            }
+            TVSideTitle(title: mix.title, detail: [counted(mix.tracks.count, "song"), length(mix)].compactMap { $0 }.joined(separator: " · "), about: mix.description)
+            Text(mix.artists).font(.body.weight(.semibold)).lineLimit(2)
+            TVButtonRow {
+                playButtons(fill: false)
+                Group {
                     saveButton(mix)
-                    whyButton(mix).labelStyle(.iconOnly).actionButtonStyle()
+                    whyButton(mix)
                 }
+                .buttonStyle(TVActionButtonStyle(round: true))
             }
-            .frame(width: 620)
-            .frame(maxHeight: .infinity)
-            .focusSection()
-            ScrollView {
-                songs(mix).padding(.vertical, 60).padding(.horizontal, 30)
-            }
-            .scrollIndicators(.hidden)
-            .focusSection()
-        }
-        .padding(.horizontal, Layout.sidePadding)
+            .padding(.top, 14)
+        } list: { songs(mix) }
         .houseLights(.video(mix.tracks.first?.id))
-        .toolbar(.hidden, for: .navigationBar)
     }
-    #else
+    #endif
+
     /// The mix is what's playing, and it's playing now.
     private var isPlaying: Bool { PlayQueue.shared.list?.playlistId == mixId && NowPlaying.shared.model?.playback?.isPlayingOn == true }
 
+    #if !os(tvOS)
     private func page(_ mix: MusicMix) -> some View {
         GeometryReader { space in
             if isCompact || space.size.width < 860 {
@@ -367,9 +303,6 @@ struct MusicMixPage: View {
                     #endif
             }
         }
-        #if os(tvOS)
-        .actionButtonStyle()
-        #endif
     }
 
     private func songs(_ mix: MusicMix) -> some View {
@@ -378,6 +311,7 @@ struct MusicMixPage: View {
                 NavigationLink(value: Route.video(track)) { MixSongRow(track: track) }
                     #if os(tvOS)
                     .buttonStyle(.tvRow)
+                    .lightsRoom(.video(track.id))
                     #else
                     .buttonStyle(.plain)
                     #endif
@@ -473,9 +407,15 @@ private struct MixSongRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     #if os(tvOS)
-    static let coverSide: CGFloat = 84
+    static let coverSide: CGFloat = 98
     #else
     static let coverSide: CGFloat = 50
+    #endif
+
+    #if os(tvOS)
+    private static let small = Font.caption
+    #else
+    private static let small = Font.subheadline
     #endif
 
     private var isPlaying: Bool {
@@ -489,7 +429,12 @@ private struct MixSongRow: View {
     var body: some View {
         let song = MusicMix.credit(track)
         let lines = typeSize.isAccessibilitySize ? 3 : 1
-        HStack(spacing: 14) {
+        #if os(tvOS)
+        let gap: CGFloat = 28
+        #else
+        let gap: CGFloat = 14
+        #endif
+        HStack(spacing: gap) {
             SquareCover(video: track, side: Self.coverSide)
                 .overlay {
                     if isPlaying {
@@ -501,10 +446,10 @@ private struct MixSongRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(song.name).font(.body.weight(.medium)).lineLimit(lines)
                     .foregroundStyle(isPlaying ? AnyShapeStyle(.accentWords) : AnyShapeStyle(.primary))
-                if !song.artist.isEmpty { Text(song.artist).font(.subheadline).foregroundStyle(.muted).lineLimit(lines) }
+                if !song.artist.isEmpty { Text(song.artist).font(Self.small).foregroundStyle(.muted).lineLimit(lines) }
             }
             Spacer(minLength: 8)
-            if let duration = track.duration { Text(duration).font(.subheadline.monospacedDigit()).foregroundStyle(.muted) }
+            if let duration = track.duration { Text(duration).font(Self.small.monospacedDigit()).foregroundStyle(.muted) }
         }
         .padding(.vertical, 8)
         .contentShape(Rectangle())

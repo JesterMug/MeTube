@@ -349,6 +349,7 @@ extension LibraryMaintenance {
     }
 }
 
+#if !os(tvOS)
 /// Home's first row: big cards to swipe through, each saying why it's there.
 struct TopPicksRow: View {
     let picks: [TopPick]
@@ -366,15 +367,6 @@ struct TopPicksRow: View {
                                 if !Task.isCancelled { TastePassedOver.showed(pick.id) }
                             }
                             .modifier(TopPickWidth())
-                        // Second: music.
-                        // (Apple TV, which has no Continue Listening: the mixes here. Elsewhere they lead Continue Listening.)
-                        if TopPicksRow.showsMixes, pick.id == picks.first?.id, let mix = MusicMixModel.shared.mix {
-                            MusicMixCard(mix: mix).modifier(TopPickWidth(isMix: true))
-                            // And another beside it, where there's a different one to offer.
-                            if let other = MusicMixModel.shared.other {
-                                MusicMixCard(mix: other).modifier(TopPickWidth(isMix: true))
-                            }
-                        }
                     }
                 }
                 .scrollTargetLayout()
@@ -385,21 +377,7 @@ struct TopPicksRow: View {
         }
     }
 
-    /// The mix's front cover beside a picture's height (the rest is the covers rising behind it), and
-    /// its card, as wide as that cover, beside another card.
-    static let mixFront: CGFloat = 0.84
-    #if os(tvOS)
-    static let showsMixes = true
-    #else
-    static let showsMixes = false
-    #endif
-    static let mixWidth = mixFront * 9 / 16
-
-    #if os(tvOS)
-    static let cardWidth: CGFloat = 560
-    static let spacing: CGFloat = 48
-    static let captionHeight: CGFloat = 130
-    #elseif os(iOS)
+    #if os(iOS)
     /// Two and a bit to a screen on iPhone: a row to glance along, not the page's main event.
     static let cardWidth: CGFloat = UIDevice.current.userInterfaceIdiom == .pad ? 260 : 220
     static let spacing: CGFloat = 14
@@ -413,20 +391,12 @@ struct TopPicksRow: View {
 }
 
 private struct TopPickWidth: ViewModifier {
-    var isMix = false
-
     func body(content: Content) -> some View {
         #if os(macOS)
-        // Four exactly across the page (the rest a scroll away), in any window width; the mix, square, is narrower.
-        let mixes: CGFloat = !TopPicksRow.showsMixes || MusicMixModel.shared.mix == nil ? 0 : MusicMixModel.shared.other == nil ? 1 : 2
-        content.containerRelativeFrame(.horizontal) { length, _ in
-            // (Each mix, narrower, in a card's place; with two, five across.)
-            let cards = mixes == 2 ? 3 : 4 - mixes
-            let card = (length - (cards + mixes - 1) * TopPicksRow.spacing) / (cards + mixes * TopPicksRow.mixWidth)
-            return isMix ? card * TopPicksRow.mixWidth : card
-        }
+        // Four exactly across the page (the rest a scroll away), in any window width.
+        content.containerRelativeFrame(.horizontal) { length, _ in (length - 3 * TopPicksRow.spacing) / 4 }
         #else
-        content.frame(width: isMix ? TopPicksRow.cardWidth * TopPicksRow.mixWidth : TopPicksRow.cardWidth)
+        content.frame(width: TopPicksRow.cardWidth)
         #endif
     }
 }
@@ -441,15 +411,6 @@ private struct TopPickCard: View {
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.muted)
                 .lineLimit(1)
-            #if os(tvOS)
-            NavigationLink(value: Route.video(pick.video)) { VideoThumbnail(video: pick.video, progress: progress) }
-                .buttonStyle(.card)
-                .accessibilityLabel(pick.video.spokenName)
-                .speaksMarks(of: pick.video)
-                .accessibilityHint(pick.reason)
-                .videoMenu(pick.video, note: pick.reason)
-            captions
-            #else
             NavigationLink(value: Route.video(pick.video)) {
                 VStack(alignment: .leading, spacing: 10) {
                     // Sized outright, so every card's picture is the same whatever its image or title.
@@ -468,12 +429,9 @@ private struct TopPickCard: View {
             }
             .buttonStyle(.plain)
             .videoMenu(pick.video, note: pick.reason)
-            #endif
         }
-        #if !os(tvOS)
         .accessibilityElement(children: .combine)
         .accessibilityHint(pick.reason)
-        #endif
     }
 
     private var captions: some View {
@@ -485,3 +443,4 @@ private struct TopPickCard: View {
         }
     }
 }
+#endif

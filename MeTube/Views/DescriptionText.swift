@@ -19,7 +19,11 @@ struct DescriptionText: View {
 
     private func paragraph(_ limit: Int?) -> some View {
         Text(text)
+            #if os(tvOS)
+            .font(.body)
+            #else
             .font(.subheadline)
+            #endif
             .multilineTextAlignment(textAlignment)
             .lineLimit(limit)
             .fixedSize(horizontal: false, vertical: true)

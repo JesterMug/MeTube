@@ -29,12 +29,22 @@ import SwiftUI
                              stops == 0 && worstSlip < 0.2 ? "✓" : "✗", name, stops, worstSlip, slowest))
                 (stops, worstSlip, slowest) = (0, 0, 0)
             }
+            var away: [Double] = [], back: [Double] = []
             for _ in 0..<3 {
+                var before = slowest
+                slowest = 0
                 DeepLinkRouter.shared.open(.channel(id: "UCsample", name: "Sample"))
                 await pause(1.1)
+                away.append(slowest)
+                before = max(before, slowest)
+                slowest = 0
                 WindowHistory.current?.go(-1)
                 await pause(1.1)
+                back.append(slowest)
+                slowest = max(before, slowest)
             }
+            func list(_ pauses: [Double]) -> String { pauses.map { String(format: "%.2f", $0) }.joined(separator: ", ") }
+            print("travel: longest pause leaving for a channel: \(list(away)); coming back: \(list(back))")
             report("down to the small player and back, three times")
             for _ in 0..<8 {
                 DeepLinkRouter.shared.open(.channel(id: "UCsample", name: "Sample"))
@@ -60,7 +70,7 @@ import SwiftUI
                 WindowHistory.current?.go(-1)
                 await pause(0.8)
             }
-            print("travel: opening a video, longest pause each time: " + openings.map { String(format: "%.2f", $0) }.joined(separator: ", "))
+            print("travel: opening a video, longest pause each time: " + list(openings))
             done = true
             _ = await watch.value
             let dropped = player.currentItem?.accessLog()?.events.reduce(0) { $0 + max(0, $1.numberOfStalls) } ?? 0

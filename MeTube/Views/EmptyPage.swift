@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// A page with nothing in it yet: what goes there, and a way to it where there is one. On the page's own light, with its
-/// symbol in a quiet circle (Apple TV has the system's).
+/// symbol in a quiet circle.
 struct EmptyPage<Actions: View>: View {
     let title: String
     let symbol: String
@@ -17,7 +17,18 @@ struct EmptyPage<Actions: View>: View {
 
     var body: some View {
         #if os(tvOS)
-        ContentUnavailableView { Label(title, systemImage: symbol) } description: { Text(message) } actions: { actions }
+        VStack(spacing: 18) {
+            Image(systemName: symbol)
+                .font(.system(size: 62, weight: .medium))
+                .frame(width: 156, height: 156)
+                .background(.white.opacity(0.12), in: .circle)
+                .padding(.bottom, 16)
+                .accessibilityHidden(true)
+            Text(title).tvFont(60, weight: .bold, like: .title2, most: 1.3).tracking(-1.4).multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
+            Text(message).font(.callout).foregroundStyle(.muted).multilineTextAlignment(.center).frame(maxWidth: 960)
+            HStack(spacing: 24) { actions }.padding(.top, 26)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         #else
         VStack(spacing: 9) {
             Image(systemName: symbol)

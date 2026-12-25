@@ -2,16 +2,6 @@
 import SwiftData
 import SwiftUI
 
-/// Whether a channel has something new, and the last thing it posted.
-@MainActor
-enum ChannelNews {
-    /// An upload from the last day not yet started.
-    static func fresh(in videos: [VideoSummary], progress: [String: Double]) -> Set<String> {
-        let cutoff = Date.now.addingTimeInterval(-86_400)
-        return Set(videos.filter { ($0.publishedDate ?? .distantPast) > cutoff && progress[$0.id] == nil }.compactMap(\.channelId))
-    }
-}
-
 /// The Mac's and iPad's Channels: the ones with something new big and ringed at the top, the rest under them, and the page in
 /// the light of the one pointed at.
 struct ChannelWall: View {

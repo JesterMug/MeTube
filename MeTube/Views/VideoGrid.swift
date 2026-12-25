@@ -53,6 +53,7 @@ struct VideoCard: View {
                 .accessibilityLabel(video.spokenName)
                 .speaksMarks(of: video)
                 .focused($focused)
+                .lightsRoom(.video(video.id))
                 .videoMenu(video)
             captions
         }
@@ -168,6 +169,8 @@ struct VideoCard: View {
             }
             #if os(iOS)
             .font(.system(size: 13 * wordScale))
+            #elseif os(tvOS)
+            .font(.caption)
             #else
             .font(.subheadline)
             #endif
@@ -183,7 +186,7 @@ struct VideoCard: View {
 struct TVCardTitle: View {
     let text: String
     let isFocused: Bool
-    var font: Font = .headline
+    var font: Font = .body.weight(.semibold)
 
     /// Whether two lines cut it short, and how far the one-line form runs past the box.
     @State private var cutShort = false
@@ -261,6 +264,19 @@ struct QuickButtonStyle: ButtonStyle {
 extension VideoSummary {
     var metadataLine: String {
         [author, views, published].compactMap { $0 }.joined(separator: " · ")
+    }
+}
+
+/// How much of a video has been watched, on its picture.
+struct ProgressLine: View {
+    let progress: Double
+
+    var body: some View {
+        GeometryReader { space in
+            Capsule().fill(.white.opacity(0.34))
+            Capsule().fill(Color.metubeRed).frame(width: max(space.size.height, space.size.width * min(1, progress)))
+        }
+        .accessibilityHidden(true)
     }
 }
 

@@ -70,7 +70,7 @@ extension View {
             #if os(macOS)
             // The window's own Back and Forward (in the toolbar) take its place.
             .navigationBarBackButtonHidden(true)
-            .windowHistoryButtons()
+            .windowSearchButtons()
             .environment(\.pageRoute, route)
             .modifier(MacMiniPlayer(route: route))
             .besideFloatingSidebar()
@@ -177,24 +177,31 @@ struct AccentSwitch: ToggleStyle {
 #endif
 
 #if os(tvOS)
-/// A whole row as one focusable item on Apple TV: when focused it lifts onto a soft plate, instead of
+/// A whole row as one focusable item on Apple TV: when focused it's a light plate with dark words, instead of
 /// the default effect landing on one image inside it.
 struct TVRowButtonStyle: ButtonStyle {
+    /// A plate under it when the remote is elsewhere too.
+    var isPlated = false
+
     func makeBody(configuration: Configuration) -> some View {
-        TVRow(label: configuration.label, pressed: configuration.isPressed)
+        TVRow(label: configuration.label, pressed: configuration.isPressed, isPlated: isPlated)
     }
 
     private struct TVRow<Label: View>: View {
         let label: Label
         let pressed: Bool
+        let isPlated: Bool
         @Environment(\.isFocused) private var focused
 
         var body: some View {
             label
-                .padding(.horizontal, 24)
+                // (Its words follow the plate: dark on light.)
+                .foregroundStyle(.primary)
+                .environment(\.colorScheme, focused ? .light : .dark)
+                .padding(.horizontal, 27)
                 .padding(.vertical, 16)
-                .background(.white.opacity(focused ? 0.3 : 0), in: .rect(cornerRadius: Corner.panel, style: .continuous))
-                .scaleEffect(pressed ? 0.98 : focused ? 1.03 : 1)
+                .background(.white.opacity(focused ? 0.93 : isPlated ? 0.1 : 0), in: .rect(cornerRadius: 33, style: .continuous))
+                .scaleEffect(pressed ? 0.99 : focused ? 1.02 : 1)
                 .shadow(color: .black.opacity(focused ? 0.3 : 0), radius: 18, y: 10)
                 .animation(.press, value: focused)
                 .animation(.press, value: pressed)
@@ -228,7 +235,7 @@ struct TVActionButtonStyle: ButtonStyle {
 
         var body: some View {
             label
-                .font(compact ? .callout.weight(.semibold) : .headline)
+                .font(.body.weight(.semibold))
                 .foregroundStyle(focused || fill == .white ? Color.black : .white)
                 .modifier(PlateShape(compact: compact, round: round))
                 .background(focused ? AnyShapeStyle(.white) : fill.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.white.opacity(0.16)), in: .capsule)
@@ -246,13 +253,13 @@ private struct PlateShape: ViewModifier {
     let compact: Bool
     let round: Bool
     /// With its symbol, which follows the text size.
-    @ScaledMetric(relativeTo: .headline) private var circle: CGFloat = 74
+    @ScaledMetric(relativeTo: .body) private var circle: CGFloat = 80
 
     func body(content: Content) -> some View {
         if round {
             content.labelStyle(.iconOnly).frame(width: circle, height: circle)
         } else {
-            content.padding(.horizontal, compact ? 28 : 36).padding(.vertical, compact ? 12 : 18)
+            content.padding(.horizontal, compact ? 30 : 38).frame(minHeight: compact ? circle * 0.86 : circle)
         }
     }
 }
@@ -275,7 +282,7 @@ struct TVAvatarButtonStyle: ButtonStyle {
 
         var body: some View {
             label
-                .foregroundStyle(focused ? .primary : .secondary)
+                .foregroundStyle(.white.opacity(focused ? 1 : 0.84))
                 .scaleEffect(pressed ? 1.04 : focused ? 1.14 : 1)
                 .shadow(color: .black.opacity(focused ? 0.4 : 0), radius: 20, y: 12)
                 .animation(.press, value: focused)
@@ -532,6 +539,12 @@ final class TVPlayerController: AVPlayerViewController {
     }
     private var barHeld = false
 
+    /// Something was chosen in the panel, which the player shows as a screen of its own over the video. (Only that goes: with
+    /// the controls turned off as well, the remote no longer reached the bar's buttons afterwards.)
+    func closePanel() {
+        if presentedViewController != nil { dismiss(animated: true) }
+    }
+
     private func releaseBar() {
         guard barHeld else { return }
         barHeld = false
@@ -597,17 +610,8 @@ struct PlayerView: UIViewControllerRepresentable {
         // video, out of it and back to the app. YouTube's videos are almost all SDR; the TV's own mode
         // shows them as they are.
         controller.appliesPreferredDisplayCriteriaAutomatically = false
-        // Swipe down while playing: the system's Info, and the video's comments beside it.
-        if session.details.isLive != true {
-            let comments = TVInfoPanelHost(rootView: TVCommentsShelf(videoId: session.details.id, showsHeader: false, inPlayer: true)
-                .padding(.horizontal, 80))
-            comments.title = "Comments"
-            // The cards' own height and their focus room: the panel sizes to its tallest tab, and a taller
-            // one lifted the whole panel (Info too) up the screen.
-            comments.preferredContentSize = CGSize(width: 1920, height: TVCommentsShelf.playerPanelHeight)
-            comments.view.backgroundColor = .clear
-            controller.customInfoViewControllers = [comments]
-        }
+        // Swipe down while playing: the system's Info, and beside it what's next, the chapters and the comments.
+        context.coordinator.showPanel(of: session, in: controller)
         // The sleep timer, while one is set: a small ring at the top right, under the player's own
         // controls and panels.
         if let overlay = controller.contentOverlayView {
@@ -647,6 +651,7 @@ struct PlayerView: UIViewControllerRepresentable {
             // Another video in the same player (the next one, Back, Forward): its menus take over the bar.
             context.coordinator.session = session
             context.coordinator.sleepRing?.rootView = SleepTimerCorner(session: session)
+            context.coordinator.showPanel(of: session, in: controller)
             session.attach(controller)
             #endif
         }
@@ -675,11 +680,29 @@ struct PlayerView: UIViewControllerRepresentable {
         var readiness: NSKeyValueObservation?
         var sleepRing: UIHostingController<SleepTimerCorner>?
 
+        /// The panel's tabs, for the video in the player. (Again when its chapters come, a moment after it starts, though not
+        /// while the panel is open: the tab in focus would go from under the remote.)
+        func showPanel(of session: PlaybackSession, in controller: AVPlayerViewController) {
+            var hasChapters = !session.chapters.isEmpty
+            controller.customInfoViewControllers = TVPlayerPanel.tabs(for: session)
+            session.panelChanged = { [weak self, weak controller, weak session] in
+                self?.panelUpdate?.cancel()
+                self?.panelUpdate = Task {
+                    while controller?.presentedViewController != nil { try? await Task.sleep(for: .seconds(1)); if Task.isCancelled { return } }
+                    guard let controller, let session, hasChapters == session.chapters.isEmpty else { return }
+                    hasChapters.toggle()
+                    controller.customInfoViewControllers = TVPlayerPanel.tabs(for: session)
+                }
+            }
+        }
+        private var panelUpdate: Task<Void, Never>?
+
         /// The player isn't watched past its first frame, nor once it's gone: one let go while still
         /// being observed brings the app down.
         func stopWatching() {
             readiness?.invalidate()
             readiness = nil
+            panelUpdate?.cancel()
         }
 
         /// Once per player: the artwork behind it is no longer needed.
@@ -1000,10 +1023,14 @@ private struct TVUpNextScreen: View {
 // MARK: - Legible secondary text
 
 #if os(tvOS)
+/// (Dark on the light plate of a row in focus.)
+private let mutedWords = Color(uiColor: UIColor { $0.userInterfaceStyle == .light ? UIColor(white: 0, alpha: 0.66) : UIColor(white: 1, alpha: 0.78) })
+
 extension ShapeStyle where Self == Color {
     /// Secondary text: on Apple TV, seen from across the room over artwork, the system's grey is too
     /// dim, so it's brighter.
-    static var muted: Color { Color.white.opacity(0.8) }
+    static var muted: Color { mutedWords }
+
 }
 #else
 extension ShapeStyle where Self == Color {
@@ -1167,7 +1194,8 @@ extension View {
     /// is given); on Apple TV a plate that reads clearly focused or not (see `TVActionButtonStyle`).
     @ViewBuilder func actionButtonStyle(prominent tint: Color? = nil) -> some View {
         #if os(tvOS)
-        buttonStyle(TVActionButtonStyle(fill: tint == .metubeRed ? .accentFill : tint))
+        // (The one in focus is the light one, so the rest are all quiet.)
+        buttonStyle(TVActionButtonStyle(fill: tint == .metubeRed ? nil : tint))
         #else
         if let tint {
             if tint == .metubeRed { buttonStyle(InkButtonStyle()) } else { buttonStyle(.glassProminent).tint(tint) }
@@ -1450,12 +1478,20 @@ extension View {
 
     /// A section's title on a page, the same on every page.
     func sectionTitle() -> some View {
+        #if os(tvOS)
+        font(.headline.weight(.bold)).tracking(-0.6).accessibilityAddTraits(.isHeader)
+        #else
         font(.title2.weight(.bold)).tracking(-0.3).accessibilityAddTraits(.isHeader)
+        #endif
     }
 
     /// A title within a section, or in a narrow column.
     func subsectionTitle() -> some View {
+        #if os(tvOS)
+        font(.headline.weight(.bold)).tracking(-0.6).accessibilityAddTraits(.isHeader)
+        #else
         font(.title3.weight(.bold)).tracking(-0.2).accessibilityAddTraits(.isHeader)
+        #endif
     }
 
     /// The quiet surface that groups a few words or controls on a page.

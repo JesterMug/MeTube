@@ -47,6 +47,7 @@ struct MacSplitView: View {
                 // One continuous page under the title bar; toolbar items float on their own glass.
                 .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         }
+        .modifier(WindowNavigationButtons(history: history, panel: panel))
         .environment(panel)
         // A narrow window keeps more of itself for the page.
         .onGeometryChange(for: Bool.self) { $0.size.width < MacSidebarStyle.narrowWindow } action: { panel.isNarrow = $0 }
@@ -92,7 +93,7 @@ struct MacSplitView: View {
             }
             Section("Library") {
                 row(.watchLater, "Watch Later", "clock", count: itemCounts[Playlist.watchLaterId])
-                row(.liked, "Liked Videos", "heart", count: itemCounts[Playlist.likedId])
+                row(.liked, "Liked Videos", "hand.thumbsup", count: itemCounts[Playlist.likedId])
                 row(.history, "History", "clock.arrow.circlepath")
                 row(.downloads, "Downloads", "arrow.down.circle",
                     count: DownloadManager.shared.finishedCount)
@@ -396,7 +397,7 @@ struct MacSplitView: View {
     }
 
     @ViewBuilder private var rootPage: some View {
-        rootChoice.returnsOnCollapse().windowHistoryButtons()
+        rootChoice.returnsOnCollapse().windowSearchButtons()
     }
 
     @ViewBuilder private var rootChoice: some View {
@@ -555,9 +556,8 @@ struct MacMiniPlayer: ViewModifier {
     }
 }
 
-private struct WindowHistoryButtons: ViewModifier {
+private struct WindowSearchButtons: ViewModifier {
     @Environment(WindowHistory.self) private var given: WindowHistory?
-    @Environment(AppState.self) private var appState
     @Environment(FloatingSidebar.self) private var panel: FloatingSidebar?
     @Environment(\.windowSearch) private var givenSearch
     @Environment(\.pageRoute) private var route
@@ -584,53 +584,60 @@ private struct WindowHistoryButtons: ViewModifier {
                     }
                 }
         }
-        .toolbar {
+    }
+}
+
+/// The sidebar's button, Back and Forward. They're the window's, on the stack itself: as part of each page they were all made
+/// again whenever another was opened.
+private struct WindowNavigationButtons: ViewModifier {
+    let history: WindowHistory
+    let panel: FloatingSidebar
+    @Environment(AppState.self) private var appState
+
+    func body(content: Content) -> some View {
+        content.toolbar {
             // The sidebar's own button, drawn on its glass like the window's buttons (the split view's
             // button brings a glass bubble of its own, out of place there).
-            if let panel {
-                ToolbarItem(placement: .navigation) {
-                    let title = panel.isOpen(appState) ? "Hide Sidebar" : "Show Sidebar"
-                    Button { panel.toggle() } label: { Label(title, systemImage: "sidebar.left") }
-                        // (The split view's own sidebar item leaves the View menu along with its button.)
-                        .keyboardShortcut("s", modifiers: [.control, .command])
-                        .help(title)
-                }
-                .sharedBackgroundVisibility(.hidden)
+            ToolbarItem(placement: .navigation) {
+                let title = panel.isOpen(appState) ? "Hide Sidebar" : "Show Sidebar"
+                Button { panel.toggle() } label: { Label(title, systemImage: "sidebar.left") }
+                    // (The split view's own sidebar item leaves the View menu along with its button.)
+                    .keyboardShortcut("s", modifiers: [.control, .command])
+                    .help(title)
             }
-            if let history = given ?? WindowHistory.current {
-                // The page's buttons and title start past the sidebar, or past the pill.
-                ToolbarItem(placement: .navigation) {
-                    Color.clear
-                        .frame(width: panel.map { $0.isBeside(appState) ? $0.toolbarRoom : 6 } ?? 6, height: 1)
-                        // (Measured afresh as the sidebar changes width with the window: the toolbar kept the
-                        // old one, and Back sat across the sidebar's edge.)
-                        .id(panel?.isNarrow)
-                        .accessibilityHidden(true)
+            .sharedBackgroundVisibility(.hidden)
+            // The page's buttons and title start past the sidebar, or past the pill.
+            ToolbarItem(placement: .navigation) {
+                Color.clear
+                    .frame(width: panel.isBeside(appState) ? panel.toolbarRoom : 6, height: 1)
+                    // (Measured afresh as the sidebar changes width with the window: the toolbar kept the
+                    // old one, and Back sat across the sidebar's edge.)
+                    .id(panel.isNarrow)
+                    .accessibilityHidden(true)
+            }
+            .sharedBackgroundVisibility(.hidden)
+            // (Its own item, so the room before it isn't drawn into its capsule.)
+            ToolbarItem(placement: .navigation) {
+                HStack(spacing: 0) {
+                    Button { history.go(-1) } label: { Label("Back", systemImage: "chevron.backward") }
+                        .disabled(!history.canGoBack)
+                        .keyboardShortcut("[", modifiers: .command)
+                        .help("Back")
+                    Button { history.go(1) } label: { Label("Forward", systemImage: "chevron.forward") }
+                        .disabled(!history.canGoForward)
+                        .keyboardShortcut("]", modifiers: .command)
+                        .help("Forward")
                 }
-                .sharedBackgroundVisibility(.hidden)
-                // (Its own item, so the room before it isn't drawn into its capsule.)
-                ToolbarItem(placement: .navigation) {
-                    HStack(spacing: 0) {
-                        Button { history.go(-1) } label: { Label("Back", systemImage: "chevron.backward") }
-                            .disabled(!history.canGoBack)
-                            .keyboardShortcut("[", modifiers: .command)
-                            .help("Back")
-                        Button { history.go(1) } label: { Label("Forward", systemImage: "chevron.forward") }
-                            .disabled(!history.canGoForward)
-                            .keyboardShortcut("]", modifiers: .command)
-                            .help("Forward")
-                    }
-                    // Two buttons in one capsule, each named for itself (not one element named "Back").
-                    .accessibilityElement(children: .contain)
-                }
+                // Two buttons in one capsule, each named for itself (not one element named "Back").
+                .accessibilityElement(children: .contain)
             }
         }
     }
 }
 
 extension View {
-    /// The window's Back and Forward, on every page (a page's own toolbar would otherwise hide them).
-    func windowHistoryButtons() -> some View { modifier(WindowHistoryButtons()) }
+    /// The window's search and the profile, on every page.
+    func windowSearchButtons() -> some View { modifier(WindowSearchButtons()) }
 }
 
 /// The Mac's sidebar floats on glass: beside the page, over the video in theatre, and closed to a

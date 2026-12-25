@@ -10,15 +10,33 @@ enum ReturnYouTubeDislike {
     }
 
     @MainActor private static var cache: [String: Votes] = [:]
+    /// Being asked for now, so the two that show them ask once between them.
+    @MainActor private static var asking: [String: Task<Votes?, Never>] = [:]
 
     @MainActor static func votes(for id: String) async -> Votes? {
         guard PlaybackPreferences.showDislikes else { return nil }
         if let known = cache[id] { return known }
+        if let running = asking[id] { return await running.value }
+        // (No answer: asked twice more, a little later each time. After that, not until the video is opened again.)
+        let task = Task { @MainActor () -> Votes? in
+            for wait in [0.0, 2, 8] {
+                if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+                if let votes = await ask(for: id) { return votes }
+            }
+            return nil
+        }
+        asking[id] = task
+        let votes = await task.value
+        asking[id] = nil
+        cache[id] = votes
+        return votes
+    }
+
+    private static func ask(for id: String) async -> Votes? {
         guard let url = URL(string: "https://returnyoutubedislikeapi.com/votes?videoId=\(id)"),
-              let (data, response) = try? await PrivateNetwork.session.data(from: url),
+              let (data, response) = try? await PrivateNetwork.session.data(for: URLRequest(url: url, timeoutInterval: 6)),
               (response as? HTTPURLResponse)?.statusCode == 200,
               let votes = try? JSONDecoder().decode(Votes.self, from: data) else { return nil }
-        cache[id] = votes
         return votes
     }
 }
@@ -63,7 +81,7 @@ struct LikeButton: View {
         case .symbol:
             Button { context.toggleLike(video) } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: isLiked ? "heart.fill" : "heart")
+                    Image(systemName: isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
                         .contentTransition(.symbolEffect(.replace))
                         .symbolEffect(.bounce, value: isLiked)
                         .foregroundStyle(isLiked ? AnyShapeStyle(Color.metubeRed) : AnyShapeStyle(.primary))
@@ -83,15 +101,24 @@ struct LikeButton: View {
             context.toggleLike(video)
         } label: {
             Label {
-                if let votes { Text(compactCount(votes.likes)).monospacedDigit() } else { Text(isLiked ? "Liked" : "Like") }
+                if let votes {
+                    HStack(spacing: 14) {
+                        Text(compactCount(votes.likes))
+                        Image(systemName: "hand.thumbsdown").padding(.leading, 14).opacity(0.75)
+                        Text(compactCount(votes.dislikes)).opacity(0.75)
+                    }
+                    .monospacedDigit()
+                } else {
+                    Text(isLiked ? "Liked" : "Like")
+                }
             } icon: {
-                Image(systemName: isLiked ? "heart.fill" : "heart")
+                Image(systemName: isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
                     .contentTransition(.symbolEffect(.replace))
                     .symbolEffect(.bounce, value: isLiked)
             }
             .noSquish()
         }
         .accessibilityLabel(isLiked ? "Liked" : "Like")
-        .accessibilityValue(votes.map { "\(compactCount($0.likes)) likes" } ?? "")
+        .accessibilityValue(votes.map { "\(compactCount($0.likes)) likes, \(compactCount($0.dislikes)) dislikes" } ?? "")
     }
 }

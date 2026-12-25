@@ -323,6 +323,17 @@ struct WelcomeView: View {
             Feature(symbol: "photo.stack.fill", color: .pink, title: "Covers ready to use",
                     detail: "Pick one of KoTube's pictures for a playlist, or a picture from its videos.", since: "0.46.4"),
         ]
+        #else
+        new.insert(Feature(symbol: "tv.fill", color: .metubeRed, title: "Home fills the screen",
+                           detail: "See the video you're on in full, with your rows under it.", since: "0.46.4"), at: 0)
+        new += [
+            Feature(symbol: "hand.thumbsup.fill", color: .blue, title: "Like it while you watch",
+                    detail: "Like, Watch Later and Subscribe are in the player. Swipe down for Up Next, chapters and comments.", since: "0.46.4"),
+            Feature(symbol: "timer", color: .teal, title: "How long have you got?",
+                    detail: "Turn the dial on Watch Later, and it plays what fits.", since: "0.46.4"),
+            Feature(symbol: "photo.stack.fill", color: .orange, title: "Covers ready to use",
+                    detail: "Pick one of KoTube's pictures for a playlist.", since: "0.46.4"),
+        ]
         #endif
         #if os(macOS)
         new.append(Feature(symbol: "magnifyingglass", color: .blue, title: "Search from any page",

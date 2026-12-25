@@ -39,7 +39,9 @@ struct SettingsView: View {
         #elseif os(macOS)
         macTabs
         #else
-        // Apple TV: one form.
+        // Apple TV: whose settings on the left, and one form.
+        HStack(spacing: 60) {
+            TVSettingsProfile()
         Form {
             ProfilesSection()
             playbackSection
@@ -51,6 +53,9 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .clearOfPageName()
+        .scrollClipDisabled()
+        }
+        .houseLights()
         .navigationTitle("Settings")
         .toolbar(.hidden, for: .navigationBar)  // the sidebar's pill already says where you are
         #endif
@@ -983,3 +988,21 @@ struct ChoiceSetting<Selection: Hashable, Choices: View>: View {
         #endif
     }
 }
+
+#if os(tvOS)
+/// Whose settings these are.
+private struct TVSettingsProfile: View {
+    @Query(sort: \Profile.createdAt) private var profiles: [Profile]
+    private var current: Profile? { profiles.profile(ProfileState.shared.currentId) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ProfileAvatar(profile: current, size: 192).padding(.bottom, 20)
+            Text(current?.name ?? Profiles.mainDefaultName).tvFont(60, weight: .bold, like: .title2, most: 1.3).tracking(-1.4).lineLimit(2).minimumScaleFactor(0.6)
+                .accessibilityAddTraits(.isHeader)
+            Text("KoTube \(WhatsNew.current)").font(.body).foregroundStyle(.muted)
+        }
+        .frame(width: 540, alignment: .leading)
+    }
+}
+#endif

@@ -16,7 +16,7 @@ struct PadSidebarTabs: TabContent {
     var body: some TabContent<AppTab> {
         TabSection("Library") {
             Tab(value: AppTab.watchLater) { page(.watchLater) { PlaylistView(playlistId: Playlist.watchLaterId) } } label: { Label("Watch Later", systemImage: "clock") }
-            Tab(value: AppTab.liked) { page(.liked) { PlaylistView(playlistId: Playlist.likedId) } } label: { Label("Liked Videos", systemImage: "heart") }
+            Tab(value: AppTab.liked) { page(.liked) { PlaylistView(playlistId: Playlist.likedId) } } label: { Label("Liked Videos", systemImage: "hand.thumbsup") }
             Tab(value: AppTab.history) { page(.history) { HistoryView() } } label: { Label("History", systemImage: "clock.arrow.circlepath") }
             Tab(value: AppTab.downloads) { page(.downloads) { DownloadsView() } } label: { Label("Downloads", systemImage: "arrow.down.circle") }
             Tab(value: AppTab.recap) { page(.recap) { RecapHubView() } } label: { Label("Recap", systemImage: "sparkles") }

@@ -109,7 +109,7 @@ private struct NowPlayingCard: View {
                         Button(intent: NextVideoIntent()) { Label("Next", systemImage: "forward.end.fill") }
                     }
                     Button(intent: SiriCardIntents.like(!state.isLiked)) {
-                        Label(state.isLiked ? "Liked" : "Like", systemImage: state.isLiked ? "heart.fill" : "heart")
+                        Label(state.isLiked ? "Liked" : "Like", systemImage: state.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
                     }
                 }
                 .buttonStyle(.bordered)

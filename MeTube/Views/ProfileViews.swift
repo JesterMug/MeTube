@@ -714,7 +714,7 @@ struct WhoIsWatching: View {
 
     var body: some View {
         VStack(spacing: 70) {
-            Text("Who's watching?").tvFont(64, weight: .bold, like: .title2, most: 1.3)
+            Text("Who's Watching?").tvFont(78, weight: .bold, like: .title2, most: 1.3).tracking(-2).accessibilityAddTraits(.isHeader)
             // (More than fit across: they scroll.)
             ViewThatFits(in: .horizontal) {
                 people
@@ -724,7 +724,7 @@ struct WhoIsWatching: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.black.ignoresSafeArea())
+        .houseLights()
         // Never an empty screen: the main profile is there even before one is saved.
         .onAppear { if profiles.isEmpty { context.mainProfile() } }
     }
@@ -737,12 +737,13 @@ struct WhoIsWatching: View {
                         dismiss()
                     } label: {
                         VStack(spacing: 24) {
-                            ProfileAvatar(profile: profile, size: 220)
+                            ProfileAvatar(profile: profile, size: 250)
                             Text(profile.name).font(.title3.weight(.semibold))
                         }
                         .padding(20)
                     }
                     .buttonStyle(.tvAvatar)
+                    .lightsRoom(.profile(profile.photo, tint: profile.colorIndex))
                 }
             }
     }

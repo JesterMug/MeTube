@@ -162,10 +162,14 @@ struct Light: Hashable, Sendable {
     /// Tried in order: a picture may not come in every size.
     var pictures: [URL] = []
     var cover: Data?
+    /// A profile's colour, where it isn't the one showing.
+    var tint: Int?
 
     static func video(_ id: String?) -> Light {
         Light(pictures: id.map { id in ["mqdefault", "hq720", "hqdefault"].compactMap { URL(string: "https://i.ytimg.com/vi/\(id)/\($0).jpg") } } ?? [])
     }
+    /// A profile: its photo, or its colour.
+    static func profile(_ photo: Data?, tint: Int) -> Light { Light(cover: photo, tint: tint) }
     static func picture(_ address: String?) -> Light { Light(pictures: address.flatMap(URL.init(string:)).map { [$0] } ?? []) }
     /// A playlist: its own cover, or its first video.
     static func list(cover: Data?, first: String?) -> Light { cover == nil ? video(first) : Light(cover: cover) }
@@ -247,7 +251,10 @@ private struct Room: View {
     #endif
 
     private var isLit: Bool { !plain && contrast != .increased }
-    private var key: GlowStore.Key { GlowStore.Key(light: light(), tint: ProfileState.shared.shownIndex, dark: scheme == .dark) }
+    private var key: GlowStore.Key { key(for: light()) }
+    private func key(for light: Light) -> GlowStore.Key {
+        GlowStore.Key(light: light, tint: light.tint.map { min($0, Profiles.shades.count - 1) } ?? ProfileState.shared.shownIndex, dark: scheme == .dark)
+    }
 
     var body: some View {
         let key = key, isDown = isDown()
@@ -326,15 +333,24 @@ private struct HouseLights: ViewModifier {
     let light: () -> Light
     let isDown: () -> Bool
     @Environment(\.colorScheme) private var scheme
+    #if os(tvOS)
+    /// What the remote is on lights the page.
+    @State private var lamp = RoomLamp()
+    private var shining: () -> Light { { lamp.light ?? light() } }
+    #else
+    private var shining: () -> Light { light }
+    #endif
 
     func body(content: Content) -> some View {
         content
             #if !os(tvOS)
             .scrollContentBackground(.hidden)
+            #else
+            .environment(\.roomLamp, lamp)
             #endif
             // (A page with only a few words on it is as big as one with a list.)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background { Room(light: light, isDown: isDown) }
+            .background { Room(light: shining, isDown: isDown) }
             // (What's drawn in the page's own colour, over the page, follows it.)
             .backgroundStyle(Glow.base(dark: scheme == .dark))
     }

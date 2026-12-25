@@ -164,9 +164,9 @@ struct FeedView: View {
                 // No connection: what's downloaded, whether or not there are channels.
                 content
             } else if subscriptions.isEmpty {
-                emptyState
+                plainlyLit(emptyState)
             } else if feed.videos.isEmpty && feed.isLoading {
-                ProgressView("Loading \(subscriptions.count) channels…").frame(maxWidth: .infinity, maxHeight: .infinity)
+                plainlyLit(ProgressView("Loading \(subscriptions.count) channels…").frame(maxWidth: .infinity, maxHeight: .infinity))
             } else {
                 content
             }
@@ -263,7 +263,12 @@ struct FeedView: View {
 
     private var content: some View {
         #if os(tvOS)
-        page
+        TVHome(rows: tvRows, progress: progress, groupId: $filters.groupId, hideWatched: $filters.hideWatched) { editingGroups = true } footer: {
+            // A new device: the rest of the library still on its way from iCloud.
+            CloudFillingLine()
+            if !feed.failedChannels.isEmpty { failedChannelsNote }
+        }
+            .task(id: inProgress.map(\.videoId)) { await ChannelAvatars.shared.fill(inProgress, followed: channelAvatars, in: context) }
         #else
         ScrollViewReader { proxy in
             page
@@ -301,6 +306,65 @@ struct FeedView: View {
         #endif
     }
 
+    #if os(tvOS)
+    /// Watch Later's newest, for its row.
+    @Query(Self.savedForLater) private var later: [PlaylistItem]
+    private static var savedForLater: FetchDescriptor<PlaylistItem> {
+        let list = Playlist.watchLaterId, profile = Profiles.currentId
+        var descriptor = FetchDescriptor<PlaylistItem>(predicate: #Predicate { $0.playlistId == list && $0.profileId == profile },
+                                                       sortBy: [SortDescriptor(\.addedAt, order: .reverse)])
+        descriptor.fetchLimit = 20
+        return descriptor
+    }
+
+    /// How many of the newest are in the first row of them. The rest follow by day.
+    private static let newest = 20
+
+    /// Every row of Home, in order.
+    private var tvRows: [TVHomeRow] {
+        func card(_ video: VideoSummary) -> TVHomeRow.Card { .init(video: video, line: [video.views, video.age].compactMap { $0 }.joined(separator: " · ")) }
+        var rows: [TVHomeRow] = []
+        let started = inProgress, videos = visibleVideos
+        if !started.isEmpty {
+            rows.append(.init(id: "started", title: "Continue Watching", content: .cards(started.map { record in
+                let left = record.lengthSeconds.map { "\(max(1, Int((Double($0) - record.position) / 60))) min left" }
+                return .init(video: record.summary, line: left ?? "Continue Watching", record: record)
+            })))
+        }
+        if videos.isEmpty {
+            let nothing = !Connection.shared.isConnected && feed.videos.isEmpty ? "New videos show up here when you're back online."
+                : feed.videos.isEmpty && !feed.failedChannels.isEmpty ? "None of your channels answered. Try again in a moment."
+                : hideWatched ? "You're all caught up." : activeGroup.map { "Nothing new from \($0.name)." } ?? "Nothing to show with these filters."
+            rows.append(.init(id: "new", title: "New from Your Channels", content: .words(nothing)))
+        } else {
+            rows.append(.init(id: "new", title: activeGroup?.name ?? "New from Your Channels", content: .cards(videos.prefix(Self.newest).map(card))))
+        }
+        rows.append(.init(id: "filters", title: "Show", content: .filters))
+        if !subscriptions.isEmpty {
+            rows.append(.init(id: "channels", title: "Your Channels", content: .channels(ChannelNews.latestFirst(subscriptions, videos: feed.videos),
+                                                                                         fresh: ChannelNews.fresh(in: feed.videos, progress: progress),
+                                                                                         last: Dictionary(feed.videos.compactMap { video in video.channelId.map { ($0, video.displayTitle) } }, uniquingKeysWith: { first, _ in first }))))
+        }
+        if showsTopPicks {
+            var cards = topPicks.map { TVHomeRow.Card(video: $0.video, line: $0.reason, note: $0.reason) }
+            // The music mixes, second.
+            let mixes = [MusicMixModel.shared.mix, MusicMixModel.shared.other].compactMap(\.self).compactMap { mix in
+                mix.tracks.first.map { TVHomeRow.Card(video: $0, mix: mix) }
+            }
+            cards.insert(contentsOf: mixes, at: min(1, cards.count))
+            rows.append(.init(id: "picks", title: "Top Picks for You", content: .cards(cards)))
+        }
+        if !later.isEmpty {
+            rows.append(.init(id: "later", title: "Watch Later", content: .cards(later.map { .init(video: $0.summary, line: $0.lengthSeconds.map(formatDuration) ?? "Watch Later") })))
+        }
+        let shown = Set(videos.prefix(Self.newest).map(\.id))
+        for section in sections {
+            let rest = section.videos.filter { !shown.contains($0.id) }
+            if !rest.isEmpty { rows.append(.init(id: section.title, title: section.title, content: .cards(rest.map(card)))) }
+        }
+        return rows
+    }
+    #else
     private var page: some View {
         pageContent
             // Whose each started video is, where that's missing.
@@ -309,27 +373,14 @@ struct FeedView: View {
 
     private var pageContent: some View {
         ScrollView {
-            #if os(tvOS)
-            // Full-bleed artwork under the sidebar's pill.
-            if !inProgress.isEmpty { TVHomeHero(records: inProgress) }
-            #endif
             // Not a lazy stack: the rows above are few, and the videos are one grid (see `VideoSections`).
             VStack(alignment: .leading, spacing: Layout.sectionSpacing) {
-                #if !os(tvOS)
                 if showsDownloadsOnly { offlineSections } else { feedSections }
-                #else
-                feedSections
-                #endif
             }
             .padding(.horizontal, Layout.pagePadding)
             .padding(.vertical, Layout.pagePadding / 2)
         }
         .scrollClipDisabled()
-        #if os(tvOS)
-        .ignoresSafeArea(edges: [.top, .horizontal])
-        // Black, so the hero's artwork fades straight into the page with no edge where it ends.
-        .background(Color.black.ignoresSafeArea())
-        #endif
         .refreshable {
             // Where you were on your other devices too, at once rather than on iCloud's schedule.
             async let places: Bool = NowWatching.shared.refresh()
@@ -345,18 +396,6 @@ struct FeedView: View {
         // were listening to come after the newest videos.
         if !inProgress.isEmpty { CardStack(records: inProgress, lamp: lamp) }
         HomeBar(subscriptions: subscriptions, videos: feed.videos, watched: watchedIds) { editingGroups = true }
-        #elseif os(tvOS)
-        VStack(alignment: .leading, spacing: 18) {
-            HStack(spacing: 16) {
-                Text("New from Your Channels").subsectionTitle()
-                if feed.isLoading { ProgressView() }
-            }
-            ChannelStrip(subscriptions: subscriptions, videos: feed.videos, watched: watchedIds)
-        }
-        // With no hero artwork above, start below the tab bar instead of under it.
-        .padding(.top, inProgress.isEmpty ? 150 : 0)
-        if showsTopPicks { TopPicksRow(picks: topPicks).focusSection() }
-        FeedFilterBar(groupId: $filters.groupId, hideWatched: $filters.hideWatched) { editingGroups = true }
         #else
         // What you started, whose is new, and what's picked for you. The chips are just over the timeline they change.
         if !inProgress.isEmpty { CardStack(records: inProgress, lamp: lamp) }
@@ -369,9 +408,7 @@ struct FeedView: View {
         #endif
         // A new device: the rest of the library still on its way from iCloud.
         CloudFillingLine()
-        #if !os(tvOS)
         if let picked { PickedChannel(channel: picked, count: visibleVideos.count) }
-        #endif
         if visibleVideos.isEmpty, !hideWatched, activeGroup == nil, !Connection.shared.isConnected {
             EmptyPage("No Connection", symbol: "wifi.slash", "New videos show up here when you're back online.")
         } else if feed.videos.isEmpty, !feed.failedChannels.isEmpty {
@@ -391,7 +428,6 @@ struct FeedView: View {
         #endif
         if !visibleVideos.isEmpty {
             timeline
-            #if !os(tvOS)
             .id(Self.timelineID)
             // Its first title scrolled away: from there on, videos added above would move the page.
             .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView(axis: .vertical)).minY < -40 } action: { past in
@@ -402,7 +438,6 @@ struct FeedView: View {
                 if !past, heldVideos != nil { withAnimation(.soft) { heldVideos = nil } }
             }
             .onDisappear { scrollPlace.isDown = false }
-            #endif
         }
         if !feed.failedChannels.isEmpty, !feed.videos.isEmpty {
             failedChannelsNote
@@ -424,7 +459,6 @@ struct FeedView: View {
         #endif
     }
 
-    #if !os(tvOS)
     /// What's picked for you, and what you were listening to: with everyone's videos, not one group's or channel's.
     @ViewBuilder private var ownRows: some View {
         if showsTopPicks { TopPicksRow(picks: topPicks) }
@@ -439,8 +473,9 @@ struct FeedView: View {
     }
     private var pickedId: String? { picked?.channelId }
     private var pickedName: String? { picked?.name }
-    #else
-    private let pickedId: String? = nil, pickedName: String? = nil
+    #endif
+    #if os(tvOS)
+    private let pickedId: String? = nil
     #endif
     /// (iPhone and iPad have the chips under these rows, which stay put as a group is chosen: the chips would jump.)
     private var isUnfiltered: Bool {
@@ -543,6 +578,15 @@ struct FeedView: View {
         }
     }
     #endif
+
+    /// Home with no videos to light it. (Elsewhere the page's own light covers this.)
+    private func plainlyLit(_ page: some View) -> some View {
+        #if os(tvOS)
+        page.houseLights()
+        #else
+        page
+        #endif
+    }
 
     @ViewBuilder private var emptyState: some View {
         LibraryEmptyState { noSubscriptions }
@@ -738,228 +782,6 @@ struct HeroArtwork<Placeholder: View>: View {
     }
 }
 
-#endif
-
-#if os(tvOS)
-// MARK: - Channel strip
-
-/// Followed channels as avatars, freshest uploads first; a red ring marks channels with an unwatched
-/// video from the last day.
-struct ChannelStrip: View {
-    let subscriptions: [Subscription]
-    let videos: [VideoSummary]
-    let watched: Set<String>
-
-    private let size: CGFloat = 120
-    private var strideSpacing: CGFloat { 56 }
-    @ScaledMetric(relativeTo: .caption) private var nameWidth: CGFloat = 190
-
-    var body: some View {
-        ScrollView(.horizontal) {
-            LazyHStack(alignment: .top, spacing: strideSpacing) {
-                // (Worked out once for the row, not for each picture in it.)
-                let fresh = fresh
-                ForEach(ordered) { sub in
-                    NavigationLink(value: Route.channel(id: sub.channelId, name: sub.name)) {
-                        VStack(spacing: 8) {
-                            AvatarView(url: sub.avatarURL, name: sub.name, size: size - 14).onScreenItem(channel: sub.channelId)
-                                .padding(4)
-                                .overlay {
-                                    Circle().strokeBorder(fresh.contains(sub.channelId)
-                                                          // (The app's accent: red into orange as it always was, or the profile's own colour.)
-                                                          ? AnyShapeStyle(LinearGradient(colors: ProfileState.shared.accentIndex == 0 ? [.red, .orange] : [.metubeRed, .metubeRed.opacity(0.55)],
-                                                                                         startPoint: .topTrailing, endPoint: .bottomLeading))
-                                                          : AnyShapeStyle(.primary.opacity(0.12)), lineWidth: 3)
-                                }
-                            Text(sub.name)
-                                .tvFont(26, weight: .medium, like: .caption)
-                                .lineLimit(2, reservesSpace: true)
-                                .multilineTextAlignment(.center)
-                                .frame(width: nameWidth)
-                                .foregroundStyle(.muted)
-                        }
-                    }
-                    .buttonStyle(.tvAvatar)
-                    .accessibilityLabel(fresh.contains(sub.channelId) ? "\(sub.name), new videos" : sub.name)
-                }
-            }
-            .padding(.vertical, 4)
-        }
-        .scrollIndicators(.hidden)
-        .shelfScrolling()
-        .reachableRow()
-    }
-
-    /// Channels with an unwatched upload in the last 24 hours.
-    private var fresh: Set<String> {
-        let cutoff = Date.now.addingTimeInterval(-86_400)
-        return Set(videos.filter { ($0.publishedDate ?? .distantPast) > cutoff && !watched.contains($0.id) }.compactMap(\.channelId))
-    }
-
-    /// Most recent uploader first; channels without recent uploads keep alphabetical order after them.
-    private var ordered: [Subscription] {
-        var rank: [String: Int] = [:]
-        for (index, video) in videos.enumerated() {
-            if let id = video.channelId, rank[id] == nil { rank[id] = index }
-        }
-        return subscriptions.sorted { (rank[$0.channelId] ?? .max, $0.name) < (rank[$1.channelId] ?? .max, $1.name) }
-    }
-}
-
-#endif
-
-// MARK: - Apple TV hero
-
-#if os(tvOS)
-/// The top of the Apple TV home, the whole screen: what you've started, one at a time, its artwork
-/// full bleed and the title over it, with Resume and Watch Later. Right past them goes on to the next,
-/// left to the one before (and, at the first, to the sidebar). It moves on by itself
-/// while you're elsewhere on the page, never while you're on its buttons. The first row of the page
-/// shows under it, so there's plainly more below.
-struct TVHomeHero: View {
-    let records: [WatchRecord]
-    @State private var index = 0
-    /// Pages turned on their own since anyone was on the buttons.
-    @State private var turnedAlone = 0
-    @Environment(\.scenePhase) private var scenePhase
-    @FocusState private var focus: Control?
-    @Environment(\.channelAvatars) private var avatars
-
-    /// `before` and `after`: past either end of the buttons, where focus only passes through.
-    private enum Control: Hashable { case before, resume, watchLater, after }
-
-    /// The screen less the top of the first row.
-    static let height: CGFloat = 860
-
-    private var record: WatchRecord { records[min(index, records.count - 1)] }
-
-    var body: some View {
-        ZStack(alignment: .bottomLeading) {
-            artwork
-            VStack(alignment: .leading, spacing: 22) {
-                // What changes from one video to the next; the buttons under it stay put, so focus
-                // stays on Next as you step through.
-                VStack(alignment: .leading, spacing: 22) {
-                    HStack(spacing: 14) {
-                        AvatarView(url: record.channelId.flatMap { avatars[$0] }, name: record.author ?? "", size: 44)
-                        Text([record.author, remaining].compactMap { $0 }.joined(separator: " · "))
-                            .font(.headline).foregroundStyle(.white.opacity(0.9))
-                    }
-                    Text(record.summary.displayTitle)
-                        .tvFont(68, weight: .heavy, like: .title2, most: 1.3)
-                        .lineLimit(3)
-                        .minimumScaleFactor(0.8)
-                        // Within the darkened side of the picture.
-                        .frame(maxWidth: 860, alignment: .leading)
-                        .shadow(color: .black.opacity(0.4), radius: 12, y: 4)
-                    if let progress = record.progress, progress > 0 {
-                        ProgressView(value: progress).tint(.metubeRed).frame(width: 420)
-                    }
-                }
-                .id(record.videoId)
-                .transition(.opacity)
-                HStack(spacing: 26) {
-                    NavigationLink(value: Route.video(record.summary)) {
-                        Label("Resume", systemImage: "play.fill")
-                    }
-                    .buttonStyle(TVActionButtonStyle(fill: .metubeRed))
-                    .focused($focus, equals: .resume)
-                    .contextMenu { ContinueMenuItems(record: record) { index = 0 } }
-                    WatchLaterButton(video: record.summary)
-                        .buttonStyle(TVActionButtonStyle(fill: nil, round: true))
-                        .focused($focus, equals: .watchLater)
-                }
-                // Only for a move made from the buttons, so focus coming from elsewhere on the page never lands here.
-                .overlay(alignment: .leading) {
-                    Color.clear.frame(width: 20, height: 60).focusable(focus == .resume && index > 0).focused($focus, equals: .before).offset(x: -34)
-                }
-                .overlay(alignment: .trailing) {
-                    Color.clear.frame(width: 20, height: 60).focusable(focus == .watchLater && index < records.count - 1).focused($focus, equals: .after).offset(x: 34)
-                }
-                .onChange(of: focus) { _, place in
-                    guard place == .before || place == .after else { return }
-                    index = min(max(index + (place == .after ? 1 : -1), 0), records.count - 1)
-                    focus = .resume
-                }
-                .padding(.top, 6)
-                if records.count > 1 { dots }
-            }
-            .foregroundStyle(.white)
-            .padding(.horizontal, Layout.pagePadding)
-            .padding(.bottom, 70)
-        }
-        .frame(height: Self.height)
-        .frame(maxWidth: .infinity)
-        .animation(.easeInOut(duration: 0.6), value: index)
-        .focusSection()
-        // On to the next while nobody's on the buttons; one timer at a time, for the one showing.
-        // Twice round with nobody there, it rests on the one showing, so a TV left on Home isn't
-        // kept busy turning pages; coming to the buttons starts it again.
-        .task(id: [index, turnedAlone < records.count * 2 ? 1 : 0, scenePhase == .active ? 1 : 0]) {
-            guard records.count > 1, scenePhase == .active, turnedAlone < records.count * 2 else { return }
-            try? await Task.sleep(for: .seconds(10))
-            guard !Task.isCancelled, focus == nil else { return }
-            turnedAlone += 1
-            step()
-        }
-        .onChange(of: focus) { _, place in if place != nil { turnedAlone = 0 } }
-        .onChange(of: records.map(\.videoId)) { old, new in
-            // A video just watched comes first, and is the one shown.
-            if index >= records.count || old.first != new.first { index = 0 }
-        }
-    }
-
-    /// The video's own artwork, sharp and full bleed, darkened on the left and towards the foot of the
-    /// screen so the title reads over it.
-    private var artwork: some View {
-        // The words are on the left.
-        HeroArtwork(videoId: record.videoId, progress: record.progress, maxPixels: 1920, target: UnitPoint(x: 0.72, y: 0.32)) {
-            Color.black
-        }
-        .frame(height: Self.height + 220)
-        .frame(maxWidth: .infinity)
-        .clipped()
-        // YouTube artwork often has big lettering of its own: the side the title is on is kept well
-        // dark, the rest of the picture bright.
-        .overlay {
-            LinearGradient(stops: [.init(color: .black.opacity(0.92), location: 0), .init(color: .black.opacity(0.78), location: 0.42),
-                                   .init(color: .black.opacity(0.3), location: 0.62), .init(color: .clear, location: 0.8)],
-                           startPoint: .leading, endPoint: .trailing)
-        }
-        .overlay {
-            LinearGradient(stops: [.init(color: .clear, location: 0.4), .init(color: .black.opacity(0.7), location: 0.75), .init(color: .black, location: 1)],
-                           startPoint: .top, endPoint: .bottom)
-        }
-        // Running up under the sidebar's pill and down behind the first row.
-        .frame(height: Self.height, alignment: .top)
-        .ignoresSafeArea()
-        .id(record.videoId)
-        .transition(.opacity)
-        .accessibilityHidden(true)
-    }
-
-    private var dots: some View {
-        HStack(spacing: 10) {
-            ForEach(records.indices, id: \.self) { position in
-                Capsule()
-                    .fill(.white.opacity(position == index ? 0.95 : 0.4))
-                    .frame(width: position == index ? 26 : 10, height: 10)
-            }
-        }
-        .animation(.soft, value: index)
-        .accessibilityHidden(true)
-    }
-
-    private var remaining: String? {
-        guard let length = record.lengthSeconds, length > 0 else { return "Continue Watching" }
-        let minutes = max(1, Int((Double(length) - record.position) / 60))
-        return "\(minutes) min left"
-    }
-
-    private func step() {
-        index = (index + 1) % records.count
-    }
-}
 #endif
 
 /// Which of Home's own rows show (Settings › Content). Not `@AppStorage` in the page, which redraws

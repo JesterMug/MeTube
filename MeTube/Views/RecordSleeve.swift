@@ -1,4 +1,3 @@
-#if !os(tvOS)
 import SwiftUI
 
 /// A mix as a record in its sleeve. While the mix plays, the record stands out of it and turns.
@@ -66,4 +65,3 @@ private struct Disc: View {
         }
     }
 }
-#endif

@@ -787,29 +787,31 @@ struct WatchView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 40) {
-                Spacer(minLength: 240)
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(model.title).font(.title2.weight(.bold)).lineLimit(3)
-                    Text([model.author, model.stats].filter { !$0.isEmpty }.joined(separator: " · "))
-                        .foregroundStyle(.muted)
+            VStack(alignment: .leading, spacing: 38) {
+                Spacer(minLength: 170)
+                VStack(alignment: .leading, spacing: 20) {
+                    Text(model.title).tvFont(74, weight: .bold, like: .title2, most: 1.3).tracking(-2).lineLimit(3).minimumScaleFactor(0.7)
+                        .frame(maxWidth: 1140, alignment: .leading)
+                        .accessibilityAddTraits(.isHeader)
+                    HStack(spacing: 18) {
+                        if !model.author.isEmpty { AvatarView(url: model.channelAvatar, name: model.author, size: 54) }
+                        Text([model.author, model.stats].filter { !$0.isEmpty }.joined(separator: " · ")).font(.body).foregroundStyle(.muted)
+                    }
                 }
                 // One row at TV sizes: Resume and Subscribe say what they do; the rest are round
                 // symbol buttons (their names are still read out).
-                HStack(spacing: 28) {
+                TVButtonRow(spacing: 22) {
                     Button { play(fromStart: false) } label: { Label(resumeTitle, systemImage: "play.fill") }
                         .actionButtonStyle(prominent: .metubeRed)
                     Group {
                         Button { play(fromStart: true) } label: { Label("Play from Beginning", systemImage: "backward.end.fill") }
-                            .labelStyle(.iconOnly)
                         WatchLaterButton(video: model.shareSummary)
-                            .labelStyle(.iconOnly)
-                        LikeButton(video: model.shareSummary, style: .tv)
+                        // (With how many like it, so not a round one.)
+                        LikeButton(video: model.shareSummary, style: .tv).buttonStyle(TVActionButtonStyle())
                         SharePlayButton(video: model.shareSummary)
-                            .labelStyle(.iconOnly)
                         TVTasteButtons(video: model.shareSummary)
                     }
-                    .actionButtonStyle()
+                    .buttonStyle(TVActionButtonStyle(round: true))
                     .tint(.white)
                     if let channelId = model.channelId {
                         SubscribeButton(channelId: channelId, name: model.author, avatarURL: model.channelAvatar, isPlain: true)
@@ -818,9 +820,6 @@ struct WatchView: View {
                 .lineLimit(1)
                 if let description = model.extras?.description, !description.isEmpty {
                     DescriptionText(text: RichText.tidied(description)).frame(maxWidth: 1200, alignment: .leading)
-                }
-                if model.details?.isLive != true {
-                    TVCommentsShelf(videoId: model.summary.id).id(model.summary.id)
                 }
                 let related = model.upNextList
                 if !related.isEmpty {
@@ -835,6 +834,9 @@ struct WatchView: View {
                         .shelfScrolling()
                     }
                 }
+                if model.details?.isLive != true {
+                    TVCommentsShelf(videoId: model.summary.id).id(model.summary.id)
+                }
             }
             .padding(.horizontal, Layout.pagePadding)
             .padding(.bottom, 60)
@@ -842,12 +844,10 @@ struct WatchView: View {
             .opacity(showPlayer ? 0 : 1)
         }
         .background {
-            // Content-layer backdrop: the video's artwork, softened so text stays legible.
             TVArtwork(videoId: model.summary.id)
-                .overlay(LinearGradient(colors: [.black.opacity(0.2), .black.opacity(0.85)], startPoint: .top, endPoint: .bottom))
-                // Darker behind the text column, so artwork with its own lettering never competes.
-                .overlay(LinearGradient(colors: [.black.opacity(0.75), .black.opacity(0.1)], startPoint: .leading, endPoint: .trailing))
-                .blur(radius: 6)
+                .overlay { LinearGradient(stops: [.init(color: .black.opacity(0.1), location: 0.2), .init(color: .black.opacity(0.9), location: 1)], startPoint: .top, endPoint: .bottom) }
+                // Darker behind the words, so artwork with its own lettering never competes.
+                .overlay { LinearGradient(stops: [.init(color: .black.opacity(0.88), location: 0), .init(color: .black.opacity(0.7), location: 0.4), .init(color: .black.opacity(0.12), location: 0.9)], startPoint: .leading, endPoint: .trailing) }
                 .ignoresSafeArea()
         }
         // Leaving the player (Back, or the system closing it) leaves this page too: Back returns to where
@@ -889,12 +889,8 @@ struct WatchView: View {
                         withAnimation(.easeOut(duration: 0.3)) { firstFrameShown = true }
                     }).ignoresSafeArea()
                 } else if let problem = model.problem {
-                    ContentUnavailableView {
-                        Label(problem.title, systemImage: problem.symbol)
-                    } description: {
-                        Text(problem.message)
-                    } actions: {
-                        if problem.canRetry { Button("Try Again", systemImage: "arrow.clockwise") { retry() } }
+                    EmptyPage(problem.title, symbol: problem.symbol, problem.message) {
+                        if problem.canRetry { Button("Try Again", systemImage: "arrow.clockwise") { retry() }.actionButtonStyle(prominent: .metubeRed) }
                     }
                 } else {
                     ProgressView()  // black screen + centered spinner (HIG)
@@ -932,7 +928,7 @@ struct WatchView: View {
     @State private var autoplayRevision = 0
 
     private var upNextKey: String {
-        "\(model.playback.map { ObjectIdentifier($0).hashValue } ?? 0)|\(model.upNext?.id ?? "")|\(model.upNextList.count)|\(autoplayRevision)"
+        "\(model.playback.map { ObjectIdentifier($0).hashValue } ?? 0)|\(model.upNext?.id ?? "")|\(model.upNextList.map(\.id).hashValue)|\(autoplayRevision)"
     }
 
     private func offerUpNext() {
@@ -940,8 +936,10 @@ struct WatchView: View {
         session.autoplayChanged = { autoplayRevision += 1 }
         // Autoplay off and nothing queued: Up Next's first video is still suggested, at the end.
         let autoplays = model.upNext != nil
-        guard let next = model.upNext ?? model.upNextList.first(where: { $0.id != model.summary.id }) else { session.upNext = nil; return }
+        session.saved = model.shareSummary
+        guard let next = model.upNext ?? model.upNextList.first(where: { $0.id != model.summary.id }) else { session.upNext = nil; session.nextVideos = []; return }
         let others = model.upNextList.filter { $0.id != next.id && $0.id != model.summary.id }
+        session.nextVideos = [next] + others.prefix(24)
         session.upNext = PlaybackSession.UpNext(video: next, others: Array(others.prefix(4)), autoplays: autoplays, play: { video in playNext(video) },
                                                 closed: { [weak session] in session?.proposalShowing = false })
     }
@@ -984,7 +982,8 @@ struct WatchView: View {
 
     private var resumeTitle: String {
         guard let playback = model.playback, playback.currentPosition > 5 else { return "Play" }
-        return "Resume from \(formatDuration(Int(playback.currentPosition)))"
+        guard let length = playback.duration, length > playback.currentPosition else { return "Resume from \(formatDuration(Int(playback.currentPosition)))" }
+        return "Resume, \(max(1, Int((length - playback.currentPosition) / 60))) min left"
     }
 
     private func play(fromStart: Bool) {
@@ -1954,6 +1953,7 @@ struct WatchView: View {
                     }
                     if shownTab == .next { upNextMenu.transition(.scale(scale: 0.8).combined(with: .opacity)) }
                 }
+                .barTextSize()
                 if own {
                     ScrollViewReader { reader in
                         // (Room at the sides for a row's highlight.)

@@ -41,6 +41,8 @@ struct VideoSections<Card: View, Item: Identifiable, Between: View>: View {
     let sections: [(title: String, items: [Item])]
     /// A quiet word at the end of the first header ("Updated 3 min ago").
     var note: String? = nil
+    /// Said beside a section's title, by title.
+    var details: [String: String] = [:]
     #if os(macOS)
     /// The newest one twice as big, with the next beside it.
     var leads = false
@@ -134,10 +136,17 @@ struct VideoSections<Card: View, Item: Identifiable, Between: View>: View {
         #endif
     }
 
+    #if os(tvOS)
+    private static var detailFont: Font { .body.monospacedDigit() }
+    #else
+    private static var detailFont: Font { .subheadline.monospacedDigit() }
+    #endif
+
     private func header(_ title: String, index: Int) -> some View {
         HStack(alignment: .firstTextBaseline) {
             Text(title)
                 .sectionTitle()
+            if let detail = details[title] { Text(detail).font(Self.detailFont).foregroundStyle(.muted).padding(.leading, 6) }
             Spacer(minLength: 12)
             if index == 0, let note {
                 Text(note)
@@ -152,8 +161,8 @@ struct VideoSections<Card: View, Item: Identifiable, Between: View>: View {
 }
 
 extension VideoSections where Between == EmptyView {
-    init(sections: [(title: String, items: [Item])], note: String? = nil, @ViewBuilder card: @escaping (Item) -> Card) {
-        self.init(sections: sections, note: note, card: card) { EmptyView() }
+    init(sections: [(title: String, items: [Item])], note: String? = nil, details: [String: String] = [:], @ViewBuilder card: @escaping (Item) -> Card) {
+        self.init(sections: sections, note: note, details: details, card: card) { EmptyView() }
     }
 }
 
@@ -233,7 +242,10 @@ struct HistoryView: View {
     @State private var confirmClear = false
     @State private var confirmClearToday = false
     @Environment(AppState.self) private var appState
-    #if !os(tvOS)
+    #if os(tvOS)
+    /// The page opens on its newest video, not on Clear History.
+    @FocusState private var isOnVideos: Bool
+    #else
     /// Several picked to go, while that's being asked about.
     @State private var doomed: [HistoryEntry] = []
     /// How many are asked about (still said while the question closes).
@@ -375,9 +387,19 @@ struct HistoryView: View {
     }
     #endif
 
+    #if os(tvOS)
+    /// How long was watched each day, by the day's title.
+    private func timeByDay(_ groups: [HistoryList.Day]) -> [String: String] {
+        Dictionary(groups.compactMap { day in
+            let seconds = day.entries.reduce(0) { $0 + $1.seconds }
+            return seconds < 60 ? nil : (dayTitle(day.day), playlistLength(Int(seconds), more: false))
+        }, uniquingKeysWith: { first, _ in first })
+    }
+    #endif
+
     private func grid(_ groups: [HistoryList.Day]) -> some View {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: Layout.sectionSpacing) {
+                    VStack(alignment: .leading, spacing: Self.gap) {
                         #if os(tvOS)
                         // In the page, not the navigation bar: tvOS floats bar items over the content as
                         // it scrolls. A standard button, focused and drawn by the system.
@@ -390,9 +412,10 @@ struct HistoryView: View {
                         .focusSection()
                         #endif
                         #if os(tvOS)
-                        VideoSections(sections: groups.map { (dayTitle($0.day), $0.entries) }) { record in
+                        VideoSections(sections: groups.map { (dayTitle($0.day), $0.entries) }, details: timeByDay(groups)) { record in
                             card(record)
                         }
+                        .focused($isOnVideos)
                         #else
                         if let week = week(groups) {
                             let day = day(in: week)
@@ -405,9 +428,22 @@ struct HistoryView: View {
                         }
                         #endif
                     }
-                    .padding(.horizontal, Layout.sidePadding).padding(.vertical, Layout.pagePadding)
+                    .padding(.horizontal, Layout.sidePadding)
+                    #if os(tvOS)
+                    // (The button is in line with the page's name, at the other side.)
+                    .padding(.top, -50).padding(.bottom, Layout.pagePadding)
+                    .defaultFocus($isOnVideos, true, priority: .userInitiated)
+                    #else
+                    .padding(.vertical, Layout.pagePadding)
+                    #endif
                 }
     }
+
+    #if os(tvOS)
+    private static let gap: CGFloat = 26
+    #else
+    private static let gap = Layout.sectionSpacing
+    #endif
 
     #if os(iOS)
     /// iPhone: this week's watching, then the days as sections of rows (with the time each was watched),
@@ -997,6 +1033,7 @@ private struct HistoryCard: View {
                 .buttonStyle(.card)
                 .accessibilityLabel(video.spokenName)
                 .speaksMarks(of: video)
+                .lightsRoom(.video(video.id))
                 .contextMenu { menu }
             captions
         }
@@ -1103,6 +1140,8 @@ private struct HistoryCard: View {
                 #if os(iOS)
                 .font(.system(size: 15.5 * wordScale, weight: .semibold))
                 .lineSpacing(2.5)
+                #elseif os(tvOS)
+                .font(.body.weight(.semibold))
                 #else
                 .font(.headline)
                 #endif
@@ -1132,6 +1171,8 @@ private struct HistoryCard: View {
         Text(text)
             #if os(iOS)
             .font(.system(size: 13 * wordScale))
+            #elseif os(tvOS)
+            .font(.caption)
             #else
             .font(.subheadline)
             #endif
@@ -1214,7 +1255,7 @@ struct ChannelView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: Self.headGap) {
                         hero(page)
-                        VStack(alignment: .leading, spacing: 16) {
+                        VStack(alignment: .leading, spacing: Self.listGap) {
                             listHeader
                             if let failedList { failedListNote(failedList) }
                             Group {
@@ -1316,57 +1357,48 @@ struct ChannelView: View {
     }
 
     #if os(tvOS)
-    private static let headGap: CGFloat = 32
-    private let bannerHeight: CGFloat = 320
-    private let avatarSize: CGFloat = 120
+    private static let headGap: CGFloat = 36
+    private static let listGap: CGFloat = 40
+    private let bannerHeight: CGFloat = 780
 
-    /// The banner edge to edge, and who it is and the one thing to do under it.
+    /// Who it is, over its banner, which fades into the page behind the first videos.
     private func hero(_ page: ChannelPage) -> some View {
-        VStack(alignment: .leading, spacing: 20) {
-            banner(page)
-            HStack(alignment: .center, spacing: 18) {
-                AvatarView(url: page.avatar, size: avatarSize)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(page.name).font(.largeTitle.weight(.bold)).lineLimit(2)
-                    Text([page.handle, page.subscriberCount, page.videoCount].compactMap { $0 }.joined(separator: " · "))
-                        .foregroundStyle(.muted)
-                        .lineLimit(2)
+        VStack(alignment: .leading, spacing: 30) {
+            HStack(alignment: .center, spacing: 40) {
+                AvatarView(url: page.avatar, name: page.name, size: 184)
+                    .overlay { Circle().stroke(.white.opacity(0.2), lineWidth: 6).padding(-3) }
+                    .shadow(color: .black.opacity(0.5), radius: 40, y: 20)
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(page.name).tvFont(78, weight: .bold, like: .title2, most: 1.3).tracking(-2).lineLimit(2).minimumScaleFactor(0.7).accessibilityAddTraits(.isHeader)
+                    Text([page.handle, page.subscriberCount, page.videoCount].compactMap { $0 }.joined(separator: " · ")).font(.body).foregroundStyle(.muted).lineLimit(2)
                 }
-                Spacer(minLength: 12)
-                SubscribeButton(channelId: page.id, name: page.name, avatarURL: page.avatar)
             }
-            .padding(.horizontal, Layout.sidePadding)
-            .reachableRow()
             if let description = page.description, !description.isEmpty {
-                Text(description)
-                    .lineLimit(3)
-                    .foregroundStyle(.muted)
-                    .frame(maxWidth: Layout.readableWidth, alignment: .leading)
-                    .padding(.horizontal, Layout.sidePadding)
+                DescriptionText(text: RichText.tidied(description), lines: 2).frame(maxWidth: 1060, alignment: .leading)
             }
         }
+        .padding(.top, 130)
+        .padding(.horizontal, Layout.sidePadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .focusSection()
+        .background(alignment: .top) { banner(page) }
     }
 
-    /// A fixed-size frame with the image as an overlay, so a fill-mode image can't widen the page.
     private func banner(_ page: ChannelPage) -> some View {
         Color.clear
-            .frame(maxWidth: .infinity)
             .frame(height: bannerHeight)
-            .overlay {
-                if let banner = page.banner, let url = URL(string: banner) {
-                    RemoteImage(url: url, maxPixels: 2560) { Rectangle().fill(.quaternary) }
-                } else {
-                    LinearGradient(colors: [.red.opacity(0.35), .clear], startPoint: .topLeading, endPoint: .bottomTrailing)
-                }
-            }
-            .overlay { LinearGradient(colors: [.black.opacity(0.55), .clear, .clear, .black.opacity(0.35)], startPoint: .top, endPoint: .bottom) }
+            .overlay { if let url = page.banner.flatMap(URL.init(string:)) { RemoteImage(url: url, maxPixels: 2560) { Color.clear }.scaledToFill() } }
+            .overlay { LinearGradient(colors: [.black.opacity(0.74), .black.opacity(0)], startPoint: .leading, endPoint: UnitPoint(x: 0.74, y: 0.5)) }
             .clipped()
-            .backgroundExtensionEffect()
+            .mask { LinearGradient(stops: [.init(color: .black, location: 0.3), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom) }
+            .padding(.horizontal, -200)
+            .accessibilityHidden(true)
     }
 
     private var videoList: some View { VideoGrid(videos: videos) { Task { await loadMore() } } }
     #else
     private static let headGap: CGFloat = 22
+    private static let listGap: CGFloat = 16
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
     private var isCompact: Bool { sizeClass == .compact }
@@ -1438,38 +1470,40 @@ struct ChannelView: View {
 
     private var listKey: String { "\(showingShorts)|\(sort.rawValue)" }
 
+    #if os(tvOS)
+    private static let headerGap: CGFloat = 24
+    #else
+    private static let headerGap: CGFloat = 12
+    #endif
+
     /// "Videos" (or a Videos/Shorts switch when Shorts are on), and how they're sorted.
     private var listHeader: some View {
-        HStack(alignment: .center, spacing: 12) {
+        HStack(alignment: .center, spacing: Self.headerGap) {
+            #if os(tvOS)
+            if let page { SubscribeButton(channelId: page.id, name: page.name, avatarURL: page.avatar) }
+            #endif
             if shortsEnabled {
                 #if os(tvOS)
-                Picker("Show", selection: $showingShorts) {
-                    Text("Videos").tag(false)
-                    Text("Shorts").tag(true)
+                ForEach([false, true], id: \.self) { shorts in
+                    Button(shorts ? "Shorts" : "Videos") { showingShorts = shorts }
+                        .buttonStyle(TVActionButtonStyle(fill: showingShorts == shorts ? .white.opacity(0.34) : nil))
+                        .accessibilityAddTraits(showingShorts == shorts ? .isSelected : [])
                 }
-                .pickerStyle(.tabs)
-                .fixedSize()
-                .accessibilityLabel("Videos or Shorts")
                 #else
                 PillTabs([(false, "Videos"), (true, "Shorts")], selection: $showingShorts)
                     .frame(width: 190)
                     .accessibilityLabel("Videos or Shorts")
                 #endif
             } else {
+                #if !os(tvOS)
                 Text("Videos").sectionTitle()
+                #endif
             }
             if isRefreshing || isSwitching {
                 ProgressView().controlSize(.small).transition(.opacity)
                     .accessibilityLabel("Updating")
             }
             Spacer(minLength: 8)
-            #if os(tvOS)
-            Button { Task { await refresh() } } label: {
-                Label("Refresh", systemImage: "arrow.clockwise")
-            }
-            .buttonStyle(TVActionButtonStyle(compact: true))
-            .disabled(isRefreshing)
-            #endif
             Menu {
                 MenuChoices("Sort By", ChannelSort.allCases, selection: $sort) { Label($0.label, systemImage: $0.symbol) }
             } label: {
@@ -1480,6 +1514,11 @@ struct ChannelView: View {
             .menuIndicator(.hidden)
             .accessibilityLabel("Sort by")
             .accessibilityValue(sort.label)
+            #if os(tvOS)
+            Button("Refresh", systemImage: "arrow.clockwise") { Task { await refresh() } }
+                .buttonStyle(TVActionButtonStyle(round: true))
+                .disabled(isRefreshing)
+            #endif
         }
         .reachableRow()
         .onChange(of: sort) { Task { await switchList() } }

@@ -2077,6 +2077,9 @@ final class PlaybackSession {
         self.chapters = chapters.filter { starts.insert($0.start).inserted }
         updateCurrentChapter()
         refreshTVControls()
+        #if os(tvOS)
+        panelChanged?()
+        #endif
     }
 
     /// Stored, not computed from `time`, so views showing it redraw only when the chapter changes.
@@ -2196,6 +2199,26 @@ final class PlaybackSession {
         var closed: () -> Void = {}
     }
     @ObservationIgnored var upNext: UpNext? { didSet { refreshProposal() } }
+    /// Everything that's up next, for the player's panel.
+    var nextVideos: [VideoSummary] = []
+    /// The video as the library keeps it, for Like and Watch Later in the player's bar.
+    @ObservationIgnored var saved: VideoSummary? { didSet { if saved?.id != oldValue?.id || saved?.title != oldValue?.title { refreshTVControls() } } }
+    /// The panel's tabs may be others now (its chapters have come).
+    @ObservationIgnored var panelChanged: (() -> Void)?
+
+    /// Chosen in the panel, which closes.
+    func playFromPanel(_ video: VideoSummary) {
+        chose()
+        (controller as? TVPlayerController)?.closePanel()
+        upNext?.play(video)
+    }
+
+    func jumpFromPanel(to chapter: Chapter) {
+        chose()
+        (controller as? TVPlayerController)?.closePanel()
+        jump(to: chapter)
+    }
+
     /// Autoplay was switched in the player's bar (the page works out what's next again).
     @ObservationIgnored var autoplayChanged: (() -> Void)?
     /// Cancel was chosen on the proposal: this video plays to its end and stops there.
@@ -2256,7 +2279,7 @@ final class PlaybackSession {
         refreshProposal()
     }
 
-    /// Quality and chapter menus live in the player's transport bar; "Undo Skip" is a contextual action.
+    /// Like, Watch Later, quality and the rest are in the player's bar. "Undo Skip" is a contextual action.
     func attach(_ controller: AVPlayerViewController) {
         self.controller = controller
         controller.speeds = Self.speeds
@@ -2278,6 +2301,26 @@ final class PlaybackSession {
             items.append(UIAction(title: "Forward", subtitle: "The video you went back from", image: UIImage(systemName: "chevron.forward"),
                                   attributes: stepForward == nil ? .disabled : []) { [weak self] _ in self?.stepForward?() })
         }
+        if let saved {
+            let isLiked = context.isLiked(saved.id), isLater = context.contains(saved.id, in: Playlist.watchLaterId)
+            items.append(UIAction(title: isLiked ? "Unlike" : "Like", image: UIImage(systemName: isLiked ? "hand.thumbsup.fill" : "hand.thumbsup"), state: isLiked ? .on : .off) { [weak self] _ in
+                self?.context.toggleLike(saved)
+                self?.refreshTVControls()
+            })
+            items.append(UIAction(title: isLater ? "Remove from Watch Later" : "Watch Later", image: UIImage(systemName: isLater ? "clock.badge.checkmark.fill" : "clock"),
+                                  state: isLater ? .on : .off) { [weak self] _ in
+                self?.context.toggleWatchLater(saved)
+                self?.refreshTVControls()
+            })
+            if let channelId = saved.channelId {
+                let follows = context.subscription(for: channelId) != nil
+                items.append(UIAction(title: follows ? "Unsubscribe" : "Subscribe", subtitle: saved.author, image: UIImage(systemName: follows ? "checkmark" : "plus"),
+                                      state: follows ? .on : .off) { [weak self] _ in
+                    self?.context.toggleSubscription(channelId: channelId, name: saved.author ?? "", avatarURL: ChannelAvatars.shared.known[channelId])
+                    self?.refreshTVControls()
+                })
+            }
+        }
         let auto = UIAction(title: "Auto", subtitle: autoNote.map { $0.prefix(1).uppercased() + $0.dropFirst() },
                             state: !isAudioOnly && qualityCap == 0 ? .on : .off) { [weak self] _ in self?.chose(); self?.setQualityCap(0) }
         let audioOnly = UIAction(title: "Audio Only", image: UIImage(systemName: "headphones"),
@@ -2289,14 +2332,7 @@ final class PlaybackSession {
             }
         } + [audioOnly]
         items.append(UIMenu(title: "Quality", image: UIImage(systemName: "sparkles.tv"), options: .singleSelection, children: qualityActions))
-        if !chapters.isEmpty {
-            let current = currentChapter
-            let chapterActions = chapters.map { chapter in
-                UIAction(title: chapter.title, subtitle: formatDuration(Int(chapter.start)),
-                         state: chapter == current ? .on : .off) { [weak self] _ in self?.chose(); self?.jump(to: chapter) }
-            }
-            items.append(UIMenu(title: "Chapters", image: UIImage(systemName: "list.bullet"), children: chapterActions))
-        }
+        // (Chapters have a tab of their own in the panel: see `TVPlayerPanel`.)
         let timer = SleepTimer.shared
         // (The menu ticks its own choice: the bar isn't rebuilt under the open menu, which closed it and
         // left Back to leave the video. The time left is the ring in the corner.)

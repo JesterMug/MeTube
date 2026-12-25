@@ -17,6 +17,20 @@ struct WatchTabBar: View {
     }
 }
 
+extension View {
+    /// In a bar, whose height is fixed: its words grow only as far as they fit, as in the system's own bars.
+    func barTextSize() -> some View { dynamicTypeSize(...DynamicTypeSize.xxLarge) }
+
+    /// And held down, with larger text, it's shown large in the middle of the screen.
+    @ViewBuilder func largeOnHold(_ name: String) -> some View {
+        #if os(iOS)
+        accessibilityShowsLargeContentViewer { Text(name) }
+        #else
+        self
+        #endif
+    }
+}
+
 /// A few names, the one chosen marked by a shape that slides between them.
 struct PillTabs<Value: Hashable>: View {
     let choices: [(value: Value, name: String)]
@@ -47,8 +61,10 @@ struct PillTabs<Value: Hashable>: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(isChosen ? .isSelected : [])
+                .largeOnHold(name)
             }
         }
+        .barTextSize()
         .padding(3)
         .background(.fill.quaternary, in: .capsule)
         .feels(.tick, trigger: selection)
@@ -131,15 +147,17 @@ struct WatchActions: View {
     var body: some View {
         HStack(spacing: 0) {
             LikeButton(video: video, style: .symbol).modifier(ActionPlace(fills: fills, height: height, hasCount: dislikes != nil))
-            if let dislikes {
+            // (There from the start, with its number once that's known.)
+            if showDislikes {
                 HStack(spacing: 6) {
                     Image(systemName: "hand.thumbsdown")
-                    Text(compactCount(dislikes)).font(.subheadline.weight(.semibold).monospacedDigit())
+                    if let dislikes { Text(compactCount(dislikes)).font(.subheadline.weight(.semibold).monospacedDigit()) }
                 }
                 .foregroundStyle(.muted)
-                .modifier(ActionPlace(fills: fills, height: height, hasCount: true))
+                .modifier(ActionPlace(fills: fills, height: height, hasCount: dislikes != nil))
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(compactCount(dislikes)) dislikes")
+                .accessibilityLabel(dislikes.map { "\(compactCount($0)) dislikes" } ?? "")
+                .accessibilityHidden(dislikes == nil)
                 .help("Dislikes, estimated by Return YouTube Dislike")
                 .transition(.opacity)
             }
@@ -165,6 +183,7 @@ struct WatchActions: View {
                 .buttonStyle(.plain)
                 .help("Playlists, downloads, SharePlay and more")
         }
+        .barTextSize()
         .padding(.horizontal, 4)
         .frame(height: height)
         .glassEffect(.regular, in: .capsule)

@@ -8,6 +8,8 @@ import SwiftUI
 @MainActor protocol VideoTransport: AnyObject {
     var videoId: String { get }
     var isPlaying: Bool { get }
+    /// Playing, or about to once it's where it's going.
+    var isPlayingOn: Bool { get }
     var playSymbol: String { get }
     var playLabel: String { get }
     var currentPosition: Double { get }
@@ -22,6 +24,10 @@ import SwiftUI
     func move(to seconds: Double)
     func setSpeed(_ speed: Double)
     func toggleMute()
+}
+
+extension VideoTransport {
+    var isPlayingOn: Bool { isPlaying }
 }
 
 extension PlaybackSession: VideoTransport {
@@ -166,6 +172,15 @@ final class NowPlaying {
         guard let video = forwardVideos.popLast() else { return nil }
         remember(current, onBack: true, leaving: video)
         return video
+    }
+
+    /// Whether a page's own Back (and Forward) goes to another video than the one it shows (`current`):
+    /// `played` are the videos it has shown.
+    func stepsBack(onPageOf played: Set<String>, from current: String) -> Bool {
+        backVideos.last.map { $0.id != current && played.contains($0.id) } ?? false
+    }
+    func stepsForward(onPageOf played: Set<String>, from current: String) -> Bool {
+        forwardVideos.last.map { $0.id != current && played.contains($0.id) } ?? false
     }
 
     /// Puts `video` last on Back's list (or Forward's), each video once on either list and never the
@@ -372,7 +387,7 @@ final class NowPlaying {
             MPMediaItemPropertyTitle: model.title,
             MPMediaItemPropertyArtist: model.author,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: session.currentPosition,
-            MPNowPlayingInfoPropertyPlaybackRate: session.isPlaying ? session.speed : 0.0,
+            MPNowPlayingInfoPropertyPlaybackRate: session.isPlayingOn ? session.speed : 0.0,
             MPNowPlayingInfoPropertyDefaultPlaybackRate: session.speed,
             MPNowPlayingInfoPropertyMediaType: (session.isAudioOnly ? MPNowPlayingInfoMediaType.audio : .video).rawValue,
             MPNowPlayingInfoPropertyIsLiveStream: session.isLive,
@@ -380,7 +395,7 @@ final class NowPlaying {
         if let duration = session.duration, !session.isLive { info[MPMediaItemPropertyPlaybackDuration] = duration }
         if artworkFor == model.summary.id, let artwork { info[MPMediaItemPropertyArtwork] = artwork }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
-        MPNowPlayingInfoCenter.default().playbackState = session.isPlaying ? .playing : .paused
+        MPNowPlayingInfoCenter.default().playbackState = session.isPlayingOn ? .playing : .paused
         loadArtwork(for: model.summary.id)
     }
 

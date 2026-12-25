@@ -475,6 +475,8 @@ enum DemoSample {
         guard isOn else { return nil }
         let id = args["id"] as? String ?? "sample"
         switch function {
+        case "video" where id.hasPrefix("gone"):
+            throw YouTubeEngine.EngineError.js("This video is private.")
         case "video":
             return try JSONSerialization.data(withJSONObject: [
                 "id": id, "title": "Sample \(id)", "author": "Sample Channel", "channelId": "UCsample", "description": "0:00 Opening",

@@ -2139,6 +2139,55 @@ extension EngineCheck {
                 aloneQueue.opening("alone1")
                 expect("audio only: a video from elsewhere isn't one of the playlist's", [aloneQueue.isInList("alone2"), aloneQueue.isInList("elsewhere")], [true, false])
 
+                // Up Next, dragged: a video lands just before the one it's dropped on, wherever it came from.
+                let dragged = ["A", "B", "C", "D"].map { VideoSummary(id: $0, title: $0, author: nil, channelId: nil, duration: nil, thumbnail: nil, views: nil, published: nil) }
+                @MainActor func afterDrop(_ id: String, on target: String) -> String {
+                    let queue = PlayQueue()
+                    queue.dropInUpNext(id, on: target, playing: "now", shown: dragged)
+                    return queue.upNext(for: "now", lineup: dragged).map(\.id).joined()
+                }
+                let drops: [String] = [afterDrop("A", on: "C"), afterDrop("D", on: "B"), afterDrop("A", on: "B"), afterDrop("B", on: "B")]
+                expect("up next: dragged down or up, it lands where the line shows", drops, ["BACD", "ADBC", "ABCD", "ABCD"])
+
+                // Downloads played as a list aren't one of the library's playlists.
+                let offlineQueue = PlayQueue()
+                offlineQueue.play(list: "downloads.music", name: "Downloaded Music", videos: dragged)
+                offlineQueue.followLibrary { _ in ("Playlist", []) }
+                expect("downloads played as a list: something saved to the library leaves the list alone", [offlineQueue.list?.name ?? "-", "\(offlineQueue.list?.videos.count ?? 0)"], ["Downloaded Music", "4"])
+                offlineQueue.play(list: "p", name: "Mix", videos: dragged)
+                offlineQueue.followLibrary { _ in ("Playlist", []) }
+                expect("a playlist deleted while it plays: the list ends", offlineQueue.list == nil, true)
+
+                // Back on a video's page goes through the videos played on that page, not ones from before it.
+                let sitting = NowPlaying()
+                sitting.played(from: dragged[0], to: dragged[1])
+                expect("back: a page only goes back through its own videos", "\(sitting.stepsBack(onPageOf: ["A", "B"], from: "B")) \(sitting.stepsBack(onPageOf: ["C"], from: "C")) \(sitting.stepsBack(onPageOf: ["A"], from: "A"))", "true false false")
+                _ = sitting.takeBack(from: dragged[1])
+                expect("forward: the same", "\(sitting.stepsForward(onPageOf: ["A", "B"], from: "A")) \(sitting.stepsForward(onPageOf: ["C"], from: "C")) \(sitting.stepsForward(onPageOf: ["B"], from: "B"))", "true false false")
+
+                // A viewing from the start again skips what the first one did, except what was asked for back.
+                var dealt = SponsorBlock.Dealt()
+                dealt.add("ad"); dealt.add("intro"); dealt.keep("intro")
+                dealt.startAgain()
+                expect("sponsors: skipped again on a replay, unless undone", [dealt.contains("ad"), dealt.contains("intro")], [false, true])
+
+                #if os(macOS)
+                // The Mac's sidebar and pages.
+                let clip = Route.video(dragged[0])
+                let overHome = WindowHistory.Place(selection: .feed, path: [clip])
+                let homeAgain: WindowHistory.Place = WindowHistory.choosing(.feed, from: overHome)
+                expect("mac: the page you're under, chosen again, is gone back to", homeAgain.path.count, 0)
+                let atWatchLater = WindowHistory.Place(selection: .watchLater, path: [])
+                let itself: WindowHistory.Place = WindowHistory.opening(Route.playlist(Playlist.watchLaterId), from: atWatchLater)
+                let another: WindowHistory.Place = WindowHistory.opening(clip, from: atWatchLater)
+                expect("mac: a playlist already showing isn't opened over itself", itself.path.count, 0)
+                expect("mac: a video is opened over it", another.path.count, 1)
+                expect("mac: Return on several plays the first as they're listed", PlaylistView.firstPicked(["C", "B", "D"], in: ["A", "B", "C", "D"]) ?? "-", "B")
+                #endif
+                let totals: [Int] = [3600, 60, 5400, 30]
+                let sharedLengths: [String] = totals.map { SharedPlaylistView.length($0) }
+                expect("shared playlists: lengths read as other playlists' do", sharedLengths, ["1 hr", "1 min", "1 hr 30 min", "1 min"])
+
                 // Subtitles for Apple TV's player.
                 let awkward = HLSSource.webVTT([HLSSource.Cue(start: 1000, end: 2000, text: "I <3 you & me\n\nstill"), HLSSource.Cue(start: 3000, end: 4000, text: " \n ")])
                 expect("subtitles: signs kept, and no empty line to end a cue early", awkward, "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nI &lt;3 you &amp; me\nstill\n\n")

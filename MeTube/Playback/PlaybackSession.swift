@@ -149,7 +149,7 @@ final class PlaybackSession {
     /// Played (or moved by hand) here since its place was last saved.
     @ObservationIgnored private var movedSinceSave = false
     @ObservationIgnored private var importObserver: NSObjectProtocol?
-    @ObservationIgnored private var skipped: Set<String> = []
+    @ObservationIgnored private var dealtWith = SponsorBlock.Dealt()
     @ObservationIgnored private var clearSkipTask: Task<Void, Never>?
     #if !os(tvOS)
     /// Set by the on-screen player so keyboard shortcuts and menu commands reach it.
@@ -366,7 +366,7 @@ final class PlaybackSession {
                 guard let self, !self.isStopped, !self.hasEnded else { return }
                 // (One that never ran says nothing: what was wanted of it still is. And the player can have
                 // stopped without word of it having come here yet.)
-                if self.hasRun { self.wasPlayingAtTrouble = self.isPlaying || self.wasJustPlaying || (self.isScrubbing && self.resumeAfterScrub) }
+                if self.hasRun { self.wasPlayingAtTrouble = self.isPlaying || self.wasJustPlaying || self.playsOnArrival || (self.isScrubbing && self.resumeAfterScrub) }
                 self.onStreamFailed?(trouble)
             }
             watch.onWaiting = { [weak self] waiting in
@@ -410,9 +410,9 @@ final class PlaybackSession {
     var currentPosition: Double {
         // On its way somewhere: that's where it is. Asked for its time meanwhile, the player answers only once
         // it's there, and the whole app waits (with Bluetooth headphones, a third of a second for each seek).
-        if isArriving, let arriving { return arriving }
+        if isMoving || isArriving, let arriving { return arriving }
         // (The same as it starts playing again there.)
-        if let arriving, Date.now.timeIntervalSince(arrived) < 0.4 { return arriving }
+        if let arriving, arrived != .distantFuture, Date.now.timeIntervalSince(arrived) < 0.4 { return arriving }
         let t = player.currentTime().seconds
         return t.isFinite ? t : recordedPosition
     }
@@ -423,12 +423,15 @@ final class PlaybackSession {
     @ObservationIgnored private var arrived = Date.distantFuture
     private var isArriving: Bool { arriving != nil && arrived == .distantFuture && Date.now.timeIntervalSince(leftFor) < 3 }
     @ObservationIgnored private var moves = 0
+    /// The player has a seek under way and hasn't said it's there, however long that takes (`isArriving` stops
+    /// counting after a moment, so the bar isn't held for good): it isn't asked for its time, or to play.
+    @ObservationIgnored private var isMoving = false
 
     /// Pauses, noting where: asked for its time straight afterwards, the player answers only once the sound
     /// output has stopped, and the app waits.
     private func pausePlayer() {
         // (On its way somewhere, that's already noted.)
-        if !isArriving, player.rate != 0, player.currentItem?.status == .readyToPlay {
+        if !isMoving, !isArriving, player.rate != 0, player.currentItem?.status == .readyToPlay {
             let now = player.currentTime().seconds
             if now.isFinite { arriving = now; arrived = .now }
         }
@@ -442,12 +445,19 @@ final class PlaybackSession {
         arriving = seconds
         leftFor = .now
         arrived = .distantFuture
-        player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: tolerance, toleranceAfter: tolerance) { [weak self] _ in
+        // (Not ready, it may never say.)
+        isMoving = player.currentItem?.status == .readyToPlay
+        player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: tolerance, toleranceAfter: tolerance) { [weak self] done in
             Task { @MainActor in
                 guard let self else { return }
                 let latest = self.moves == move
-                if latest { self.arrived = .now }
+                #if DEBUG
+                if DemoLaunch.timelineTest != nil { print("seek \(move) to \(Int(seconds)): \(done) after \(Int(Date.now.timeIntervalSince(self.leftFor) * 1000)) ms, latest \(latest), plays \(self.playsOnArrival), scrubbing \(self.isScrubbing), rate \(self.player.rate), waits \(self.player.reasonForWaitingToPlay?.rawValue ?? "-")") }
+                #endif
+                if latest { self.arrived = .now; self.isMoving = false }
                 then?(latest)
+                // (Held by the bar still, or on to somewhere else by now: not yet.)
+                if self.moves == move, !self.isScrubbing { self.playOnArrival() }
             }
         }
     }
@@ -522,6 +532,8 @@ final class PlaybackSession {
         isPausedByHand = false
         wasPlayingAtTrouble = true
         activate()
+        // (On its way somewhere: asked to play now, the player holds the app up until it's there.)
+        if isMoving { playsOnArrival = true; watchForSlowArrival(); return }
         player.play()
     }
 
@@ -530,6 +542,7 @@ final class PlaybackSession {
         // goes to the start without a report.)
         takingUp = nil
         lastTime = 0
+        dealtWith.startAgain()
         guard player.currentItem?.status == .readyToPlay else {
             player.seek(to: .zero)
             hasEnded = false
@@ -560,20 +573,28 @@ final class PlaybackSession {
     }
 
     func togglePlayPause() {
-        if hasEnded { replay() } else if player.rate == 0 { resume() } else { pause() }
+        if hasEnded { replay() } else if player.rate == 0, !playsOnArrival { resume() } else { pause() }
     }
 
+    /// Playing, or about to once it's where it's going.
+    var isPlayingOn: Bool { isPlaying || playsOnArrival }
+    /// Asked to play, and playing once it's there.
+    var isAboutToPlay: Bool { playsOnArrival }
+
     /// What the play/pause button shows and says.
-    var playSymbol: String { hasEnded ? "arrow.counterclockwise" : isPlaying ? "pause.fill" : "play.fill" }
-    var playLabel: String { hasEnded ? "Replay" : isPlaying ? "Pause" : "Play" }
+    var playSymbol: String { hasEnded ? "arrow.counterclockwise" : isPlayingOn ? "pause.fill" : "play.fill" }
+    var playLabel: String { hasEnded ? "Replay" : isPlayingOn ? "Pause" : "Play" }
 
     func pause() {
         endSoundBridge(playing: false)
+        let wasOnItsWay = playsOnArrival
         playsOnArrival = false
         savePosition(place, force: true)
         pausePlayer()
         isPausedByHand = true
         updateStayAwake()
+        // (Its player was stopped already, and says nothing.)
+        if wasOnItsWay { isBuffering = false; onStateChange?() }
     }
 
     /// Paused, rather than stopped by a stream that failed: one fetched again meanwhile stays paused.
@@ -624,14 +645,43 @@ final class PlaybackSession {
             return
         }
         playsOnArrival = true
-        move(to: clamped, tolerance: tolerance) { [weak self] latest in
-            guard let self, latest, self.playsOnArrival, !self.isStopped else { return }
-            self.playsOnArrival = false
-            self.player.play()
-        }
+        move(to: clamped, tolerance: tolerance)
+        watchForSlowArrival()
     }
     /// Moving, and to play on once there: not if it's paused, or left, on the way.
-    @ObservationIgnored private var playsOnArrival = false
+    private var playsOnArrival = false
+
+    private func playOnArrival() {
+        guard playsOnArrival, !isStopped else { return }
+        playsOnArrival = false
+        if isBuffering { isBuffering = false }
+        player.play()
+    }
+
+    /// A place that takes a while to come (it isn't loaded yet): the spinner shows, and then it's asked to play
+    /// all the same. Left paused, the player can wait for a far part of a stream for a long time, and one
+    /// asked to play fetches it at once. (By then the sound has long been stopped, so asking holds nothing up.)
+    private func watchForSlowArrival() {
+        let move = moves
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(0.4))
+            guard let self, self.moves == move, self.playsOnArrival, !self.isStopped else { return }
+            if !self.isBuffering { self.isBuffering = true }
+            try? await Task.sleep(for: .seconds(0.6))
+            guard self.moves == move, self.playsOnArrival, !self.isStopped, !self.isScrubbing else { return }
+            self.playsOnArrival = false
+            #if DEBUG
+            let asked = Date.now
+            #endif
+            self.player.play()
+            // (Asked to play, it drops the seek and goes there by itself: nothing waits on that any longer.)
+            self.isMoving = false
+            self.arrived = .now
+            #if DEBUG
+            if DemoLaunch.timelineTest != nil { print("slow to come: asked to play, which took \(Int(Date.now.timeIntervalSince(asked) * 1000)) ms") }
+            #endif
+        }
+    }
 
     /// Chosen by hand: a part someone wanted.
     func jump(to chapter: Chapter) {
@@ -1429,6 +1479,7 @@ final class PlaybackSession {
         observe(item)
         player.replaceCurrentItem(with: item)
         arriving = nil
+        isMoving = false
         hasRun = false
         countedBytes = 0
         applyBuffer()
@@ -1656,6 +1707,7 @@ final class PlaybackSession {
             return
         }
         if loops {
+            dealtWith.startAgain()
             player.seek(to: .zero)
             player.play()
         } else {
@@ -1824,6 +1876,13 @@ final class PlaybackSession {
         await check("drag, then the bar taken again", plays: true, near: 150) { await drag(to: 80); await drag(to: 150) }
         await check("drag, taken over", plays: true, near: 154) { beginScrub(); scrub(to: 20); cancelScrub() }
         await check("click, then pause", plays: false, near: 30) { jump(to: 30); pause() }
+        // Space while it's still on its way: it was playing, so it's asked to pause.
+        await check("drag, then Space at once", plays: false, near: 45) {
+            await drag(to: 45)
+            print("timeline: \(playLabel == "Pause" ? "✓" : "✗") on its way: the button says \(playLabel)")
+            togglePlayPause()
+        }
+        await check("drag, then Space twice", plays: true, near: 90) { await drag(to: 90); togglePlayPause(); togglePlayPause() }
         #if !os(tvOS)
         player.play()
         let floated = await pictureHostIfMade?.togglePictureInPicture()
@@ -1842,9 +1901,68 @@ final class PlaybackSession {
 
     /// `--demo-timeline <click|drag>`: six presses on the bar, three seconds apart, as the mouse makes them
     /// (with `--hang-log --hang-least 0.03`: how long each holds the app up).
+    #if os(macOS)
+    private static var testingPages = false
+    #endif
     private func testTimeline(_ way: String) async {
         try? await Task.sleep(for: .seconds(8))
         if way == "mixed" { await testMixedPresses(); return }
+        #if os(macOS)
+        // Another video opened that can't play, then back.
+        if way == "gone" {
+            guard !Self.testingPages else { return }  // (the videos it opens don't start it again)
+            Self.testingPages = true
+            player.play()
+            try? await Task.sleep(for: .seconds(1))
+            DeepLinkRouter.shared.open(.video(id: "gone0000000", title: "Gone"))
+            try? await Task.sleep(for: .seconds(5))
+            print("timeline: \(player.rate == 0 && !isStopped ? "✓" : "✗") under a video that can't play, the one before is quiet")
+            WindowHistory.current?.go(-1)
+            try? await Task.sleep(for: .seconds(2))
+            print("timeline: \(player.rate != 0 && !isStopped ? "✓" : "✗") gone back to, it carries on")
+            // A page opened over the one that can't play, and closed: still quiet.
+            DeepLinkRouter.shared.open(.video(id: "gone0000001", title: "Gone"))
+            try? await Task.sleep(for: .seconds(3))
+            DeepLinkRouter.shared.open(.channel(id: "UCsample", name: "Sample"))
+            try? await Task.sleep(for: .seconds(2))
+            print("timeline: \(player.rate != 0 ? "✓" : "✗") a page opened over that: it plays on, in the mini player")
+            WindowHistory.current?.go(-1)
+            try? await Task.sleep(for: .seconds(2))
+            print("timeline: \(player.rate == 0 && !isStopped ? "✓" : "✗") and closed: quiet again")
+            WindowHistory.current?.go(-1)
+            try? await Task.sleep(for: .seconds(2))
+            // Next, then Home, then another video: Back is Home, not the video before.
+            NowPlaying.shared.playNext()
+            try? await Task.sleep(for: .seconds(4))
+            DeepLinkRouter.shared.open(.home)
+            try? await Task.sleep(for: .seconds(1))
+            print("timeline: \(WindowHistory.current?.front == nil ? "✓" : "✗") Home, asked for with a video open over it")
+            DeepLinkRouter.shared.open(.video(id: "sample0000x", title: "Another"))
+            try? await Task.sleep(for: .seconds(4))
+            WindowHistory.current?.go(-1)
+            try? await Task.sleep(for: .seconds(2))
+            print("timeline: \(WindowHistory.current?.front == nil ? "✓" : "✗") Back from a video opened on Home is Home")
+            DeepLinkRouter.shared.open(.video(id: videoId, title: "The first again"))
+            try? await Task.sleep(for: .seconds(4))
+            WindowHistory.current?.go(-1)
+            try? await Task.sleep(for: .seconds(2))
+            print("timeline: \(WindowHistory.current?.front == nil ? "✓" : "✗") and from the first one, opened again")
+            DeepLinkRouter.shared.open(.search(""))
+            try? await Task.sleep(for: .seconds(1.5))
+            print("timeline: \(WindowHistory.current?.front == .search("") ? "✓" : "✗") Search, asked for, opens Search")
+            print("timeline: \(WindowControl.isTyping ? "✓" : "✗") and it's ready to type in")
+            DeepLinkRouter.shared.open(.video(id: "sample0000y", title: "From Search"))
+            try? await Task.sleep(for: .seconds(4))
+            print("timeline: \(!WindowControl.isTyping && WindowControl.keysTakenFor == "sample0000y" ? "✓" : "✗") a video opened from there has the keys (\(WindowControl.keysTakenFor ?? "nobody"), typing \(WindowControl.isTyping))")
+            AppState.front?.showPalette = true
+            try? await Task.sleep(for: .seconds(1.5))
+            AppState.front?.showPalette = false
+            DeepLinkRouter.shared.open(.video(id: "sample0000z", title: "From Go To"))
+            try? await Task.sleep(for: .seconds(4))
+            print("timeline: \(WindowControl.keysTakenFor == "sample0000z" ? "✓" : "✗") a video opened from Go To has the keys")
+            return
+        }
+        #endif
         for round in 1...6 {
             guard let length = duration, !isStopped else { return }
             let to = length * (round.isMultiple(of: 2) ? 0.2 : 0.6) + Double(round)
@@ -1986,15 +2104,17 @@ final class PlaybackSession {
         skipSegments = segments
         // Starting inside a segment because of resume: treat it as already decided.
         let resumedAt = recordedPosition
-        for segment in segments where resumedAt > segment.start && resumedAt < segment.end { skipped.insert(segment.id) }
+        for segment in segments where resumedAt > segment.start && resumedAt < segment.end { dealtWith.add(segment.id) }
     }
 
     private func skipSponsorSegmentIfNeeded(at seconds: Double) {
         // Not in SharePlay: every device would seek on its own and fight over the group's position.
         guard player.rate != 0, !followsGroup,
-              let segment = skipSegments.first(where: { !skipped.contains($0.id) && seconds >= $0.start && seconds < $0.end - 0.5 })
+              let segment = skipSegments.first(where: { !dealtWith.contains($0.id) && seconds >= $0.start && seconds < $0.end - 0.5 }),
+              // (Turned off since this video opened.)
+              PlaybackPreferences.skippedCategories.contains(segment.category)
         else { return }
-        skipped.insert(segment.id)
+        dealtWith.add(segment.id)
         watchTime.skipped(segment.end - seconds)
         seek(to: segment.end)
         lastSkip = segment
@@ -2030,6 +2150,7 @@ final class PlaybackSession {
     func undoSkip() {
         guard let segment = lastSkip else { return }
         lastSkip = nil
+        dealtWith.keep(segment.id)
         watchTime.skipped(-(segment.end - segment.start))
         seek(to: segment.start)
         refreshTVControls()

@@ -104,6 +104,10 @@ struct PlaylistView: View {
     @State private var tableSetting = Self.showsTableSetting
     private static let showsTableSetting = WatchedSetting("playlist.showsTable", default: true)
     private var showsTable: Bool { tableSetting.value }
+    /// Videos picked to go, while that's being asked.
+    @State private var doomed: [String] = []
+    /// How many (still said as the question closes).
+    @State private var doomedCount = 0
     @State private var tableSelection: Set<String> = []
     @State private var sortOrder: [KeyPathComparator<PlaylistRow>] = []
     /// The table's rows, built when what they show changes (the list, lengths, progress, the search,
@@ -569,11 +573,17 @@ struct PlaylistView: View {
             .contextMenu(forSelectionType: String.self) { ids in
                 tableMenu(for: ids)
             } primaryAction: { ids in
-                if let id = ids.first, let item = items.first(where: { $0.videoId == id }) {
+                if let id = Self.firstPicked(ids, in: rows.map(\.id)), let item = items.first(where: { $0.videoId == id }) {
                     DeepLinkRouter.shared.open(.video(id: item.videoId, title: item.title))
                 }
             }
-            .onDeleteCommand(perform: isLiked ? nil : { removeSelected() })
+            .onDeleteCommand(perform: isLiked ? nil : { askToRemove(items.filter { tableSelection.contains($0.videoId) }) })
+            .confirmationDialog("Remove \(videoCount(doomedCount)) from “\(pageTitle)”?",
+                                isPresented: Binding(get: { !doomed.isEmpty }, set: { if !$0 { doomed = [] } }), titleVisibility: .visible) {
+                Button("Remove \(doomedCount)", role: .destructive) { removeDoomed() }
+            } message: {
+                Text("They're removed from this playlist on all your devices.")
+            }
             .overlay {
                 if rows.isEmpty { ContentUnavailableView.search(text: query) }
             }
@@ -632,7 +642,6 @@ struct PlaylistView: View {
                 Divider()
                 Button("Move to Top", systemImage: "arrow.up.to.line") { moveToTop(chosen) }
                     .disabled(items.first?.videoId == item.videoId)
-                Button("Remove from \(pageTitle)", systemImage: "minus.circle") { remove(chosen) }
             }
         } else if !chosen.isEmpty {
             // Next and the queue only mean something while a video is playing or paused.
@@ -647,7 +656,7 @@ struct PlaylistView: View {
             if !isLiked {
                 Divider()
                 Button("Move to Top", systemImage: "arrow.up.to.line") { moveToTop(chosen) }
-                Button("Remove \(chosen.count) Videos", systemImage: "minus.circle") { remove(chosen) }
+                Button("Remove \(chosen.count) Videos…", systemImage: "minus.circle", role: .destructive) { askToRemove(chosen) }
             }
         }
     }
@@ -707,8 +716,21 @@ struct PlaylistView: View {
         tableSelection = Set(moving.map(\.videoId))
     }
 
-    private func removeSelected() {
-        remove(items.filter { tableSelection.contains($0.videoId) })
+    /// Return on several rows plays the first of them, as they're listed.
+    static func firstPicked(_ ids: Set<String>, in shown: [String]) -> String? { shown.first { ids.contains($0) } }
+
+    /// One goes at once. Several are asked about first, as in History.
+    private func askToRemove(_ chosen: [PlaylistItem]) {
+        if chosen.count > 1 { doomedCount = chosen.count; doomed = chosen.map(\.videoId) } else { remove(chosen) }
+    }
+
+    private func removeDoomed() {
+        let ids = Set(doomed)
+        doomed = []
+        let chosen = items.filter { ids.contains($0.videoId) }
+        guard !chosen.isEmpty else { return }
+        remove(chosen)
+        appState.announce("\(videoCount(chosen.count)) Removed")
     }
 
     private func remove(_ chosen: [PlaylistItem]) {

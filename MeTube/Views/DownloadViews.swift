@@ -372,7 +372,7 @@ struct DownloadsView: View {
     /// Plays this page's downloads from the top, or shuffled, one after another.
     private func play(shuffled: Bool) {
         let ready = pageItems.filter { $0.state == .finished }.map(\.summary)
-        let id = music == true ? "downloads.music" : "downloads.videos"
+        let id = PlayQueue.downloadsPrefix + (music == true ? "music" : "videos")
         guard let first = PlayQueue.shared.play(list: id, name: music == true ? "Downloaded Music" : "Downloaded Videos",
                                                 videos: ready, shuffled: shuffled) else { return }
         DeepLinkRouter.shared.open(.video(id: first.id, title: first.title))

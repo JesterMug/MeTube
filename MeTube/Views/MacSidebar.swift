@@ -384,10 +384,35 @@ final class WindowHistory {
         let path: [Route]
     }
 
+    /// Where choosing a sidebar page, or opening a page, leads from here.
+    static func choosing(_ tab: AppTab, from here: Place) -> Place {
+        Place(selection: tab, path: [])
+    }
+    /// (A page that's the sidebar's own choice already is gone back to, not opened over itself.)
+    static func opening(_ route: Route, from here: Place) -> Place {
+        if here.selection == sidebarPage(of: route) { return Place(selection: here.selection, path: []) }
+        return Place(selection: here.selection, path: here.path + [route])
+    }
+    private static func sidebarPage(of route: Route) -> AppTab? {
+        switch route {
+        case .playlist(Playlist.watchLaterId): .watchLater
+        case .playlist(Playlist.likedId): .liked
+        case .playlist(let id): .playlist(id)
+        case .sharedPlaylist(let id): .sharedPlaylist(id)
+        case .channel(let id, _): .channel(id)
+        case .history: .history
+        case .downloads: .downloads
+        case .recap: .recap
+        default: nil
+        }
+    }
+
     private(set) var places: [Place] = []
     private(set) var index = -1
     /// Going Back or Forward: what that changes isn't a new place (and keeps its pages).
     @ObservationIgnored private(set) var isRevisiting = false
+    /// The page just gone Back or Forward to, until the next one opened: a playlist's player there carries on.
+    @ObservationIgnored private(set) var returningTo: Route?
     /// Shows a place (set by the window).
     @ObservationIgnored var apply: (Place) -> Void = { _ in }
     @ObservationIgnored private var noting: Task<Void, Never>?
@@ -434,6 +459,7 @@ final class WindowHistory {
             guard !Task.isCancelled, !self.isRevisiting else { return }
             let place = current()
             if self.places.indices.contains(self.index), self.places[self.index] == place { return }
+            self.returningTo = nil
             self.places = Array(self.places.prefix(self.index + 1).suffix(99)) + [place]
             self.index = self.places.count - 1
         }
@@ -447,6 +473,7 @@ final class WindowHistory {
         guard places.indices.contains(target) else { return }
         noting?.cancel()
         isRevisiting = true
+        returningTo = places[target].path.last
         index = target
         apply(places[target])
         Task { @MainActor in

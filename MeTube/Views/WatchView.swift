@@ -18,6 +18,17 @@ final class WatchModel {
     var wasPlayingWhenHidden = false
 
     init(summary: VideoSummary) { self.summary = summary }
+    #if !os(tvOS)
+    /// The video that was playing when this one couldn't, paused while the page says so.
+    @ObservationIgnored fileprivate weak var silenced: WatchModel?
+
+    /// The video before it isn't heard under this one's message.
+    private func silenceOthers() {
+        guard isVisible, let other = NowPlaying.shared.model, other !== self, other.playback?.isPlaying == true || other.embedded?.isPlaying == true else { return }
+        other.pausePlayer()
+        silenced = other
+    }
+    #endif
 
     /// Another video has taken its place for good: nothing of it plays, or starts playing when it's loaded.
     func retire() {
@@ -31,6 +42,11 @@ final class WatchModel {
 
     func hide() {
         isVisible = false
+        #if !os(tvOS)
+        // What this page's message silenced carries on.
+        if let silenced, NowPlaying.shared.model === silenced { silenced.playback?.resume(); silenced.embedded?.resume() }
+        silenced = nil
+        #endif
         #if !os(tvOS)
         if let embedded {
             wasPlayingWhenHidden = false
@@ -61,6 +77,8 @@ final class WatchModel {
     func show() -> Bool {
         isVisible = true
         #if !os(tvOS)
+        // (Come back to, it still can't play.)
+        if problem != nil { silenceOthers() }
         // YouTube's player was closed while the page was covered (another video took over): loaded again.
         if embedded?.isClosed == true {
             embedded = nil
@@ -418,6 +436,9 @@ final class WatchModel {
         self.problem = problem
         failedAt = .now
         UnavailableVideos.shared.note(problem, for: summary.id)
+        #if !os(tvOS)
+        silenceOthers()
+        #endif
         // (The lock screen says so too, rather than showing the one before it still playing.)
         if NowPlaying.shared.model === self { NowPlaying.shared.refreshInfo() }
     }
@@ -990,6 +1011,8 @@ struct WatchView: View {
     @State private var isOnScreen = false
     @Environment(\.pageRoute) private var route
     @Environment(\.windowHistory) private var windowHistory
+    /// The videos this page has shown, for the window's Back and Forward.
+    @State private var playedHere: Set<String> = []
     private var history: WindowHistory? { windowHistory ?? WindowHistory.current }
     /// How many pages deep in the window it was opened.
     @State private var depth: Int?
@@ -1077,7 +1100,9 @@ struct WatchView: View {
         .onChange(of: appState.playerFullScreen && isOnScreen && model.playback == nil && !isLoadingVideo) { _, stuck in
             if stuck { setFullScreen(false) }
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { note in
+            // (Two windows: only the one this page's player fills.)
+            if let left = note.object as? NSWindow, let mine = appState.playerWindow, left !== mine { return }
             appState.windowFullScreenForPlayer = false
             guard appState.playerFullScreen else { return }
             withAnimation(.smooth(duration: 0.3)) { appState.playerFullScreen = false }
@@ -1120,12 +1145,14 @@ struct WatchView: View {
         .onChange(of: Connection.shared.isConnected) { _, isUp in if isUp, model.waitsForConnection { retryIfNotPlayingHere() } }
         #if os(macOS)
         // The window's Back and Forward step through the videos played here first.
-        .onChange(of: [NowPlaying.shared.backVideos.count, NowPlaying.shared.forwardVideos.count, isOnScreen ? 1 : 0], initial: true) {
+        .onChange(of: [NowPlaying.shared.backVideos.last?.id, NowPlaying.shared.forwardVideos.last?.id, model.summary.id, isOnScreen ? "on" : nil], initial: true) {
             guard isOnScreen else { return }
             history?.stepsFor = summary.id
-            history?.pageBack = goBack
-            history?.pageForward = goForward
+            // (Only this page's own: past the first of them, Back is the page before this one.)
+            history?.pageBack = NowPlaying.shared.stepsBack(onPageOf: playedHere, from: model.summary.id) ? goBack : nil
+            history?.pageForward = NowPlaying.shared.stepsForward(onPageOf: playedHere, from: model.summary.id) ? goForward : nil
         }
+        .onChange(of: model.summary.id, initial: true) { _, id in playedHere.insert(id) }
         #endif
         #if os(iOS)
         // Told to the video layer, which can't be pulled closed while it's so (see RootView).
@@ -1333,7 +1360,12 @@ struct WatchView: View {
         }
         showUpNext = false
         model.retire()
-        withAnimation(.smooth(duration: 0.35)) { model = WatchModel(summary: video) }
+        let next = WatchModel(summary: video)
+        #if !os(tvOS)
+        // (Picked where one couldn't play: what that silenced carries on once this is left, if this can't either.)
+        next.silenced = model.silenced
+        #endif
+        withAnimation(.smooth(duration: 0.35)) { model = next }
     }
 
     @ViewBuilder private var page: some View {
@@ -1458,6 +1490,7 @@ struct WatchView: View {
 
     private func setFullScreen(_ on: Bool) {
         if on {
+            appState.playerWindow = WindowControl.keyWindow
             withAnimation(.smooth(duration: 0.3)) { appState.playerFullScreen = true }
             if !WindowControl.isFullScreen {
                 appState.windowFullScreenForPlayer = true
@@ -2034,10 +2067,7 @@ struct WatchView: View {
                         isFirst: index == 0, isLast: index == list.count - 1, autoplays: queue.autoplays,
                         remove: { queue.removeFromUpNext(video.id, playing: model.summary.id, shown: list) },
                         move: { queue.moveInUpNext(video.id, to: $0 <= -2 ? 0 : index + $0, playing: model.summary.id, shown: list) },
-                        drop: { dropped in
-                            guard let target = list.firstIndex(where: { $0.id == video.id }) else { return }
-                            queue.moveInUpNext(dropped, to: target, playing: model.summary.id, shown: list)
-                        })
+                        drop: { queue.dropInUpNext($0, on: video.id, playing: model.summary.id, shown: list) })
                     #if os(iOS)
                     RelatedRow(video: video, playsNext: video.id == playsNext, arrangement: arrange) { play($0) }
                     #else

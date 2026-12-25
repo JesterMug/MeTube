@@ -2,6 +2,17 @@
 
 What each version of KoTube brought, as told in the app's What's New. Fixes and smaller changes are in the commit history.
 
+## 0.46.4
+
+- **Space does what you expect.** Press it straight after moving through a video, and it pauses. A slow spot shows it's loading.
+- **Downloads play to the end of the list.** Saving something else no longer cuts it short.
+- **One video at a time.** Open one that's private or gone, and the video before it goes quiet until you leave.
+- **Back goes back.** On the Mac, Back leads to the page you came from, and a shuffled playlist carries on where it was.
+- **Search opens Search.** Siri and Shortcuts take you there on the Mac.
+- **Sponsors skipped again.** Replay or loop a video and they're skipped each time.
+- **Asked before many go.** Removing several videos from a playlist on the Mac asks first.
+- **Up Next in the right order.** A video you drag lands where the line shows.
+
 ## 0.46.3
 
 - **Videos keep going.** When a stream drops, KoTube picks it up where you were.

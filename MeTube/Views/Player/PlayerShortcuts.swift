@@ -178,7 +178,12 @@ struct TakesPlayerKeys: ViewModifier {
             .focusable()
             .focusEffectDisabled()
             .focused($focused)
-            .onAppear { focused = true }
+            .onAppear {
+                #if os(macOS)
+                guard !WindowControl.isTyping else { return }
+                #endif
+                focused = true
+            }
     }
 }
 

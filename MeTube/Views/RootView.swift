@@ -108,10 +108,7 @@ struct RootView: View {
             KoTubeShortcuts.namesMayHaveChanged()
             // The playlist being played follows its own changes (a video added or removed, a rename,
             // the playlist deleted), whether or not its page is open.
-            if let playing = PlayQueue.shared.list, !playing.playlistId.hasPrefix(SharedPlaylist.idPrefix) {
-                let playlist = context.playable(playing.playlistId)
-                PlayQueue.shared.follow(playlistId: playing.playlistId, name: playlist.name, videos: playlist.videos)
-            }
+            PlayQueue.shared.followLibrary { context.playable($0) }
         }
         // (And the widgets' lists, and on Apple TV the Top Shelf's.)
         .task { await WatchProgress.shared.open() }
@@ -382,11 +379,15 @@ struct RootView: View {
             show(.recap)
         case .home:
             revealPages()
+            #if os(tvOS)
             selection = .feed
+            #else
+            goTo(.feed)
+            #endif
         case .downloads:
             revealPages()
             #if os(macOS)
-            selection = .downloads
+            goTo(.downloads)
             #elseif os(iOS)
             // In the Library tab, where Downloads lives; straight to it if it's already open there.
             selection = .library
@@ -398,7 +399,7 @@ struct RootView: View {
             revealPages()
             #if os(macOS)
             // The Mac's sidebar lists the library's pages one by one: History is the first of them.
-            selection = .history
+            goTo(.history)
             #elseif os(iOS)
             // The Library page itself, not a page left open inside it.
             selection = .library
@@ -409,8 +410,13 @@ struct RootView: View {
         case .search(let query):
             revealPages()
             if query.isEmpty {
+                #if os(macOS)
+                // (The Mac's sidebar has no Search page: it opens over the page you're on.)
+                if frontRoute != .search("") { show(.search("")) }
+                #else
                 selection = .search
                 appState.focusSearch()
+                #endif
             } else {
                 #if os(macOS)
                 show(.search(query))
@@ -677,7 +683,7 @@ struct RootView: View {
     private func perform(_ action: PaletteAction) {
         switch action {
         case .tab(let tab):
-            selection = tab
+            goTo(tab)
         case .feedGroup(let id):
             UserDefaults.standard.set(id, forKey: FeedFilter.groupKey)
             feedPath = []
@@ -702,11 +708,18 @@ struct RootView: View {
         if Self.zoomsWatchPage, present(route) { return }
         #endif
         #if os(macOS)
-        feedPath.append(route)
+        feedPath = WindowHistory.opening(route, from: .init(selection: selection, path: feedPath)).path
         #else
         push(route)
         #endif
     }
+
+    #if os(macOS)
+    /// Goes to one of the sidebar's pages, back to its first page if it's the one you're in already.
+    private func goTo(_ tab: AppTab) {
+        if selection == tab { feedPath = WindowHistory.choosing(tab, from: .init(selection: selection, path: feedPath)).path } else { selection = tab }
+    }
+    #endif
 
     /// The page on top of the stack that's showing.
     private var frontRoute: Route? {
@@ -880,6 +893,10 @@ struct RootView: View {
     /// A pasted YouTube playlist link: fetch it, add it to the library, and open it.
     private func importYouTubePlaylist(_ id: String, adding video: VideoSummary?) {
         appState.importingPlaylist = true
+        #if os(macOS)
+        // (Elsewhere the Library page shows it.)
+        appState.announce("Adding Playlist…")
+        #endif
         Task {
             defer { appState.importingPlaylist = false }
             do {
@@ -1015,6 +1032,9 @@ struct RootView: View {
 /// Your channels: A to Z with an index on iPhone and iPad, a grid of pictures on the Mac (whose sidebar
 /// lists them too), a list on Apple TV.
 struct ChannelListView: View {
+    #if os(macOS)
+    @Environment(\.watchProgress) private var progress
+    #endif
     @Query(filter: Subscription.inProfile, sort: \Subscription.name) private var subscriptions: [Subscription]
     #if os(iOS)
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -1113,10 +1133,10 @@ struct ChannelListView: View {
         }
     }
 
-    /// Channels with an upload from the last day (the blue dot, as in the sidebar).
+    /// Channels with an upload from the last day not yet started (the blue dot, as in the sidebar).
     private var freshChannels: Set<String> {
         let cutoff = Date.now.addingTimeInterval(-86_400)
-        return Set(feed.videos.filter { ($0.publishedDate ?? .distantPast) > cutoff }.compactMap(\.channelId))
+        return Set(feed.videos.filter { ($0.publishedDate ?? .distantPast) > cutoff && progress[$0.id] == nil }.compactMap(\.channelId))
     }
     #endif
 

@@ -344,7 +344,7 @@ struct GlassPlayer: View {
         .onAppear {
             // (Under full screen, the one on top has the keys and the commands.)
             if !isCovered {
-                focused = true
+                takeKeys()
                 registerCommands()
             }
             revealControls()
@@ -368,7 +368,7 @@ struct GlassPlayer: View {
         // Back from full screen: the keys and the menus' commands are this player's again.
         .onChange(of: isCovered) { _, covered in
             guard !covered else { return }
-            focused = true
+            takeKeys()
             registerCommands()
             revealControls()
         }
@@ -459,6 +459,17 @@ struct GlassPlayer: View {
             try? await Task.sleep(for: .seconds(seconds))
             withAnimation(.smooth(duration: 0.3)) { if note == text { note = nil } }
         }
+    }
+
+    /// The player's keys work from the start, unless something is being typed.
+    private func takeKeys() {
+        #if os(macOS)
+        guard !WindowControl.isTyping else { return }
+        #if DEBUG
+        WindowControl.keysTakenFor = session.videoId
+        #endif
+        #endif
+        focused = true
     }
 
     /// Into Picture in Picture or back, or why not.
@@ -964,7 +975,7 @@ struct GlassPlayer: View {
 
     private func togglePlayback() {
         session.togglePlayPause()
-        showFlash(session.player.rate == 0 ? "pause.fill" : "play.fill", .center)
+        showFlash(session.player.rate == 0 && !session.isAboutToPlay ? "pause.fill" : "play.fill", .center)
         revealControls()
     }
 

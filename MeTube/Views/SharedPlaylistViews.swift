@@ -406,9 +406,10 @@ struct SharedPlaylistView: View {
         let total = list.items.compactMap(\.lengthSeconds).reduce(0, +)
         let count = videoCount(list.items.count)
         guard total > 0 else { return count }
-        let hours = total / 3600, minutes = (total % 3600) / 60
-        return count + " · " + (hours > 0 ? "\(hours) hr \(minutes) min" : "\(minutes) min")
+        return count + " · " + Self.length(total)
     }
+
+    static func length(_ seconds: Int) -> String { playlistLength(seconds, more: false) }
 
     #if !os(tvOS)
     @ToolbarContentBuilder private func toolbar(_ list: SharedPlaylist) -> some ToolbarContent {

@@ -120,6 +120,9 @@ private struct PlayAllView: View {
     let playlistId: String
     let shuffled: Bool
     @Environment(\.modelContext) private var context
+    #if os(macOS)
+    @Environment(\.windowHistory) private var windowHistory
+    #endif
     @State private var first: VideoSummary?
     @State private var isEmpty = false
 
@@ -135,6 +138,14 @@ private struct PlayAllView: View {
         }
         .task {
             guard first == nil else { return }
+            #if os(macOS)
+            // Come back to with the window's Back: the list goes on from where it is, not from its start.
+            if (windowHistory ?? WindowHistory.current)?.returningTo == .playAll(playlistId: playlistId, shuffled: shuffled),
+               PlayQueue.shared.list?.playlistId == playlistId, let playing = NowPlaying.shared.model?.summary, PlayQueue.shared.isInList(playing.id) {
+                first = playing
+                return
+            }
+            #endif
             let playlist = context.playable(playlistId)
             first = PlayQueue.shared.play(list: playlistId, name: playlist.name, videos: playlist.videos, shuffled: shuffled)
             isEmpty = first == nil

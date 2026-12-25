@@ -286,6 +286,10 @@ final class AppState {
     /// Mac: the window went full screen for the player (it wasn't already), so leaving the player's
     /// full screen leaves the window's too. A window made full screen with its green button stays so.
     var windowFullScreenForPlayer = false
+    #if os(macOS)
+    /// Mac: the window the player fills. (Another window leaving full screen isn't this one's business.)
+    @ObservationIgnored weak var playerWindow: NSWindow?
+    #endif
     /// What the open sidebar takes of the page's width, for what's centred over the page.
     var sidebarRoom: CGFloat = 0
     /// Mac: the player has the window to itself (full screen, or theatre while a video is showing).

@@ -12,6 +12,18 @@ enum SponsorBlock {
         let end: Double
     }
 
+    /// The segments dealt with in this viewing: skipped, or started inside.
+    struct Dealt {
+        private var ids: Set<String> = []
+        private var kept: Set<String> = []
+        func contains(_ id: String) -> Bool { ids.contains(id) }
+        mutating func add(_ id: String) { ids.insert(id) }
+        /// Gone back to with Undo: wanted, this time and the next.
+        mutating func keep(_ id: String) { ids.insert(id); kept.insert(id) }
+        /// From the start again (Replay, Loop).
+        mutating func startAgain() { ids = kept }
+    }
+
     private struct Response: Decodable {
         let videoID: String
         let segments: [RawSegment]

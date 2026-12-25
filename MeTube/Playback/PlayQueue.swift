@@ -221,6 +221,18 @@ final class PlayQueue {
         }
     }
 
+    /// Downloads played as a list: its videos, or its music.
+    static let downloadsPrefix = "downloads."
+
+    /// The library changed: the playlist being played follows what's in it now, whether or not its page is open.
+    func followLibrary(_ playable: (String) -> (name: String, videos: [VideoSummary])) {
+        // (A shared playlist has its own store, and Downloads played as a list is no playlist: looked up
+        // here it would have no videos, and the rest of the list would be lost.)
+        guard let playing = list, !playing.playlistId.hasPrefix(SharedPlaylist.idPrefix), !playing.playlistId.hasPrefix(Self.downloadsPrefix) else { return }
+        let playlist = playable(playing.playlistId)
+        follow(playlistId: playing.playlistId, name: playlist.name, videos: playlist.videos)
+    }
+
     /// Where the list is: the place of `id` if it's in the list, else (something queued is playing
     /// on top of it) of the list's own last video.
     func position(of id: String) -> (index: Int, count: Int)? {
@@ -388,6 +400,13 @@ final class PlayQueue {
         videos.insert(video, at: min(max(index, 0), videos.count))
         upNextHead = videos
         revision += 1
+    }
+
+    /// Drops a video of Up Next on another: it goes just before that one, where the line shows.
+    func dropInUpNext(_ id: String, on target: String, playing: String, shown: [VideoSummary]) {
+        guard id != target, let from = shown.firstIndex(where: { $0.id == id }), let index = shown.firstIndex(where: { $0.id == target }) else { return }
+        // (Taken out from above it first, that one is a place higher.)
+        moveInUpNext(id, to: from < index ? index - 1 : index, playing: playing, shown: shown)
     }
 
     /// Autoplay (or its Next) is moving from `playing` to `next`: the rest of Up Next comes along.

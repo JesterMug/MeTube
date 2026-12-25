@@ -12,6 +12,18 @@ enum WindowControl {
             ?? NSApp.windows.first { $0.isVisible && $0.canBecomeMain && !($0 is NSPanel) }
     }
 
+    #if DEBUG
+    /// The video whose player last took the keys (`--demo-timeline gone`).
+    static var keysTakenFor: String?
+    #endif
+
+    /// Something is being typed in the window: the player leaves the keys where they are. (Not in a sheet
+    /// over it: Go To is on its way out as the video it chose opens.)
+    static var isTyping: Bool {
+        guard let window = keyWindow, window.sheetParent == nil else { return false }
+        return (window.firstResponder as? NSTextView)?.isEditable == true
+    }
+
     static var isFullScreen: Bool { keyWindow?.styleMask.contains(.fullScreen) ?? false }
 
     static func setFullScreen(_ on: Bool) {

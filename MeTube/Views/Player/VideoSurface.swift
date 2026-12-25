@@ -403,14 +403,26 @@ final class PlayerLayerHost: NSObject, AVPictureInPictureControllerDelegate {
         if let pip, pip.isPictureInPictureActive { pip.stopPictureInPicture(); return true }
         if pip?.isPictureInPicturePossible != true {
             if pip == nil { makePictureInPicture() } else { renewPictureInPicture() }
-            for _ in 0..<10 where pip?.isPictureInPicturePossible != true { try? await Task.sleep(for: .milliseconds(100)) }
+            // (One just made can need longer than one that was there, on a Mac doing other things.)
+            for _ in 0..<30 where pip?.isPictureInPicturePossible != true { try? await Task.sleep(for: .milliseconds(100)) }
         }
-        guard let pip, pip.isPictureInPicturePossible else { return false }
+        guard let pip, pip.isPictureInPicturePossible else { letGoOfPictureInPicture(); return false }
         failedToStart = false
         pip.startPictureInPicture()
         // (It says so shortly if it couldn't after all.)
         for _ in 0..<10 where !pip.isPictureInPictureActive && !failedToStart { try? await Task.sleep(for: .milliseconds(100)) }
+        if failedToStart { letGoOfPictureInPicture() }
         return !failedToStart
+    }
+
+    /// Mac: its controller is there only while it's used (idle, it holds every seek up). One that couldn't
+    /// start goes too.
+    private func letGoOfPictureInPicture() {
+        #if os(macOS)
+        guard pip?.isPictureInPictureActive != true else { return }
+        pip?.delegate = nil
+        pip = nil
+        #endif
     }
     @ObservationIgnored private var failedToStart = false
 

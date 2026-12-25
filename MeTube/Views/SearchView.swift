@@ -93,6 +93,16 @@ struct SearchView: View {
                 runPendingSearch()  // the palette may have asked before this tab first appeared
             }
             .onChange(of: appState.searchRequest?.serial) { runPendingSearch() }
+            #if os(macOS)
+            // Opened with nothing to look for yet: ready to type.
+            .task {
+                guard initialQuery?.isEmpty == true else { return }
+                // (The toolbar has its field a moment after the page.)
+                try? await Task.sleep(for: .milliseconds(300))
+                searchActive = true
+                fieldFocused = true
+            }
+            #endif
             #if os(iOS)
             // Apple's own dictation in the search field: no permission prompt, the system handles it.
             .searchDictationBehavior(.inline(activation: .onSelect))

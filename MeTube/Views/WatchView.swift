@@ -120,13 +120,13 @@ final class WatchModel {
     /// For a song (not an hour of music): its radio. One request; none offline, or while enough has
     /// come along from the song before.
     private func loadRadio() async {
-        defer { if radioPending { withAnimation(.smooth) { radioPending = false } } }
+        defer { if radioPending { withAnimation(.soft) { radioPending = false } } }
         guard wantsRadio else { return }
         // Up Next waits for it, but never for long: then YouTube's own list stands in (and the radio
         // still takes its place when it comes).
         let patience = Task {
             try? await Task.sleep(for: .seconds(4))
-            if !Task.isCancelled, radioPending { withAnimation(.smooth) { radioPending = false } }
+            if !Task.isCancelled, radioPending { withAnimation(.soft) { radioPending = false } }
         }
         defer { patience.cancel() }
         let found = try? await YouTubeEngine.shared.musicRadio(summary.id)
@@ -144,7 +144,7 @@ final class WatchModel {
         guard isMusic, let details else { return }
         let found = await AppleMusic.shared.song(videoId: details.id, title: details.title, channel: details.author, length: details.lengthSeconds,
                                                  credits: [extras?.song, radio?.song].compactMap { $0 })
-        if found != nil { withAnimation(.smooth) { appleMusicSong = found } }
+        if found != nil { withAnimation(.soft) { appleMusicSong = found } }
         #if !os(tvOS)
         // A song nothing names (an upload with no credits): named by its sound.
         guard found == nil, AppleMusic.isEnabled, extras?.song == nil, !isOffline, let length = details.lengthSeconds, length < 12 * 60 else { return }
@@ -158,7 +158,7 @@ final class WatchModel {
             if let heard = await SongFinder.song(videoId: details.id, manifest: details.hlsManifestUrl.flatMap(URL.init(string:)), length: length) {
                 guard self.details?.id == details.id else { return }
                 await AppleMusic.shared.remember(heard, for: details.id)
-                withAnimation(.smooth) { appleMusicSong = heard }
+                withAnimation(.soft) { appleMusicSong = heard }
                 return
             }
             guard length > 60, SongFinder.isUnanswered(details.id) else { return }
@@ -816,7 +816,7 @@ struct WatchView: View {
                 let related = model.upNextList
                 if !related.isEmpty {
                     VStack(alignment: .leading, spacing: 20) {
-                        Text("Up Next").font(.title3.weight(.semibold))
+                        Text("Up Next").subsectionTitle()
                         ScrollView(.horizontal) {
                             LazyHStack(alignment: .top, spacing: 48) {
                                 ForEach(related) { VideoCard(video: $0).frame(width: typeSize.isAccessibilitySize ? 560 : 400) }
@@ -1114,7 +1114,7 @@ struct WatchView: View {
             if let left = note.object as? NSWindow, let mine = appState.playerWindow, left !== mine { return }
             appState.windowFullScreenForPlayer = false
             guard appState.playerFullScreen else { return }
-            withAnimation(.smooth(duration: 0.3)) { appState.playerFullScreen = false }
+            withAnimation(.soft) { appState.playerFullScreen = false }
         }
         .toolbar {
             // With no title in the toolbar, keep the actions at the trailing edge (Back stays leading).
@@ -1175,15 +1175,15 @@ struct WatchView: View {
         .onChange(of: isLoadingVideo, initial: true) { _, loading in NowPlaying.shared.pageLoading = loading }
         .onDisappear { NowPlaying.shared.pageLoading = false }
         #endif
-        .background(alignment: .top) { ambientGlow }
+        .houseLights(.video(model.summary.id), isDown: model.playback?.isPlaying ?? model.embedded?.isPlaying ?? false)
         .task(id: "\(model.summary.id)#\(reloads)") { await model.load(context: context, autoplay: true) }
         .onChange(of: model.playback?.finishedCount) { _, count in
             guard (count ?? 0) > 0, model.upNext != nil, NowPlaying.shared.model === model, !NowPlaying.shared.goesStraightOn else { return }
-            withAnimation(.smooth) { showUpNext = true }
+            withAnimation(.soft) { showUpNext = true }
         }
         .onChange(of: model.embedded?.endedCount) { _, count in
             guard (count ?? 0) > 0, model.upNext != nil, NowPlaying.shared.model === model, !NowPlaying.shared.goesStraightOn else { return }
-            withAnimation(.smooth) { showUpNext = true }
+            withAnimation(.soft) { showUpNext = true }
         }
         // The card goes when there's nothing to go to, or when you start watching again.
         .onChange(of: model.upNext?.id) { _, next in if next == nil { showUpNext = false } }
@@ -1194,7 +1194,7 @@ struct WatchView: View {
             #if !os(tvOS)
             model.embedded?.pause()
             #endif
-            withAnimation(.smooth(duration: 0.35)) { model = playing }
+            withAnimation(.soft) { model = playing }
         }
         .onChange(of: model.playback?.isPlaying ?? model.embedded?.isPlaying) { _, playing in if playing == true { showUpNext = false } }
         #if os(iOS)
@@ -1283,8 +1283,8 @@ struct WatchView: View {
         .sheet(isPresented: $showDescription) { descriptionSheet }
         .onChange(of: model.summary.id) { showDescription = false }
         #endif
-        .sensoryFeedback(.impact(weight: .light), trigger: model.summary.id)
-        .sensoryFeedback(.success, trigger: queue.revision)
+        .feels(.tap, trigger: model.summary.id)
+        .feels(.done, trigger: queue.revision)
     }
 
     /// Counted once per visit, so a repeated onAppear/onDisappear from SwiftUI can't unbalance it.
@@ -1381,7 +1381,7 @@ struct WatchView: View {
         // (Picked where one couldn't play: what that silenced carries on once this is left, if this can't either.)
         next.silenced = model.silenced
         #endif
-        withAnimation(.smooth(duration: 0.35)) { model = next }
+        withAnimation(.soft) { model = next }
     }
 
     @ViewBuilder private var page: some View {
@@ -1507,7 +1507,7 @@ struct WatchView: View {
     private func setFullScreen(_ on: Bool) {
         if on {
             appState.playerWindow = WindowControl.keyWindow
-            withAnimation(.smooth(duration: 0.3)) { appState.playerFullScreen = true }
+            withAnimation(.soft) { appState.playerFullScreen = true }
             if !WindowControl.isFullScreen {
                 appState.windowFullScreenForPlayer = true
                 WindowControl.setFullScreen(true)
@@ -1517,7 +1517,7 @@ struct WatchView: View {
         } else {
             // Already full screen before the player was: the window stays so, showing the page.
             appState.windowFullScreenForPlayer = false
-            withAnimation(.smooth(duration: 0.3)) { appState.playerFullScreen = false }
+            withAnimation(.soft) { appState.playerFullScreen = false }
         }
     }
     #endif
@@ -1783,45 +1783,16 @@ struct WatchView: View {
         // The video's own shape, so there are no black bars at the sides when not full screen. Kept
         // between 4:5 and 2.4:1 so very tall or very wide videos don't take over (or vanish from) the page.
         .aspectRatio(min(max(model.playback?.aspectRatio ?? 16.0 / 9.0, 0.8), 2.4), contentMode: .fit)
-        .animation(.smooth(duration: 0.3), value: model.playback?.aspectRatio)
+        .animation(.soft, value: model.playback?.aspectRatio)
         .clipShape(.rect(cornerRadius: isCompact || isTheatre ? 0 : 26, style: .continuous))
         // The shadow of a plain shape behind it: cast by the picture itself, it was worked out again for
         // every frame of the video.
         .background {
             if !isCompact, !isTheatre {
-                RoundedRectangle(cornerRadius: 26, style: .continuous).fill(.black)
+                RoundedRectangle(cornerRadius: Corner.panel, style: .continuous).fill(.black)
                     .shadow(color: .black.opacity(0.5), radius: 40, y: 20)
             }
         }
-    }
-
-    /// The video's artwork, heavily blurred, glowing behind the player (content layer, not glass).
-    /// It fades out downward so there's never an edge, and runs up under the title bar.
-    private var ambientGlow: some View {
-        // Small is plenty: it's blurred by 120 points.
-        RemoteImage(url: URL(string: "https://i.ytimg.com/vi/\(model.summary.id)/hqdefault.jpg"), maxPixels: 160) {
-            Color.clear
-        }
-        .frame(height: 640)
-        .blur(radius: 120)
-        .opacity(0.35)
-        .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.35),
-                                     .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
-        // Drawn once and kept as a picture: a blur this wide, left live, is worked out again whenever
-        // anything over it moves (the page scrolling, the video beside it).
-        .drawingGroup()
-        #if os(macOS)
-        // Under the sidebar as well, which floats over the page: ending where the page's words begin, it left
-        // the sidebar on black. (Always this wide, so nothing opens up behind it as it comes and goes.)
-        .padding(.leading, -(sidebarPanel?.pageRoom ?? 270))
-        #endif
-        #if os(iOS)
-        .ignoresSafeArea(edges: [.top, .horizontal])
-        #else
-        .ignoresSafeArea(edges: .top)
-        #endif
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 
     /// The Mac's channel row keeps the channel's name and details to a line each.
@@ -1969,7 +1940,7 @@ struct WatchView: View {
             ForEach(keys, id: \.self) { key in
                 Text(key).font(.system(size: 11.5, weight: .semibold))
                     .padding(.horizontal, 7).padding(.vertical, 2)
-                    .background(.primary.opacity(0.1), in: .rect(cornerRadius: 6, style: .continuous))
+                    .background(.primary.opacity(0.1), in: .rect(cornerRadius: Corner.small, style: .continuous))
                     .foregroundStyle(.primary.opacity(0.85))
             }
             Text(action).padding(.leading, 2)
@@ -1998,7 +1969,7 @@ struct WatchView: View {
     @ViewBuilder private var upNextOverlay: some View {
         if showUpNext, let next = model.upNext {
             UpNextOverlay(video: next, compact: isCompact, onPlay: { play(next) },
-                          onCancel: { withAnimation(.smooth) { showUpNext = false } })
+                          onCancel: { withAnimation(.soft) { showUpNext = false } })
         }
     }
 
@@ -2024,7 +1995,7 @@ struct WatchView: View {
                 Text("Up Next").font(.system(size: 19 * titleScale, weight: .semibold)).accessibilityAddTraits(.isHeader)
                 Spacer()
                 if queue.canUndoUpNext {
-                    Button("Undo") { withAnimation(.smooth) { queue.undoUpNextChange() } }
+                    Button("Undo") { withAnimation(.soft) { queue.undoUpNextChange() } }
                         .font(.system(size: 13 * titleScale, weight: .semibold))
                         .buttonStyle(.plain)
                         .padding(.horizontal, 10)
@@ -2035,7 +2006,7 @@ struct WatchView: View {
                 } else if queue.autoplays, !model.upNextList.isEmpty {
                     Menu {
                         Button("Clear Up Next", systemImage: "trash", role: .destructive) {
-                            withAnimation(.smooth) { queue.clearUpNext(playing: model.summary.id, shown: model.upNextList) }
+                            withAnimation(.soft) { queue.clearUpNext(playing: model.summary.id, shown: model.upNextList) }
                         }
                     } label: {
                         Image(systemName: "ellipsis").frame(width: 34, height: 30).contentShape(Rectangle().inset(by: -7))
@@ -2062,7 +2033,7 @@ struct WatchView: View {
                 .buttonStyle(.plain)
                 .fixedSize()
                 #if os(iOS)
-                .sensoryFeedback(.selection, trigger: queue.autoplays)
+                .feels(.tick, trigger: queue.autoplays)
                 #endif
                 #if os(macOS)
                 .help(queue.autoplays ? "Autoplay is on: the next video plays when this one ends" : "Autoplay is off")
@@ -2094,8 +2065,8 @@ struct WatchView: View {
                 ProgressView().frame(maxWidth: .infinity)
             }
         }
-        .animation(.smooth, value: queue.revision)
-        .animation(.smooth, value: queue.canUndoUpNext)
+        .animation(.soft, value: queue.revision)
+        .animation(.soft, value: queue.canUndoUpNext)
     }
 }
 
@@ -2142,7 +2113,7 @@ struct DescriptionBox: View {
                     .lineLimit(whole ? nil : 3)
                     .selectableText()
                 if !alwaysExpanded {
-                    Button { withAnimation(.smooth) { expanded.toggle() } } label: {
+                    Button { withAnimation(.soft) { expanded.toggle() } } label: {
                         Text(expanded ? "Show Less" : "Show More").contentShape(Rectangle().inset(by: -12))
                     }
                         .buttonStyle(.borderless)
@@ -2203,13 +2174,13 @@ struct RelatedRow: View {
         if let arrangement, arrangement.autoplays {
             Section {
                 if !arrangement.isFirst {
-                    Button("Move to Top", systemImage: "arrow.up.to.line") { withAnimation(.smooth) { arrangement.move(-2) } }
-                    Button("Move Up", systemImage: "arrow.up") { withAnimation(.smooth) { arrangement.move(-1) } }
+                    Button("Move to Top", systemImage: "arrow.up.to.line") { withAnimation(.soft) { arrangement.move(-2) } }
+                    Button("Move Up", systemImage: "arrow.up") { withAnimation(.soft) { arrangement.move(-1) } }
                 }
                 if !arrangement.isLast {
-                    Button("Move Down", systemImage: "arrow.down") { withAnimation(.smooth) { arrangement.move(1) } }
+                    Button("Move Down", systemImage: "arrow.down") { withAnimation(.soft) { arrangement.move(1) } }
                 }
-                Button("Remove from Up Next", systemImage: "minus.circle", role: .destructive) { withAnimation(.smooth) { arrangement.remove() } }
+                Button("Remove from Up Next", systemImage: "minus.circle", role: .destructive) { withAnimation(.soft) { arrangement.remove() } }
             }
         }
     }
@@ -2219,7 +2190,7 @@ struct RelatedRow: View {
     private var row: some View {
         let row = ThumbnailRowLayout(typeSize)
         return row.layout {
-            VideoThumbnail(video: video, cornerRadius: 14).frame(width: row.isStacked ? nil : 168)
+            VideoThumbnail(video: video, cornerRadius: Corner.card).frame(width: row.isStacked ? nil : 168)
             VStack(alignment: .leading, spacing: 5) {
                 if playsNext {
                     HStack(spacing: 6) {
@@ -2230,7 +2201,7 @@ struct RelatedRow: View {
                         Spacer(minLength: 0)
                         if let arrangement {
                             // Not this one: the next in Up Next plays instead.
-                            Button { withAnimation(.smooth) { arrangement.remove() } } label: {
+                            Button { withAnimation(.soft) { arrangement.remove() } } label: {
                                 Image(systemName: "xmark")
                                     .font(.caption2.weight(.bold))
                                     .foregroundStyle(.secondary)
@@ -2267,11 +2238,11 @@ private struct UpNextDragging: ViewModifier {
         if let arrangement, arrangement.autoplays {
             content
                 .draggable(UpNextVideoID(id: video.id)) {
-                    VideoThumbnail(video: video, cornerRadius: 10).frame(width: 160)
+                    VideoThumbnail(video: video, cornerRadius: Corner.picture).frame(width: 160)
                 }
                 .dropDestination(for: UpNextVideoID.self) { dropped, _ in
                     guard let id = dropped.first?.id, id != video.id else { return false }
-                    withAnimation(.smooth) { arrangement.drop(id) }
+                    withAnimation(.soft) { arrangement.drop(id) }
                     return true
                 } isTargeted: { targeted = $0 }
                 .overlay(alignment: .top) {
@@ -2377,8 +2348,8 @@ private struct SavePill: View {
         .menuStyle(.button)
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
-        .animation(.smooth(duration: 0.25), value: isSaved)
-        .sensoryFeedback(.impact(weight: .light), trigger: isSaved)
+        .animation(.press, value: isSaved)
+        .feels(.tap, trigger: isSaved)
     }
 }
 #endif

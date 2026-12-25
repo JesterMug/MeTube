@@ -199,6 +199,13 @@ final class ImageCache: @unchecked Sendable {
         memory.object(forKey: Self.key(url, maxPixels) as NSString)
     }
 
+    /// Whether the picture is on this device already (in either of the forms it comes in).
+    func isKept(_ url: URL) -> Bool {
+        if KeptPictures.file(for: url) != nil || urlCache.cachedResponse(for: URLRequest(url: url)) != nil { return true }
+        let webp = url.absoluteString.replacingOccurrences(of: "/vi/", with: "/vi_webp/").replacingOccurrences(of: ".jpg", with: ".webp")
+        return URL(string: webp).map { urlCache.cachedResponse(for: URLRequest(url: $0)) != nil } ?? false
+    }
+
     /// Whether `url` is known not to exist, so the fallback can be drawn without waiting.
     func isMissing(_ url: URL) -> Bool { lock.withLock { isMissingLocked(url) } }
 

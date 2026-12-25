@@ -11,6 +11,7 @@ struct FeedView: View {
     #endif
     @Environment(\.modelContext) private var context
     @Environment(\.channelAvatars) private var channelAvatars
+    @State private var lamp = HomeLamp()
     @Query(filter: Subscription.inProfile, sort: \Subscription.name) private var subscriptions: [Subscription]
     @Query(filter: ChannelGroup.inProfile) private var groupList: [ChannelGroup]
     /// Only the most recent history (for Continue Watching); progress for everything else comes from
@@ -176,6 +177,7 @@ struct FeedView: View {
         .toolbar(.hidden, for: .navigationBar)
         #else
         .navigationTitle(activeGroup?.name ?? "Home")
+        .houseLights(.video(lamp.videoId ?? feed.videos.first?.id))
         #if os(iOS)
         // The title alone, large, beside the profile picture. When the feed was last brought up to
         // date is said at the head of the feed itself, where it's about something.
@@ -213,8 +215,8 @@ struct FeedView: View {
         #endif
         #if os(iOS)
         // A group or Unwatched picked: a tick, as the timeline changes under it.
-        .sensoryFeedback(.selection, trigger: groupId)
-        .sensoryFeedback(.selection, trigger: hideWatched)
+        .feels(.tick, trigger: groupId)
+        .feels(.tick, trigger: hideWatched)
         #endif
         // As channels are followed or left, and on coming back to the app after a while.
         .task(id: [Set(subscriptions.map(\.channelId)).hashValue, scenePhase == .background ? 0 : 1]) {
@@ -241,7 +243,7 @@ struct FeedView: View {
                 musicKnown = true
                 SpeedLog.note("Home: songs told apart")
             } else if found != musicIds {
-                withAnimation(.smooth) { musicIds = found }
+                withAnimation(.soft) { musicIds = found }
             }
         }
         .task(id: feed.contents) {
@@ -283,8 +285,8 @@ struct FeedView: View {
                         let count = Set(filtered(feed.videos, watched: hideWatched ? watchedIds : []).map(\.id)).subtracting(held.map(\.id)).count
                         if count > 0 {
                             Button {
-                                withAnimation(.smooth) { heldVideos = nil }
-                                withAnimation(.smooth) { proxy.scrollTo(Self.timelineID, anchor: .top) }
+                                withAnimation(.soft) { heldVideos = nil }
+                                withAnimation(.soft) { proxy.scrollTo(Self.timelineID, anchor: .top) }
                             } label: {
                                 Label(count == 1 ? "1 New Video" : "\(count) New Videos", systemImage: "arrow.up")
                                     .font(.subheadline.weight(.semibold))
@@ -296,7 +298,7 @@ struct FeedView: View {
                         }
                     }
                 }
-                .animation(.smooth, value: heldVideos == nil)
+                .animation(.soft, value: heldVideos == nil)
         }
         // Past the timeline's start, what arrives waits (see `heldVideos`); anywhere above, it's shown at once.
         .onChange(of: feed.videos) { old, new in
@@ -324,7 +326,7 @@ struct FeedView: View {
             #elseif os(iOS)
             // What you were watching, full width, its picture running up under the title and the
             // status bar.
-            if showsHero { ContinueWatchingHero(records: inProgress) }
+            if showsHero { ContinueWatchingHero(records: inProgress, lamp: lamp) }
             #endif
             // Not a lazy stack: the rows above are few, and the videos are one grid (see `VideoSections`).
             VStack(alignment: .leading, spacing: Layout.sectionSpacing) {
@@ -372,7 +374,7 @@ struct FeedView: View {
                 pull.refreshing = false
             }
         }
-        .sensoryFeedback(.impact(weight: .light), trigger: pull.triggers)
+        .feels(.tap, trigger: pull.triggers)
         .modifier(SystemRefresh(enabled: !showsHero) { await feed.refresh(channels: channels) })
         #else
         .refreshable {
@@ -389,7 +391,7 @@ struct FeedView: View {
         #if os(macOS)
         // What you started, then what's picked for you, then your channels; the group chips
         // sit over the timeline, and Unwatched and the groups' editor are in the toolbar.
-        if !inProgress.isEmpty && activeGroup == nil { MacContinueHero(records: inProgress) }
+        if !inProgress.isEmpty && activeGroup == nil { MacContinueHero(records: inProgress, lamp: lamp) }
         if showsTopPicks { TopPicksRow(picks: topPicks) }
         if activeGroup == nil {
             VStack(alignment: .leading, spacing: 14) {
@@ -457,7 +459,7 @@ struct FeedView: View {
                 if DemoLaunch.debugRedraws { print("home: past the timeline's start \(past)") }
                 #endif
                 scrollPlace.isDown = past
-                if !past, heldVideos != nil { withAnimation(.smooth) { heldVideos = nil } }
+                if !past, heldVideos != nil { withAnimation(.soft) { heldVideos = nil } }
             }
             .onDisappear { scrollPlace.isDown = false }
             #endif
@@ -484,7 +486,7 @@ struct FeedView: View {
     /// No connection: what's downloaded, which can play now, in place of the feed.
     @ViewBuilder private var offlineSections: some View {
         #if os(macOS)
-        if !inProgress.isEmpty { MacContinueHero(records: inProgress) }
+        if !inProgress.isEmpty { MacContinueHero(records: inProgress, lamp: lamp) }
         #endif
         // (A mix is made of songs to stream.)
         if HomeRows.shared.continueListening && !listening.isEmpty {
@@ -526,14 +528,14 @@ struct FeedView: View {
     /// Unwatched, the group, and the groups' editor, in one menu; filled while a filter is on.
     private var filterMenu: some View {
         Menu {
-            Toggle("Unwatched Only", systemImage: "eye.slash", isOn: $filters.hideWatched.animation(.smooth))
+            Toggle("Unwatched Only", systemImage: "eye.slash", isOn: $filters.hideWatched.animation(.soft))
                 .toggleStyle(.automatic)  // a menu's checkmark, not the app's red switch
             if !groupList.isEmpty {
                 #if os(macOS)
                 Divider()
                 groupChoices
                 #else
-                Picker("Group", selection: $filters.groupId.animation(.smooth)) {
+                Picker("Group", selection: $filters.groupId.animation(.soft)) {
                     Text("All Channels").tag("")
                     ForEach(groupList.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) { group in
                         Text(group.name).tag(group.groupId)
@@ -593,7 +595,7 @@ struct FeedView: View {
 
     private var groupChoices: some View {
         MenuChoices("Group", [""] + groupList.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }.map(\.groupId),
-                    selection: $filters.groupId.animation(.smooth)) { id in
+                    selection: $filters.groupId.animation(.soft)) { id in
             Text(id.isEmpty ? "All Channels" : groupList.first { $0.groupId == id }?.name ?? "")
         }
     }
@@ -603,7 +605,7 @@ struct FeedView: View {
         let isNarrow = panel?.isNarrow == true
         if !isNarrow {
             ToolbarItem(placement: .primaryAction) {
-                Picker("Show", selection: $filters.hideWatched.animation(.smooth)) {
+                Picker("Show", selection: $filters.hideWatched.animation(.soft)) {
                     Text("All").tag(false)
                     Text("Unwatched").tag(true)
                 }
@@ -700,7 +702,7 @@ struct ContinueMenuItems: View {
             // (Gone since the menu opened, folded into another device's copy say: nothing to change.)
             guard isLive else { after(); return }
             let profile = record.profileId
-            withAnimation(.smooth(duration: 0.3)) {
+            withAnimation(.soft) {
                 WatchLog.markWatched(record, in: context)
                 after()
             }
@@ -710,7 +712,7 @@ struct ContinueMenuItems: View {
         // Back to the start: it stays in History, and no longer counts as started.
         Button("Remove from Continue Watching", systemImage: "minus.circle") {
             guard isLive else { after(); return }
-            withAnimation(.smooth(duration: 0.3)) {
+            withAnimation(.soft) {
                 WatchLog.leave([record.videoId])
                 record.position = 0
                 context.saveOrLog()
@@ -770,7 +772,7 @@ struct ContinueListeningRow: View {
                 Rectangle().fill(.quaternary)
             }
             .frame(width: Self.side, height: Self.side)
-            .clipShape(.rect(cornerRadius: 10, style: .continuous))
+            .clipShape(.rect(cornerRadius: Corner.picture, style: .continuous))
             .overlay(alignment: .bottom) {
                 if record.isInProgress, let progress = record.progress {
                     ProgressView(value: progress).tint(Color.metubeRed).padding(6)
@@ -795,6 +797,7 @@ struct ContinueListeningRow: View {
 /// the picture running up under the title. Resume, and a button to keep it in Watch Later.
 struct ContinueWatchingHero: View {
     let records: [WatchRecord]
+    let lamp: HomeLamp
     @State private var shown: String?
     /// What the system keeps at the sides (iPhone Duo's controls, an iPad's sidebar).
     @State private var sides = EdgeInsets()
@@ -819,8 +822,9 @@ struct ContinueWatchingHero: View {
         // the video that was first before).
         .onChange(of: records.first?.videoId) { _, first in
             guard shown != first else { return }
-            withAnimation(.smooth) { shown = first }
+            withAnimation(.soft) { shown = first }
         }
+        .onChange(of: shown ?? records.first?.videoId, initial: true) { _, id in lamp.videoId = id }
         .scrollIndicators(.hidden)
         // The picture stretches up past the hero's top when Home is pulled down.
         .shelfScrolling()
@@ -845,7 +849,7 @@ struct ContinueWatchingHero: View {
                     .frame(width: 6, height: 6)
             }
         }
-        .animation(.smooth(duration: 0.2), value: current)
+        .animation(.press, value: current)
         .accessibilityHidden(true)
     }
 }
@@ -856,8 +860,6 @@ private struct HeroPage: View {
     let sides: EdgeInsets
     @Environment(\.channelAvatars) private var avatars
     @Environment(\.modelContext) private var context
-    /// The page's own appearance (the hero itself is always dark).
-    @Environment(\.colorScheme) private var pageScheme
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -866,7 +868,8 @@ private struct HeroPage: View {
             .overlay {
                 // Between the title at the top and the words at the foot.
                 HeroArtwork(videoId: record.videoId, progress: record.progress, maxPixels: 1600, target: UnitPoint(x: 0.5, y: 0.36)) {
-                    Rectangle().fill(.quaternary)
+                    // (Solid: the page's light is behind it.)
+                    Rectangle().fill(Color(white: 0.17))
                 }
             }
             .clipped()
@@ -882,11 +885,12 @@ private struct HeroPage: View {
                                        .init(color: .black.opacity(0.92), location: 1)],
                                startPoint: .top, endPoint: .bottom)
             }
-            // Into the page below, in either appearance, rather than a hard edge.
-            .overlay(alignment: .bottom) {
-                LinearGradient(colors: [.clear, Color(uiColor: .systemBackground)], startPoint: .top, endPoint: .bottom)
-                    .frame(height: 28)
-                    .environment(\.colorScheme, pageScheme)
+            // Into the page below, whatever its light, rather than a hard edge.
+            .mask {
+                VStack(spacing: 0) {
+                    Color.black
+                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 28)
+                }
             }
             // Pulled down past the top, the picture stretches up into the gap instead of leaving a
             // black band above it (the words below stay as they are).
@@ -1014,7 +1018,7 @@ private struct HomeRefreshIndicator: View {
             .environment(\.colorScheme, .dark)
             .scaleEffect(0.6 + 0.4 * progress)
             .opacity(progress)
-            .animation(.smooth(duration: 0.25), value: pull.refreshing)
+            .animation(.press, value: pull.refreshing)
             .allowsHitTesting(false)
             .accessibilityHidden(!pull.refreshing)
             .accessibilityLabel("Refreshing")
@@ -1053,7 +1057,7 @@ struct HeroArtwork<Placeholder: View>: View {
         .task(id: key) {
             let found = await HeroFraming.shared.choice(for: videoId, preferred: preferred)
             guard !Task.isCancelled, let found, found != choice else { return }
-            withAnimation(.smooth(duration: 0.5)) { worked[key] = found }
+            withAnimation(.soft) { worked[key] = found }
         }
     }
 }
@@ -1065,6 +1069,7 @@ struct HeroArtwork<Placeholder: View>: View {
 /// card. Resume, keep it in Watch Later, or step through the others you've started.
 struct MacContinueHero: View {
     let records: [WatchRecord]
+    let lamp: HomeLamp
     @State private var index = 0
     @Environment(\.channelAvatars) private var avatars
     @Environment(\.modelContext) private var context
@@ -1072,7 +1077,7 @@ struct MacContinueHero: View {
     var body: some View {
         // Empty for a moment while the card animates away (its last video removed).
         if let record = records.indices.contains(index) ? records[index] : records.first {
-            card(record)
+            card(record).onChange(of: record.videoId, initial: true) { _, id in lamp.videoId = id }
         }
     }
 
@@ -1090,7 +1095,7 @@ struct MacContinueHero: View {
     private func card(_ record: WatchRecord) -> some View {
         HStack(alignment: .center, spacing: 28) {
             NavigationLink(value: Route.video(record.summary)) {
-                VideoThumbnail(video: record.summary, progress: record.progress, cornerRadius: 16, maxPixels: 1200,
+                VideoThumbnail(video: record.summary, progress: record.progress, cornerRadius: Corner.card, maxPixels: 1200,
                                stillAt: stillPlace(record))
             }
             .task(id: "\(record.videoId)|\(showsStill)") {
@@ -1151,11 +1156,11 @@ struct MacContinueHero: View {
                 .overlay { Rectangle().fill(.regularMaterial) }
                 .accessibilityHidden(true)
         }
-        .clipShape(.rect(cornerRadius: 26, style: .continuous))
-        .overlay { RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(.primary.opacity(0.08)) }
+        .clipShape(.rect(cornerRadius: Corner.panel, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: Corner.panel, style: .continuous).strokeBorder(.primary.opacity(0.08)) }
         // (Lifted with its own corners, on iPad.)
         #if os(iOS)
-        .contentShape(.contextMenuPreview, .rect(cornerRadius: 26, style: .continuous))
+        .contentShape(.contextMenuPreview, .rect(cornerRadius: Corner.panel, style: .continuous))
         #endif
         .contextMenu {
             ContinueMenuItems(record: record) { index = 0 }
@@ -1164,7 +1169,7 @@ struct MacContinueHero: View {
         }
         .onChange(of: records.count) { if index >= records.count { index = 0 } }
         // A video just watched comes first, and is the one shown.
-        .onChange(of: records.first?.videoId) { if index != 0 { withAnimation(.smooth(duration: 0.25)) { index = 0 } } }
+        .onChange(of: records.first?.videoId) { if index != 0 { withAnimation(.press) { index = 0 } } }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Continue Watching")
     }
@@ -1187,7 +1192,7 @@ struct MacContinueHero: View {
     }
 
     private func step(_ delta: Int) {
-        withAnimation(.smooth(duration: 0.25)) { index = max(0, min(records.count - 1, index + delta)) }
+        withAnimation(.press) { index = max(0, min(records.count - 1, index + delta)) }
     }
 
     private func remaining(_ record: WatchRecord) -> String? {
@@ -1432,7 +1437,7 @@ struct TVHomeHero: View {
                     .frame(width: position == index ? 26 : 10, height: 10)
             }
         }
-        .animation(.smooth, value: index)
+        .animation(.soft, value: index)
         .accessibilityHidden(true)
     }
 

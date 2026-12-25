@@ -89,7 +89,7 @@ struct WhyThisSheet: View {
                 #endif
             }
             HStack(spacing: 14) {
-                VideoThumbnail(video: why.video, cornerRadius: 10, showsDuration: false, maxPixels: 400).frame(width: Self.picture)
+                VideoThumbnail(video: why.video, cornerRadius: Corner.picture, showsDuration: false, maxPixels: 400).frame(width: Self.picture)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(why.video.displayTitle).font(.headline).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     if let author = why.video.author { Text(author).font(.subheadline).foregroundStyle(.muted).lineLimit(1) }

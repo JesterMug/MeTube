@@ -160,7 +160,7 @@ private struct HoverLift: ViewModifier {
         content
             .scaleEffect(hovering ? 1.015 : 1)
             .shadow(color: .black.opacity(hovering ? 0.18 : 0), radius: hovering ? 14 : 0, y: hovering ? 6 : 0)
-            .animation(.smooth(duration: 0.2), value: hovering)
+            .animation(.press, value: hovering)
             .onHover { hovering = $0 }
     }
 }
@@ -193,11 +193,11 @@ struct TVRowButtonStyle: ButtonStyle {
             label
                 .padding(.horizontal, 24)
                 .padding(.vertical, 16)
-                .background(.white.opacity(focused ? 0.3 : 0), in: .rect(cornerRadius: 24, style: .continuous))
+                .background(.white.opacity(focused ? 0.3 : 0), in: .rect(cornerRadius: Corner.panel, style: .continuous))
                 .scaleEffect(pressed ? 0.98 : focused ? 1.03 : 1)
                 .shadow(color: .black.opacity(focused ? 0.3 : 0), radius: 18, y: 10)
-                .animation(.smooth(duration: 0.2), value: focused)
-                .animation(.smooth(duration: 0.12), value: pressed)
+                .animation(.press, value: focused)
+                .animation(.press, value: pressed)
         }
     }
 }
@@ -235,8 +235,8 @@ struct TVActionButtonStyle: ButtonStyle {
                 .scaleEffect(pressed ? 0.97 : focused ? 1.08 : 1)
                 .shadow(color: .black.opacity(focused ? 0.35 : 0), radius: 20, y: 10)
                 .opacity(enabled ? 1 : 0.45)
-                .animation(.smooth(duration: 0.2), value: focused)
-                .animation(.smooth(duration: 0.12), value: pressed)
+                .animation(.press, value: focused)
+                .animation(.press, value: pressed)
         }
     }
 }
@@ -278,8 +278,8 @@ struct TVAvatarButtonStyle: ButtonStyle {
                 .foregroundStyle(focused ? .primary : .secondary)
                 .scaleEffect(pressed ? 1.04 : focused ? 1.14 : 1)
                 .shadow(color: .black.opacity(focused ? 0.4 : 0), radius: 20, y: 12)
-                .animation(.smooth(duration: 0.2), value: focused)
-                .animation(.smooth(duration: 0.12), value: pressed)
+                .animation(.press, value: focused)
+                .animation(.press, value: pressed)
         }
     }
 }
@@ -302,8 +302,8 @@ struct TVTileButtonStyle: ButtonStyle {
                 .scaleEffect(pressed ? 1.02 : focused ? 1.06 : 1)
                 .shadow(color: .black.opacity(focused ? 0.45 : 0.15), radius: focused ? 28 : 8, y: focused ? 18 : 4)
                 .brightness(focused ? 0.04 : 0)
-                .animation(.smooth(duration: 0.22), value: focused)
-                .animation(.smooth(duration: 0.12), value: pressed)
+                .animation(.press, value: focused)
+                .animation(.press, value: pressed)
         }
     }
 }
@@ -389,6 +389,18 @@ func tvUntitled(_ title: String) -> String {
     #endif
 }
 
+/// Four corners, for everything drawn with one.
+enum Corner {
+    /// Badges, tiny pictures.
+    static let small: CGFloat = 7
+    /// A picture in a row.
+    static let picture: CGFloat = 12
+    /// Cards, and the rows of a panel.
+    static let card: CGFloat = 18
+    /// Panels, the video, the big cards.
+    static let panel: CGFloat = 26
+}
+
 enum Layout {
     #if os(tvOS)
     static let gridMinimum: CGFloat = 380
@@ -417,11 +429,11 @@ enum Layout {
     static let sidePadding = pagePadding
     #endif
     /// The quiet cards words and controls sit on, and the pictures in a list's rows.
-    static let cardRadius: CGFloat = 18
+    static let cardRadius = Corner.card
     #if os(tvOS)
-    static let rowPictureRadius: CGFloat = 12
+    static let rowPictureRadius = Corner.picture
     #else
-    static let rowPictureRadius: CGFloat = 10
+    static let rowPictureRadius = Corner.picture
     #endif
     /// Comfortable reading width for descriptions and comments.
     static let readableWidth: CGFloat = 820
@@ -494,7 +506,7 @@ struct SleepTimerCorner: View {
     var body: some View {
         SleepTimerRing(session: session, size: 52)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-            .animation(.smooth, value: SleepTimer.shared.isActive)
+            .animation(.soft, value: SleepTimer.shared.isActive)
     }
 }
 #endif
@@ -891,7 +903,7 @@ private struct TVUpNextScreen: View {
                 Text(answered.map { $0 ? "You'll See More Like This" : "You'll See Less Like This" } ?? "More like this?")
                     .font(.callout.weight(.semibold)).foregroundStyle(.secondary)
                 ForEach([true, false], id: \.self) { more in
-                    Button { answer(more); withAnimation(.smooth) { answered = more } } label: {
+                    Button { answer(more); withAnimation(.soft) { answered = more } } label: {
                         Label(more ? "More Like This" : "Less Like This",
                               systemImage: (more ? "plus.circle" : "minus.circle") + (answered == more ? ".fill" : ""))
                     }
@@ -909,7 +921,7 @@ private struct TVUpNextScreen: View {
                 .mask {
                     Rectangle()
                         .overlay(alignment: .topLeading) {
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            RoundedRectangle(cornerRadius: Corner.picture, style: .continuous)
                                 .frame(width: playerFrame.width, height: playerFrame.height)
                                 .offset(x: playerFrame.minX, y: playerFrame.minY)
                                 .blendMode(.destinationOut)
@@ -931,7 +943,7 @@ private struct TVUpNextScreen: View {
                                 .font(.headline).foregroundStyle(Color.metubeRed)
                                 .contentTransition(.numericText(countsDown: true))
                         }
-                        VideoThumbnail(video: upNext.video, cornerRadius: 16)
+                        VideoThumbnail(video: upNext.video, cornerRadius: Corner.card)
                             .frame(width: 360, height: 203)
                         Text(upNext.video.displayTitle)
                             .font(.title3.weight(.bold)).lineLimit(2)
@@ -957,7 +969,7 @@ private struct TVUpNextScreen: View {
                             ForEach(upNext.others.prefix(4)) { video in
                                 Button { pick(video) } label: {
                                     VStack(alignment: .leading, spacing: 10) {
-                                        VideoThumbnail(video: video, cornerRadius: 12)
+                                        VideoThumbnail(video: video, cornerRadius: Corner.picture)
                                             .frame(width: 320, height: 180)
                                         Text(video.displayTitle).font(.callout.weight(.semibold)).lineLimit(2)
                                     }
@@ -1046,7 +1058,7 @@ struct PressableButtonStyle: ButtonStyle {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .opacity(configuration.isPressed ? 0.9 : 1)
-            .animation(.spring(duration: 0.28, bounce: 0.35), value: configuration.isPressed)
+            .animation(.pop, value: configuration.isPressed)
     }
 }
 
@@ -1321,7 +1333,7 @@ private struct CollapsesInPlace: ViewModifier {
             }
             .onChange(of: isOpen) { _, open in
                 guard !open, startsAbove, let scrollBack else { return }
-                withAnimation(.smooth) { scrollBack(id) }
+                withAnimation(.soft) { scrollBack(id) }
             }
     }
 }
@@ -1364,12 +1376,12 @@ extension View {
 
     /// A section's title on a page, the same on every page.
     func sectionTitle() -> some View {
-        font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
+        font(.title2.weight(.bold)).tracking(-0.3).accessibilityAddTraits(.isHeader)
     }
 
     /// A title within a section, or in a narrow column.
     func subsectionTitle() -> some View {
-        font(.title3.weight(.bold)).accessibilityAddTraits(.isHeader)
+        font(.title3.weight(.bold)).tracking(-0.2).accessibilityAddTraits(.isHeader)
     }
 
     /// The quiet surface that groups a few words or controls on a page.

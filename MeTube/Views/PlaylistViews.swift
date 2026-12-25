@@ -58,7 +58,7 @@ struct SaveMenuItems: View {
 
     #if !os(macOS)
     private func move(_ places: Int?, in playlistId: String) {
-        withAnimation(.smooth) { context.move(video.id, in: playlistId, by: places) }
+        withAnimation(.soft) { context.move(video.id, in: playlistId, by: places) }
     }
     #endif
 }
@@ -154,7 +154,7 @@ struct PlaylistView: View {
     private func setCover(_ data: Data?) {
         guard let playlist, !playlist.isDeleted, playlist.modelContext != nil else { return }
         let had = playlist.cover != nil
-        withAnimation(.smooth) {
+        withAnimation(.soft) {
             playlist.cover = data
             playlist.updatedAt = .now
         }
@@ -218,8 +218,8 @@ struct PlaylistView: View {
             #if os(iOS)
             .background(LinearGradient(colors: [Color.metubeRed.opacity(0.16), Color.indigo.opacity(0.16)],
                                        startPoint: .leading, endPoint: .trailing),
-                        in: .rect(cornerRadius: 18, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(.primary.opacity(0.08)))
+                        in: .rect(cornerRadius: Corner.card, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Corner.card, style: .continuous).strokeBorder(.primary.opacity(0.08)))
             #else
             .quietCard()
             #endif
@@ -297,6 +297,7 @@ struct PlaylistView: View {
         // from Playlists keeps its name.
         // (Apple TV: the page has its own heading, except with nothing in it.)
         .navigationTitle(items.isEmpty && !isWatchLater && !isLiked ? pageTitle : tvUntitled(pageTitle))
+        .houseLights(.list(cover: playlist?.cover, first: items.first?.videoId))
         .onScreen(PlaylistEntity.self, id: playlistId, title: pageTitle)
         // The playlist is gone (deleted here, or on another device while this page was open): the page
         // goes with it, rather than staying up as an empty "Playlist". Watch Later and Liked Videos
@@ -319,7 +320,7 @@ struct PlaylistView: View {
         .toolbar {
             #if os(macOS)
             ToolbarItem(placement: .primaryAction) {
-                Picker("View", selection: $tableSetting.value.animation(.smooth(duration: 0.2))) {
+                Picker("View", selection: $tableSetting.value.animation(.press)) {
                     Label("As List", systemImage: "list.bullet").tag(true)
                     Label("As Pictures", systemImage: "square.grid.2x2").tag(false)
                 }
@@ -447,7 +448,7 @@ struct PlaylistView: View {
         #endif
         .confirmationDialog("Clear Watch Later?", isPresented: $confirmClear, titleVisibility: .visible) {
             Button("Remove All \(items.count) Videos", role: .destructive) {
-                withAnimation(.smooth) { for item in items { context.delete(item) } }
+                withAnimation(.soft) { for item in items { context.delete(item) } }
                 context.saveOrLog()
                 appState.announce("Watch Later Cleared")
             }
@@ -457,7 +458,7 @@ struct PlaylistView: View {
         .confirmationDialog("Remove videos you've finished?", isPresented: $confirmRemoveWatched, titleVisibility: .visible) {
             Button("Remove Watched Videos", role: .destructive) {
                 let watched = items.filter { watchedIds.contains($0.videoId) }
-                withAnimation(.smooth) { for item in watched { context.delete(item) } }
+                withAnimation(.soft) { for item in watched { context.delete(item) } }
                 context.saveOrLog()
                 appState.announce(watched.isEmpty ? "Nothing Watched to Remove"
                                   : watched.count == 1 ? "1 Watched Video Removed" : "\(watched.count) Watched Videos Removed")
@@ -532,7 +533,7 @@ struct PlaylistView: View {
                 .width(min: 28, ideal: 36, max: 52)
                 TableColumn("Title", value: \.title) { row in
                     HStack(spacing: 12) {
-                        VideoThumbnail(video: row.summary, progress: row.progress, cornerRadius: 6, maxPixels: 220)
+                        VideoThumbnail(video: row.summary, progress: row.progress, cornerRadius: Corner.small, maxPixels: 220)
                             .frame(width: 88)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(row.title).lineLimit(2)
@@ -569,7 +570,7 @@ struct PlaylistView: View {
                 }
             }
             .tableStyle(.inset)
-            .alternatingRowBackgrounds(.enabled)
+            .alternatingRowBackgrounds(.disabled)
             .contextMenu(forSelectionType: String.self) { ids in
                 tableMenu(for: ids)
             } primaryAction: { ids in
@@ -706,7 +707,7 @@ struct PlaylistView: View {
         } else {
             at = 0
         }
-        withAnimation(.smooth) {
+        withAnimation(.soft) {
             PlaylistOrder.place(moving, at: at, among: order)
             playlist?.updatedAt = .now
             context.saveOrLog()
@@ -737,7 +738,7 @@ struct PlaylistView: View {
         guard !chosen.isEmpty else { return }
         // All at once, saved once (each on its own was a save, a redraw of everything and an upload apiece).
         let ids = chosen.map(\.videoId)
-        withAnimation(.smooth) {
+        withAnimation(.soft) {
             for item in chosen where !item.isDeleted { context.delete(item) }
             context.playlist(playlistId)?.updatedAt = .now
             context.saveOrLog()
@@ -752,7 +753,7 @@ struct PlaylistView: View {
     /// To the top of the list (where Play All starts), in the order they were chosen.
     private func moveToTop(_ chosen: [PlaylistItem]) {
         let now = Date.now
-        withAnimation(.smooth) {
+        withAnimation(.soft) {
             for (offset, item) in chosen.enumerated() { item.addedAt = now.addingTimeInterval(-Double(offset) * 0.01) }
             playlist?.updatedAt = .now
             context.saveOrLog()
@@ -832,7 +833,7 @@ struct PlaylistView: View {
             editButton
         }
         .onChange(of: canEdit) { _, can in if !can { editMode = .inactive } }
-        .sensoryFeedback(.impact(weight: .light), trigger: swiped)
+        .feels(.tap, trigger: swiped)
     }
 
     @ToolbarContentBuilder private var editButton: some ToolbarContent {
@@ -903,13 +904,13 @@ struct PlaylistView: View {
     }
 
     private func remove(_ item: PlaylistItem) {
-        withAnimation(.smooth) { context.remove(item.videoId, from: playlistId) }
+        withAnimation(.soft) { context.remove(item.videoId, from: playlistId) }
         swiped += 1
     }
 
     /// To the top of the list (which is also where Play starts): it counts as just added.
     private func moveToTop(_ item: PlaylistItem) {
-        withAnimation(.smooth) {
+        withAnimation(.soft) {
             item.addedAt = .now
             playlist?.updatedAt = .now
             context.saveOrLog()
@@ -1002,6 +1003,7 @@ struct LibraryView: View {
             .padding(.horizontal, Layout.sidePadding).padding(.vertical, Layout.pagePadding)
         }
         .navigationTitle("Library")
+        .houseLights()
         #if os(tvOS)
         .toolbar(.hidden, for: .navigationBar)  // the tab bar already says where you are
         #endif
@@ -1133,8 +1135,8 @@ struct LibraryView: View {
                                    startPoint: .top, endPoint: .bottom)
                 }
             }
-            .clipShape(.rect(cornerRadius: 22, style: .continuous))
-            .contentShape(.rect(cornerRadius: 22, style: .continuous))
+            .clipShape(.rect(cornerRadius: Corner.panel, style: .continuous))
+            .contentShape(.rect(cornerRadius: Corner.panel, style: .continuous))
         }
         .buttonStyle(.pressable)
         .accessibilityElement(children: .combine)
@@ -1157,8 +1159,8 @@ struct LibraryView: View {
             Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
         }
         .padding(10)
-        .background(Self.rowsBackground, in: .rect(cornerRadius: 18, style: .continuous))
-        .contentShape(.rect(cornerRadius: 18, style: .continuous))
+        .background(Self.rowsBackground, in: .rect(cornerRadius: Corner.card, style: .continuous))
+        .contentShape(.rect(cornerRadius: Corner.card, style: .continuous))
         .accessibilityElement(children: .combine)
     }
     #endif
@@ -1169,21 +1171,21 @@ struct LibraryView: View {
         return HStack(spacing: 14) {
             Group {
                 if let newest = listStats.newest {
-                    VideoThumbnail(video: newest, cornerRadius: 12, showsDuration: false, namesVideo: false)
+                    VideoThumbnail(video: newest, cornerRadius: Corner.picture, showsDuration: false, namesVideo: false)
                 } else {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.quaternary)
+                    RoundedRectangle(cornerRadius: Corner.picture, style: .continuous).fill(.quaternary)
                         .aspectRatio(16 / 9, contentMode: .fit)
                         .overlay { Image(systemName: "list.and.film").foregroundStyle(.muted) }
                 }
             }
             .frame(width: rowThumbWidth, height: rowThumbHeight)
-            .clipShape(.rect(cornerRadius: 12, style: .continuous))
+            .clipShape(.rect(cornerRadius: Corner.picture, style: .continuous))
             .overlay(alignment: .bottomTrailing) {
                 Text("\(listStats.count)")
                     .font(rowBadgeFont)
                     .foregroundStyle(.white)
                     .padding(.horizontal, 6).padding(.vertical, 2)
-                    .background(.black.opacity(0.55), in: .rect(cornerRadius: 6, style: .continuous))
+                    .background(.black.opacity(0.55), in: .rect(cornerRadius: Corner.small, style: .continuous))
                     .padding(5)
             }
             VStack(alignment: .leading, spacing: 3) {
@@ -1222,7 +1224,7 @@ struct WatchLaterButton: View {
                 .symbolEffect(.bounce, value: saved)
         }
         #if os(iOS)
-        .sensoryFeedback(.impact(weight: .light), trigger: saved)
+        .feels(.tap, trigger: saved)
         #endif
     }
 }
@@ -1400,7 +1402,7 @@ struct PlaylistStack: View {
         .padding(.top, 8)
         // (In the width a wide one takes, centred, so the names beside the stacks stay in line.)
         .frame(width: width)
-        .animation(.smooth(duration: 0.25), value: shape)
+        .animation(.press, value: shape)
         .task(id: "\(videos.first?.id ?? "")\(cover?.count ?? 0)") {
             // A chosen cover is square, whatever the videos are.
             if cover != nil { shape = 1; return }
@@ -1425,7 +1427,7 @@ struct PlaylistStack: View {
                         .overlay { if videos.isEmpty { Image(systemName: "list.and.film").foregroundStyle(.muted) } }
                 }
             }
-            .clipShape(.rect(cornerRadius: 10, style: .continuous))
+            .clipShape(.rect(cornerRadius: Corner.picture, style: .continuous))
     }
 }
 #endif
@@ -1453,7 +1455,7 @@ struct PlaylistCover: View {
                         .overlay { Image(systemName: "list.and.film").font(.title).foregroundStyle(.muted) }
                 }
             }
-            .clipShape(.rect(cornerRadius: 14, style: .continuous))
+            .clipShape(.rect(cornerRadius: Corner.card, style: .continuous))
             .accessibilityHidden(true)
     }
 

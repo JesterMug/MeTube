@@ -361,7 +361,7 @@ struct FinderList: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 5)
             .frame(maxWidth: .infinity, minHeight: Self.rowHeight, alignment: .leading)
-            .background(Color.primary.opacity(selected ? Self.pickedOpacity : 0), in: .rect(cornerRadius: 14, style: .continuous))
+            .background(Color.primary.opacity(selected ? Self.pickedOpacity : 0), in: .rect(cornerRadius: Corner.card, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -370,7 +370,7 @@ struct FinderList: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
         .contextMenu {
             if item.id.hasPrefix("r-") {
-                Button("Remove from Recent Searches", systemImage: "trash", role: .destructive) { withAnimation(.smooth) { model.forget(item) } }
+                Button("Remove from Recent Searches", systemImage: "trash", role: .destructive) { withAnimation(.soft) { model.forget(item) } }
             }
         }
     }
@@ -390,7 +390,7 @@ struct FinderList: View {
         case .channel(let url):
             AvatarView(url: url, name: item.title, size: 28).frame(width: Self.pictureWidth)
         case .video(let video):
-            VideoThumbnail(video: video, cornerRadius: 7, showsDuration: false, maxPixels: 240).frame(width: Self.pictureWidth)
+            VideoThumbnail(video: video, cornerRadius: Corner.small, showsDuration: false, maxPixels: 240).frame(width: Self.pictureWidth)
         }
     }
     /// The same for every kind of row, so the titles line up.

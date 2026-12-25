@@ -19,7 +19,7 @@ struct BouncyPressStyle: ButtonStyle {
             configuration.label
                 .scaleEffect(configuration.isPressed && !reduceMotion ? squash : 1)
                 .brightness(configuration.isPressed ? 0.08 : 0)
-                .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.26, dampingFraction: 0.5), value: configuration.isPressed)
+                .animation(.pop, value: configuration.isPressed)
         }
     }
 }

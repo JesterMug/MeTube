@@ -147,7 +147,7 @@ private struct MixDrawerStyle: ButtonStyle {
         configuration.label
             .scaleEffect(focused ? (configuration.isPressed ? 1.02 : 1.06) : 1)
             .shadow(color: .black.opacity(focused ? 0.5 : 0), radius: 24, y: 14)
-            .animation(.smooth(duration: 0.2), value: focused)
+            .animation(.press, value: focused)
     }
 }
 #endif
@@ -187,7 +187,7 @@ struct MusicMixPage: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .sensoryFeedback(.success, trigger: saves)
+        .feels(.done, trigger: saves)
         .sheet(isPresented: $showsWhy) { if let mix = model.mix(for: mixId) { MixWhySheet(mix: mix) } }
         #if DEBUG
         // `--demo-mix-why`: with the mix's page open, why it was chosen.
@@ -232,7 +232,7 @@ struct MusicMixPage: View {
             .focusSection()
         }
         .padding(.horizontal, Layout.sidePadding)
-        .background(alignment: .top) { glow(mix) }
+        .houseLights(.video(mix.tracks.first?.id))
         .toolbar(.hidden, for: .navigationBar)
     }
     #else
@@ -248,10 +248,10 @@ struct MusicMixPage: View {
             .padding(.top, isCompact ? 4 : 24)
             .padding(.bottom, 32)
         }
-        .background(alignment: .top) { glow(mix) }
+        .houseLights(.video(mix.tracks.first?.id))
         #if os(iOS)
         .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 300 } action: { _, shown in
-            withAnimation(.smooth(duration: 0.2)) { barTitleShown = shown }
+            withAnimation(.press) { barTitleShown = shown }
         }
         .navigationTitle(barTitleShown ? mix.title : "")
         .navigationBarTitleDisplayMode(.inline)
@@ -327,7 +327,7 @@ struct MusicMixPage: View {
                 .id(mix.description)
                 .transition(.asymmetric(insertion: .opacity, removal: .identity))
         }
-        .animation(.smooth(duration: 0.35), value: mix.description)
+        .animation(.soft, value: mix.description)
     }
 
     private func length(_ mix: MusicMix) -> String? {
@@ -377,21 +377,6 @@ struct MusicMixPage: View {
         #endif
     }
 
-    /// The front cover's colours, behind the top of the page.
-    private func glow(_ mix: MusicMix) -> some View {
-        RemoteImage(url: mix.tracks.first.flatMap { URL(string: "https://i.ytimg.com/vi/\($0.id)/hqdefault.jpg") }, maxPixels: 160) { Color.clear }
-            .frame(height: 640)
-            .frame(maxWidth: .infinity)
-            .blur(radius: 120)
-            .opacity(0.35)
-            .mask(LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom))
-            // Drawn once and kept, as the watch page's is.
-            .drawingGroup()
-            .ignoresSafeArea()
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-    }
-
     private func songs(_ mix: MusicMix) -> some View {
         LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(mix.tracks) { track in
@@ -420,7 +405,7 @@ struct MusicMixPage: View {
             context.insert(PlaylistItem(playlistId: list.playlistId, video: track, addedAt: start.addingTimeInterval(-Double(index))))
         }
         context.saveOrLog()
-        withAnimation(.smooth) { model.saved(mix.playlistId, as: list.playlistId) }
+        withAnimation(.soft) { model.saved(mix.playlistId, as: list.playlistId) }
         saves += 1
     }
 }

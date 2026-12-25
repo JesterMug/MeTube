@@ -300,7 +300,7 @@ struct ExpandableText: View {
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
                 }
             if expanded || isTruncated {
-                Button { withAnimation(.smooth) { expanded.toggle() } } label: {
+                Button { withAnimation(.soft) { expanded.toggle() } } label: {
                     Text(expanded ? "Show less" : "Read more").contentShape(Rectangle().inset(by: -12))
                 }
                 .buttonStyle(.borderless)
@@ -370,7 +370,7 @@ private struct CommentThreadView: View {
 
     private func toggle(_ thread: ReplyThread) -> some View {
         Button {
-            withAnimation(.smooth) { thread.isExpanded.toggle() }
+            withAnimation(.soft) { thread.isExpanded.toggle() }
             if thread.isExpanded { Task { await thread.loadFirst() } }
         } label: {
             HStack(spacing: 6) {
@@ -423,7 +423,7 @@ private struct CommentThreadView: View {
                 .buttonStyle(.borderless)
             }
         }
-        .animation(.smooth, value: thread.replies.count)
+        .animation(.soft, value: thread.replies.count)
     }
 }
 
@@ -515,7 +515,7 @@ struct CommentsSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             CommentsTitle(count: feed?.count)
-                .animation(.smooth, value: feed?.count)
+                .animation(.soft, value: feed?.count)
             if let feed, waiting {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Data Saver is on, so comments load when you ask for them.")
@@ -563,7 +563,7 @@ struct CommentsPreview: View {
         } label: { card }
             .buttonStyle(.plain)
             .accessibilityHint(waiting ? "Loads the comments" : "Opens all comments")
-            .sensoryFeedback(.impact(weight: .light), trigger: showsAll) { _, isShowing in isShowing }
+            .feels(.tap, trigger: showsAll) { _, isShowing in isShowing }
             .sheet(isPresented: $showsAll) {
                 if let feed { CommentsSheet(feed: feed) }
             }
@@ -622,8 +622,8 @@ struct CommentsPreview: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         // Content layer: a quiet fill, not glass (HIG: Materials), matching DescriptionBox.
         .quietCard()
-        .contentShape(.rect(cornerRadius: 18, style: .continuous))
-        .animation(.smooth, value: first?.id)
+        .contentShape(.rect(cornerRadius: Corner.card, style: .continuous))
+        .animation(.soft, value: first?.id)
     }
 }
 
@@ -682,7 +682,7 @@ struct TVCommentsShelf: View {
         VStack(alignment: .leading, spacing: 24) {
             if showsHeader {
                 HStack(alignment: .firstTextBaseline, spacing: 14) {
-                    Text("Comments").font(.title3.weight(.semibold))
+                    Text("Comments").subsectionTitle()
                     if let count = feed?.count { Text(count).font(.title3).foregroundStyle(.muted) }
                 }
                 .accessibilityElement(children: .combine)
@@ -846,11 +846,11 @@ private struct TVFocusRow<Content: View>: View {
         content
             .padding(24)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.quaternary.opacity(focused ? 0.9 : 0), in: .rect(cornerRadius: 24, style: .continuous))
+            .background(.quaternary.opacity(focused ? 0.9 : 0), in: .rect(cornerRadius: Corner.panel, style: .continuous))
             .scaleEffect(focused ? 1.02 : 1)
             .focusable()
             .focused($focused)
-            .animation(.smooth(duration: 0.2), value: focused)
+            .animation(.press, value: focused)
             .accessibilityElement(children: .combine)
     }
 }

@@ -33,13 +33,13 @@ struct BottomNotices: View {
         #if os(macOS)
         // Over the page, not the sidebar beside it.
         .padding(.leading, appState.sidebarRoom)
-        .animation(.smooth(duration: 0.3), value: appState.sidebarRoom)
+        .animation(.soft, value: appState.sidebarRoom)
         #endif
         #if os(iOS)
         .frame(maxWidth: .infinity)
         .onGeometryChange(for: Bool.self) { $0.size.width >= 1120 } action: { isWide = $0 }
         .onGeometryChange(for: Bool.self) { max($0.safeAreaInsets.leading, $0.safeAreaInsets.trailing) > 40 } action: { tabsAtSide = $0 }
-        .animation(.smooth(duration: 0.3), value: videoLift)
+        .animation(.soft, value: videoLift)
         #endif
     }
 
@@ -107,9 +107,9 @@ struct LibraryWorkPill: View {
                      fraction: Double(titles.done) / Double(max(titles.total, 1)))
             }
         }
-        .animation(.smooth(duration: 0.3), value: appState.libraryWork == nil && appState.titlesWork == nil)
-        .animation(.smooth(duration: 0.3), value: appState.notice)
-        .sensoryFeedback(.success, trigger: appState.notice) { _, now in now != nil }
+        .animation(.soft, value: appState.libraryWork == nil && appState.titlesWork == nil)
+        .animation(.soft, value: appState.notice)
+        .feels(.done, trigger: appState.notice) { _, now in now != nil }
         .allowsHitTesting(false)
     }
 
@@ -176,7 +176,7 @@ struct OfflinePill: View {
                     .accessibilityAddTraits(.isStaticText)
             }
         }
-        .animation(reduceMotion ? nil : .smooth(duration: 0.35), value: shows)
+        .animation(reduceMotion ? nil : .soft, value: shows)
         .allowsHitTesting(false)
     }
 }
@@ -198,7 +198,7 @@ struct DoneNotice: View {
                     .arrivesAsNotice()
             }
         }
-        .animation(.smooth(duration: 0.3), value: appState.notice)
+        .animation(.soft, value: appState.notice)
         .allowsHitTesting(false)
     }
 }

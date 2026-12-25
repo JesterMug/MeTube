@@ -54,7 +54,7 @@ struct SleepTimerRing: View {
                     .font(.system(size: size * 0.38, weight: .bold, design: .rounded).monospacedDigit())
                     .minimumScaleFactor(0.6)
                     .contentTransition(.numericText(countsDown: true))
-                    .animation(.smooth, value: digits)
+                    .animation(.soft, value: digits)
             } else {
                 Image(systemName: "moon.fill").font(.system(size: size * 0.36, weight: .semibold))
             }

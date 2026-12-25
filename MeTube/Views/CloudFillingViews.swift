@@ -120,8 +120,8 @@ struct WelcomeLibraryCard: View {
         .padding(16)
         .quietCard()
         .accessibilityElement(children: .combine)
-        .animation(.smooth, value: found)
-        .animation(.smooth, value: done)
+        .animation(.soft, value: found)
+        .animation(.soft, value: done)
         .task {
             // Counted every second while it shows: a count is a quick question, and the numbers rise
             // as iCloud brings the library in.

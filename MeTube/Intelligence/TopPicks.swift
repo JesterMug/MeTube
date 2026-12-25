@@ -318,7 +318,7 @@ final class TopPicksModel {
     private func publish(_ new: [TopPick]) {
         let profile = Profiles.currentId
         guard new != picks || picksProfile != profile else { return }
-        withAnimation(.smooth(duration: 0.35)) { picks = new }
+        withAnimation(.soft) { picks = new }
         picksProfile = profile
         let file = Self.shownFile(profile)
         Task.detached(priority: .utility) {
@@ -453,7 +453,7 @@ private struct TopPickCard: View {
             NavigationLink(value: Route.video(pick.video)) {
                 VStack(alignment: .leading, spacing: 10) {
                     // Sized outright, so every card's picture is the same whatever its image or title.
-                    VideoThumbnail(video: pick.video, progress: progress, cornerRadius: 16, maxPixels: 800)
+                    VideoThumbnail(video: pick.video, progress: progress, cornerRadius: Corner.card, maxPixels: 800)
                         #if os(macOS)
                         .frame(maxWidth: .infinity)  // as wide as the card (a quarter of the page)
                         #else

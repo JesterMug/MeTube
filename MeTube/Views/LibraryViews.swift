@@ -15,8 +15,7 @@ struct VideoSection: View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(alignment: .firstTextBaseline) {
                 Text(title)
-                    .font(.title2.weight(.bold))
-                    .accessibilityAddTraits(.isHeader)
+                    .sectionTitle()
                 Spacer(minLength: 12)
                 if let note {
                     Text(note)
@@ -24,7 +23,7 @@ struct VideoSection: View {
                         .foregroundStyle(.muted)
                         .lineLimit(1)
                         .contentTransition(.opacity)
-                        .animation(.smooth(duration: 0.3), value: note)
+                        .animation(.soft, value: note)
                 }
             }
             VideoGrid(videos: videos)
@@ -127,8 +126,7 @@ struct VideoSections<Card: View, Item: Identifiable>: View {
     private func header(_ title: String, index: Int) -> some View {
         HStack(alignment: .firstTextBaseline) {
             Text(title)
-                .font(.title2.weight(.bold))
-                .accessibilityAddTraits(.isHeader)
+                .sectionTitle()
             Spacer(minLength: 12)
             if index == 0, let note {
                 Text(note)
@@ -136,7 +134,7 @@ struct VideoSections<Card: View, Item: Identifiable>: View {
                     .foregroundStyle(.muted)
                     .lineLimit(1)
                     .contentTransition(.opacity)
-                    .animation(.smooth(duration: 0.3), value: note)
+                    .animation(.soft, value: note)
             }
         }
     }
@@ -210,6 +208,7 @@ struct HistoryView: View {
             }
         }
         .navigationTitle("History")
+        .houseLights(.video(groups.first?.entries.first?.videoId))
         .onPageShowing { history.page(pageId, isShowing: $0) }
         #if !os(tvOS)
         // Searched off the main thread: History can be thousands long.
@@ -237,10 +236,10 @@ struct HistoryView: View {
         .safeAreaInset(edge: .bottom) {
             if isSelecting { selectionBar.transition(.move(edge: .bottom).combined(with: .opacity)) }
         }
-        .animation(.smooth, value: isSelecting)
+        .animation(.soft, value: isSelecting)
         // The selection bar has the bottom of the screen to itself: the mini player would sit on its buttons.
         .onChange(of: isSelecting) { _, selecting in
-            withAnimation(.smooth(duration: 0.3)) { NowPlaying.shared.isTuckedAway = selecting }
+            withAnimation(.soft) { NowPlaying.shared.isTuckedAway = selecting }
         }
         // Coming back to the page still selecting (a video was opened over it): tucked away again.
         .onPageShowing { NowPlaying.shared.isTuckedAway = $0 && isSelecting }
@@ -251,7 +250,7 @@ struct HistoryView: View {
         #endif
         #endif
         #if os(iOS)
-        .sensoryFeedback(.impact(weight: .light), trigger: removals)
+        .feels(.tap, trigger: removals)
         #endif
         #if !os(tvOS)
         // (While selecting, the Remove button asks: the question points at it.)
@@ -409,7 +408,7 @@ struct HistoryView: View {
                 .transition(.opacity.combined(with: .move(edge: .trailing)))
             }
         }
-        .animation(.smooth(duration: 0.25), value: showsSide)
+        .animation(.press, value: showsSide)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pageWidth = $0 }
     }
 
@@ -482,7 +481,7 @@ struct HistoryView: View {
         var forgotten: [(id: String, days: Set<Date>?)] = []
         // (Gathered, and each done once for all of them.)
         var leaving: [String] = [], unlogged: [String] = [], notesGone: [String] = []
-        withAnimation(.smooth) {
+        withAnimation(.soft) {
             for gone in Dictionary(grouping: items, by: \.videoId).values {
                 let id = gone[0].videoId, goneDays = Set(gone.map(\.day))
                 let left = (all[id] ?? []).filter { !goneDays.contains($0.day) }
@@ -531,7 +530,7 @@ struct HistoryView: View {
     }
 
     private func clearAll() {
-        withAnimation(.smooth) {
+        withAnimation(.soft) {
             WatchLog.leave(history.list.days.lazy.flatMap(\.entries).filter(\.isLatest).prefix(200).map(\.videoId))
             NowWatching.shared.removedAll(profile: Profiles.currentId)
             do {
@@ -587,7 +586,7 @@ struct HistoryView: View {
     private var allSelected: Bool { !visibleRecords.isEmpty && selectedRecords.count == visibleRecords.count }
 
     private func toggle(_ record: HistoryEntry) {
-        withAnimation(.smooth(duration: 0.25)) {
+        withAnimation(.press) {
             if selection.remove(record.id) == nil { selection.insert(record.id) }
         }
     }
@@ -601,12 +600,12 @@ struct HistoryView: View {
     private var toolbarContent: some ToolbarContent {
         if isSelecting {
             ToolbarItem(placement: .confirmationAction) {
-                Button("Done") { withAnimation(.smooth) { endSelecting() } }
+                Button("Done") { withAnimation(.soft) { endSelecting() } }
                     .keyboardShortcut(.cancelAction)
             }
         } else {
             ToolbarItem(placement: .primaryAction) {
-                Button("Select") { withAnimation(.smooth) { isSelecting = true } }
+                Button("Select") { withAnimation(.soft) { isSelecting = true } }
                     .disabled(history.list.isEmpty)
             }
             ToolbarItem(placement: .primaryAction) {
@@ -637,7 +636,7 @@ struct HistoryView: View {
     private var selectionButtons: some View {
         HStack(spacing: 12) {
             Button {
-                withAnimation(.smooth(duration: 0.25)) {
+                withAnimation(.press) {
                     selection = allSelected ? [] : Set(visibleRecords.map(\.id))
                 }
             } label: {
@@ -741,7 +740,7 @@ private struct HistoryRow: View {
                     // One width for every row, so the pictures line up whatever's under the time.
                     .frame(width: timeColumn, alignment: .leading)
                 }
-                VideoThumbnail(video: video, progress: entry.isLatest ? record.progress : nil, cornerRadius: 10, maxPixels: 400)
+                VideoThumbnail(video: video, progress: entry.isLatest ? record.progress : nil, cornerRadius: Corner.picture, maxPixels: 400)
                     .frame(width: typeSize.isAccessibilitySize ? 110 : 124)
                     #if os(iOS)
                     .zoomSource(id: video.id, in: NowPlaying.shared.model?.summary.id == video.id || !entry.isLatest ? nil : transition)  // (one place to open from: its latest day)
@@ -856,9 +855,9 @@ private struct HistoryWeekCard: View {
             .padding(.horizontal, 18)
             .padding(.vertical, 16)
             #if os(iOS)
-            .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 22, style: .continuous))
+            .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: Corner.panel, style: .continuous))
             #else
-            .background(Color.primary.opacity(0.06), in: .rect(cornerRadius: 18, style: .continuous))
+            .background(Color.primary.opacity(0.06), in: .rect(cornerRadius: Corner.card, style: .continuous))
             #endif
             .accessibilityElement(children: .combine)
         }
@@ -914,7 +913,7 @@ private struct HistoryUnfinishedCard: View {
             ForEach(records.prefix(4)) { record in
                 NavigationLink(value: Route.video(record.summary)) {
                     HStack(spacing: 10) {
-                        VideoThumbnail(video: record.summary, progress: record.progress, cornerRadius: 6, maxPixels: 200)
+                        VideoThumbnail(video: record.summary, progress: record.progress, cornerRadius: Corner.small, maxPixels: 200)
                             .frame(width: 72)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(record.summary.displayTitle).font(.callout.weight(.medium)).lineLimit(2)
@@ -939,7 +938,7 @@ private struct HistoryUnfinishedCard: View {
         .padding(.horizontal, 18)
         .padding(.vertical, 16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.primary.opacity(0.06), in: .rect(cornerRadius: 18, style: .continuous))
+        .background(Color.primary.opacity(0.06), in: .rect(cornerRadius: Corner.card, style: .continuous))
     }
 
     private func remaining(_ record: HistoryEntry) -> String? {
@@ -1058,8 +1057,8 @@ private struct HistoryCard: View {
             .cardShadow()
             .scaleEffect(isSelecting && isSelected ? 0.95 : 1)
             .hoverLift()
-            .animation(.smooth(duration: 0.25), value: isSelected)
-            .animation(.smooth(duration: 0.25), value: isSelecting)
+            .animation(.press, value: isSelected)
+            .animation(.press, value: isSelecting)
     }
 
     #if os(iOS)
@@ -1230,6 +1229,7 @@ struct ChannelView: View {
             }
         }
         .navigationTitle(page?.name ?? fallbackName ?? "Channel")
+        .houseLights(.picture(page?.banner ?? page?.avatar))
         .onScreen(ChannelEntity.self, id: channelId, title: page?.name ?? fallbackName ?? "Channel")
         #if os(tvOS)
         // The header below the banner names the channel; tvOS would also float the title over the artwork.
@@ -1278,13 +1278,13 @@ struct ChannelView: View {
             let fresh = try await YouTubeEngine.shared.channel(channelId)
             ChannelCache.save(fresh)
             loaded = ["false|Latest": (fresh.videos, fresh.next)]
-            withAnimation(.smooth(duration: 0.3)) { page = fresh }
+            withAnimation(.soft) { page = fresh }
             if listKey == "false|Latest" {
-                withAnimation(.smooth(duration: 0.3)) { videos = fresh.videos }
+                withAnimation(.soft) { videos = fresh.videos }
                 next = fresh.next
             } else if let result = try? await YouTubeEngine.shared.channelTab(channelId, shorts: showingShorts, sort: sort) {
                 loaded[listKey] = (result.videos, result.next)
-                withAnimation(.smooth(duration: 0.3)) { videos = result.videos }
+                withAnimation(.soft) { videos = result.videos }
                 next = result.next
             }
         } catch {
@@ -1303,7 +1303,7 @@ struct ChannelView: View {
             VStack(alignment: .leading, spacing: 14) {
                 AvatarView(url: page.avatar, name: page.name, size: avatarSize)
                     .padding(3)
-                    .background(Color(uiColor: .systemBackground), in: .circle)
+                    .background(.background, in: .circle)
                     .padding(.top, -avatarSize * 0.55 - 20)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(page.name).font(.title.weight(.bold)).lineLimit(3).fixedSize(horizontal: false, vertical: true)
@@ -1407,7 +1407,7 @@ struct ChannelView: View {
         do {
             let fresh = try await YouTubeEngine.shared.channel(channelId)
             let showingSaved = page != nil && listKey == "false|Latest" && videos.map(\.id) == page?.videos.map(\.id)
-            withAnimation(.smooth(duration: 0.3)) {
+            withAnimation(.soft) {
                 page = fresh
                 if showingSaved || videos.isEmpty { videos = fresh.videos }
             }
@@ -1477,7 +1477,7 @@ struct ChannelView: View {
         .onChange(of: showingShorts) { Task { await switchList() } }
         .onChange(of: shortsEnabled) { if !shortsEnabled, showingShorts { showingShorts = false } }
         #if os(iOS)
-        .sensoryFeedback(.selection, trigger: listKey)
+        .feels(.tick, trigger: listKey)
         #endif
     }
 
@@ -1500,11 +1500,11 @@ struct ChannelView: View {
         moreFailed = false
         let key = listKey, chosen = ListChoice(shorts: showingShorts, sort: sort)
         guard chosen != shownList else { isSwitching = false; return }
-        if failedList != nil { withAnimation(.smooth(duration: 0.25)) { failedList = nil } }
+        if failedList != nil { withAnimation(.press) { failedList = nil } }
         // Keep what's showing for when we come back to it.
         if let page, loaded["false|Latest"] == nil { loaded["false|Latest"] = (page.videos, page.next) }
         if let cached = loaded[key] {
-            withAnimation(.smooth(duration: 0.25)) { videos = cached.videos }
+            withAnimation(.press) { videos = cached.videos }
             next = cached.next
             shownList = chosen
             isSwitching = false
@@ -1517,7 +1517,7 @@ struct ChannelView: View {
         guard let result else {
             // Back to the list that's showing, with a word about the other.
             isSwitching = false
-            withAnimation(.smooth(duration: 0.25)) {
+            withAnimation(.press) {
                 failedList = chosen
                 sort = shownList.sort
                 showingShorts = shownList.shorts
@@ -1526,7 +1526,7 @@ struct ChannelView: View {
         }
         loaded[key] = (result.videos, result.next)
         shownList = chosen
-        withAnimation(.smooth(duration: 0.25)) { videos = result.videos }
+        withAnimation(.press) { videos = result.videos }
         next = result.next
     }
 

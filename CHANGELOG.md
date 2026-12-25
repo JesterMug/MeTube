@@ -4,6 +4,7 @@ What each version of KoTube brought, as told in the app's What's New. Fixes and 
 
 ## 0.46.4
 
+- **Every page in its own light.** A page takes its colours from the video, playlist or channel on it, in light and dark.
 - **Search from any page.** On the Mac, the search field is on every page. Go to a page, find something in your library or search YouTube. Press ⌘F, or ⌘K to look everywhere.
 - **Go To on iPad.** With a keyboard, ⌘K finds your playlists, channels and videos too.
 - **Space does what you expect.** Press it straight after moving through a video, and it pauses. A slow spot shows it's loading.

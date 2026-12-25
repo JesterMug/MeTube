@@ -45,7 +45,7 @@ struct RecapHubView: View {
             }
             .padding(.horizontal, Layout.sidePadding).padding(.vertical, Layout.pagePadding)
             // The "getting ready" note goes smoothly, the page sliding up after it rather than jumping.
-            .animation(.smooth(duration: 0.4), value: learningKinds || RecapWriter.shared.isWriting)
+            .animation(.soft, value: learningKinds || RecapWriter.shared.isWriting)
         }
         // The figures follow the library by themselves (see the save observer below); pulling down, or
         // the Mac's Refresh, asks for them now.
@@ -60,7 +60,7 @@ struct RecapHubView: View {
             if years.count > 1 {
                 ToolbarItem(placement: .primaryAction) {
                     Picker("Year", selection: Binding(get: { shownYear ?? thisYear.year }, set: { year in
-                        withAnimation(.smooth(duration: 0.3)) { chosenYear = year }
+                        withAnimation(.soft) { chosenYear = year }
                     })) {
                         ForEach(years, id: \.self) { year in Text(String(year)).tag(year) }
                     }
@@ -76,6 +76,7 @@ struct RecapHubView: View {
         }
         #endif
         .navigationTitle(tvUntitled("Recap"))
+        .houseLights()
         #if os(iOS)
         .toolbar {
             let years = availableYears
@@ -127,7 +128,7 @@ struct RecapHubView: View {
     /// window shows it, see `RootView`).
     private func present(_ period: RecapPeriod) {
         #if os(macOS)
-        withAnimation(.smooth(duration: 0.35)) { appState.presentedRecap = period }
+        withAnimation(.soft) { appState.presentedRecap = period }
         #else
         presented = period
         #endif
@@ -143,7 +144,7 @@ struct RecapHubView: View {
         let found = await maintenance.recapAvailability(profile: Profiles.currentId)
         let everyone = await maintenance.recapHousehold(for: thisYear)
         guard found != availability || everyone != household else { return }
-        withAnimation(.smooth(duration: 0.3)) {
+        withAnimation(.soft) {
             availability = found
             household = everyone
         }
@@ -171,9 +172,9 @@ struct RecapHubView: View {
         for _ in 0..<6 {
             guard !Task.isCancelled, isShowing, await VideoKinds.catchUp() else { break }
             learned = true
-            if !learningKinds { withAnimation(.smooth(duration: 0.3)) { learningKinds = true } }
+            if !learningKinds { withAnimation(.soft) { learningKinds = true } }
         }
-        if learningKinds { withAnimation(.smooth(duration: 0.3)) { learningKinds = false } }
+        if learningKinds { withAnimation(.soft) { learningKinds = false } }
         // Captions once, at the end: written after each batch, Apple Intelligence ran six times over.
         if learned { RecapWriter.shared.prepare(thisYear, profile: Profiles.currentId) }
     }

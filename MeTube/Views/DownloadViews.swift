@@ -82,7 +82,7 @@ struct DownloadButton: View {
         // Download → ring → check: the symbol and width animate between states.
         .animation(.morph, value: item?.state)
         #if os(iOS)
-        .sensoryFeedback(.success, trigger: item?.state == .finished) { _, done in done }
+        .feels(.done, trigger: item?.state == .finished) { _, done in done }
         #endif
     }
 
@@ -120,7 +120,7 @@ struct ProgressRing: View {
                 .stroke(paused ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color.metubeRed),
                         style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
                 .rotationEffect(.degrees(-90))
-                .animation(.smooth, value: progress)
+                .animation(.soft, value: progress)
         }
         .frame(width: size, height: size)
     }
@@ -244,6 +244,7 @@ struct DownloadsView: View {
             }
         }
         .navigationTitle(music == true ? "Music" : music == false ? "Videos" : "Downloads")
+        .houseLights(.video(pageItems.first?.id))
         .navigationSubtitle(pageItems.isEmpty ? "" : summaryLine)
         .listSearch($query, in: music == true ? "Music" : music == false ? "Videos" : "Downloads")
         .toolbar {
@@ -261,7 +262,7 @@ struct DownloadsView: View {
                                     isPresented: $confirmDeleteAll, titleVisibility: .visible) {
                     // (Only what this page lists: Music leaves the videos alone, and the reverse.)
                     Button("Delete \(formatBytes(pageItems.reduce(0) { $0 + $1.bytes }))", role: .destructive) {
-                        withAnimation(.smooth) { downloads.remove(all: pageItems.map(\.id)) }
+                        withAnimation(.soft) { downloads.remove(all: pageItems.map(\.id)) }
                     }
                 } message: {
                     Text("They're removed from this device only.")
@@ -334,7 +335,7 @@ struct DownloadsView: View {
                     .font(.system(size: 20 * iconScale, weight: .semibold))
                     .foregroundStyle(.white)
                     .frame(width: 44 * iconScale, height: 44 * iconScale)
-                    .background(music ? Color.pink.gradient : Color.metubeRed.gradient, in: .rect(cornerRadius: 10, style: .continuous))
+                    .background(music ? Color.pink.gradient : Color.metubeRed.gradient, in: .rect(cornerRadius: Corner.picture, style: .continuous))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(music ? "Music" : "Videos").font(.headline)
                     Text("\(items.count) \(music ? (items.count == 1 ? "song" : "songs") : (items.count == 1 ? "video" : "videos")) · \(formatBytes(items.reduce(0) { $0 + $1.bytes }))")
@@ -409,7 +410,7 @@ struct DownloadsView: View {
             layout {
                 thumbnail(item)
                     .frame(width: 128, height: 72)
-                    .clipShape(.rect(cornerRadius: 10, style: .continuous))
+                    .clipShape(.rect(cornerRadius: Corner.picture, style: .continuous))
                 VStack(alignment: .leading, spacing: 4) {
                     Text(item.summary.title.isEmpty ? (item.details?.title ?? "") : item.summary.title)
                         .font(.subheadline.weight(.semibold)).lineLimit(3)
@@ -478,7 +479,7 @@ struct DownloadedShelf: View {
             VStack(alignment: .leading, spacing: 14) {
                 NavigationLink(value: Route.downloadsOf(music: music)) {
                     HStack(spacing: 4) {
-                        Text(music ? "Downloaded Music" : "Downloaded Videos").font(.title2.weight(.bold))
+                        Text(music ? "Downloaded Music" : "Downloaded Videos").sectionTitle()
                         Image(systemName: "chevron.forward").font(.title3.weight(.semibold)).foregroundStyle(.muted)
                     }
                 }
@@ -511,7 +512,7 @@ struct DownloadedShelf: View {
             }
             .scaledToFill()
             .frame(width: width, height: music ? width : width * 9 / 16)
-            .clipShape(.rect(cornerRadius: 10, style: .continuous))
+            .clipShape(.rect(cornerRadius: Corner.picture, style: .continuous))
             Text(music ? WatchKind.songTitle(title, artist: WatchKind.artistName(fromChannel: channel)) : title)
                 .font(.subheadline.weight(.semibold)).lineLimit(music ? 1 : 2)
             if !channel.isEmpty {

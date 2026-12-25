@@ -190,7 +190,7 @@ struct WindowSearchField: View {
         .frame(width: width, height: 28)
         .contentShape(Rectangle())
         .onTapGesture { search.focus(everywhere: false) }
-        .animation(.spring(duration: 0.32, bounce: 0.2), value: search.isNarrowed)
+        .animation(.pop, value: search.isNarrowed)
         .animation(.easeOut(duration: 0.12), value: search.text.isEmpty)
     }
 }
@@ -323,7 +323,7 @@ struct WindowSearchPanel: View {
                     .frame(maxHeight: min(560, space.size.height - 24))
                     .fixedSize(horizontal: false, vertical: true)
                     // (Tinted with the window's own colour: words over a busy page need a quiet glass.)
-                    .glassEffect(.regular.tint(Color(nsColor: .windowBackgroundColor).opacity(0.72)), in: .rect(cornerRadius: 24, style: .continuous))
+                    .glassEffect(.regular.tint(Color(nsColor: .windowBackgroundColor).opacity(0.72)), in: .rect(cornerRadius: Corner.panel, style: .continuous))
                     .shadow(color: .black.opacity(0.3), radius: 30, y: 14)
                     .padding(.trailing, Self.trailing)
                     .padding(.top, 6)
@@ -334,7 +334,7 @@ struct WindowSearchPanel: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
         }
-        .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.34, bounce: 0.16), value: search.isOpen)
+        .animation(.soft, value: search.isOpen)
         .allowsHitTesting(search.isOpen)
     }
 

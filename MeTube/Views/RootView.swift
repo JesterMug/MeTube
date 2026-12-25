@@ -479,7 +479,7 @@ struct RootView: View {
     }
 
     private func closeRecap() {
-        withAnimation(.smooth(duration: 0.3)) { appState.presentedRecap = nil }
+        withAnimation(.soft) { appState.presentedRecap = nil }
     }
     #endif
 
@@ -592,7 +592,7 @@ struct RootView: View {
             if !Task.isCancelled { coverLoading = loading }
         }
         // A soft tap as a video opens or tucks into the mini player.
-        .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.6), trigger: coverOpen)
+        .feels(.land, trigger: coverOpen)
         // Once the video is playing, closing the page zooms it into the mini player. (Zooming back into
         // a card of the same video drawn before it started playing left the title bar stuck up in the
         // status bar.)
@@ -1081,7 +1081,8 @@ struct ChannelListView: View {
                 List {
                     ForEach(sections, id: \.letter) { section in
                         Section(section.letter) {
-                            ForEach(section.channels) { row($0) }
+                            // (Clear, for the page's light.)
+                            ForEach(section.channels) { row($0).listRowBackground(Color.clear) }
                         }
                         .sectionIndexLabel(section.letter)
                     }
@@ -1102,6 +1103,7 @@ struct ChannelListView: View {
             }
         }
         .navigationTitle(tvUntitled("Channels"))
+        .houseLights()
         #if os(iOS)
         .tabPageTitle(hasSearch: true)
         .searchable(text: $query, placement: searchPlacement, prompt: "Find a Channel")

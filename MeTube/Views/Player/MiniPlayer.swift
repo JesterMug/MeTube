@@ -9,7 +9,7 @@ enum MiniPlayer {
     /// and closing the page zooms back into it.
     static let zoomID = "now-playing"
     /// The tab bar collapsing or opening out, and the floating video moving with it.
-    static let barChange = Animation.smooth(duration: 0.4)
+    static var barChange: Animation { .soft }
 }
 
 /// Mac: the mini player as a floating glass bar, with time, volume, Open and close.
@@ -66,7 +66,7 @@ struct MacMiniPlayerBar: View {
             }
             .padding(.trailing, 12)
             .frame(height: 80)
-            .clipShape(.rect(cornerRadius: 18, style: .continuous))
+            .clipShape(.rect(cornerRadius: Corner.card, style: .continuous))
             .overlay(alignment: .bottom) {
                 Group {
                     if let embedded = model.embedded {
@@ -77,7 +77,7 @@ struct MacMiniPlayerBar: View {
                 }
                 .padding(.horizontal, 18)
             }
-            .glassEffect(.regular, in: .rect(cornerRadius: 18, style: .continuous))
+            .glassEffect(.regular, in: .rect(cornerRadius: Corner.card, style: .continuous))
             .contentShape(Rectangle())
             .onTapGesture(count: 2, perform: onOpen)
             .padding(16)
@@ -209,7 +209,7 @@ struct MiniVideo: View {
                 }
             }
             .clipped()
-            .animation(.smooth(duration: 0.25), value: showsPicture)
+            .animation(.press, value: showsPicture)
     }
 }
 #if os(iOS)
@@ -259,7 +259,7 @@ struct MiniPlayerAccessory: View {
             RemoteImage(url: URL(string: thumbnailURL(for: model.summary.id)), maxPixels: 120, trimsBars: true) { Color.secondary.opacity(0.2) }
                 .scaledToFill()
                 .frame(width: 32, height: 32)
-                .clipShape(.rect(cornerRadius: 6, style: .continuous))
+                .clipShape(.rect(cornerRadius: Corner.small, style: .continuous))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 0) {
                 Text(model.title).font(.footnote.weight(.semibold)).lineLimit(1)
@@ -283,7 +283,7 @@ struct MiniPlayerAccessory: View {
                     control("forward.fill", size: 17, label: "Next video") { nowPlaying.playNext() }
                 }
                 // Stops the video, and the bar and the floating video go.
-                control("xmark", size: 13, label: "Close") { withAnimation(.smooth(duration: 0.3)) { nowPlaying.stop() } }
+                control("xmark", size: 13, label: "Close") { withAnimation(.soft) { nowPlaying.stop() } }
                     .foregroundStyle(.secondary)
             }
         }
@@ -295,7 +295,7 @@ struct MiniPlayerAccessory: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Now playing: \(model.title)")
         .accessibilityAction(named: "Open Video", onOpen)
-        .sensoryFeedback(.impact(weight: .light), trigger: session?.isPlaying)
+        .feels(.tap, trigger: session?.isPlaying)
     }
 
     private func control(_ symbol: String, size: CGFloat, label: String, action: @escaping () -> Void) -> some View {
@@ -423,7 +423,7 @@ struct FloatingVideo: View {
                 Button("Move to \(place.name)") { settle(at: place) }
             }
         }
-        .sensoryFeedback(.selection, trigger: corner)
+        .feels(.tick, trigger: corner)
     }
 
     /// The tile's middle when it's in a corner.
@@ -481,7 +481,7 @@ extension View {
                     FloatingVideo(onOpen: open)
                 }
             }
-            .animation(.smooth(duration: 0.3), value: NowPlaying.shared.showsMiniPlayer)
+            .animation(.soft, value: NowPlaying.shared.showsMiniPlayer)
             .animation(MiniPlayer.barChange, value: NowPlaying.shared.tabBarCollapsed)
         }
     }

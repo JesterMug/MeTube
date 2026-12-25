@@ -313,7 +313,7 @@ struct MacSplitView: View {
     /// The page already showing picked again: back to its first page, as a tab bar does.
     private func backToTop(of tab: AppTab) {
         guard selection == tab, !feedPath.isEmpty else { return }
-        withAnimation(.smooth(duration: 0.3)) { feedPath = [] }
+        withAnimation(.soft) { feedPath = [] }
     }
 
     // MARK: Detail
@@ -510,7 +510,7 @@ struct MacMiniPlayer: ViewModifier {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if isShown { MacMiniPlayerBar(onOpen: { history?.openNowPlaying() }) }
             }
-            .animation(.smooth(duration: 0.3), value: NowPlaying.shared.showsMiniPlayer)
+            .animation(.soft, value: NowPlaying.shared.showsMiniPlayer)
     }
 }
 
@@ -603,7 +603,7 @@ enum MacSidebarStyle {
     static let pillHeight: CGFloat = 40
     static let pillInset: CGFloat = 6
     /// Opening and closing: a soft spring, the panel growing from the pill.
-    static let motion = Animation.spring(duration: 0.45, bounce: 0.12)
+    static var motion: Animation { .soft }
 }
 
 /// One window's floating sidebar: open or not, and over theatre or not. Each window has its own.

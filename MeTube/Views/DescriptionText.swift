@@ -49,7 +49,7 @@ struct DescriptionText: View {
             #else
             if isCut {
                 Button(expanded ? "Less" : "More") {
-                    withAnimation(.smooth(duration: 0.25)) { expanded.toggle() }
+                    withAnimation(.press) { expanded.toggle() }
                 }
                 .font(.subheadline.weight(.semibold))
                 .buttonStyle(.borderless)
@@ -92,7 +92,7 @@ struct TVReadingPage: View {
                 .font(.body)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(20)
-                .background(.quaternary.opacity(focused ? 0.8 : 0), in: .rect(cornerRadius: 20, style: .continuous))
+                .background(.quaternary.opacity(focused ? 0.8 : 0), in: .rect(cornerRadius: Corner.card, style: .continuous))
                 .focusable()
                 .focused($focused)
         }

@@ -20,6 +20,7 @@ struct MeTubeApp: App {
 
     init() {
         SpeedLog.start()
+        Motion.follow()
         #if os(macOS)
         SavedWindows.openOneIfNoneCameBack()
         #endif

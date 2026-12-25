@@ -260,7 +260,7 @@ struct EmbeddedScrubber: View {
                     }
             )
             .onInterruptedDrag(touching) { dragTime = nil }
-            .animation(.smooth(duration: 0.2), value: dragTime == nil)
+            .animation(.press, value: dragTime == nil)
         }
         // (Pressed anywhere in 40, in the space of 24.)
         .frame(height: 40)

@@ -261,7 +261,7 @@ struct ProfilesSection: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isCurrent ? .isSelected : [])
-        .sensoryFeedback(.selection, trigger: isCurrent) { _, now in now }
+        .feels(.tick, trigger: isCurrent) { _, now in now }
         .accessibilityAction(named: "Edit Profile") { editing = .existing(profile) }
         .contextMenu {
             Button("Edit Profile…", systemImage: "pencil") { editing = .existing(profile) }
@@ -393,7 +393,7 @@ struct ProfileEditor: View {
                 VStack(spacing: 32) {
                     ProfileAvatar(photo: photo, color: Profiles.color(colorIndex), name: trimmedName, size: 300)
                         .shadow(color: .black.opacity(0.45), radius: 30, y: 16)
-                        .animation(.smooth, value: colorIndex)
+                        .animation(.soft, value: colorIndex)
                     Text(isSetup ? "Your name and picture show on Home and in your Recap. Add a photo from KoTube on iPhone, iPad or Mac."
                                  : "Add or change the photo from KoTube on iPhone, iPad or Mac.")
                         .tvFont(26, like: .caption, most: 1.6)
@@ -562,7 +562,7 @@ struct ProfileEditor: View {
         .photoFailedAlert(isPresented: $photoFailed)
         .sheet(item: $cropping) { picked in
             ProfilePhotoCropper(image: picked.image) { cropped in
-                if let cropped { withAnimation(.smooth) { photo = cropped } }
+                if let cropped { withAnimation(.soft) { photo = cropped } }
             }
         }
     }
@@ -575,12 +575,12 @@ struct ProfileEditor: View {
     private var avatarEditor: some View {
         VStack(spacing: 12) {
             ProfileAvatar(photo: photo, color: Profiles.color(colorIndex), name: trimmedName, size: Self.avatarSize)
-                .animation(.smooth, value: colorIndex)
+                .animation(.soft, value: colorIndex)
             #if !os(tvOS)
             HStack(spacing: 16) {
                 PhotosPicker(photo == nil ? "Add Photo" : "Change Photo", selection: $photoItem, matching: .images)
                 if photo != nil {
-                    Button("Remove", role: .destructive) { withAnimation(.smooth) { photo = nil } }
+                    Button("Remove", role: .destructive) { withAnimation(.soft) { photo = nil } }
                 }
             }
             .buttonStyle(.borderless)
@@ -614,7 +614,7 @@ struct ProfileEditor: View {
             }
         }
         .padding(.vertical, 6)
-        .sensoryFeedback(.selection, trigger: colorIndex)
+        .feels(.tick, trigger: colorIndex)
     }
 
     private func save() {
@@ -761,10 +761,10 @@ struct ResetProfileButton: View {
         // Said twice on purpose: here on the button, and across the bottom of the window, because
         // emptying the library can close the page this button is on.
         appState.announce("Profile Reset")
-        withAnimation(.smooth(duration: 0.3)) { wasReset = true }
+        withAnimation(.soft) { wasReset = true }
         Task {
             try? await Task.sleep(for: .seconds(4))
-            withAnimation(.smooth(duration: 0.3)) { wasReset = false }
+            withAnimation(.soft) { wasReset = false }
         }
     }
 }
@@ -823,7 +823,7 @@ struct ProfileStrip: View {
             // (The ring round the profile showing, and a press's growth, aren't cut off at the ends.)
             ScrollView(.horizontal) { strip }.scrollIndicators(.hidden).scrollClipDisabled()
         }
-        .sensoryFeedback(.selection, trigger: state.currentId)
+        .feels(.tick, trigger: state.currentId)
         .sheet(item: $editing) { target in ProfileEditor(target: target) }
         .onAppear { context.mainProfile() }
     }

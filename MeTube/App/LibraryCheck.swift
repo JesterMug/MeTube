@@ -831,6 +831,7 @@ extension EngineCheck {
                 expect("playback: a connection's trouble is said as that, and never goes to YouTube's player",
                        [PlaybackProblem(URLError(.timedOut), afterStreamFailure: false), PlaybackProblem(URLError(.networkConnectionLost), afterStreamFailure: true)].map(\.triesYouTubePlayer), [false, false])
                 RefusalCheck.results().forEach { expect($0.name, $0.actual, $0.wanted) }
+                GlowCheck.results().forEach { expect($0.name, $0.actual, $0.wanted) }
                 // Asked too much: the background rests, longer each time it's refused again.
                 let rest1 = EngineRest.next(after: nil, now: t1), rest2 = EngineRest.next(after: rest1, now: t1 + 60)
                 let rest3 = EngineRest.next(after: rest1, now: t1 + 1000), rest4 = EngineRest.next(after: rest3, now: t1 + day)
@@ -875,7 +876,7 @@ extension EngineCheck {
                 expect("resume: at double speed its longer steps count too",
                        [42.0, 44, 46].contains { quick.isThere(at: $0, playing: true, rate: 2) }, true)
                 expect("colours: small words read on a light page and a dark one",
-                       Profiles.shades.allSatisfy { $0.deepened(to: 4.9).contrastWithWhite >= 4.9 && 21 / $0.lightened().contrastWithWhite >= 5.5 }, true)
+                       Profiles.shades.allSatisfy { $0.deepened(to: 7).contrastWithWhite >= 7 && 21 / $0.lightened(to: 7.4).contrastWithWhite >= 7.4 }, true)
                 expect("colours: contrast is worked out as WCAG does", [AccentShade(0, 0, 0), AccentShade(1, 1, 1)].map { Int($0.contrastWithWhite.rounded()) }, [21, 1])
                 // Downloads tidied once watched, a library worth backing up, and what a deleted playlist's videos leave.
                 let tidyBox = try ModelContainer(for: LibraryStore.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))

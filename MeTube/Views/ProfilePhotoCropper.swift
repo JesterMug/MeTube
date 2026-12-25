@@ -11,7 +11,7 @@ struct ProfilePhotoCropper: View {
     /// A playlist's cover: the square seen as the cover is, with rounded corners, not a profile's circle.
     var forCover = false
 
-    private var frameShape: AnyShape { forCover ? AnyShape(RoundedRectangle(cornerRadius: 28, style: .continuous)) : AnyShape(Circle()) }
+    private var frameShape: AnyShape { forCover ? AnyShape(RoundedRectangle(cornerRadius: Corner.panel, style: .continuous)) : AnyShape(Circle()) }
 
     @Environment(\.dismiss) private var dismiss
     @State private var zoom: CGFloat = 1

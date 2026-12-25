@@ -154,6 +154,7 @@ struct SharedPlaylistView: View {
             }
         }
         .navigationTitle(tvUntitled(list?.name ?? "Shared Playlist"))
+        .houseLights(.list(cover: list?.cover, first: list?.items.first?.videoId))
         .listSearch($query, in: list?.name ?? "Playlist")
         #if !os(tvOS)
         .toolbar { if let list { toolbar(list) } }
@@ -464,7 +465,7 @@ struct SharedPlaylistView: View {
     /// A picture for everyone's cover, or (nil) back to the one made from its videos.
     private func setCover(_ data: Data?) {
         let had = list?.cover != nil
-        withAnimation(.smooth) { store.setCover(id, to: data) }
+        withAnimation(.soft) { store.setCover(id, to: data) }
         appState.announce(data == nil ? "Cover Image Removed" : had ? "Cover Image Changed" : "Cover Image Added")
     }
 
@@ -558,8 +559,8 @@ struct SharedPlaylistRows: View {
             Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
         }
         .padding(10)
-        .background(Self.rowsBackground, in: .rect(cornerRadius: 18, style: .continuous))
-        .contentShape(.rect(cornerRadius: 18, style: .continuous))
+        .background(Self.rowsBackground, in: .rect(cornerRadius: Corner.card, style: .continuous))
+        .contentShape(.rect(cornerRadius: Corner.card, style: .continuous))
         .accessibilityElement(children: .combine)
     }
     #else
@@ -567,9 +568,9 @@ struct SharedPlaylistRows: View {
         HStack(spacing: 14) {
             Group {
                 if let newest = list.items.first {
-                    VideoThumbnail(video: newest.summary, cornerRadius: 12, showsDuration: false, namesVideo: false)
+                    VideoThumbnail(video: newest.summary, cornerRadius: Corner.picture, showsDuration: false, namesVideo: false)
                 } else {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.quaternary)
+                    RoundedRectangle(cornerRadius: Corner.picture, style: .continuous).fill(.quaternary)
                         .aspectRatio(16 / 9, contentMode: .fit)
                         .overlay { Image(systemName: "person.2.fill").foregroundStyle(.muted) }
                 }

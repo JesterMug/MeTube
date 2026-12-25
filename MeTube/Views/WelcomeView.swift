@@ -309,12 +309,13 @@ struct WelcomeView: View {
     }
 
     private static var finding: [Feature] {
+        var new = [Feature(symbol: "circle.lefthalf.filled", color: .purple, title: "Every page in its own light",
+                           detail: "A page takes its colours from the video, playlist or channel on it.", since: "0.46.4")]
         #if os(macOS)
-        [Feature(symbol: "magnifyingglass", color: .blue, title: "Search from any page",
-                 detail: "Go to a page, find something in your library or search YouTube. Press ⌘F, or ⌘K to look everywhere.", since: "0.46.4")]
-        #else
-        []
+        new.append(Feature(symbol: "magnifyingglass", color: .blue, title: "Search from any page",
+                           detail: "Go to a page, find something in your library or search YouTube. Press ⌘F, or ⌘K to look everywhere.", since: "0.46.4"))
         #endif
+        return new
     }
 
     private static var steadier: [Feature] {
@@ -490,7 +491,7 @@ struct WelcomeView: View {
             .padding(.horizontal, 24)
             .background(.white.opacity(focused ? 0.12 : 0), in: .rect(cornerRadius: 28, style: .continuous))
             .scaleEffect(focused ? 1.02 : 1)
-            .animation(.smooth(duration: 0.2), value: focused)
+            .animation(.press, value: focused)
         }
     }
 
@@ -511,7 +512,7 @@ struct WelcomeView: View {
                                 .focusable()
                                 .opacity(appeared ? 1 : 0)
                                 .offset(y: appeared ? 0 : 16)
-                                .animation(.smooth(duration: 0.5).delay(0.15 + Double(min(index, 6)) * 0.08), value: appeared)
+                                .animation(.soft.delay(0.15 + Double(min(index, 6)) * 0.08), value: appeared)
                         }
                     }
                     .padding(.vertical, 24)
@@ -559,7 +560,7 @@ struct WelcomeView: View {
                             .font(.system(size: titleSize, weight: .bold))
                             .multilineTextAlignment(.center)
                             .contentTransition(.opacity)
-                            .animation(.smooth, value: found.isEmpty)
+                            .animation(.soft, value: found.isEmpty)
                     }
                     .padding(.top, topPadding)
 
@@ -578,7 +579,7 @@ struct WelcomeView: View {
                             }
                             .opacity(appeared ? 1 : 0)
                             .offset(y: appeared ? 0 : 14)
-                            .animation(.smooth(duration: 0.5).delay(0.15 + Double(index) * 0.08), value: appeared)
+                            .animation(.soft.delay(0.15 + Double(index) * 0.08), value: appeared)
                             .accessibilityElement(children: .combine)
                         }
                     }
@@ -634,7 +635,7 @@ struct WelcomeView: View {
         }
         // A first launch goes on to your library (see `WelcomeLibraryStep`).
         if kind == .welcome, !onLibrary {
-            withAnimation(.smooth(duration: 0.4)) { onLibrary = true }
+            withAnimation(.soft) { onLibrary = true }
             return
         }
         complete()

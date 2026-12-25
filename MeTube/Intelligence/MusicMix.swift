@@ -522,7 +522,7 @@ final class MusicMixModel {
     }
 
     private func setOther(_ new: MusicMix?) {
-        if new != other { withAnimation(.smooth(duration: 0.35)) { other = new } }
+        if new != other { withAnimation(.soft) { other = new } }
         let file = Self.file(profile, other: true)
         if let new, let data = try? JSONEncoder().encode(new) {
             try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -623,7 +623,7 @@ final class MusicMixModel {
                 setOther(now)
                 await LibraryMaintenance.background().publishOtherMix(now, profile: profile)
             } else {
-                withAnimation(.smooth(duration: 0.35)) { self.mix = now }
+                withAnimation(.soft) { self.mix = now }
                 keep(now)
                 await LibraryMaintenance.background().publishMix(now, profile: profile)
             }
@@ -675,7 +675,7 @@ final class MusicMixModel {
         } else {
             guard var mix, mix.tracks.contains(where: { $0.id == videoId }) else { return }
             mix.tracks.removeAll { $0.id == videoId }
-            withAnimation(.smooth(duration: 0.3)) { self.mix = mix }
+            withAnimation(.soft) { self.mix = mix }
             keep(mix)
             Task { await LibraryMaintenance.background().publishMix(mix, profile: profile) }
         }
@@ -726,7 +726,7 @@ final class MusicMixModel {
 
     private func show(_ new: MusicMix?) {
         guard new != mix else { return }
-        withAnimation(.smooth(duration: 0.35)) { mix = new }
+        withAnimation(.soft) { mix = new }
     }
 }
 

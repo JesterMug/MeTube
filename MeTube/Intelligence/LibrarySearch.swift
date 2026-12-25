@@ -341,7 +341,7 @@ struct LibraryMatchesSection: View {
                         Spacer()
                         if matches.count > Self.preview {
                             Button(showsAll ? "Show Less" : "Show All \(matches.count)") {
-                                withAnimation(.smooth) { showsAll.toggle() }
+                                withAnimation(.soft) { showsAll.toggle() }
                             }
                             .font(.subheadline.weight(.semibold))
                             #if !os(tvOS)
@@ -357,7 +357,7 @@ struct LibraryMatchesSection: View {
                 .transition(.opacity)
             }
         }
-        .animation(.smooth(duration: 0.3), value: matches)
+        .animation(.soft, value: matches)
         .task(id: query) {
             showsAll = false
             let result = await LibrarySearch.search(query)
@@ -377,7 +377,7 @@ private struct LibraryMatchRow: View {
     var body: some View {
         NavigationLink(value: Route.video(match.video)) {
             HStack(spacing: 12) {
-                VideoThumbnail(video: match.video, progress: progress[match.video.id], cornerRadius: 10, showsDuration: false, maxPixels: Self.thumbPixels)
+                VideoThumbnail(video: match.video, progress: progress[match.video.id], cornerRadius: Corner.picture, showsDuration: false, maxPixels: Self.thumbPixels)
                     .frame(width: Self.thumbWidth)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(match.video.displayTitle).font(.subheadline.weight(.semibold)).lineLimit(2)

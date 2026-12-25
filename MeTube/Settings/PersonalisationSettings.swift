@@ -46,7 +46,7 @@ struct PersonalisationSection: View {
                         .modifier(CopiesReadingDetails())
                         ProgressView(value: progress.fraction).tint(.metubeRed).accessibilityHidden(true)
                     }
-                    .animation(.smooth, value: progress)
+                    .animation(.soft, value: progress)
                 } else if AppleIntelligence.isReady, let status = know.status {
                     if status.waiting == 0 {
                         LabeledContent("Up to Date") {
@@ -263,7 +263,7 @@ struct TasteProfilePage: View {
                                     CloudChecks.forgetAll()
                                     Task { await GetToKnow.shared.erase(Profiles.currentId) }
                                     TasteChanges.shared.changed()
-                                    withAnimation(.smooth) { record = TasteProfile() }
+                                    withAnimation(.soft) { record = TasteProfile() }
                                 }
                             } message: {
                                 Text("Your history and library stay.")
@@ -275,7 +275,7 @@ struct TasteProfilePage: View {
         }
         .navigationTitle("What KoTube Knows")
         .task(id: know.rebuilt) {
-            withAnimation(.smooth) { record = TasteProfile.saved() }
+            withAnimation(.soft) { record = TasteProfile.saved() }
             let signals = TasteSignals.load(Profiles.currentId)
             takenOut = signals.removed.sorted()
             notCounted = signals.ignored.sorted()
@@ -295,7 +295,7 @@ struct TasteProfilePage: View {
             NavigationLink {
                 TasteSaidPage(title: title, said: videos) { id in
                     TasteFeedback.takeBack(id)
-                    withAnimation(.smooth) { said.removeAll { $0.videoId == id } }
+                    withAnimation(.soft) { said.removeAll { $0.videoId == id } }
                 }
             } label: {
                 LabeledContent(title, value: counted(videos.count, "video"))
@@ -305,7 +305,7 @@ struct TasteProfilePage: View {
 
     private func putBack(_ keys: [String]) {
         keys.forEach { TasteSignals.restore($0) }
-        withAnimation(.smooth) {
+        withAnimation(.soft) {
             takenOut.removeAll(where: keys.contains)
             notCounted.removeAll(where: keys.contains)
         }
@@ -374,7 +374,7 @@ private struct TasteSaidPage: View {
 
     private func take(_ id: String) {
         remove(id)
-        withAnimation(.smooth) { said.removeAll { $0.videoId == id } }
+        withAnimation(.soft) { said.removeAll { $0.videoId == id } }
         if said.isEmpty { dismiss() }
     }
 }
@@ -557,7 +557,7 @@ private struct TasteEntryPage: View {
                     Section { Text(part == .artists ? "From your Apple Music library." : "From another of your devices, whose history hasn't reached this one yet.").foregroundStyle(.muted) }
                 } else if !evidence.isEmpty {
                     TasteEvidenceSection(title: "From \(counted(evidence.count, "Video"))", evidence: evidence) { video in
-                        withAnimation(.smooth) { self.evidence?.removeAll { $0.id == video } }
+                        withAnimation(.soft) { self.evidence?.removeAll { $0.id == video } }
                     }
                 }
             }
@@ -578,7 +578,7 @@ private struct TasteEntryPage: View {
             let profile = Profiles.currentId
             words = await library.tasteWords(for: part, name: entry.name, profile: profile)
             let found = await library.tasteEvidence(for: part, name: entry.name, profile: profile)
-            withAnimation(.smooth) { evidence = found }
+            withAnimation(.soft) { evidence = found }
         }
     }
 }
@@ -616,7 +616,7 @@ private struct TasteEvidenceSection: View {
 
     private func row(_ item: TasteProfile.Evidence) -> some View {
         HStack(spacing: 12) {
-            VideoThumbnail(video: item.video, cornerRadius: 8).frame(width: 96)
+            VideoThumbnail(video: item.video, cornerRadius: Corner.small).frame(width: 96)
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.video.displayTitle).font(.subheadline.weight(.semibold)).lineLimit(2).multilineTextAlignment(.leading)
                 if let author = item.video.author { Text(author).font(.caption).foregroundStyle(.muted).lineLimit(1) }
@@ -690,7 +690,7 @@ private struct TasteSkillPage: View {
             }
             if let evidence, !evidence.isEmpty {
                 TasteEvidenceSection(title: "Lessons", evidence: evidence, showsLevel: true) { video in
-                    withAnimation(.smooth) { self.evidence?.removeAll { $0.id == video } }
+                    withAnimation(.soft) { self.evidence?.removeAll { $0.id == video } }
                 }
             }
         }
@@ -701,7 +701,7 @@ private struct TasteSkillPage: View {
         #endif
         .task {
             let found = await LibraryMaintenance.background().tasteEvidence(for: .skills, name: skill.topic, profile: Profiles.currentId)
-            withAnimation(.smooth) { evidence = found }
+            withAnimation(.soft) { evidence = found }
         }
     }
 }

@@ -45,7 +45,7 @@ struct CloudSettingsSection: View {
                     Task {
                         let said = await LibraryGuard.repair()
                         repairing = false
-                        withAnimation(.smooth) { repairResult = said }
+                        withAnimation(.soft) { repairResult = said }
                     }
                 }
                 .disabled(repairing)

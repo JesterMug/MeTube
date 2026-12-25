@@ -139,9 +139,9 @@ struct GlassPlayer: View {
                     // fill the screen. Only that edge: the home indicator sits over the picture rather than
                     // leaving a black band below it.
                     .padding(isFullScreen && !fillsScreen ? pictureInsets : EdgeInsets())
-                    .animation(.smooth(duration: 0.3), value: fillsScreen)
+                    .animation(.soft, value: fillsScreen)
             }
-            .animation(.smooth(duration: 0.5), value: showsPicture)
+            .animation(.soft, value: showsPicture)
             // The badge steps aside for the controls (the quality button says "Audio" then).
             if session.isAudioOnly && !controlsVisible {
                 Label("Audio Only", systemImage: "headphones")
@@ -185,7 +185,7 @@ struct GlassPlayer: View {
                     .shadow(color: .black.opacity(style.isOutlined ? 0.9 : 0), radius: 1)
                     .shadow(color: .black.opacity(style.isOutlined ? 0.7 : 0), radius: 3)
                     .padding(.horizontal, 12).padding(.vertical, 6)
-                    .background(session.captionText == nil ? .black.opacity(0.6) : style.background, in: .rect(cornerRadius: 8, style: .continuous))
+                    .background(session.captionText == nil ? .black.opacity(0.6) : style.background, in: .rect(cornerRadius: Corner.small, style: .continuous))
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     .padding(.horizontal, 40)
                     .padding(.bottom, showControls ? controlsHeight + 16 : 28)
@@ -243,13 +243,13 @@ struct GlassPlayer: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                 .padding(.bottom, showControls ? controlsHeight : 0)
                 .padding(safeInsets)
-                .animation(.smooth, value: session.lastSkip)
-                .animation(.smooth, value: session.jumpedFrom)
+                .animation(.soft, value: session.lastSkip)
+                .animation(.soft, value: session.jumpedFrom)
             TastePrompt(session: session, compact: isCompact && !isFullScreen)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                 .padding(.bottom, showControls ? controlsHeight : 0)
                 .padding(safeInsets)
-                .animation(.smooth, value: showControls)
+                .animation(.soft, value: showControls)
             }
             .environment(\.colorScheme, .dark)
             .opacity(noticesShow ? 1 : 0)
@@ -265,8 +265,8 @@ struct GlassPlayer: View {
         .clipShape(.rect(cornerRadius: dragCorner, style: .continuous))
         .scaleEffect(dragScale, anchor: .top)
         .offset(y: dragOffset)
-        .sensoryFeedback(.selection, trigger: dragArmed)
-        .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.6), trigger: fillsScreen)
+        .feels(.tick, trigger: dragArmed)
+        .feels(.land, trigger: fillsScreen)
         .simultaneousGesture(MagnifyGesture().onEnded { value in
             guard isFullScreen else { return }
             if value.magnification > 1.1, !fillsScreen { fillsScreen = true; host.setFills(true, in: slot); show(note: "Zoomed to Fill") }
@@ -299,7 +299,7 @@ struct GlassPlayer: View {
                 } else if goes, dy < 0, !isFullScreen {
                     onToggleFullScreen?()
                 }
-                withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) { dragY = 0 }
+                withAnimation(.click) { dragY = 0 }
             },
             // The chapter list has the touches while it's up: going through it isn't dragging the video.
             // On iPad's page neither is swiping up over the video, which scrolls the page.
@@ -307,10 +307,10 @@ struct GlassPlayer: View {
         .onInterruptedDrag(touching) {
             dragVertical = nil
             dragArmed = false
-            if dragY != 0 { withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) { dragY = 0 } }
+            if dragY != 0 { withAnimation(.click) { dragY = 0 } }
         }
 
-        .sensoryFeedback(.impact(weight: .light), trigger: flash?.id)
+        .feels(.tap, trigger: flash?.id)
         #endif
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { playerWidth = $0 }
         .contentShape(Rectangle())
@@ -457,11 +457,11 @@ struct GlassPlayer: View {
     /// A few words at the top of the picture, for a moment.
     @State private var note: String?
     private func show(note text: String, for seconds: Double = 1.2) {
-        withAnimation(.smooth(duration: 0.2)) { note = text }
+        withAnimation(.press) { note = text }
         AccessibilityNotification.Announcement(text).post()
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(seconds))
-            withAnimation(.smooth(duration: 0.3)) { if note == text { note = nil } }
+            withAnimation(.soft) { if note == text { note = nil } }
         }
     }
 
@@ -560,7 +560,7 @@ struct GlassPlayer: View {
                     .glassEffect(.overVideo.interactive(), in: .circle)
                     .padding(.top, 6)
             }
-            .animation(.smooth, value: SleepTimer.shared.isActive)
+            .animation(.soft, value: SleepTimer.shared.isActive)
             Spacer()
             chapterLine
             PlayerScrubber(session: session, active: showControls, onScrub: { revealControls() })
@@ -762,11 +762,11 @@ struct GlassPlayer: View {
     /// The chapter list over the picture: the controls step aside and stay put meanwhile.
     private func openChapters() {
         hideTask?.cancel(); heldForPause = false
-        withAnimation(.smooth(duration: 0.25)) { showingChapters = true }
+        withAnimation(.press) { showingChapters = true }
     }
 
     private func closeChapters() {
-        withAnimation(.smooth(duration: 0.25)) { showingChapters = false }
+        withAnimation(.press) { showingChapters = false }
         revealControls(again: true)
     }
 
@@ -994,7 +994,7 @@ struct GlassPlayer: View {
             return
         }
         let id = UUID()
-        withAnimation(.snappy(duration: 0.18)) { skipEcho = (forward, id) }
+        withAnimation(.press) { skipEcho = (forward, id) }
         Task {
             try? await Task.sleep(for: .seconds(0.75))
             guard skipEcho?.id == id else { return }
@@ -1203,8 +1203,8 @@ struct VolumeControl: View {
             }
         }
         .contentShape(Rectangle())
-        .onHover { inside in withAnimation(.smooth(duration: 0.25)) { hovering = inside } }
-        .onChange(of: isOpen) { _, open in withAnimation(.smooth(duration: 0.25)) { onOpen(open) } }
+        .onHover { inside in withAnimation(.press) { hovering = inside } }
+        .onChange(of: isOpen) { _, open in withAnimation(.press) { onOpen(open) } }
         .accessibilityElement(children: .contain)
     }
 
@@ -1226,7 +1226,7 @@ struct VolumeControl: View {
                     session.setVolume(Float(value.location.x / width))
                     onChange()
                 }
-                .onEnded { _ in withAnimation(.smooth(duration: 0.25)) { dragging = false } })
+                .onEnded { _ in withAnimation(.press) { dragging = false } })
         }
         .frame(width: 72, height: 40)
         .padding(.trailing, 6)
@@ -1478,7 +1478,7 @@ struct PlayerScrubber: View {
                     }
                 }
                 .frame(width: width, height: height)
-                .clipShape(.rect(cornerRadius: 10, style: .continuous))
+                .clipShape(.rect(cornerRadius: Corner.picture, style: .continuous))
             }
             Text(label.text)
                 .font(.caption.weight(.semibold).monospacedDigit())
@@ -1487,7 +1487,7 @@ struct PlayerScrubber: View {
         }
         .padding(6)
         .frame(maxWidth: session.previewFrames == nil ? nil : bubbleSize.width)
-        .glassEffect(.overVideo, in: .rect(cornerRadius: 16, style: .continuous))
+        .glassEffect(.overVideo, in: .rect(cornerRadius: Corner.card, style: .continuous))
         .fixedSize()
     }
 }
@@ -1606,7 +1606,7 @@ struct PlaybackSettingsPanel: View {
                 .padding(.horizontal, 6)
             }
         }
-        .sensoryFeedback(.selection, trigger: timer.mode)
+        .feels(.tick, trigger: timer.mode)
     }
 
     private func chip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
@@ -1641,7 +1641,7 @@ struct PlaybackSettingsPanel: View {
             }
             .padding(.horizontal, 10)
             .frame(minHeight: Self.rowHeight)
-            .background(selected ? AnyShapeStyle(.primary.opacity(0.1)) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 10, style: .continuous))
+            .background(selected ? AnyShapeStyle(.primary.opacity(0.1)) : AnyShapeStyle(.clear), in: .rect(cornerRadius: Corner.picture, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.bouncy)
@@ -1723,8 +1723,8 @@ struct VideoStepBar: View {
             }
         }
         .foregroundStyle(.white)
-        .animation(.smooth(duration: 0.25), value: onBack == nil)
-        .animation(.smooth(duration: 0.25), value: onForward == nil)
+        .animation(.press, value: onBack == nil)
+        .animation(.press, value: onForward == nil)
     }
 
     private func arrow(_ symbol: String, _ label: String, hint: String, action: (() -> Void)?) -> some View {

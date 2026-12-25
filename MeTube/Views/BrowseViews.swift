@@ -64,10 +64,10 @@ final class BrowseModel {
         let last = Interests.quick(for: taste, profile: key.0)
         if !last.isEmpty { await build(with: last, taste: taste, feed: feed, progress: progress) }
         let finding = Interests.takesFinding(for: taste, profile: key.0)
-        if finding != isFinding { withAnimation(.smooth(duration: 0.35)) { isFinding = finding } }
+        if finding != isFinding { withAnimation(.soft) { isFinding = finding } }
         let interests = await Interests.current(for: taste, profile: key.0)
         guard mine == generation, key.0 == Profiles.currentId else { return }
-        if isFinding { withAnimation(.smooth(duration: 0.35)) { isFinding = false } }
+        if isFinding { withAnimation(.soft) { isFinding = false } }
         builtFor = key
         builtAt = .now
         if interests != last || !isLoaded { await build(with: interests, taste: taste, feed: feed, progress: progress) }
@@ -94,7 +94,7 @@ final class BrowseModel {
             tiles.append(Tile(destination: .topic(interest),
                               title: interest.name, artwork: art, color: Self.palette[(tiles.count) % Self.palette.count]))
         }
-        withAnimation(.smooth(duration: 0.35)) {
+        withAnimation(.soft) {
             self.tiles = tiles
             isLoaded = true
         }
@@ -174,8 +174,8 @@ struct BrowseTileView: View {
                     .shadow(color: .black.opacity(0.6), radius: 5, y: 1)
                     .padding(Self.padding)
             }
-            .clipShape(.rect(cornerRadius: 18, style: .continuous))
-            .contentShape(.rect(cornerRadius: 18, style: .continuous))
+            .clipShape(.rect(cornerRadius: Corner.card, style: .continuous))
+            .contentShape(.rect(cornerRadius: Corner.card, style: .continuous))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(tile.title)
             .accessibilityAddTraits(.isButton)
@@ -218,7 +218,7 @@ private struct FindingTopicsTile: View {
                     .shadow(color: .black.opacity(0.2), radius: 6)
             }
             .background(.quaternary)
-            .clipShape(.rect(cornerRadius: 18, style: .continuous))
+            .clipShape(.rect(cornerRadius: Corner.card, style: .continuous))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Finding your topics")
     }
@@ -292,6 +292,7 @@ struct BrowsePage: View {
             .padding(.horizontal, Layout.sidePadding).padding(.vertical, Layout.pagePadding)
         }
         .navigationTitle(title)
+        .houseLights(.video(fromChannels?.first?.id ?? fromYouTube.first?.id))
         #if os(macOS)
         .navigationSubtitle(subtitle)
         #endif
@@ -361,8 +362,7 @@ struct BrowseHome: View {
                 } else {
                     PickForMeCard()
                     Text("Your Topics")
-                        .font(.title2.weight(.bold))
-                        .accessibilityAddTraits(.isHeader)
+                        .sectionTitle()
                         .padding(.top, 8)
                     BrowseGrid()
                 }
@@ -370,6 +370,7 @@ struct BrowseHome: View {
             .padding(.horizontal, Layout.sidePadding).padding(.vertical, Layout.pagePadding)
         }
         .navigationTitle("Browse")
+        .houseLights()
         .navigationSubtitle("Picked by what you watch")
         .task(id: feed.contents) { await model.refresh(feed: feed.videos, progress: progress) }
     }

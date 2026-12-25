@@ -162,7 +162,7 @@ struct ChaptersRow: View {
                     .onScrollGeometryChange(for: Bool.self) { geo in
                         geo.contentOffset.x + geo.containerSize.width < geo.contentSize.width - 1
                     } action: { _, more in
-                        withAnimation(.smooth(duration: 0.25)) { moreAfter = more }
+                        withAnimation(.press) { moreAfter = more }
                     }
                     #if os(macOS)
                     .shelfScrolling()
@@ -173,7 +173,7 @@ struct ChaptersRow: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .onChange(of: session.currentChapter?.start) { _, start in
                         guard let start else { return }
-                        withAnimation(.smooth) { proxy.scrollTo(start, anchor: .center) }
+                        withAnimation(.soft) { proxy.scrollTo(start, anchor: .center) }
                     }
                 }
             }
@@ -207,9 +207,9 @@ struct ChapterCard: View {
                                 .overlay { Image(systemName: "list.bullet.rectangle").foregroundStyle(.tertiary) }
                         }
                     }
-                    .clipShape(.rect(cornerRadius: 8, style: .continuous))
+                    .clipShape(.rect(cornerRadius: Corner.small, style: .continuous))
                     .overlay {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        RoundedRectangle(cornerRadius: Corner.small, style: .continuous)
                             .strokeBorder(isCurrent ? Color.metubeRed : .clear, lineWidth: 2.5)
                     }
                 Text(formatDuration(Int(chapter.start)))
@@ -315,7 +315,7 @@ struct UpNextOverlay: View {
                 Text("Up Next").font(compact ? .caption.weight(.bold) : .callout.weight(.bold))
                     .foregroundStyle(.white.opacity(0.7)).textCase(.uppercase)
                 if !compact {
-                    VideoThumbnail(video: video, cornerRadius: 14, showsDuration: true)
+                    VideoThumbnail(video: video, cornerRadius: Corner.card, showsDuration: true)
                         .frame(width: 240)
                 }
                 Text(video.displayTitle).font(compact ? .subheadline.weight(.semibold) : .title3.weight(.semibold))
@@ -386,9 +386,9 @@ private struct ScrollingVideoRows<Follow: Equatable, Rows: View>: View {
                     LazyVStack(alignment: .leading, spacing: 12) { rows }
                 }
                 .frame(height: Self.height)
-                .clipShape(.rect(cornerRadius: 12, style: .continuous))
+                .clipShape(.rect(cornerRadius: Corner.picture, style: .continuous))
                 .onAppear { show(with: proxy) }
-                .onChange(of: follow) { withAnimation(.smooth) { show(with: proxy) } }
+                .onChange(of: follow) { withAnimation(.soft) { show(with: proxy) } }
             }
         }
     }
@@ -440,7 +440,7 @@ struct PlayingListSection: View {
                                 .font(.caption.monospacedDigit().weight(.semibold))
                                 .lineLimit(1).minimumScaleFactor(0.5)
                                 .frame(width: 22)
-                                VideoThumbnail(video: video, cornerRadius: 10, showsDuration: false, maxPixels: 320).frame(width: 96)
+                                VideoThumbnail(video: video, cornerRadius: Corner.picture, showsDuration: false, maxPixels: 320).frame(width: 96)
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(video.displayTitle).font(.system(size: 13.5, weight: .semibold)).lineLimit(3)
                                     if let author = video.author {
@@ -451,7 +451,7 @@ struct PlayingListSection: View {
                             }
                             .padding(.vertical, 4)
                             .padding(.horizontal, 6)
-                            .background(isCurrent ? AnyShapeStyle(.primary.opacity(0.08)) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 12, style: .continuous))
+                            .background(isCurrent ? AnyShapeStyle(.primary.opacity(0.08)) : AnyShapeStyle(.clear), in: .rect(cornerRadius: Corner.picture, style: .continuous))
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.bouncy)
@@ -473,13 +473,13 @@ struct PlayingListSection: View {
                 }
             }
             .padding(14)
-            .background(.primary.opacity(0.05), in: .rect(cornerRadius: 20, style: .continuous))
-            .animation(.smooth, value: queue.revision)
+            .background(.primary.opacity(0.05), in: .rect(cornerRadius: Corner.card, style: .continuous))
+            .animation(.soft, value: queue.revision)
         }
     }
 
     private func toggle(_ symbol: String, _ label: String, isOn: Bool, action: @escaping () -> Void) -> some View {
-        Button { withAnimation(.smooth) { action() } } label: {
+        Button { withAnimation(.soft) { action() } } label: {
             Image(systemName: symbol)
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(isOn ? AnyShapeStyle(Color.metubeRed) : AnyShapeStyle(.secondary))
@@ -489,7 +489,7 @@ struct PlayingListSection: View {
         .buttonStyle(.bouncy)
         .accessibilityLabel(label)
         .accessibilityAddTraits(isOn ? .isSelected : [])
-        .sensoryFeedback(.selection, trigger: isOn)
+        .feels(.tick, trigger: isOn)
     }
 }
 
@@ -505,7 +505,7 @@ struct QueueSection: View {
                     .font(.system(size: 17, weight: .semibold))
                 Text("\(queue.items.count)").font(.callout.monospacedDigit()).foregroundStyle(.muted)
                 Spacer()
-                Button("Clear") { withAnimation(.smooth) { queue.clear() } }
+                Button("Clear") { withAnimation(.soft) { queue.clear() } }
                     .buttonStyle(.borderless)
                     .font(.callout.weight(.semibold))
             }
@@ -518,7 +518,7 @@ struct QueueSection: View {
                             .foregroundStyle(.muted).frame(width: 22)
                         Button { onPlay(video) } label: {
                             HStack(spacing: 12) {
-                                VideoThumbnail(video: video, cornerRadius: 10, showsDuration: false, maxPixels: 320).frame(width: 96)
+                                VideoThumbnail(video: video, cornerRadius: Corner.picture, showsDuration: false, maxPixels: 320).frame(width: 96)
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(video.displayTitle).font(.system(size: 13.5, weight: .semibold)).lineLimit(3)
                                     if let author = video.author {
@@ -530,7 +530,7 @@ struct QueueSection: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.bouncy)
-                        Button { withAnimation(.smooth) { queue.remove(video.id) } } label: {
+                        Button { withAnimation(.soft) { queue.remove(video.id) } } label: {
                             Image(systemName: "xmark").font(.caption.weight(.bold)).frame(width: 28, height: 28)
                                 .contentShape(Rectangle().inset(by: -8))
                         }
@@ -542,11 +542,11 @@ struct QueueSection: View {
                     .contextMenu {
                         if index > 0 {
                             Button("Move to Top", systemImage: "arrow.up.to.line") {
-                                withAnimation(.smooth) { queue.playNext(video) }
+                                withAnimation(.soft) { queue.playNext(video) }
                             }
                         }
                         Button("Remove from Queue", systemImage: "minus.circle", role: .destructive) {
-                            withAnimation(.smooth) { queue.remove(video.id) }
+                            withAnimation(.soft) { queue.remove(video.id) }
                         }
                     }
                 }

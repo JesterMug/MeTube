@@ -42,13 +42,13 @@ struct FeedFilterBar: View {
                     HStack(spacing: ChipLabel.spacing) {
                         if !groups.isEmpty {
                             // A stale group ID (group deleted on another device) reads as All.
-                            chip("All", selected: !groups.contains { $0.groupId == groupId }) { withAnimation(.smooth) { groupId = "" } }
+                            chip("All", selected: !groups.contains { $0.groupId == groupId }) { withAnimation(.soft) { groupId = "" } }
                             ForEach(groups) { group in
-                                chip(group.name, selected: groupId == group.groupId) { withAnimation(.smooth) { groupId = group.groupId } }
+                                chip(group.name, selected: groupId == group.groupId) { withAnimation(.soft) { groupId = group.groupId } }
                             }
                         }
                         if !compact {
-                            chip("Unwatched", symbol: "eye.slash", selected: hideWatched) { withAnimation(.smooth) { hideWatched.toggle() } }
+                            chip("Unwatched", symbol: "eye.slash", selected: hideWatched) { withAnimation(.soft) { hideWatched.toggle() } }
                             Button(action: onEditGroups) {
                                 ChipLabel(title: groups.isEmpty ? "New Group" : "Edit Groups", symbol: "folder.badge.plus", selected: false)
                             }
@@ -516,7 +516,7 @@ private struct TVGroupForm: View {
                 Text(chosen.isEmpty ? "Choose its channels" : RecapFormat.count(chosen.count, "channel"))
                     .foregroundStyle(.secondary)
                     .contentTransition(.numericText())
-                    .animation(.smooth, value: chosen.count)
+                    .animation(.soft, value: chosen.count)
                 Button(editing == nil ? "Create" : "Save") {
                     onSave(trimmed, subscriptions.map(\.channelId).filter(chosen.contains))
                     if editing != nil { dismiss() }

@@ -39,7 +39,7 @@ struct HoldMenuButton<Label: View>: View {
     var body: some View {
         label
             .scaleEffect(pressed ? 0.88 : 1)
-            .animation(.spring(duration: 0.25, bounce: 0.4), value: pressed)
+            .animation(.pop, value: pressed)
             .accessibilityHidden(true)
             .overlay {
                 HoldMenuTarget(title: title, choices: choices, action: action, onMenu: onMenu,

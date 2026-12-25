@@ -52,9 +52,9 @@ struct LikeButton: View {
         content
             .task(id: "\(video.id)|\(showDislikes)") { votes = showDislikes ? await ReturnYouTubeDislike.votes(for: video.id) : nil }
             .animation(.morph, value: isLiked)
-            .animation(.smooth(duration: 0.25), value: votes)
+            .animation(.press, value: votes)
             #if os(iOS)
-            .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.7), trigger: isLiked)
+            .feels(.land, trigger: isLiked)
             #endif
     }
 

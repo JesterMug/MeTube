@@ -187,7 +187,7 @@ struct SettingsView: View {
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(.white)
                         .frame(width: 30, height: 30)
-                        .background(fill, in: .rect(cornerRadius: 8, style: .continuous))
+                        .background(fill, in: .rect(cornerRadius: Corner.small, style: .continuous))
                 }
             }
         }
@@ -241,7 +241,7 @@ struct SettingsView: View {
                     if count > 0 {
                         Button("Reset") { confirmResetSpeeds = true }
                             .confirmationDialog("Reset channel speeds?", isPresented: $confirmResetSpeeds, titleVisibility: .visible) {
-                                Button("Reset Speeds", role: .destructive) { withAnimation(.smooth) { context.resetChannelSpeeds() } }
+                                Button("Reset Speeds", role: .destructive) { withAnimation(.soft) { context.resetChannelSpeeds() } }
                             } message: {
                                 Text("Every channel plays at your default speed again, on all your devices. Notifications stay as they are.")
                             }
@@ -278,7 +278,7 @@ struct SettingsView: View {
     /// One of Home's rows, on or off.
     private func homeRowToggle(_ title: LocalizedStringKey, _ row: ReferenceWritableKeyPath<HomeRows, Bool>) -> some View {
         Toggle(title, isOn: Binding(get: { HomeRows.shared[keyPath: row] },
-                                    set: { on in withAnimation(.smooth) { HomeRows.shared[keyPath: row] = on } }))
+                                    set: { on in withAnimation(.soft) { HomeRows.shared[keyPath: row] = on } }))
             #if !os(tvOS)
             .tint(.metubeRed)
             #endif
@@ -355,14 +355,14 @@ struct SettingsView: View {
             }
                 .contentTransition(.symbolEffect(.replace))
                 .disabled(recapWasReset)
-                .sensoryFeedback(.success, trigger: recapWasReset) { _, now in now }
+                .feels(.done, trigger: recapWasReset) { _, now in now }
                 .confirmationDialog("Reset your Recap?", isPresented: $confirmResetRecap, titleVisibility: .visible) {
                     Button("Reset Recap") {
                         Task {
                             await RecapWriter.shared.reset(profile: Profiles.currentId)
-                            withAnimation(.smooth(duration: 0.3)) { recapWasReset = true }
+                            withAnimation(.soft) { recapWasReset = true }
                             try? await Task.sleep(for: .seconds(4))
-                            withAnimation(.smooth(duration: 0.3)) { recapWasReset = false }
+                            withAnimation(.soft) { recapWasReset = false }
                         }
                     }
                 } message: {
@@ -535,7 +535,7 @@ struct SettingsView: View {
                     Text(key)
                         .font(.system(size: 11.5, weight: .semibold))
                         .padding(.horizontal, 7).padding(.vertical, 2)
-                        .background(.primary.opacity(0.1), in: .rect(cornerRadius: 6, style: .continuous))
+                        .background(.primary.opacity(0.1), in: .rect(cornerRadius: Corner.small, style: .continuous))
                         .foregroundStyle(.primary.opacity(0.85))
                 }
             }
@@ -655,7 +655,7 @@ private struct EngineSection: View {
                     .settingsButton()
             }
             }
-            .animation(.smooth, value: dns.status)
+            .animation(.soft, value: dns.status)
         } footer: {
             Text("Looks up servers' addresses over an encrypted connection, so the network you're on can't see which ones KoTube contacts. Video streams are fetched by the system's player, which uses the network's own lookups.")
         }
@@ -701,7 +701,7 @@ private struct DataSaverSection: View {
                        : "Uses less data on a hotspot or in Low Data Mode.")
             #endif
         }
-        .animation(.smooth, value: saves)
+        .animation(.soft, value: saves)
         // A new highest takes effect on what's playing at once.
         .onChange(of: fullScreenHeight) { DataSaver.changedSettings() }
         .onChange(of: pageHeight) { DataSaver.changedSettings() }

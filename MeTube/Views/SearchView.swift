@@ -61,6 +61,7 @@ struct SearchView: View {
             #else
             .navigationTitle(tvUntitled("Search"))
             #endif
+            .houseLights()
             #if os(iOS)
             .tabPageTitle(hasSearch: true)
             #endif
@@ -111,7 +112,7 @@ struct SearchView: View {
                 if !submitted.isEmpty { submit(submitted, record: false) }
             }
             #if os(iOS)
-            .sensoryFeedback(.selection, trigger: filters)
+            .feels(.tick, trigger: filters)
             #endif
             // The browse tiles, worked out again when the feed changes.
             .task(id: feed.contents) { await BrowseModel.shared.refresh(feed: feed.videos, progress: progress) }
@@ -135,7 +136,7 @@ struct SearchView: View {
                         .opacity(chipsHidden ? 0 : 1)
                         .allowsHitTesting(!chipsHidden)
                         .accessibilityHidden(chipsHidden)
-                        .animation(.smooth(duration: 0.25), value: chipsHidden)
+                        .animation(.press, value: chipsHidden)
                 }
             }
             .onChange(of: generation) { chipsHidden = false }
@@ -372,7 +373,7 @@ struct SearchView: View {
                             .chipButton()
                             .contextMenu {
                                 Button("Remove from Recent Searches", systemImage: "trash", role: .destructive) {
-                                    withAnimation(.smooth) { recents.remove(text) }
+                                    withAnimation(.soft) { recents.remove(text) }
                                 }
                             }
                         }
@@ -400,21 +401,21 @@ struct SearchView: View {
                 #if !os(tvOS)
                 .swipeActions {
                     Button("Delete", systemImage: "trash", role: .destructive) {
-                        withAnimation(.smooth) { recents.remove(text) }
+                        withAnimation(.soft) { recents.remove(text) }
                     }
                     .tint(.red)
                 }
                 #endif
                 .contextMenu {
                     Button("Remove from Recent Searches", systemImage: "trash", role: .destructive) {
-                        withAnimation(.smooth) { recents.remove(text) }
+                        withAnimation(.soft) { recents.remove(text) }
                     }
                 }
             }
             #if !os(tvOS)
             .onDelete { offsets in
                 let gone = offsets.map { recents.items[$0] }
-                withAnimation(.smooth) { gone.forEach(recents.remove) }
+                withAnimation(.soft) { gone.forEach(recents.remove) }
             }
             #endif
         } header: {
@@ -544,7 +545,7 @@ struct SearchView: View {
     private func reset() {
         searchTask?.cancel()
         generation += 1
-        withAnimation(.smooth(duration: 0.25)) {
+        withAnimation(.press) {
             submitted = ""
             query = ""
             show(SearchResults(videos: []), kind: .videos)
@@ -711,7 +712,7 @@ private struct ClearSearchesButton: View {
     var body: some View {
         Button("Clear") { asking = true }
             .confirmationDialog("Clear recent searches?", isPresented: $asking, titleVisibility: .visible) {
-                Button("Clear Recent Searches", role: .destructive) { withAnimation(.smooth) { RecentSearches.shared.clear() } }
+                Button("Clear Recent Searches", role: .destructive) { withAnimation(.soft) { RecentSearches.shared.clear() } }
             } message: {
                 Text("They're removed from this device.")
             }

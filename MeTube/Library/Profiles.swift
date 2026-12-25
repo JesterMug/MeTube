@@ -59,8 +59,8 @@ enum Profiles {
 
     /// The accent as words on a light page and on a dark one. (Red is KoTube's own, as the accent is.)
     private static let wordShades = [AccentShade(1.0, 0.27, 0.23)] + shades.dropFirst()
-    static let wordsOnLight: [Color] = wordShades.map { $0.deepened(to: 4.9).color }
-    static let wordsOnDark: [Color] = wordShades.map { $0.lightened().color }
+    static let wordsOnLight: [Color] = wordShades.map { $0.deepened(to: 7).color }
+    static let wordsOnDark: [Color] = wordShades.map { $0.lightened(to: 7.4).color }
 
     static let colorNames = ["Red", "Blue", "Green", "Orange", "Purple", "Teal", "Pink", "Gray"]
 

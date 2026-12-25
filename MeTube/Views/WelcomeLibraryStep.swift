@@ -41,14 +41,14 @@ struct WelcomeLibraryStep: View {
             while !Task.isCancelled {
                 let counted = WelcomeLibraryCard.count(in: context)
                 if counted != found {
-                    if reduceMotion { found = counted } else { withAnimation(.smooth) { found = counted } }
+                    if reduceMotion { found = counted } else { withAnimation(.soft) { found = counted } }
                 }
                 try? await Task.sleep(for: .seconds(1))
             }
         }
         .onAppear { appeared = true }
         #if os(iOS)
-        .sensoryFeedback(.success, trigger: done && !found.isEmpty)
+        .feels(.done, trigger: done && !found.isEmpty)
         #endif
     }
 
@@ -277,8 +277,8 @@ struct WelcomeLibraryStep: View {
                 .frame(maxWidth: .infinity)
                 .opacity(appeared ? 1 : 0)
                 .offset(y: appeared || reduceMotion ? 0 : 12)
-                .animation(.smooth(duration: 0.45), value: appeared)
-                .animation(.smooth, value: returning)
+                .animation(.soft, value: appeared)
+                .animation(.soft, value: returning)
             }
             .scrollBounceBehavior(.basedOnSize)
             .contentMargins(.bottom, 24, for: .scrollContent)

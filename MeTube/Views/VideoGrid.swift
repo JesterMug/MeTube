@@ -495,7 +495,7 @@ struct TastePill: View {
             .task(id: "\(video.id)\(appState.notice ?? "")") { said = TasteFeedback.said(video.id) }
             #if os(iOS)
             .pillStyle()
-            .sensoryFeedback(.selection, trigger: said)
+            .feels(.tick, trigger: said)
             #elseif os(macOS)
             .font(.system(size: 13.5, weight: .semibold))
             .padding(.horizontal, 12)
@@ -641,7 +641,7 @@ struct SubscribeButton: View {
             #endif
         }
         .animation(.morph, value: isSubscribed)
-        .sensoryFeedback(.success, trigger: isSubscribed) { _, now in now }
+        .feels(.done, trigger: isSubscribed) { _, now in now }
     }
 
     private func toggleSubscription() {
@@ -709,7 +709,7 @@ struct SubscribeButton: View {
         .accessibilityLabel("Subscribed to \(name)")
         .onAppear { urgent = UploadNotifier.isUrgent(channelId) }
         .accessibilityValue(notifies ? "Notifications on" : "Notifications off")
-        .sensoryFeedback(.selection, trigger: notifies)
+        .feels(.tick, trigger: notifies)
         .alert("Notifications Are Off", isPresented: $notificationsDenied) {
             Button("OK", role: .cancel) {}
         } message: {

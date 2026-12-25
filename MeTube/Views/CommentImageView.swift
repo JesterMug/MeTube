@@ -62,7 +62,7 @@ struct CommentImageView: View {
     private var picture: some View {
         let size = fitted
         return ZStack {
-            RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.quaternary)
+            RoundedRectangle(cornerRadius: Corner.card, style: .continuous).fill(.quaternary)
             if let frame = player.frame {
                 Image(decorative: frame, scale: 1).resizable().aspectRatio(contentMode: .fill)
                     .transition(.opacity)
@@ -76,7 +76,7 @@ struct CommentImageView: View {
         }
         // (Before there's a picture, wide enough for its words.)
         .frame(width: player.frame == nil ? max(size.width, min(maxWidth, 120)) : size.width, height: size.height)
-        .clipShape(.rect(cornerRadius: 14, style: .continuous))
+        .clipShape(.rect(cornerRadius: Corner.card, style: .continuous))
         .overlay(alignment: .bottomLeading) {
             // Still: it says what it is, and that it can move.
             if image.animated, player.frame != nil, !player.isPlaying, plays {
@@ -89,8 +89,8 @@ struct CommentImageView: View {
                     .accessibilityHidden(true)
             }
         }
-        .contentShape(.rect(cornerRadius: 14, style: .continuous))
-        .animation(.smooth(duration: 0.2), value: player.frame == nil)
+        .contentShape(.rect(cornerRadius: Corner.card, style: .continuous))
+        .animation(.press, value: player.frame == nil)
     }
 
     private func note(_ text: String, _ symbol: String) -> some View {

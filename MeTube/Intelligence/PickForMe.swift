@@ -344,7 +344,7 @@ struct PickForMeView: View {
                     .labelsHidden()
                     #endif
                     #if os(iOS)
-                    .sensoryFeedback(.selection, trigger: minutes)
+                    .feels(.tick, trigger: minutes)
                     #endif
                 }
                 #if !os(tvOS)
@@ -395,9 +395,9 @@ struct PickForMeView: View {
                     Button("Cancel", role: .cancel) { dismiss() }
                 }
             }
-            .animation(.smooth, value: picks)
+            .animation(.soft, value: picks)
             #if os(iOS)
-            .sensoryFeedback(.success, trigger: picks) { _, new in new?.isEmpty == false }
+            .feels(.done, trigger: picks) { _, new in new?.isEmpty == false }
             #endif
         }
         .onAppear {
@@ -431,7 +431,7 @@ struct PickForMeView: View {
             dismiss()
         } label: {
             HStack(spacing: 12) {
-                VideoThumbnail(video: pick.video, cornerRadius: 10)
+                VideoThumbnail(video: pick.video, cornerRadius: Corner.picture)
                     .frame(width: Self.thumbWidth)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(pick.video.displayTitle).font(.subheadline.weight(.semibold)).lineLimit(2)
@@ -564,8 +564,8 @@ struct PickForMeCard: View {
             .padding(16)
             .background(LinearGradient(colors: [Color.metubeRed.opacity(0.16), Color.indigo.opacity(0.16)],
                                        startPoint: .leading, endPoint: .trailing),
-                        in: .rect(cornerRadius: 22, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(.primary.opacity(0.08)))
+                        in: .rect(cornerRadius: Corner.panel, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Corner.panel, style: .continuous).strokeBorder(.primary.opacity(0.08)))
             .sheet(item: $choice, onDismiss: playPicked) { option in
                 PickForMeView(minutes: option.minutes, mood: option.mood) { picked = $0 }
             }

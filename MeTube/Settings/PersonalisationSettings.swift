@@ -154,8 +154,7 @@ struct TasteProfilePage: View {
             if record.isEmpty, isBuilding {
                 ProgressView("Working Out What You Watch…")
             } else if record.isEmpty {
-                ContentUnavailableView("Nothing Yet", systemImage: "person.crop.circle.badge.questionmark",
-                                       description: Text("This fills in as you watch."))
+                EmptyPage("Nothing Yet", symbol: "person.crop.circle.badge.questionmark", "This fills in as you watch.")
             } else {
                 Form {
                     if !record.insights.isEmpty {

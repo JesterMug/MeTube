@@ -281,20 +281,23 @@ struct WelcomeLibraryStep: View {
                 .animation(.soft, value: returning)
             }
             .scrollBounceBehavior(.basedOnSize)
-            .contentMargins(.bottom, 24, for: .scrollContent)
+            .contentMargins(.bottom, 28, for: .scrollContent)
+            .mask {
+                VStack(spacing: 0) {
+                    Color.black
+                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 28)
+                }
+            }
 
             Button { finish() } label: {
                 Text(returning || !found.isEmpty ? "Start Watching" : "Start Fresh")
-                    .font(.headline)
-                    .foregroundStyle(.white)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
-                    .frame(maxWidth: 420)
-                    .frame(minHeight: buttonHeight)
+                    .frame(maxWidth: 360)
                     .contentTransition(.opacity)
             }
-            .buttonStyle(.glassProminent)
-            .tint(.accentFill)
+            .controlSize(.large)
+            .buttonStyle(InkButtonStyle())
             .keyboardShortcut(.defaultAction)
             .padding(.horizontal, 32)
             .padding(.bottom, 28)
@@ -303,7 +306,7 @@ struct WelcomeLibraryStep: View {
         // (Large text grows as far as the page can hold it with its counts and choices still in view.)
         .dynamicTypeSize(...DynamicTypeSize.accessibility2)
         #if os(macOS)
-        .frame(width: 560, height: 640)
+        .frame(width: 860, height: 640)
         #endif
         #if os(iOS)
         .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { result in

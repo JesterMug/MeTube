@@ -498,6 +498,22 @@ enum DemoSample {
                 "count": "9",
                 "comments": (more ? 7...9 : 1...6).map { ["id": "c\($0)", "author": "@viewer\($0)", "text": $0 == 2 ? "The good part starts at ۲:۱۵ and again at 3:30" : "Sample comment \($0)", "isPinned": false, "isOwner": false] as [String: Any] },
                 "next": more ? NSNull() : "more" as Any] as [String: Any])
+        case "search":
+            let pictures = ["aqz-KE-bpKQ", "eRsGyueVLvQ", "WxfZkMm3wcg", "jNQXAC9IVRw", "9bZkp7q19f0", "w6uX9jamcwQ", "fJ9rUzIMcZQ", "kJQP7kiw5Fk"]
+            return try JSONSerialization.data(withJSONObject: ["videos": pictures.enumerated().map { place, id in
+                ["id": id, "title": "Found Video \(place + 1)", "author": "Sample Channel", "channelId": "UCsample", "duration": "\(9 + place):36",
+                 "views": "\(38 + place * 41)K views", "published": "\(place + 1) days ago"] as [String: Any]
+            }] as [String: Any])
+        case "channel":
+            let pictures = ["aqz-KE-bpKQ", "eRsGyueVLvQ", "WxfZkMm3wcg", "jNQXAC9IVRw", "9bZkp7q19f0", "w6uX9jamcwQ", "fJ9rUzIMcZQ", "kJQP7kiw5Fk"]
+            return try JSONSerialization.data(withJSONObject: [
+                "id": id, "name": "Sample Channel", "handle": "@sample", "subscriberCount": "1.24M subscribers", "videoCount": "186 videos",
+                "description": "Slow answers to quick questions about the sky. A new one most Fridays, from a shed with a hole in the roof. Write in with yours, and it may be the next one.",
+                "avatar": "https://i.ytimg.com/vi/eRsGyueVLvQ/hqdefault.jpg", "banner": "https://i.ytimg.com/vi/aqz-KE-bpKQ/maxresdefault.jpg",
+                "videos": (0..<24).map { place in
+                    ["id": place < pictures.count ? pictures[place] : "sample1\(String(format: "%04d", place))", "title": place % 5 == 1 ? "A longer title that runs on to a second line, number \(place + 1)" : "Sample Video \(place + 1)",
+                     "channelId": id, "duration": "\(9 + place):36", "views": "\(38 + place * 41)K views", "published": place == 0 ? "40 minutes ago" : "\(place) days ago"] as [String: Any]
+                }] as [String: Any])
         default:
             throw URLError(.notConnectedToInternet)
         }

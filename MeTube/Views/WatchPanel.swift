@@ -7,45 +7,58 @@ enum WatchTab: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-/// The names of the panel's lists, the one showing marked by a shape that slides between them.
+/// The names of the panel's lists.
 struct WatchTabBar: View {
     let tabs: [WatchTab]
     @Binding var tab: WatchTab
+
+    var body: some View {
+        PillTabs(tabs.map { ($0, $0.rawValue) }, selection: $tab).accessibilityLabel("Beside the video")
+    }
+}
+
+/// A few names, the one chosen marked by a shape that slides between them.
+struct PillTabs<Value: Hashable>: View {
+    let choices: [(value: Value, name: String)]
+    @Binding var selection: Value
     @Namespace private var space
+
+    init(_ choices: [(Value, String)], selection: Binding<Value>) {
+        self.choices = choices
+        _selection = selection
+    }
 
     var body: some View {
         HStack(spacing: 0) {
-            ForEach(tabs) { item in
-                Button { withAnimation(.click) { tab = item } } label: {
-                    Text(item.rawValue)
+            ForEach(choices, id: \.value) { value, name in
+                let isChosen = selection == value
+                Button { withAnimation(.click) { selection = value } } label: {
+                    Text(name)
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
-                        .foregroundStyle(tab == item ? AnyShapeStyle(.primary) : AnyShapeStyle(.muted))
-                        .frame(maxWidth: .infinity)
-                        .frame(height: Self.height - 6)
+                        .foregroundStyle(isChosen ? AnyShapeStyle(.primary) : AnyShapeStyle(.muted))
+                        .padding(.horizontal, 14)
+                        .frame(maxWidth: .infinity, minHeight: Self.height - 6)
                         .background {
-                            if tab == item {
-                                Capsule().fill(.primary.opacity(0.12)).matchedGeometryEffect(id: "shown", in: space)
-                            }
+                            if isChosen { Capsule().fill(.primary.opacity(0.14)).matchedGeometryEffect(id: "chosen", in: space) }
                         }
                         .contentShape(.capsule)
                 }
                 .buttonStyle(.plain)
-                .accessibilityAddTraits(tab == item ? .isSelected : [])
+                .accessibilityAddTraits(isChosen ? .isSelected : [])
             }
         }
         .padding(3)
         .background(.fill.quaternary, in: .capsule)
-        .feels(.tick, trigger: tab)
+        .feels(.tick, trigger: selection)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Beside the video")
     }
 
     #if os(macOS)
-    private static let height: CGFloat = 36
+    private static var height: CGFloat { 38 }
     #else
-    private static let height: CGFloat = 44
+    private static var height: CGFloat { 44 }
     #endif
 }
 

@@ -22,20 +22,12 @@ struct CloudFillingNotice: View {
 
     var body: some View {
         if cloud.needsAttention {
-            ContentUnavailableView {
-                Label("Your Library Isn't Syncing", systemImage: "exclamationmark.icloud")
-            } description: {
-                Text(cloud.summary)
-            } actions: {
-                Button("Check Again") { Task { await cloud.checkAccount() } }
+            EmptyPage("Your Library Isn't Syncing", symbol: "exclamationmark.icloud", cloud.summary) {
+                Button("Check Again") { Task { await cloud.checkAccount() } }.actionButtonStyle(prominent: .metubeRed)
             }
         } else {
-            ContentUnavailableView {
-                Label("Bringing In Your Library", systemImage: "icloud.and.arrow.down")
-                    .symbolEffect(.pulse, options: .repeating)
-            } description: {
-                Text("Your channels, playlists and history are coming from iCloud. The first time on a new device can take a few minutes.")
-            } actions: {
+            EmptyPage("Bringing In Your Library", symbol: "icloud.and.arrow.down",
+                      "Your channels, playlists and history are coming from iCloud. The first time on a new device can take a few minutes.") {
                 ProgressView()
             }
         }

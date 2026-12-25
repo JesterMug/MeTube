@@ -411,14 +411,15 @@ enum Layout {
     #elseif os(iOS)
     static let gridMinimum: CGFloat = 320
     static let gridSpacing: CGFloat = 24
-    static let pagePadding: CGFloat = 20
+    /// (An iPad's page is wider, and so are its margins.)
+    static let pagePadding: CGFloat = UIDevice.current.userInterfaceIdiom == .pad ? 32 : 20
     static let sectionSpacing: CGFloat = 32
     static let thumbnailRadius: CGFloat = 20
     #else
     static let gridMinimum: CGFloat = 230
-    static let gridSpacing: CGFloat = 28
-    static let pagePadding: CGFloat = 44
-    static let sectionSpacing: CGFloat = 44
+    static let gridSpacing: CGFloat = 22
+    static let pagePadding: CGFloat = 36
+    static let sectionSpacing: CGFloat = 34
     static let thumbnailRadius: CGFloat = 18
     #endif
     /// A page's side margins, beyond the screen's own. Apple TV's safe area is a margin already (Home, whose
@@ -1043,7 +1044,9 @@ extension View {
         #elseif os(macOS)
         pageSearch(name, text: query)
         #else
-        searchable(text: query, prompt: "Search \(name)")
+        searchable(text: query, placement: .toolbar, prompt: "Search \(name)")
+            .searchToolbarBehavior(.minimize)
+            .toolbar { DefaultToolbarItem(kind: .search, placement: .topBarTrailing) }
         #endif
     }
 }
@@ -1052,6 +1055,77 @@ extension View {
 func videoCount(_ count: Int) -> String { count == 1 ? "1 video" : "\(count.formatted()) videos" }
 
 #if !os(tvOS)
+extension ControlSize {
+    /// How tall the app's own buttons are.
+    fileprivate var buttonHeight: CGFloat {
+        switch self {
+        case .mini: 26
+        case .small: 30
+        case .regular: 36
+        #if os(macOS)
+        case .large: 42
+        default: 46
+        #else
+        default: 50
+        #endif
+        }
+    }
+}
+
+extension Color {
+    /// The strongest thing on a page, and what's written on it: white on dark pages, near black on light ones.
+    static let ink = adapting(light: Color(red: 0.09, green: 0.08, blue: 0.11), dark: .white)
+    static let onInk = adapting(light: .white, dark: Color(red: 0.067, green: 0.067, blue: 0.067))
+
+    private static func adapting(light: Color, dark: Color) -> Color {
+        #if os(macOS)
+        Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(dark) : NSColor(light) })
+        #else
+        Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(dark) : UIColor(light) })
+        #endif
+    }
+}
+
+/// A page's one main button: solid in the page's ink, so the video's own picture brings the colour. (Solid rather than
+/// the system's prominent glass, which goes grey in a window that isn't in front.)
+struct InkButtonStyle: ButtonStyle {
+    @Environment(\.controlSize) private var size
+    @Environment(\.isEnabled) private var isEnabled
+    @ScaledMetric(relativeTo: .headline) private var scale: CGFloat = 1
+
+    func makeBody(configuration: Configuration) -> some View {
+        let height = size.buttonHeight * max(1, min(scale, 1.4))
+        configuration.label
+            .font(.headline)
+            .foregroundStyle(Color.onInk)
+            .padding(.horizontal, height * 0.46)
+            .frame(minHeight: height)
+            .background(Color.ink.opacity(isEnabled ? 1 : 0.35), in: .capsule)
+            .contentShape(.capsule)
+            .scaleEffect(configuration.isPressed ? 0.95 : 1)
+            .animation(.pop, value: configuration.isPressed)
+    }
+}
+
+/// The round glass buttons beside it, as tall as it is. (Several together go in one `GlassEffectContainer`.)
+struct RoundGlassStyle: ButtonStyle {
+    @Environment(\.controlSize) private var size
+    @Environment(\.isEnabled) private var isEnabled
+    @ScaledMetric(relativeTo: .headline) private var scale: CGFloat = 1
+
+    func makeBody(configuration: Configuration) -> some View {
+        let side = size.buttonHeight * max(1, min(scale, 1.4))
+        configuration.label
+            .labelStyle(.iconOnly)
+            .font(.system(size: side * 0.38, weight: .semibold))
+            .foregroundStyle(.primary.opacity(isEnabled ? 1 : 0.4))
+            .frame(width: side, height: side)
+            .contentShape(.circle)
+            // (Interactive glass gives under the finger by itself.)
+            .glassEffect(.regular.interactive(isEnabled), in: .circle)
+    }
+}
+
 /// Large tiles (Browse, Library, Recap): they give a little under the finger, springing back on release.
 struct PressableButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
@@ -1096,7 +1170,7 @@ extension View {
         buttonStyle(TVActionButtonStyle(fill: tint == .metubeRed ? .accentFill : tint))
         #else
         if let tint {
-            buttonStyle(.glassProminent).tint(tint == .metubeRed ? .accentFill : tint)
+            if tint == .metubeRed { buttonStyle(InkButtonStyle()) } else { buttonStyle(.glassProminent).tint(tint) }
         } else {
             buttonStyle(.glass)
         }

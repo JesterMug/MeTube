@@ -149,8 +149,7 @@ struct SharedPlaylistView: View {
             if let list {
                 page(list)
             } else {
-                ContentUnavailableView("Playlist Not Available", systemImage: "person.2.slash",
-                                       description: Text(store.problem ?? "It may have been deleted, or it isn't shared with you any more."))
+                EmptyPage("Playlist Not Available", symbol: "person.2.slash", store.problem ?? "It may have been deleted, or it isn't shared with you any more.")
             }
         }
         .navigationTitle(tvUntitled(list?.name ?? "Shared Playlist"))
@@ -158,6 +157,9 @@ struct SharedPlaylistView: View {
         .listSearch($query, in: list?.name ?? "Playlist")
         #if !os(tvOS)
         .toolbar { if let list { toolbar(list) } }
+        #if os(macOS)
+        .namesItself(list != nil)
+        #endif
         #endif
         .alert("Couldn't Open Sharing", isPresented: $sharingFailed) {
             Button("OK", role: .cancel) {}
@@ -172,7 +174,7 @@ struct SharedPlaylistView: View {
         .environment(\.sharedPlaylistContext, list?.canEdit == true ? id : nil)
         #if !os(tvOS)
         .sheet(isPresented: $editingAbout) { PlaylistAboutEditor(shared: id) }
-        .playlistCoverPicking(isPresented: $pickingCover) { setCover($0) }
+        .coverChoosing(isPresented: $pickingCover, videos: list?.videos ?? [], current: list?.cover) { setCover($0) }
         #endif
         // Up to date on arrival, and kept so while the page is open: other people's changes show
         // within a few seconds, without anyone refreshing.
@@ -222,9 +224,8 @@ struct SharedPlaylistView: View {
                     Label(problem, systemImage: "exclamationmark.icloud").font(.footnote).foregroundStyle(.muted)
                 }
                 if list.items.isEmpty {
-                    ContentUnavailableView("No Videos Yet", systemImage: "list.and.film",
-                                           description: Text(list.canEdit ? "Add videos from their menu with Add to Playlist. Everyone on the playlist sees them."
-                                                                          : "Nothing has been added yet."))
+                    EmptyPage("No Videos Yet", symbol: "list.and.film", list.canEdit ? "Add videos from their menu with Add to Playlist. Everyone on the playlist sees them."
+                                                                          : "Nothing has been added yet.")
                         .frame(maxWidth: .infinity, minHeight: 240)
                 } else if shown.isEmpty {
                     ContentUnavailableView.search(text: query).frame(maxWidth: .infinity, minHeight: 240)
@@ -240,15 +241,52 @@ struct SharedPlaylistView: View {
         #endif
     }
 
-    @ViewBuilder private func header(_ list: SharedPlaylist) -> some View {
-        #if os(iOS)
-        if sizeClass == .compact { phoneHeader(list) } else { wideHeader(list) }
-        #elseif os(macOS)
-        macHeader(list)
-        #else
+    private func header(_ list: SharedPlaylist) -> some View {
+        #if os(tvOS)
         wideHeader(list)
+        #else
+        VStack(alignment: .leading, spacing: 22) {
+            heading(list)
+            if strip(list).count > 1 {
+                LengthStrip(items: strip(list)) { DeepLinkRouter.shared.open(.video(id: $0.id, title: $0.title)) }
+            }
+        }
+        .padding(.bottom, 6)
         #endif
     }
+
+    #if !os(tvOS)
+    private var isCompact: Bool {
+        #if os(iOS)
+        sizeClass == .compact
+        #else
+        false
+        #endif
+    }
+
+    private func strip(_ list: SharedPlaylist) -> [LengthStrip.Item] {
+        list.items.compactMap { item in item.lengthSeconds.flatMap { $0 > 0 ? .init(id: item.videoId, title: item.title, seconds: $0) : nil } }
+    }
+
+    private func heading(_ list: SharedPlaylist) -> some View {
+        ListHeading(title: list.name, summary: "Shared playlist · \(summary(list))", about: list.about, isCentred: isCompact) {
+            CoverButton(videos: Array(list.videos.prefix(4)), image: list.cover, size: isCompact ? 200 : 196, change: list.canEdit ? { pickingCover = true } : nil)
+        } line: {
+            sharingLine(list).multilineTextAlignment(isCompact ? .center : .leading)
+        } buttons: {
+            if !list.items.isEmpty {
+                ListButtons {
+                    NavigationLink(value: Route.playAll(playlistId: id, shuffled: false)) {
+                        Label("Play All", systemImage: "play.fill").lineLimit(1).frame(maxWidth: isCompact ? .infinity : nil)
+                    }
+                } more: {
+                    NavigationLink(value: Route.playAll(playlistId: id, shuffled: true)) { Label("Shuffle", systemImage: "shuffle") }
+                    PlaylistDownloadButton(playlistId: id, videos: list.videos)
+                }
+            }
+        }
+    }
+    #endif
 
     /// Who it's with, and whether this person may change it.
     private func sharingLine(_ list: SharedPlaylist) -> some View {
@@ -257,137 +295,31 @@ struct SharedPlaylistView: View {
             .foregroundStyle(.muted)
     }
 
-    #if !os(tvOS)
-    private func cover(_ list: SharedPlaylist) -> some View {
-        PlaylistCover(videos: Array(list.videos.prefix(4)), image: list.cover)
-    }
-    #endif
-
-    #if os(iOS)
-    /// iPhone: as your own playlists, centred under the cover.
-    private func phoneHeader(_ list: SharedPlaylist) -> some View {
-        VStack(spacing: 0) {
-            cover(list)
-                .frame(width: 200)
-                .shadow(color: .black.opacity(0.22), radius: 22, y: 12)
-            Text(list.name)
-                .font(.title2.weight(.heavy))
-                .multilineTextAlignment(.center)
-                .padding(.top, 16)
-                .accessibilityAddTraits(.isHeader)
-            Text(summary(list))
-                .font(.subheadline)
-                .foregroundStyle(.muted)
-                .multilineTextAlignment(.center)
-                .padding(.top, 3)
-            sharingLine(list).multilineTextAlignment(.center).padding(.top, 6)
-            if let about = list.about {
-                DescriptionText(text: about, alignment: .center).padding(.top, 10)
-            }
-            if !list.items.isEmpty {
-                // Labels stay on one line. When even that doesn't fit (half a narrow screen), icons alone.
-                ViewThatFits(in: .horizontal) {
-                    phoneButtons(list).labelStyle(.titleAndIcon)
-                    phoneButtons(list).labelStyle(.iconOnly)
-                }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
-                .controlSize(.large)
-                .fontWeight(.semibold)
-                .tint(.gray)
-                .foregroundStyle(.primary)
-                .padding(.top, 18)
-            }
-        }
-        .frame(maxWidth: .infinity)
-    }
-
-    private func phoneButtons(_ list: SharedPlaylist) -> some View {
-        HStack(spacing: 12) {
-            NavigationLink(value: Route.playAll(playlistId: id, shuffled: false)) {
-                Label("Play", systemImage: "play.fill").lineLimit(1).fixedSize().frame(maxWidth: .infinity)
-            }
-            .leadsPlayRow()
-            NavigationLink(value: Route.playAll(playlistId: id, shuffled: true)) {
-                Label("Shuffle", systemImage: "shuffle").lineLimit(1).fixedSize().frame(maxWidth: .infinity)
-            }
-            PlaylistDownloadButton(playlistId: id, videos: list.videos, matchesBordered: true)
-        }
-    }
-    #endif
-
-    #if os(macOS)
-    /// The Mac: the cover beside the name, as your own playlists.
-    private func macHeader(_ list: SharedPlaylist) -> some View {
-        HStack(alignment: .center, spacing: 22) {
-            cover(list)
-                .frame(width: 132)
-                .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Shared Playlist").font(.subheadline.weight(.semibold)).foregroundStyle(.muted)
-                Text(list.name).font(.system(size: 30, weight: .bold)).lineLimit(2)
-                Text(summary(list)).foregroundStyle(.muted)
-                sharingLine(list)
-                if let about = list.about {
-                    DescriptionText(text: about, lines: 2).frame(maxWidth: 620, alignment: .leading)
-                }
-                if !list.items.isEmpty {
-                    HStack(spacing: 10) { playButtons(list, fill: false) }
-                        .controlSize(.large)
-                        .padding(.top, 6)
-                }
-            }
-            Spacer(minLength: 0)
-        }
-    }
-    #endif
-
-    /// iPad and Apple TV: the description, then the count and the buttons, as your own playlists.
+    #if os(tvOS)
     private func wideHeader(_ list: SharedPlaylist) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            #if os(tvOS)
             Text(list.name).font(.title2.weight(.bold)).lineLimit(2)
                 .accessibilityAddTraits(.isHeader)
-            #endif
             sharingLine(list)
             if let about = list.about {
                 DescriptionText(text: about).frame(maxWidth: 720, alignment: .leading)
             }
-            #if os(tvOS)
             Text(summary(list)).foregroundStyle(.muted)
-            // (Room for the one in focus to grow.)
-            if !list.items.isEmpty { HStack(spacing: 28) { playButtons(list, fill: false) }.padding(.vertical, 12).reachableRow() }
-            #else
-            // One row when it fits; otherwise the count goes above and the buttons share the width.
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 12) {
-                    Text(summary(list)).foregroundStyle(.muted).lineLimit(1).fixedSize()
-                    Spacer(minLength: 12)
-                    if !list.items.isEmpty { playButtons(list, fill: false) }
-                }
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(summary(list)).foregroundStyle(.muted)
-                    if !list.items.isEmpty { HStack(spacing: 12) { playButtons(list, fill: true) } }
-                }
-            }
-            .controlSize(.large)
-            #endif
+            if !list.items.isEmpty { HStack(spacing: 28) { playButtons(list) }.padding(.vertical, 12).reachableRow() }
         }
     }
 
-    @ViewBuilder private func playButtons(_ list: SharedPlaylist, fill: Bool) -> some View {
+    @ViewBuilder private func playButtons(_ list: SharedPlaylist) -> some View {
         NavigationLink(value: Route.playAll(playlistId: id, shuffled: false)) {
-            Label("Play All", systemImage: "play.fill").lineLimit(1).fixedSize().frame(maxWidth: fill ? .infinity : nil)
+            Label("Play All", systemImage: "play.fill").lineLimit(1).fixedSize()
         }
         .actionButtonStyle(prominent: .metubeRed)
         NavigationLink(value: Route.playAll(playlistId: id, shuffled: true)) {
-            Label("Shuffle", systemImage: "shuffle").lineLimit(1).fixedSize().frame(maxWidth: fill ? .infinity : nil)
+            Label("Shuffle", systemImage: "shuffle").lineLimit(1).fixedSize()
         }
         .actionButtonStyle()
-        #if !os(tvOS)
-        PlaylistDownloadButton(playlistId: id, videos: list.videos)
-        #endif
     }
+    #endif
 
     @ViewBuilder private func videos(_ shown: [SharedPlaylist.Item]) -> some View {
         #if os(iOS)
@@ -464,9 +396,11 @@ struct SharedPlaylistView: View {
 
     /// A picture for everyone's cover, or (nil) back to the one made from its videos.
     private func setCover(_ data: Data?) {
-        let had = list?.cover != nil
+        let before = list?.cover, id = id
         withAnimation(.soft) { store.setCover(id, to: data) }
-        appState.announce(data == nil ? "Cover Image Removed" : had ? "Cover Image Changed" : "Cover Image Added")
+        appState.announce(data == nil ? "Cover Image Removed" : before == nil ? "Cover Image Added" : "Cover Image Changed") {
+            withAnimation(.soft) { SharedPlaylists.shared.setCover(id, to: before) }
+        }
     }
 
     private func showSharing() {
@@ -517,11 +451,6 @@ struct SharedPlaylistMenuItems: View {
 /// The rows for shared playlists on the Library page.
 struct SharedPlaylistRows: View {
     private let store = SharedPlaylists.shared
-    #if os(iOS)
-    private static let rowsBackground = Color(uiColor: .secondarySystemBackground)
-    #else
-    private static let rowsBackground = Color.primary.opacity(0.06)
-    #endif
 
     var body: some View {
         if !store.shown.isEmpty {
@@ -533,8 +462,8 @@ struct SharedPlaylistRows: View {
                         .buttonStyle(.tvRow)
                 }
                 #else
-                // As your own playlists are listed above: one column on iPhone, more where there's room.
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: 12, alignment: .top)], alignment: .leading, spacing: 12) {
+                // As your own playlists are listed above.
+                LazyVGrid(columns: PlaylistTile.columns, alignment: .leading, spacing: 20) {
                     ForEach(store.shown) { list in
                         NavigationLink(value: Route.sharedPlaylist(list.id)) { tile(list).onScreenItem(playlist: list.id) }
                             .buttonStyle(.pressable)
@@ -548,20 +477,7 @@ struct SharedPlaylistRows: View {
     #if !os(tvOS)
     /// The same tile as one of your own playlists, saying who it's shared with.
     private func tile(_ list: SharedPlaylist) -> some View {
-        HStack(spacing: 14) {
-            PlaylistStack(videos: Array(list.videos.prefix(3)), count: list.items.count, cover: list.cover)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(list.name).font(.body.weight(.semibold)).foregroundStyle(.primary).lineLimit(2)
-                Label(list.sharingLine, systemImage: "person.2.fill")
-                    .font(.subheadline).foregroundStyle(.muted).lineLimit(2)
-            }
-            Spacer(minLength: 4)
-            Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-        }
-        .padding(10)
-        .background(Self.rowsBackground, in: .rect(cornerRadius: Corner.card, style: .continuous))
-        .contentShape(.rect(cornerRadius: Corner.card, style: .continuous))
-        .accessibilityElement(children: .combine)
+        PlaylistTile(name: list.name, videos: Array(list.videos.prefix(4)), cover: list.cover, detail: videoCount(list.items.count), sharing: list.sharingLine)
     }
     #else
     private func tvRow(_ list: SharedPlaylist) -> some View {

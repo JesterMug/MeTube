@@ -191,7 +191,7 @@ struct YouTubePlaylistView: View {
                     VStack(alignment: .leading, spacing: Layout.sectionSpacing / 2) {
                         header(playlist)
                         if playlist.videos.isEmpty {
-                            ContentUnavailableView("No Videos", systemImage: "play.square.stack", description: Text("This playlist is empty, or its videos are private."))
+                            EmptyPage("No Videos", symbol: "play.square.stack", "This playlist is empty, or its videos are private.")
                                 .frame(maxWidth: .infinity, minHeight: 240)
                         }
                         VideoGrid(videos: playlist.videos)
@@ -199,12 +199,8 @@ struct YouTubePlaylistView: View {
                     .padding(.horizontal, Layout.sidePadding).padding(.vertical, Layout.pagePadding)
                 }
             } else if let errorMessage {
-                ContentUnavailableView {
-                    Label("Couldn't Load Playlist", systemImage: "exclamationmark.triangle")
-                } description: {
-                    Text(errorMessage)
-                } actions: {
-                    Button("Try Again") { Task { await load() } }.actionButtonStyle()
+                EmptyPage("Couldn't Load Playlist", symbol: "exclamationmark.triangle", errorMessage) {
+                    Button("Try Again") { Task { await load() } }.actionButtonStyle(prominent: .metubeRed)
                 }
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)

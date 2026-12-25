@@ -60,135 +60,232 @@ struct SettingsView: View {
     /// The tab the Settings window was last left on.
     @AppStorage("settings.tab") private var macTab = "general"
 
-    /// The Mac's Settings window: a tab for each part, each a grouped form.
+    private static let macPages: [(id: String, name: String, symbol: String)] = [
+        ("general", "General", "slider.horizontal.3"), ("playback", "Playback", "play.rectangle"), ("library", "Library", "books.vertical"),
+        ("notifications", "Notifications", "bell"), ("intelligence", "Intelligence", "apple.intelligence"), ("advanced", "Advanced", "cpu"),
+    ]
+
+    /// The Mac's Settings window: a page for each part, its settings side by side, so nearly all of them are seen at once.
     private var macTabs: some View {
-        TabView(selection: $macTab) {
-            Tab("General", systemImage: "gearshape", value: "general") {
-                macPage {
-                    ProfilesSection()
-                    appearanceSection
-                    contentSection
+        VStack(spacing: 0) {
+            SettingsTabs(pages: Self.macPages, page: $macTab).padding(.top, 6).padding(.bottom, 10)
+            Group {
+                switch macTab {
+                case "playback":
+                    macPage {
+                        playbackSection
+                        miniPlayerSection
+                        DataSaverSection()
+                    } beside: { sponsorSection }
+                case "library":
+                    macPage {
+                        CloudSettingsSection()
+                        historySection
+                    } beside: {
+                        importSection
+                        DownloadsSettingsSection()
+                    }
+                case "notifications": macForm { NotificationsSection() }.frame(width: 560)
+                case "intelligence": macForm { AppleIntelligenceSection() }.frame(width: 560)
+                case "advanced":
+                    macPage { EngineSection() } beside: { shortcutsSection }
+                default:
+                    macPage {
+                        ProfilesSection(showsEditButtons: true, isTitled: true)
+                        appearanceSection
+                    } beside: { contentSection }
                 }
             }
-            Tab("Playback", systemImage: "play.rectangle", value: "playback") {
-                macPage {
-                    playbackSection
-                    miniPlayerSection
-                    DataSaverSection()
-                    sponsorSection
-                }
-            }
-            Tab("Library", systemImage: "books.vertical", value: "library") {
-                macPage {
-                    CloudSettingsSection()
-                    historySection
-                    importSection
-                    DownloadsSettingsSection()
-                }
-            }
-            Tab("Notifications", systemImage: "bell.badge", value: "notifications") {
-                macPage(height: 320) { NotificationsSection() }
-            }
-            Tab("Apple Intelligence", systemImage: "apple.intelligence", value: "intelligence") {
-                macPage(height: 300) { AppleIntelligenceSection() }
-            }
-            Tab("Advanced", systemImage: "gearshape.2", value: "advanced") {
-                macPage {
-                    EngineSection()
-                    shortcutsSection
-                }
-            }
+            .id(macTab)
+            .transition(.opacity)
+            .frame(maxHeight: .infinity, alignment: .top)
         }
-        .frame(width: 560)
+        .frame(width: 940, height: 640)
+        .houseLights()
     }
 
-    /// A tab's form, the window as tall as the tab needs (it changes height from tab to tab, as Mac
-    /// settings windows do; a longer tab scrolls).
-    private func macPage(height: CGFloat = 560, @ViewBuilder _ content: () -> some View) -> some View {
+    private func macPage(@ViewBuilder _ content: () -> some View, @ViewBuilder beside: () -> some View) -> some View {
+        HStack(alignment: .top, spacing: 0) {
+            macForm(content)
+            macForm(beside)
+        }
+        .padding(.horizontal, 14)
+    }
+
+    private func macForm(@ViewBuilder _ content: () -> some View) -> some View {
         Form { content() }
             .formStyle(.grouped)
-            .frame(height: height)
+            .scrollContentBackground(.hidden)
     }
     #endif
 
     #if os(iOS)
-    /// iPhone and iPad: profiles across the top, then a row for each part of Settings, each opening a
-    /// page of its own.
-    private var phoneHome: some View {
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    /// The page showing beside the list (iPad).
+    @State private var shownPage = Page.playback
+
+    enum Page: String, CaseIterable, Identifiable {
+        case profiles = "Profiles", playback = "Playback", home = "Home and Appearance", notifications = "Notifications", intelligence = "Apple Intelligence"
+        case sponsors = "Skip Sponsors", history = "History and Recap", cloud = "iCloud", backup = "Import and Backup", engine = "YouTube Engine"
+        var id: String { rawValue }
+
+        static let first: [Page] = [.profiles, .playback, .home, .notifications, .intelligence]
+        static let second: [Page] = [.sponsors, .history, .cloud, .backup, .engine]
+
+        var symbol: String {
+            switch self {
+            case .profiles: "person.2.fill"
+            case .playback: "play.fill"
+            case .home: "circle.lefthalf.filled"
+            case .notifications: "bell.badge.fill"
+            case .intelligence: "apple.intelligence"
+            case .sponsors: "forward.end.fill"
+            case .history: "clock.arrow.circlepath"
+            case .cloud: "icloud.fill"
+            case .backup: "square.and.arrow.down.fill"
+            case .engine: "gearshape.2.fill"
+            }
+        }
+
+        var fill: AnyShapeStyle {
+            switch self {
+            case .profiles: AnyShapeStyle(Color.green)
+            case .playback: AnyShapeStyle(Color.red)
+            case .home: AnyShapeStyle(Color.orange)
+            case .notifications: AnyShapeStyle(Color.pink)
+            case .intelligence: AnyShapeStyle(LinearGradient(colors: [.orange, .pink, .indigo], startPoint: .topLeading, endPoint: .bottomTrailing))
+            case .sponsors: AnyShapeStyle(Color.indigo)
+            case .history: AnyShapeStyle(Color.cyan)
+            case .cloud: AnyShapeStyle(Color.blue)
+            case .backup: AnyShapeStyle(Color.brown)
+            case .engine: AnyShapeStyle(Color.gray)
+            }
+        }
+    }
+
+    private func value(of page: Page) -> String? {
+        switch page {
+        case .sponsors: sponsorBlock ? "On" : "Off"
+        case .cloud: CloudSettingsSection.shortState
+        default: nil
+        }
+    }
+
+    @ViewBuilder private func content(of page: Page) -> some View {
+        switch page {
+        case .profiles: ProfilesSection(showsEditButtons: true)
+        case .playback:
+            playbackSection
+            miniPlayerSection
+            DataSaverSection()
+            DownloadsSettingsSection()
+        case .home:
+            appearanceSection
+            contentSection
+        case .notifications: NotificationsSection()
+        case .intelligence: AppleIntelligenceSection()
+        case .sponsors: sponsorSection
+        case .history: historySection
+        case .cloud: CloudSettingsSection()
+        case .backup: importSection
+        case .engine: EngineSection()
+        }
+    }
+
+    @ViewBuilder private var phoneHome: some View {
+        if sizeClass == .compact { phoneList } else { padHome }
+    }
+
+    /// iPhone: profiles across the top, then a row for each part of Settings, each opening a page of its own.
+    private var phoneList: some View {
         List {
             Section {
                 ProfileStrip()
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
             }
-            Section {
-                settingsLink("Profiles", "person.2.fill", Color.green) {
-                    ProfilesSection(showsEditButtons: true)
-                }
-                settingsLink("Playback", "play.fill", Color.red) {
-                    playbackSection
-                    miniPlayerSection
-                    DataSaverSection()
-                    DownloadsSettingsSection()
-                }
-                settingsLink("Home and Appearance", "circle.lefthalf.filled", Color.orange) {
-                    appearanceSection
-                    contentSection
-                }
-                settingsLink("Notifications", "bell.badge.fill", Color.pink) {
-                    NotificationsSection()
-                }
-                settingsLink("Apple Intelligence", "apple.intelligence",
-                             LinearGradient(colors: [.orange, .pink, .indigo], startPoint: .topLeading, endPoint: .bottomTrailing)) {
-                    AppleIntelligenceSection()
-                }
-            }
-            Section {
-                settingsLink("Skip Sponsors", "forward.end.fill", Color.indigo, value: sponsorBlock ? "On" : "Off") {
-                    sponsorSection
-                }
-                settingsLink("History and Recap", "clock.arrow.circlepath", Color.cyan) {
-                    historySection
-                }
-                settingsLink("iCloud", "icloud.fill", Color.blue, value: CloudSettingsSection.shortState) {
-                    CloudSettingsSection()
-                }
-                settingsLink("Import and Backup", "square.and.arrow.down.fill", Color.blue) {
-                    importSection
-                }
-                settingsLink("YouTube Engine", "gearshape.2.fill", Color.gray) {
-                    EngineSection()
-                }
-            } footer: {
-                Text("KoTube \(WhatsNew.current)")
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 8)
-            }
+            Section { ForEach(Page.first) { settingsLink($0) } }.listRowBackground(Self.rows)
+            Section { ForEach(Page.second) { settingsLink($0) } } footer: { version }.listRowBackground(Self.rows)
         }
+        .scrollContentBackground(.hidden)
+        .houseLights()
         .navigationTitle("Settings")
     }
 
-    /// A row that opens a page of settings: a coloured icon, the name, and (for a switch) its state.
-    private func settingsLink<Page: View>(_ title: String, _ symbol: String, _ fill: some ShapeStyle, value: String? = nil,
-                                          @ViewBuilder page: @escaping () -> Page) -> some View {
+    /// iPad: the parts at the side, and the one chosen beside them.
+    private var padHome: some View {
+        HStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Settings").font(.largeTitle.weight(.bold)).tracking(-0.8).padding(.leading, 12).accessibilityAddTraits(.isHeader)
+                    ProfileStrip().padding(.vertical, 6)
+                    ForEach(Page.allCases) { page in
+                        Button { withAnimation(.press) { shownPage = page } } label: {
+                            HStack(spacing: 13) {
+                                icon(page)
+                                Text(page.rawValue).font(.body.weight(.medium)).frame(maxWidth: .infinity, alignment: .leading)
+                                if let value = value(of: page) { Text(value).font(.subheadline).foregroundStyle(.muted) }
+                            }
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 50)
+                            .background(.primary.opacity(shownPage == page ? 0.12 : 0), in: .rect(cornerRadius: Corner.card, style: .continuous))
+                            .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(shownPage == page ? .isSelected : [])
+                    }
+                    version.padding(.leading, 12)
+                }
+                .padding(.vertical, 20).padding(.leading, 24)
+            }
+            .scrollIndicators(.hidden)
+            .frame(width: 344)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(shownPage.rawValue).font(.title2.weight(.bold)).tracking(-0.4).padding(.leading, 20).padding(.top, 26).accessibilityAddTraits(.isHeader)
+                Form { content(of: shownPage).listRowBackground(Self.rows) }
+                    .environment(\.settingsPageTitle, shownPage.rawValue)
+                    .scrollContentBackground(.hidden)
+                    .contentMargins(.top, 14, for: .scrollContent)
+            }
+            .id(shownPage)
+            .transition(.opacity)
+        }
+        .houseLights()
+        .namesItself()
+        .navigationTitle("Settings")
+        .feels(.tick, trigger: shownPage)
+    }
+
+    private static let rows = Color.primary.opacity(0.07)
+
+    private var version: some View {
+        Text("KoTube \(WhatsNew.current)").font(.footnote).foregroundStyle(.muted)
+            .frame(maxWidth: sizeClass == .compact ? .infinity : nil)
+            .padding(.top, 8)
+    }
+
+    private func icon(_ page: Page) -> some View {
+        Image(systemName: page.symbol)
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: 32, height: 32)
+            .background(page.fill, in: .rect(cornerRadius: 10, style: .continuous))
+            .accessibilityHidden(true)
+    }
+
+    private func settingsLink(_ page: Page) -> some View {
         NavigationLink {
-            Form { page() }
-                .environment(\.settingsPageTitle, title)
-                .navigationTitle(title)
+            Form { content(of: page).listRowBackground(Self.rows) }
+                .environment(\.settingsPageTitle, page.rawValue)
+                .scrollContentBackground(.hidden)
+                .houseLights()
+                .navigationTitle(page.rawValue)
                 .navigationBarTitleDisplayMode(.inline)
         } label: {
             LabeledContent {
-                if let value { Text(value) }
+                if let value = value(of: page) { Text(value) }
             } label: {
-                Label {
-                    Text(title)
-                } icon: {
-                    Image(systemName: symbol)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 30, height: 30)
-                        .background(fill, in: .rect(cornerRadius: Corner.small, style: .continuous))
-                }
+                Label { Text(page.rawValue) } icon: { icon(page) }
             }
         }
     }
@@ -816,6 +913,40 @@ struct SettingsHeading: View {
         if page != title { Text(title) }
     }
 }
+
+#if os(macOS)
+/// The parts of the Mac's Settings, the one showing marked by a shape that slides between them.
+private struct SettingsTabs: View {
+    let pages: [(id: String, name: String, symbol: String)]
+    @Binding var page: String
+    @Namespace private var space
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(pages, id: \.id) { item in
+                let isShown = page == item.id
+                Button { withAnimation(.click) { page = item.id } } label: {
+                    VStack(spacing: 4) {
+                        Image(systemName: item.symbol).font(.system(size: 18, weight: .medium)).frame(height: 22)
+                        Text(item.name).font(.caption.weight(.semibold))
+                    }
+                    .frame(width: 104, height: 56)
+                    .background {
+                        if isShown { RoundedRectangle(cornerRadius: 20, style: .continuous).fill(.primary.opacity(0.14)).matchedGeometryEffect(id: "shown", in: space) }
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isShown ? .isSelected : [])
+            }
+        }
+        .padding(5)
+        .glassEffect(.regular, in: .rect(cornerRadius: 25, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Settings")
+    }
+}
+#endif
 
 /// A setting with a few choices. On Apple TV the row opens them in place: pushed as a page of their own
 /// from Settings, they came up blank, and Back then left the app.

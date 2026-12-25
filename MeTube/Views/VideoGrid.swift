@@ -6,6 +6,8 @@ struct VideoGrid: View {
     let videos: [VideoSummary]
     /// Called when the last card appears, to load another page.
     var onReachEnd: (() -> Void)? = nil
+    /// The ones that stand out (nil: all of them).
+    var lit: Set<String>? = nil
 
     @Environment(\.watchProgress) private var progress
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -15,6 +17,7 @@ struct VideoGrid: View {
                   alignment: .leading, spacing: Layout.gridSpacing * 1.4) {
             ForEach(videos) { video in
                 VideoCard(video: video, progress: progress[video.id])
+                    .opacity(lit?.contains(video.id) == false ? 0.36 : 1)
                     .onAppear { if video.id == videos.last?.id { onReachEnd?() } }
             }
         }
@@ -36,6 +39,9 @@ struct VideoCard: View {
     #endif
     #if os(tvOS)
     @FocusState private var focused: Bool
+    #elseif os(macOS)
+    @Environment(\.isLeadCard) private var isLead
+    @State private var isOver = false
     #endif
 
     var body: some View {
@@ -93,12 +99,20 @@ struct VideoCard: View {
         #else
         VStack(alignment: .leading, spacing: 14) {
             NavigationLink(value: Route.video(video)) {
-                VideoThumbnail(video: video, progress: progress)
-                    .cardShadow()
+                VideoThumbnail(video: video, progress: progress, cornerRadius: isLead ? Corner.panel : Corner.card, maxPixels: isLead ? 1280 : VideoThumbnail.fullWidth)
+                    .cardShadow(cornerRadius: isLead ? Corner.panel : Corner.card)
                     .hoverLift()
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            // Pointed at: Watch Later, on the picture. (Made only then: it looks up whether the video is saved.)
+            .overlay(alignment: .topTrailing) {
+                if isOver {
+                    WatchLaterButton(video: video).buttonStyle(QuickButtonStyle()).padding(9).transition(.opacity)
+                }
+            }
+            .animation(.press, value: isOver)
+            .onHover { isOver = $0 }
             // (The words below open the same video, and say which it is.)
             .accessibilityHidden(true)
             HStack(alignment: .top, spacing: 12) {
@@ -139,8 +153,8 @@ struct VideoCard: View {
                 #if os(iOS)
                 .font(.system(size: 15.5 * wordScale, weight: .semibold))
                 .lineSpacing(2.5)
-                #else
-                .font(.headline)
+                #elseif os(macOS)
+                .font(isLead ? .title2.weight(.semibold) : .headline)
                 #endif
                 .lineLimit(3)
                 .multilineTextAlignment(.leading)
@@ -223,6 +237,23 @@ struct TVCardTitle: View {
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(text)
+    }
+}
+#endif
+
+#if os(macOS)
+/// A small round button on a picture.
+struct QuickButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .labelStyle(.iconOnly)
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: 36, height: 36)
+            .background(.black.opacity(0.55), in: .circle)
+            .contentShape(.circle)
+            .scaleEffect(configuration.isPressed ? 0.9 : 1)
+            .animation(.pop, value: configuration.isPressed)
     }
 }
 #endif

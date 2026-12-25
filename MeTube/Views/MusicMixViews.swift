@@ -47,6 +47,7 @@ private struct CoverPicture: View {
 struct SquareCover: View {
     let video: VideoSummary
     let side: CGFloat
+    var corner: CGFloat?
 
     static func shape(_ side: CGFloat) -> RoundedRectangle { RoundedRectangle(cornerRadius: side * 0.2, style: .continuous) }
 
@@ -55,7 +56,7 @@ struct SquareCover: View {
             .frame(width: side, height: side)
             // (A song's picture has its cover in the middle.)
             .overlay { CoverPicture(video: video, pixels: Int(side * 5)) }
-            .clipShape(Self.shape(side))
+            .clipShape(.rect(cornerRadius: corner ?? side * 0.2, style: .continuous))
     }
 }
 
@@ -166,8 +167,6 @@ struct MusicMixPage: View {
     @State private var showsWhy = false
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
-    /// The name shows in the bar once the page's own has scrolled away.
-    @State private var barTitleShown = false
     #endif
 
     private var isCompact: Bool {
@@ -183,7 +182,7 @@ struct MusicMixPage: View {
             if let mix = model.mix(for: mixId) {
                 page(mix)
             } else {
-                ContentUnavailableView("No Mix Yet", systemImage: "music.note", description: Text("It's made as you listen to music."))
+                EmptyPage("No Mix Yet", symbol: "music.note", "It's made as you listen to music.")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
@@ -236,71 +235,65 @@ struct MusicMixPage: View {
         .toolbar(.hidden, for: .navigationBar)
     }
     #else
+    /// The mix is what's playing, and it's playing now.
+    private var isPlaying: Bool { PlayQueue.shared.list?.playlistId == mixId && NowPlaying.shared.model?.playback?.isPlayingOn == true }
+
     private func page(_ mix: MusicMix) -> some View {
-        ScrollView {
-            VStack(spacing: isCompact ? 24 : 36) {
-                header(mix)
-                songs(mix)
+        GeometryReader { space in
+            if isCompact || space.size.width < 860 {
+                ScrollView {
+                    VStack(spacing: isCompact ? 24 : 36) {
+                        VStack(spacing: 24) {
+                            if let first = mix.tracks.first { RecordSleeve(cover: first, side: 236, isPlaying: isPlaying, rises: true).padding(.top, 74) }
+                            titles(mix, .center)
+                            buttons(mix, fills: isCompact)
+                        }
+                        songs(mix)
+                    }
+                    .frame(maxWidth: 760)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, Layout.sidePadding)
+                    .padding(.bottom, 32)
+                }
+            } else {
+                // The sleeve stays put while the songs scroll beside it.
+                HStack(alignment: .top, spacing: 44) {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 28) {
+                            if let first = mix.tracks.first { RecordSleeve(cover: first, side: 320, isPlaying: isPlaying) }
+                            titles(mix, .leading)
+                            buttons(mix, fills: false)
+                        }
+                        .frame(width: 506, alignment: .leading)
+                        .frame(minHeight: space.size.height - 60)
+                        .padding(.vertical, 24)
+                    }
+                    .scrollIndicators(.hidden)
+                    .scrollClipDisabled()
+                    .frame(width: 506)
+                    ScrollView { songs(mix).padding(.vertical, 20) }
+                }
+                .padding(.horizontal, Layout.sidePadding)
             }
-            .frame(maxWidth: 980)
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, Layout.sidePadding)
-            .padding(.top, isCompact ? 4 : 24)
-            .padding(.bottom, 32)
         }
         .houseLights(.video(mix.tracks.first?.id))
-        #if os(iOS)
-        .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 300 } action: { _, shown in
-            withAnimation(.press) { barTitleShown = shown }
-        }
-        .navigationTitle(barTitleShown ? mix.title : "")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) { whyButton(mix) }
-            if isCompact {
-                ToolbarSpacer(.fixed, placement: .topBarTrailing)
-                ToolbarItem(placement: .topBarTrailing) { saveButton(mix).labelStyle(.iconOnly) }
-            }
-        }
-        #else
         .navigationTitle(mix.title)
-        // (Its own large title is right there.)
-        .toolbar(removing: .title)
-        .toolbar {
-            ToolbarSpacer(.flexible)
-            ToolbarItem { whyButton(mix) }
-        }
-        #endif
+        .toolbar { ToolbarItem(placement: .primaryAction) { whyButton(mix) } }
+        .namesItself()
     }
 
-    @ViewBuilder private func header(_ mix: MusicMix) -> some View {
-        if isCompact {
-            VStack(spacing: 20) {
-                CoverDrawer(tracks: mix.tracks, side: 220, rise: 40)
-                titles(mix, .center)
-                // Labels stay on one line. When even that doesn't fit (half a narrow screen), icons alone.
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 12) { playButtons(fill: true) }.labelStyle(.titleAndIcon)
-                    HStack(spacing: 12) { playButtons(fill: true) }.labelStyle(.iconOnly)
+    private func buttons(_ mix: MusicMix, fills: Bool) -> some View {
+        ListButtons {
+            if isPlaying {
+                Button { NowPlaying.shared.model?.playback?.togglePlayPause() } label: { Label("Pause", systemImage: "pause.fill").lineLimit(1).fixedSize().frame(maxWidth: fills ? .infinity : nil) }
+            } else {
+                NavigationLink(value: Route.playAll(playlistId: mixId, shuffled: false)) {
+                    Label("Play", systemImage: "play.fill").lineLimit(1).fixedSize().frame(maxWidth: fills ? .infinity : nil)
                 }
-                .controlSize(.large)
             }
-        } else {
-            HStack(alignment: .center, spacing: 36) {
-                CoverDrawer(tracks: mix.tracks, side: 200, rise: 38)
-                VStack(alignment: .leading, spacing: 20) {
-                    titles(mix, .leading)
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 12) { playButtons(fill: false); saveButton(mix).actionButtonStyle() }
-                        VStack(alignment: .leading, spacing: 12) {
-                            HStack(spacing: 12) { playButtons(fill: false) }
-                            saveButton(mix).actionButtonStyle()
-                        }
-                    }
-                    .controlSize(.large)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
+        } more: {
+            NavigationLink(value: Route.playAll(playlistId: mixId, shuffled: true)) { Label("Shuffle", systemImage: "shuffle") }
+            saveButton(mix)
         }
     }
     #endif
@@ -338,6 +331,7 @@ struct MusicMixPage: View {
         return minutes < 60 ? "\(minutes) min" : "\(minutes / 60) hr \(minutes % 60) min"
     }
 
+    #if os(tvOS)
     @ViewBuilder private func playButtons(fill: Bool) -> some View {
         NavigationLink(value: Route.playAll(playlistId: mixId, shuffled: false)) {
             Label("Play", systemImage: "play.fill").lineLimit(1).fixedSize().frame(maxWidth: fill ? .infinity : nil)
@@ -348,6 +342,7 @@ struct MusicMixPage: View {
         }
         .actionButtonStyle()
     }
+    #endif
 
     @ViewBuilder private func whyButton(_ mix: MusicMix) -> some View {
         if mix.why?.isEmpty == false {

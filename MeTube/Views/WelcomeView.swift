@@ -11,6 +11,7 @@ struct WelcomeView: View {
     @Environment(\.modelContext) private var context
     @Environment(AppState.self) private var appState
     @State private var appeared = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// When What's New opened (or was last asked to be read), and whether it's being asked now.
     @State private var openedAt = Date.now
     @State private var tooFast = false
@@ -314,6 +315,14 @@ struct WelcomeView: View {
         #if !os(tvOS)
         new.insert(Feature(symbol: "play.rectangle.fill", color: .metubeRed, title: "A new page for watching",
                            detail: "Up Next, chapters and comments are a tap apart, and everything else you can do is in one row.", since: "0.46.4"), at: 0)
+        new += [
+            Feature(symbol: "rectangle.stack.fill", color: .orange, title: "Everything you've started, in a stack",
+                    detail: "On Home, slide the top card aside to see the next.", since: "0.46.4"),
+            Feature(symbol: "timer", color: .teal, title: "How long have you got?",
+                    detail: "Turn the dial on Watch Later, and it plays what fits.", since: "0.46.4"),
+            Feature(symbol: "photo.stack.fill", color: .pink, title: "Covers ready to use",
+                    detail: "Pick one of KoTube's pictures for a playlist, or a picture from its videos.", since: "0.46.4"),
+        ]
         #endif
         #if os(macOS)
         new.append(Feature(symbol: "magnifyingglass", color: .blue, title: "Search from any page",
@@ -440,15 +449,21 @@ struct WelcomeView: View {
         Group {
             if onLibrary {
                 WelcomeLibraryStep(finish: complete)
-                    .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .opacity))
+                    .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
             } else {
                 #if os(tvOS)
                 tvBody
                 #else
                 standardBody
+                    .transition(reduceMotion ? .opacity : .move(edge: .leading).combined(with: .opacity))
                 #endif
             }
         }
+        #if !os(tvOS)
+        // (Behind both steps, so they stay where they are from one to the other.)
+        .background { if kind == .welcome { WelcomePictures(arrived: appeared) } }
+        .houseLights(kind == .welcome ? .picture(CoverArt.alps.file?.absoluteString) : Light())
+        #endif
         .task {
             // On a first launch: "Welcome Back" once iCloud has brought something back.
             guard kind == .welcome else { return }
@@ -566,9 +581,11 @@ struct WelcomeView: View {
                             .contentTransition(.opacity)
                             .animation(.soft, value: found.isEmpty)
                     }
-                    .padding(.top, topPadding)
+                    .padding(.top, kind == .welcome && Self.isWide ? 116 : topPadding)
 
-                    VStack(alignment: .leading, spacing: rowSpacing) {
+                    // (Two columns where there's room for the pictures round them.)
+                    let columns = kind == .welcome && Self.isWide ? AnyLayout(FeatureColumns(spacing: 26)) : AnyLayout(VStackLayout(alignment: .leading, spacing: rowSpacing))
+                    columns {
                         ForEach(Array(features.enumerated()), id: \.element.id) { index, feature in
                             HStack(alignment: .top, spacing: 18) {
                                 Image(systemName: feature.symbol)
@@ -587,7 +604,7 @@ struct WelcomeView: View {
                             .accessibilityElement(children: .combine)
                         }
                     }
-                    .frame(maxWidth: 480, alignment: .leading)
+                    .frame(maxWidth: kind == .welcome && Self.isWide ? 640 : 480, alignment: .leading)
                 }
                 .padding(.horizontal, 32)
                 .frame(maxWidth: .infinity)
@@ -606,15 +623,12 @@ struct WelcomeView: View {
             VStack(spacing: 14) {
                 Button { finish() } label: {
                     Text("Continue")
-                        .font(.headline)
-                        .foregroundStyle(.white)
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
-                        .frame(maxWidth: 420)
-                        .frame(minHeight: buttonHeight)
+                        .frame(maxWidth: 360)
                 }
-                .buttonStyle(.glassProminent)
-                .tint(.accentFill)
+                .controlSize(.large)
+                .buttonStyle(InkButtonStyle())
                 #if !os(tvOS)
                 .keyboardShortcut(.defaultAction)
                 #endif
@@ -625,7 +639,16 @@ struct WelcomeView: View {
         }
         .onAppear { appeared = true }
         #if os(macOS)
-        .frame(width: 560, height: 640)
+        .frame(width: kind == .welcome ? 860 : 560, height: 640)
+        #endif
+    }
+
+    /// The Mac's and iPad's first page has room at the sides.
+    private static var isWide: Bool {
+        #if os(macOS)
+        true
+        #else
+        UIDevice.current.userInterfaceIdiom == .pad
         #endif
     }
     #endif
@@ -663,6 +686,69 @@ struct WelcomeView: View {
     private let rowSpacing: CGFloat = 22, topPadding: CGFloat = 40, buttonHeight: CGFloat = 50
     #endif
 }
+
+#if !os(tvOS)
+/// Pictures drifting in round the first page's icon: a fan along the top where there's room for one.
+struct WelcomePictures: View {
+    let arrived: Bool
+
+    private struct Place { let art: CoverArt, x: CGFloat, y: CGFloat, turn: Double }
+    /// Across (from the middle, in halves of the width) and down (in points): most of each off the edge on iPhone.
+    private static let narrow = [Place(art: .alps, x: -0.98, y: 34, turn: -10), Place(art: .planet, x: 0.96, y: 20, turn: 9),
+                                 Place(art: .concert, x: -1.52, y: 136, turn: 7), Place(art: .aurora, x: 1.48, y: 128, turn: -8)]
+    private static let fan = [Place(art: .alps, x: -0.92, y: 76, turn: -9), Place(art: .planet, x: -0.5, y: 26, turn: -4),
+                              Place(art: .concert, x: 0.5, y: 26, turn: 4), Place(art: .aurora, x: 0.92, y: 76, turn: 9)]
+    /// (Only beside the words, never under them.)
+    private static let sides = [Place(art: .dunes, x: -1.24, y: 408, turn: 6), Place(art: .chess, x: 1.24, y: 408, turn: -6)]
+
+    var body: some View {
+        GeometryReader { space in
+            let isWide = space.size.width >= 500
+            let places = isWide ? Self.fan + (space.size.width >= 800 ? Self.sides : []) : Self.narrow
+            let width = isWide ? min(156, space.size.width * 0.2) : min(210, space.size.width * 0.42)
+            ForEach(places.enumerated(), id: \.element.art) { index, place in
+                RemoteImage(url: place.art.file, maxPixels: 640) { Color.clear }
+                    .scaledToFill()
+                    .frame(width: width, height: width * 9 / 16)
+                    .clipShape(.rect(cornerRadius: Corner.card, style: .continuous))
+                    .shadow(color: .black.opacity(0.35), radius: 20, y: 14)
+                    .rotationEffect(.degrees(arrived ? place.turn : 0))
+                    .position(x: space.size.width / 2 + place.x * (space.size.width / 2 - width * 0.36), y: place.y + width * 0.28 + (arrived ? 0 : 90))
+                    .opacity(arrived ? 1 : 0)
+                    .animation(.soft.delay(0.1 + Double(index) * 0.06), value: arrived)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// Two columns, each row as tall as the taller of its pair.
+private struct FeatureColumns: SwiftUI.Layout {
+    let spacing: CGFloat
+
+    private func heights(_ subviews: Subviews, column: CGFloat) -> [CGFloat] {
+        stride(from: 0, to: subviews.count, by: 2).map { first in
+            subviews[first..<min(first + 2, subviews.count)].map { $0.sizeThatFits(ProposedViewSize(width: column, height: nil)).height }.max() ?? 0
+        }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.replacingUnspecifiedDimensions().width, rows = heights(subviews, column: (width - spacing) / 2)
+        return CGSize(width: width, height: rows.reduce(0, +) + spacing * CGFloat(max(0, rows.count - 1)))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let column = (bounds.width - spacing) / 2, rows = heights(subviews, column: column)
+        var y = bounds.minY
+        for (row, height) in rows.enumerated() {
+            for side in 0..<2 where row * 2 + side < subviews.count {
+                subviews[row * 2 + side].place(at: CGPoint(x: bounds.minX + CGFloat(side) * (column + spacing), y: y), proposal: ProposedViewSize(width: column, height: height))
+            }
+            y += height + spacing
+        }
+    }
+}
+#endif
 
 /// The app icon drawn in SwiftUI (two glass screens and a red play on lavender, deeper in dark
 /// appearance as the icon is), for in-app use.

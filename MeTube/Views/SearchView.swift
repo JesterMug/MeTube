@@ -223,12 +223,8 @@ struct SearchView: View {
         } else if isLoading && !hasResults {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let errorMessage {
-            ContentUnavailableView {
-                Label("Search Failed", systemImage: "exclamationmark.triangle")
-            } description: {
-                Text(errorMessage)
-            } actions: {
-                Button("Try Again") { submit(submitted, record: false) }.actionButtonStyle()
+            EmptyPage("Search Failed", symbol: "exclamationmark.triangle", errorMessage) {
+                Button("Try Again") { submit(submitted, record: false) }.actionButtonStyle(prominent: .metubeRed)
             }
         } else if !hasResults {
             ScrollView {
@@ -320,8 +316,7 @@ struct SearchView: View {
                     }
                 } else if browse.isLoaded, recents.items.isEmpty {
                     // Nothing to go by yet: what this page is for, rather than a blank one.
-                    ContentUnavailableView("Search YouTube", systemImage: "magnifyingglass",
-                                           description: Text("Find videos, channels and playlists. Topics you watch show here later."))
+                    EmptyPage("Search YouTube", symbol: "magnifyingglass", "Find videos, channels and playlists. Topics you watch show here later.")
                         .padding(.top, 60)
                 }
             }

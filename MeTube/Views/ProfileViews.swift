@@ -211,6 +211,8 @@ struct ProfilesPage: View {
 struct ProfilesSection: View {
     /// A visible Edit button on each row (the Profiles page); Settings keeps the swipe and the menu.
     var showsEditButtons = false
+    /// Among other sections, rather than a page of its own.
+    var isTitled = false
     @Environment(\.modelContext) private var context
     @Query(sort: \Profile.createdAt) private var profiles: [Profile]
     private let state = ProfileState.shared
@@ -229,7 +231,7 @@ struct ProfilesSection: View {
             }
         } header: {
             // The Profiles page already has the word as its title.
-            if !showsEditButtons { Text("Profiles") }
+            if !showsEditButtons || isTitled { Text("Profiles") }
         }
     }
 
@@ -575,6 +577,8 @@ struct ProfileEditor: View {
     private var avatarEditor: some View {
         VStack(spacing: 12) {
             ProfileAvatar(photo: photo, color: Profiles.color(colorIndex), name: trimmedName, size: Self.avatarSize)
+                .padding(7)
+                .overlay { Circle().strokeBorder(Profiles.color(colorIndex), lineWidth: 4) }
                 .animation(.soft, value: colorIndex)
             #if !os(tvOS)
             HStack(spacing: 16) {
@@ -585,6 +589,26 @@ struct ProfileEditor: View {
             }
             .buttonStyle(.borderless)
             .font(.callout.weight(.semibold))
+            ScrollView(.horizontal) {
+                HStack(spacing: 10) {
+                    ForEach(CoverArt.allCases) { art in
+                        Button {
+                            guard let file = art.file, let picture = try? Data(contentsOf: file) else { return }
+                            withAnimation(.soft) { photo = picture }
+                        } label: {
+                            RemoteImage(url: art.file, maxPixels: 160) { Rectangle().fill(.quaternary) }
+                                .scaledToFill()
+                                .frame(width: 48, height: 48)
+                                .clipShape(.circle)
+                                .contentShape(.circle)
+                        }
+                        .buttonStyle(.pressable)
+                        .accessibilityLabel(art.name)
+                    }
+                }
+                .padding(.horizontal, 4)
+            }
+            .scrollIndicators(.hidden)
             #endif
         }
         .padding(.vertical, 4)

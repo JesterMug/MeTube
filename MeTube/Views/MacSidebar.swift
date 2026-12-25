@@ -274,7 +274,12 @@ struct MacSplitView: View {
                 }
             }
         } icon: {
-            if let videoId = covers[list.playlistId] {
+            if let chosen = list.cover.flatMap(ProfileAvatar.image(from:)) {
+                chosen.resizable().scaledToFill()
+                    .frame(width: 22, height: 22)
+                    .clipShape(.rect(cornerRadius: 5, style: .continuous))
+                    .accessibilityHidden(true)
+            } else if let videoId = covers[list.playlistId] {
                 Color.clear
                     .frame(width: 22, height: 22)
                     .overlay {

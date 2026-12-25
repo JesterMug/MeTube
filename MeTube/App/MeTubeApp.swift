@@ -250,16 +250,26 @@ final class AppState {
     /// Something just finished ("Profile Reset"): said at the bottom of the window for a few seconds,
     /// wherever you are, so it's seen even when the page that did it has closed.
     private(set) var notice: String?
+    /// Puts back what the notice says was done, while it's showing.
+    @ObservationIgnored private(set) var noticeUndo: (@MainActor () -> Void)?
     @ObservationIgnored private var noticeEnds: Task<Void, Never>?
 
-    func announce(_ text: String) {
+    func announce(_ text: String, undo: (@MainActor () -> Void)? = nil) {
         noticeEnds?.cancel()
+        noticeUndo = undo
         notice = text
         AccessibilityNotification.Announcement(text).post()
         noticeEnds = Task {
-            try? await Task.sleep(for: .seconds(3.5))
-            if !Task.isCancelled { notice = nil }
+            try? await Task.sleep(for: .seconds(undo == nil ? 3.5 : 6))
+            if !Task.isCancelled { notice = nil; noticeUndo = nil }
         }
+    }
+
+    func undoNotice() {
+        noticeUndo?()
+        noticeEnds?.cancel()
+        noticeUndo = nil
+        notice = nil
     }
 
     /// Incremented by the menu command; FeedView refreshes when it changes.

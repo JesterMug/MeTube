@@ -155,6 +155,8 @@ final class CloudStatus {
         #if DEBUG
         if Self.demo != nil { return }
         #endif
+        // (Asking without the entitlement ends the app.)
+        guard LibraryStore.hasCloudEntitlement else { return }
         do {
             let status = try await CKContainer(identifier: LibraryStore.cloudContainer).accountStatus()
             account = switch status {

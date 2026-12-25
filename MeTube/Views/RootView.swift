@@ -1048,11 +1048,33 @@ struct RootView: View {
     #endif
 }
 
+#if os(iOS)
+/// The bar over Channels: the tab's title and a field on iPhone. On iPad the page names itself.
+private struct ChannelsBar: ViewModifier {
+    let isCompact: Bool
+    @Binding var query: String
+    let placement: SearchFieldPlacement
+
+    func body(content: Content) -> some View {
+        if isCompact {
+            content.tabPageTitle(hasSearch: true).searchable(text: $query, placement: placement, prompt: "Find a Channel")
+        } else {
+            content.namesItself().searchable(text: $query, placement: .toolbar, prompt: "Find a Channel")
+        }
+    }
+}
+#endif
+
 /// Your channels: A to Z with an index on iPhone and iPad, a grid of pictures on the Mac (whose sidebar
 /// lists them too), a list on Apple TV.
 struct ChannelListView: View {
-    #if os(macOS)
+    #if os(iOS)
     @Environment(\.watchProgress) private var progress
+    @Environment(FeedModel.self) private var feed
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @Query(filter: ChannelGroup.inProfile, sort: \ChannelGroup.name) private var groups: [ChannelGroup]
+    @State private var groupId = ""
+    @State private var editingGroups = false
     #endif
     @Query(filter: Subscription.inProfile, sort: \Subscription.name) private var subscriptions: [Subscription]
     #if os(iOS)
@@ -1065,107 +1087,102 @@ struct ChannelListView: View {
     #if os(tvOS)
     static let avatarSize: CGFloat = 60
     #else
-    static let avatarSize: CGFloat = 32
+    static let avatarSize: CGFloat = 42
     #endif
 
     var body: some View {
         Group {
             if subscriptions.isEmpty {
                 LibraryEmptyState {
-                    ContentUnavailableView("No Channels Yet", systemImage: "person.2",
-                                           description: Text("Subscribe from any channel page."))
+                    EmptyPage("No Channels Yet", symbol: "person.2", "Subscribe from any channel page.") { FindSomethingButton(title: "Find Channels") }
                 }
             } else {
                 #if os(iOS)
-                // By first letter, with the letters down the side to jump through a long list.
-                List {
-                    ForEach(sections, id: \.letter) { section in
-                        Section(section.letter) {
-                            // (Clear, for the page's light.)
-                            ForEach(section.channels) { row($0).listRowBackground(Color.clear) }
-                        }
-                        .sectionIndexLabel(section.letter)
-                    }
-                }
-                .listSectionIndexVisibility(.visible)
-                // One list under letter headings, not a card for every channel; no arrows, which ran
-                // into the letters down the side.
-                .listStyle(.plain)
-                .navigationLinkIndicatorVisibility(.hidden)
-                .overlay {
-                    if sections.isEmpty { ContentUnavailableView.search(text: query) }
-                }
+                if sizeClass == .compact { phoneList } else { ChannelWall(subscriptions: subscriptions, query: query) }
                 #elseif os(macOS)
-                macGrid
+                ChannelWall(subscriptions: subscriptions, query: query)
                 #else
                 List(subscriptions) { row($0) }.clearOfPageName()
                 #endif
             }
         }
         .navigationTitle(tvUntitled("Channels"))
-        .houseLights()
         #if os(iOS)
-        .tabPageTitle(hasSearch: true)
-        .searchable(text: $query, placement: searchPlacement, prompt: "Find a Channel")
+        .modifier(ChannelsBar(isCompact: sizeClass == .compact, query: $query, placement: searchPlacement))
         #elseif os(macOS)
-        .navigationSubtitle(subscriptions.count == 1 ? "1 channel" : "\(subscriptions.count) channels")
+        .namesItself(!subscriptions.isEmpty)
         .pageSearch("Channels", text: $query)
+        #else
+        .houseLights()
         #endif
     }
 
-    #if os(macOS)
-    @Environment(FeedModel.self) private var feed
-
-    private var macGrid: some View {
-        let shown = query.isEmpty ? subscriptions : subscriptions.filter { $0.name.localizedStandardContains(query) }
-        let fresh = freshChannels
-        return ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 132, maximum: 170), spacing: 18, alignment: .top)], spacing: 22) {
-                ForEach(shown) { sub in
-                    NavigationLink(value: Route.channel(id: sub.channelId, name: sub.name)) {
-                        VStack(spacing: 10) {
-                            AvatarView(url: sub.avatarURL, name: sub.name, size: 88).onScreenItem(channel: sub.channelId)
-                                .overlay(alignment: .topTrailing) {
-                                    if fresh.contains(sub.channelId) {
-                                        Circle().fill(Color.accentBlue)
-                                            .frame(width: 14, height: 14)
-                                            .overlay { Circle().strokeBorder(.background, lineWidth: 2.5) }
-                                            .offset(x: -4, y: 4)
+    #if os(iOS)
+    /// iPhone: the ones with something new, then everyone by first letter, with the letters down the side to slide along.
+    private var phoneList: some View {
+        let fresh = ChannelNews.fresh(in: feed.videos, progress: progress), sections = sections
+        let new = groupId.isEmpty && query.isEmpty ? subscriptions.filter { fresh.contains($0.channelId) } : []
+        return ScrollViewReader { proxy in
+            List {
+                if query.isEmpty {
+                    VStack(alignment: .leading, spacing: 14) {
+                        GroupChips(groups: groups, groupId: $groupId) { editingGroups = true }
+                        if !new.isEmpty {
+                            ScrollView(.horizontal) {
+                                LazyHStack(alignment: .top, spacing: 8) {
+                                    ForEach(new) { sub in
+                                        Button { DeepLinkRouter.shared.open(.channel(id: sub.channelId, name: sub.name)) } label: {
+                                            VStack(spacing: 8) {
+                                                ChannelBubble(sub: sub, size: 82, isNew: true)
+                                                Text(sub.name).font(.footnote.weight(.semibold)).lineLimit(2, reservesSpace: true).multilineTextAlignment(.center)
+                                            }
+                                            .frame(width: 88)
+                                        }
+                                        .buttonStyle(BubbleStyle())
+                                        .accessibilityLabel("\(sub.name), new videos")
                                     }
                                 }
-                            Text(sub.name)
-                                .font(.callout.weight(.medium))
-                                .lineLimit(2, reservesSpace: true)  // every row the same height
-                                .multilineTextAlignment(.center)
+                            }
+                            .scrollIndicators(.hidden)
+                            .shelfScrolling()
                         }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                        .contentShape(.rect)
                     }
-                    .buttonStyle(.plain)
-                    .hoverLift()
-                    .accessibilityLabel(fresh.contains(sub.channelId) ? "\(sub.name), new videos" : sub.name)
+                    .listRowInsets(EdgeInsets(top: 4, leading: Layout.pagePadding, bottom: 4, trailing: Layout.pagePadding))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                }
+                ForEach(sections, id: \.letter) { section in
+                    Section(section.letter) {
+                        // (Clear, for the page's light.)
+                        ForEach(section.channels) { row($0, isNew: fresh.contains($0.channelId)).listRowBackground(Color.clear).listRowSeparator(.hidden) }
+                    }
+                    .id(section.letter)
                 }
             }
-            .padding(.horizontal, Layout.sidePadding).padding(.vertical, Layout.pagePadding)
+            .listStyle(.plain)
+            .navigationLinkIndicatorVisibility(.hidden)
+            .overlay {
+                if sections.isEmpty {
+                    if query.isEmpty { EmptyPage("No Channels in This Group", symbol: "folder", "Add some with Edit Groups.") } else { ContentUnavailableView.search(text: query) }
+                }
+            }
+            .overlay(alignment: .trailing) {
+                if sections.count > 4 {
+                    LetterSlider(letters: sections.map(\.letter)) { proxy.scrollTo($0, anchor: .top) }.padding(.trailing, 2).padding(.top, 60)
+                }
+            }
         }
-        .overlay {
-            if shown.isEmpty { ContentUnavailableView.search(text: query) }
-        }
-    }
-
-    /// Channels with an upload from the last day not yet started (the blue dot, as in the sidebar).
-    private var freshChannels: Set<String> {
-        let cutoff = Date.now.addingTimeInterval(-86_400)
-        return Set(feed.videos.filter { ($0.publishedDate ?? .distantPast) > cutoff && progress[$0.id] == nil }.compactMap(\.channelId))
+        .houseLights(.picture(new.first?.avatarURL ?? subscriptions.first?.avatarURL))
+        .sheet(isPresented: $editingGroups) { GroupsEditor(startsNewGroup: groups.isEmpty) }
     }
     #endif
 
-    private func row(_ sub: Subscription) -> some View {
+    private func row(_ sub: Subscription, isNew: Bool = false) -> some View {
         NavigationLink(value: Route.channel(id: sub.channelId, name: sub.name)) {
-            HStack(spacing: Self.avatarSize * 0.4) {
+            HStack(spacing: Self.avatarSize * 0.32) {
                 AvatarView(url: sub.avatarURL, name: sub.name, size: Self.avatarSize).onScreenItem(channel: sub.channelId)
                 Text(sub.name)
+                if isNew { Circle().fill(Color.metubeRed).frame(width: 9, height: 9).accessibilityLabel("New videos") }
             }
         }
     }
@@ -1178,7 +1195,13 @@ struct ChannelListView: View {
 
     /// The channels (those matching the search) under their first letter; "#" for the rest.
     private var sections: [(letter: String, channels: [Subscription])] {
-        let shown = query.isEmpty ? subscriptions : subscriptions.filter { $0.name.localizedStandardContains(query) }
+        var shown = query.isEmpty ? subscriptions : subscriptions.filter { $0.name.localizedStandardContains(query) }
+        #if os(iOS)
+        if let group = groups.first(where: { $0.groupId == groupId }) {
+            let ids = Set(group.channelIds)
+            shown = shown.filter { ids.contains($0.channelId) }
+        }
+        #endif
         let grouped = Dictionary(grouping: shown) { sub -> String in
             guard let first = sub.name.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).first,
                   first.isLetter, first.isASCII else { return "#" }

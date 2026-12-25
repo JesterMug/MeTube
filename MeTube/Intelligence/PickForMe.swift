@@ -332,19 +332,17 @@ struct PickForMeView: View {
         NavigationStack {
             Form {
                 Section("How much time do you have?") {
+                    #if os(tvOS)
                     Picker("Time", selection: $minutes) {
                         ForEach(PickForMe.budgets, id: \.self) { budget in
                             Text(PickForMe.budgetLabel(budget)).tag(budget)
                         }
                     }
-                    #if os(tvOS)
                     .pickerStyle(.automatic)
                     #else
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    #endif
-                    #if os(iOS)
-                    .feels(.tick, trigger: minutes)
+                    PillTabs(PickForMe.budgets.map { ($0, PickForMe.budgetLabel($0)) }, selection: $minutes)
+                        .listRowInsets(EdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6))
+                        .listRowBackground(Color.clear)
                     #endif
                 }
                 #if !os(tvOS)
@@ -365,13 +363,24 @@ struct PickForMeView: View {
                     Button {
                         Task { await pick() }
                     } label: {
+                        #if os(tvOS)
                         HStack {
                             Label(picks == nil ? "Pick for Me" : "Pick Again", systemImage: "wand.and.stars")
                             Spacer()
                             if working { ProgressView() }
                         }
+                        #else
+                        Label(picks == nil ? "Pick for Me" : "Pick Again", systemImage: "wand.and.stars")
+                            .symbolEffect(.pulse, options: .repeat(.continuous), isActive: working)
+                            .frame(maxWidth: .infinity)
+                        #endif
                     }
                     .disabled(working || items.isEmpty)
+                    #if !os(tvOS)
+                    .actionButtonStyle(prominent: .metubeRed)
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                    #endif
                 }
                 if let message {
                     Section { Text(message).foregroundStyle(.muted) }

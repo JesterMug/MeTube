@@ -1493,6 +1493,40 @@ extension EngineCheck {
                         WhatsNew.isDue(seen: "0.46.3"), WhatsNew.isDue(seen: "0.46.4")],
                        [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, false])
 
+                #if !os(tvOS)
+                // The dial on Watch Later.
+                expect("time to fill: as close as it comes, in the list's order",
+                       [TimeFit.fitting([600, 1200, 300, 900], minutes: 20), TimeFit.fitting([420, 420, 420], minutes: 14), TimeFit.fitting([nil, 0, 240], minutes: 5),
+                        TimeFit.fitting([3600], minutes: 30), TimeFit.fitting([], minutes: 30), TimeFit.fitting([615, 615], minutes: 20)],
+                       [[2, 3], [0, 1], [2], [], [], [0]])
+                expect("time to fill: never over by more than half a minute",
+                       [10, 25, 45, 90, 120].map { minutes in
+                           let lengths = (0..<120).map { 95 + ($0 * 137) % 2_400 }
+                           let total = TimeFit.fitting(lengths, minutes: minutes).reduce(0) { $0 + lengths[$1] }
+                           return total <= minutes * 60 + 30 && total * 10 >= minutes * 60 * 8
+                       }, [true, true, true, true, true])
+                // A week of History.
+                func week(_ watched: [(day: Int, hour: Double, seconds: Double)], now: Double) -> WatchedWeek {
+                    var calendar = Calendar(identifier: .gregorian)
+                    calendar.timeZone = TimeZone(identifier: "UTC") ?? .current
+                    let monday = Date(timeIntervalSince1970: 1_797_811_200)
+                    let entries = watched.enumerated().map { place, each in
+                        let day = monday.addingTimeInterval(Double(each.day) * 86_400), record = WatchRecord(videoId: "week\(place)", title: "W", author: nil, channelId: nil, lengthSeconds: 600)
+                        return HistoryEntry(record, day: day, at: day.addingTimeInterval(each.hour * 3_600), seconds: each.seconds, isLatest: true)
+                    }
+                    return WatchedWeek(start: monday, in: HistoryList(entries), now: monday.addingTimeInterval(now * 3_600), calendar: calendar)
+                }
+                let sample = week([(0, 9, 600), (0, 10, 1_200), (2, 20, 900), (-7, 8, 300), (-7, 23, 5_000), (-9, 8, 4_000), (7, 1, 700)], now: 12)
+                expect("history: a week's days, their time, and the week before up to the same hour",
+                       [sample.days.map(\.count), [Int(sample.seconds), Int(sample.secondsBefore)], sample.days[0].blocks.map { Int($0.seconds) }],
+                       [[2, 0, 1, 0, 0, 0, 0], [2_700, 300], [1_200, 600]])
+                expect("history: a busy day shows its longest, and how many more",
+                       { let busy = week((0..<10).map { (1, Double($0), Double(60 + $0)) }, now: 100).days[1]; return [busy.blocks.count, busy.more, busy.count, Int(busy.blocks[0].seconds)] }(), [7, 3, 10, 69])
+                expect("covers: every picture is in the app, once in the chooser",
+                       [CoverArt.allCases.filter { $0.file == nil }.map(\.rawValue), CoverArt.groups.flatMap(\.art).map(\.rawValue).sorted()],
+                       [[], CoverArt.allCases.map(\.rawValue).sorted()])
+                #endif
+
                 // Moving videos in a playlist by hand: the new order is the order of their dates.
                 func orderCheck(_ dates: [TimeInterval], moving: [String], at index: Int) -> [String] {
                     let base = Date(timeIntervalSince1970: 1_800_000_000)

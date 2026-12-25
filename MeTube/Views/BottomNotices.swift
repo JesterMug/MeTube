@@ -110,16 +110,24 @@ struct LibraryWorkPill: View {
         .animation(.soft, value: appState.libraryWork == nil && appState.titlesWork == nil)
         .animation(.soft, value: appState.notice)
         .feels(.done, trigger: appState.notice) { _, now in now != nil }
-        .allowsHitTesting(false)
+        // (In the way of nothing, except while there's something to undo.)
+        .allowsHitTesting(appState.notice != nil && appState.noticeUndo != nil)
     }
 
     /// Something finished: a tick and what it was.
     private func done(_ label: String) -> some View {
-        Label(label, systemImage: "checkmark.circle.fill")
+        HStack(spacing: 12) {
+            Label(label, systemImage: "checkmark.circle.fill").lineLimit(1)
+            if appState.noticeUndo != nil {
+                Button { withAnimation(.soft) { appState.undoNotice() } } label: {
+                    Text("Undo").fontWeight(.bold).frame(minWidth: 44, minHeight: 44).contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+            }
+        }
             .font(.footnote.weight(.semibold))
-            .lineLimit(1)
             .padding(.horizontal, 14)
-            .padding(.vertical, 4)
+            .padding(.vertical, appState.noticeUndo == nil ? 4 : 0)
             .frame(minHeight: 36)
             .glassCapsule(interactive: false)
             .arrivesAsNotice()

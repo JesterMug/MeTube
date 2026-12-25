@@ -2,7 +2,7 @@
 import PhotosUI
 import SwiftUI
 
-/// Choosing a picture for a playlist's cover: Photos, then Move and Scale to pick the square, as a
+/// A photo for a playlist's cover: Photos, then Move and Scale to pick the square, as a
 /// profile's photo is chosen. The square comes back as a small JPEG (`ProfilePhoto.side` across).
 struct PlaylistCoverPicking: ViewModifier {
     @Binding var isPicking: Bool
@@ -48,7 +48,7 @@ extension View {
         }
     }
 
-    func playlistCoverPicking(isPresented: Binding<Bool>, onChosen: @escaping (Data) -> Void) -> some View {
+    func photoCoverPicking(isPresented: Binding<Bool>, onChosen: @escaping (Data) -> Void) -> some View {
         modifier(PlaylistCoverPicking(isPicking: isPresented, onChosen: onChosen))
     }
 }

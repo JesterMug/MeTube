@@ -20,6 +20,8 @@ final class BrowseModel {
         /// Its artwork: a video that fits the tile.
         let artwork: VideoSummary?
         let color: Color
+        /// For You's: the first few, fanned out.
+        var fan: [VideoSummary] = []
         var id: String { title }
     }
 
@@ -81,7 +83,7 @@ final class BrowseModel {
 
         var tiles: [Tile] = []
         if picks.count >= 3 {
-            tiles.append(Tile(destination: .forYou, title: "For You", artwork: picks.first, color: Self.palette[0]))
+            tiles.append(Tile(destination: .forYou, title: "For You", artwork: picks.first, color: Self.palette[0], fan: Array(picks.prefix(3))))
         }
         var usedArt = Set(tiles.compactMap(\.artwork?.id))
         var usedNames = Set(tiles.map { $0.title.lowercased() })
@@ -110,6 +112,7 @@ final class BrowseModel {
     ]
 }
 
+#if os(tvOS)
 /// The grid of browse tiles.
 struct BrowseGrid: View {
     private let model = BrowseModel.shared
@@ -118,27 +121,14 @@ struct BrowseGrid: View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: Self.minimum), spacing: Self.spacing)], spacing: Self.spacing) {
             ForEach(model.tiles) { tile in
                 NavigationLink(value: Route.browse(tile.destination)) { BrowseTileView(tile: tile) }
-                    #if os(tvOS)
                     .buttonStyle(.tvTile)
-                    #else
-                    .buttonStyle(.pressable)
-                    .hoverLift()
-                    #endif
             }
             if model.isFinding { FindingTopicsTile().transition(.opacity.combined(with: .scale(scale: 0.94))) }
         }
     }
 
-    #if os(tvOS)
     private static let minimum: CGFloat = 400
     private static let spacing: CGFloat = 48
-    #elseif os(macOS)
-    private static let minimum: CGFloat = 230
-    private static let spacing: CGFloat = 18
-    #else
-    private static let minimum: CGFloat = 160
-    private static let spacing: CGFloat = 14
-    #endif
 }
 
 /// A tile: the artwork in one colour (a duotone), its name over the bottom.
@@ -181,17 +171,13 @@ struct BrowseTileView: View {
             .accessibilityAddTraits(.isButton)
     }
 
-    #if os(tvOS)
     private static let titleFont = Font.title2.weight(.bold)
     private static let padding: CGFloat = 22
-    #else
-    private static let titleFont = Font.title3.weight(.bold)
-    private static let padding: CGFloat = 14
-    #endif
 }
+#endif
 
 /// In a tile's place while Apple Intelligence works out the topics.
-private struct FindingTopicsTile: View {
+struct FindingTopicsTile: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let colors: [Color] = [
@@ -201,7 +187,9 @@ private struct FindingTopicsTile: View {
 
     var body: some View {
         Color.clear
+            #if os(tvOS)
             .aspectRatio(1.6, contentMode: .fit)
+            #endif
             .overlay {
                 TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion)) { context in
                     let time = context.date.timeIntervalSinceReferenceDate
@@ -218,7 +206,7 @@ private struct FindingTopicsTile: View {
                     .shadow(color: .black.opacity(0.2), radius: 6)
             }
             .background(.quaternary)
-            .clipShape(.rect(cornerRadius: Corner.card, style: .continuous))
+            .clipShape(.rect(cornerRadius: Corner.panel, style: .continuous))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Finding your topics")
     }
@@ -261,28 +249,29 @@ struct BrowsePage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Layout.sectionSpacing) {
-                #if !os(macOS)
+                #if os(tvOS)
                 Text(subtitle).foregroundStyle(.muted)
+                #else
+                TopicHead(title: title, subtitle: subtitle, picture: isCompact ? fromChannels?.first ?? fromYouTube.first : nil)
                 #endif
                 if let fromChannels {
                     if !fromChannels.isEmpty {
+                        #if os(tvOS)
                         VideoSection(title: sectionTitle, videos: fromChannels)
+                        #else
+                        TopicShelf(title: sectionTitle, videos: fromChannels, isCompact: isCompact)
+                        #endif
                     }
                     if !fromYouTube.isEmpty {
                         VideoSection(title: "More on YouTube", videos: fromYouTube)
                     }
                     if fromChannels.isEmpty && fromYouTube.isEmpty {
                         if youTubeFailed {
-                            ContentUnavailableView {
-                                Label("Couldn't Load Videos", systemImage: "wifi.exclamationmark")
-                            } description: {
-                                Text("Check your connection and try again.")
-                            } actions: {
-                                Button("Try Again") { Task { await load(force: true) } }.actionButtonStyle()
+                            EmptyPage("Couldn't Load Videos", symbol: "wifi.exclamationmark", "Check your connection and try again.") {
+                                Button("Try Again") { Task { await load(force: true) } }.actionButtonStyle(prominent: .metubeRed)
                             }
                         } else {
-                            ContentUnavailableView("Nothing New Yet", systemImage: "sparkles",
-                                                   description: Text("Check back once your channels have posted something new."))
+                            EmptyPage("Nothing New Yet", symbol: "sparkles", "Check back once your channels have posted something new.")
                         }
                     }
                 } else {
@@ -293,12 +282,19 @@ struct BrowsePage: View {
         }
         .navigationTitle(title)
         .houseLights(.video(fromChannels?.first?.id ?? fromYouTube.first?.id))
-        #if os(macOS)
-        .navigationSubtitle(subtitle)
+        #if !os(tvOS)
+        .namesItself()
         #endif
         .task { await load() }
         .reloadsOnRequest { await load(force: true) }
     }
+
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    private var isCompact: Bool { sizeClass == .compact }
+    #else
+    private let isCompact = false
+    #endif
 
     private var isForYou: Bool { if case .forYou = destination { true } else { false } }
 
@@ -340,6 +336,74 @@ struct BrowsePage: View {
     }
 }
 
+#if !os(tvOS)
+/// The head of a topic's page: its name, over its first picture on iPhone.
+private struct TopicHead: View {
+    let title: String
+    let subtitle: String
+    let picture: VideoSummary?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                #if os(macOS)
+                .font(.system(size: 44, weight: .bold)).tracking(-1.2)
+                #else
+                .font(.system(.largeTitle, weight: .bold)).tracking(-0.8)
+                #endif
+                .accessibilityAddTraits(.isHeader)
+            Text(subtitle).font(.subheadline).foregroundStyle(.muted)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, picture == nil ? 0 : 150)
+        .background(alignment: .top) {
+            if let picture {
+                Color.clear
+                    .frame(height: 380)
+                    .overlay {
+                        RemoteImage(url: URL(string: "https://i.ytimg.com/vi/\(picture.id)/hq720.jpg"), maxPixels: 1200, fallback: URL(string: thumbnailURL(for: picture.id)), trimsBars: true) { Color.clear }
+                            .scaledToFill()
+                    }
+                    .clipped()
+                    .mask { LinearGradient(stops: [.init(color: .black.opacity(0.9), location: 0.35), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom) }
+                    .padding(.horizontal, -Layout.sidePadding)
+                    .offset(y: -150)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+}
+
+/// What a topic has from your own channels: a shelf to slide along on iPhone, larger pictures than the rest elsewhere.
+private struct TopicShelf: View {
+    let title: String
+    let videos: [VideoSummary]
+    let isCompact: Bool
+    @Environment(\.watchProgress) private var progress
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(title).sectionTitle()
+            if isCompact {
+                ScrollView(.horizontal) {
+                    LazyHStack(alignment: .top, spacing: 14) {
+                        ForEach(videos) { VideoCard(video: $0, progress: progress[$0.id]).frame(width: 272) }
+                    }
+                    .scrollTargetLayout()
+                }
+                .scrollTargetBehavior(.viewAligned)
+                .scrollIndicators(.hidden)
+                .shelfScrolling()
+            } else {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: Layout.gridSpacing, alignment: .top)], alignment: .leading, spacing: 26) {
+                    ForEach(videos) { VideoCard(video: $0, progress: progress[$0.id]) }
+                }
+            }
+        }
+    }
+}
+#endif
+
 #if os(macOS)
 /// The Mac's Browse page, from the sidebar (the Mac searches from the toolbar, so it has no empty
 /// Search page to hold the tiles).
@@ -353,25 +417,25 @@ struct BrowseHome: View {
             VStack(alignment: .leading, spacing: 20) {
                 if model.tiles.isEmpty, !model.isFinding {
                     if model.isLoaded {
-                        ContentUnavailableView("Nothing to Browse Yet", systemImage: "square.grid.2x2",
-                                               description: Text("Tiles appear here as you watch: new uploads for you, and the topics you like."))
+                        EmptyPage("Nothing to Browse Yet", symbol: "square.grid.2x2", "Tiles appear here as you watch: new uploads for you, and the topics you like.")
                             .frame(maxWidth: .infinity, minHeight: 300)
                     } else {
                         ProgressView().frame(maxWidth: .infinity, minHeight: 300)
                     }
                 } else {
-                    PickForMeCard()
-                    Text("Your Topics")
-                        .sectionTitle()
-                        .padding(.top, 8)
+                    HStack(alignment: .lastTextBaseline, spacing: 18) {
+                        Text("Browse").font(.system(size: 44, weight: .bold)).tracking(-1.2).accessibilityAddTraits(.isHeader)
+                        Text("Your topics, from what you watch").font(.subheadline).foregroundStyle(.muted)
+                    }
                     BrowseGrid()
+                    PickForMeCard()
                 }
             }
-            .padding(.horizontal, Layout.sidePadding).padding(.vertical, Layout.pagePadding)
+            .padding(.horizontal, Layout.sidePadding).padding(.top, 14).padding(.bottom, Layout.pagePadding)
         }
         .navigationTitle("Browse")
-        .houseLights()
-        .navigationSubtitle("Picked by what you watch")
+        .houseLights(.video(model.tiles.first?.artwork?.id))
+        .namesItself(!model.tiles.isEmpty)
         .task(id: feed.contents) { await model.refresh(feed: feed.videos, progress: progress) }
     }
 }

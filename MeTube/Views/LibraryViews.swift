@@ -1,5 +1,4 @@
 #if !os(tvOS)
-import Charts
 #endif
 import SwiftData
 import SwiftUI
@@ -38,11 +37,17 @@ struct VideoSection: View {
 /// one, the list would stay put for a moment (however fast the finger moved) while the guess was
 /// corrected, then jump on. One grid knows where every row is. (The Mac has a grid per section under
 /// a plain stack: see below.)
-struct VideoSections<Card: View, Item: Identifiable>: View {
+struct VideoSections<Card: View, Item: Identifiable, Between: View>: View {
     let sections: [(title: String, items: [Item])]
     /// A quiet word at the end of the first header ("Updated 3 min ago").
     var note: String? = nil
+    #if os(macOS)
+    /// The newest one twice as big, with the next beside it.
+    var leads = false
+    #endif
     @ViewBuilder var card: (Item) -> Card
+    /// After the first section: rows of the page's own.
+    @ViewBuilder var between: () -> Between
 
     private static var rowSpacing: CGFloat { Layout.gridSpacing * 1.4 }
     #if os(tvOS)
@@ -98,12 +103,17 @@ struct VideoSections<Card: View, Item: Identifiable>: View {
         VStack(alignment: .leading, spacing: Layout.sectionSpacing) {
             ForEach(Array(sections.enumerated()), id: \.element.title) { index, section in
                 VStack(alignment: .leading, spacing: 18) {
-                    header(section.title, index: index)
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: Layout.gridMinimum), spacing: Layout.gridSpacing, alignment: .top)],
-                              alignment: .leading, spacing: Self.rowSpacing) {
-                        ForEach(section.items) { card($0) }
+                    if !section.title.isEmpty { header(section.title, index: index) }
+                    if index == 0, leads {
+                        LeadGrid(items: section.items, card: card)
+                    } else {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: Layout.gridMinimum), spacing: Layout.gridSpacing, alignment: .top)],
+                                  alignment: .leading, spacing: Self.rowSpacing) {
+                            ForEach(section.items) { card($0) }
+                        }
                     }
                 }
+                if index == 0 { between() }
             }
         }
         #else
@@ -113,10 +123,11 @@ struct VideoSections<Card: View, Item: Identifiable>: View {
                 Section {
                     ForEach(section.items) { card($0) }
                 } header: {
-                    header(section.title, index: index)
+                    if !section.title.isEmpty { header(section.title, index: index)
                         // The gaps the separate sections had: a section's worth above, 18 points below.
                         .padding(.top, index == 0 ? 0 : max(Layout.sectionSpacing - Self.rowSpacing, 0))
                         .padding(.bottom, 18 - Self.rowSpacing)
+                    }
                 }
             }
         }
@@ -139,6 +150,65 @@ struct VideoSections<Card: View, Item: Identifiable>: View {
         }
     }
 }
+
+extension VideoSections where Between == EmptyView {
+    init(sections: [(title: String, items: [Item])], note: String? = nil, @ViewBuilder card: @escaping (Item) -> Card) {
+        self.init(sections: sections, note: note, card: card) { EmptyView() }
+    }
+}
+
+#if !os(tvOS)
+/// A grid whose first item is four times the size of the rest, with the next few beside it. (A plain grid where
+/// there's no room for that, or too few to fill it.)
+struct LeadGrid<Item: Identifiable, Card: View>: View {
+    let items: [Item]
+    var minimum = Layout.gridMinimum
+    /// Called when the last card appears, to load another page.
+    var onReachEnd: (() -> Void)?
+    @ViewBuilder var card: (Item) -> Card
+
+    /// The grid's width, and what it was last time: right from the first frame.
+    @State private var width = LeadGridWidth.last
+    private static var rowSpacing: CGFloat { Layout.gridSpacing * 1.4 }
+
+    private var across: Int { max(1, Int((width + Layout.gridSpacing) / (minimum + Layout.gridSpacing))) }
+    private var beside: Int {
+        guard across >= 3 else { return 0 }
+        return items.count > (across - 2) * 2 ? (across - 2) * 2 : 0
+    }
+
+    var body: some View {
+        let beside = beside
+        VStack(alignment: .leading, spacing: Self.rowSpacing) {
+            if beside > 0 {
+                HStack(alignment: .top, spacing: Layout.gridSpacing) {
+                    card(items[0]).environment(\.isLeadCard, true)
+                        .frame(width: (width - CGFloat(across - 1) * Layout.gridSpacing) / CGFloat(across) * 2 + Layout.gridSpacing)
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Layout.gridSpacing, alignment: .top), count: across - 2),
+                              alignment: .leading, spacing: Self.rowSpacing) {
+                        ForEach(items[1...beside]) { card($0) }
+                    }
+                }
+            }
+            let rest = items.dropFirst(beside > 0 ? beside + 1 : 0)
+            if !rest.isEmpty {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: minimum), spacing: Layout.gridSpacing, alignment: .top)],
+                          alignment: .leading, spacing: Self.rowSpacing) {
+                    ForEach(rest) { item in
+                        card(item).onAppear { if item.id == items.last?.id { onReachEnd?() } }
+                    }
+                }
+            }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: {
+            width = $0
+            LeadGridWidth.last = $0
+        }
+    }
+}
+
+@MainActor private enum LeadGridWidth { static var last: CGFloat = 1000 }
+#endif
 
 /// "Clear all watch history?", asked from whatever it's attached to.
 private struct ClearHistoryConfirmation: ViewModifier {
@@ -173,6 +243,9 @@ struct HistoryView: View {
     @State private var found: (query: String, list: HistoryList)?
     @State private var isSelecting = false
     @State private var selection: Set<String> = []
+    /// The day picked in the week at the head of the page, and the week's first day (nil: the newest with anything in it).
+    @State private var pickedDay: Date?
+    @State private var pickedWeek: Date?
     #endif
     /// Bumped on every removal, to play a light haptic on iPhone.
     @State private var removals = 0
@@ -188,8 +261,7 @@ struct HistoryView: View {
                 Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if history.list.isEmpty {
                 LibraryEmptyState {
-                    ContentUnavailableView("No History Yet", systemImage: "clock.arrow.circlepath",
-                                           description: Text("Videos you watch show up here, and pick up where you left off."))
+                    EmptyPage("No History Yet", symbol: "clock.arrow.circlepath", "Videos you watch show up here, and pick up where you left off.")
                 }
             } else if groups.isEmpty {
                 #if os(tvOS)
@@ -233,6 +305,7 @@ struct HistoryView: View {
         .searchPresentationToolbarBehavior(.avoidHidingContent)
         #endif
         .toolbar { toolbarContent }
+        .namesItself(showsWeek && history.list.days.contains(where: Self.counts))
         .safeAreaInset(edge: .bottom) {
             if isSelecting { selectionBar.transition(.move(edge: .bottom).combined(with: .opacity)) }
         }
@@ -263,6 +336,45 @@ struct HistoryView: View {
         #endif
     }
 
+    #if !os(tvOS)
+    // MARK: The week
+
+    /// The whole history with nothing being searched for or selected: only then does a week head the page.
+    private var showsWeek: Bool { query.isEmpty && !isSelecting && WatchLog.isEnabled }
+
+    /// The week picked, or the newest, that has something in it. (Shorts don't count: a week of nothing else has no wall.)
+    private func week(_ groups: [HistoryList.Day]) -> WatchedWeek? {
+        _ = ShortVideos.Changes.shared.serial
+        guard showsWeek else { return nil }
+        if let pickedWeek {
+            let week = WatchedWeek(start: pickedWeek, in: history.list)
+            if week.days.contains(where: { $0.count > 0 }) { return week }
+        }
+        return groups.first(where: Self.counts).map { WatchedWeek(start: WatchedWeek.start(of: $0.day), in: history.list) }
+    }
+
+    private static func counts(_ day: HistoryList.Day) -> Bool { day.entries.contains { !ShortVideos.contains($0.videoId) } }
+
+    /// The day picked, if it's still in the week and has something in it, else the newest that has.
+    private func day(in week: WatchedWeek) -> Date {
+        if let pickedDay, week.days.contains(where: { $0.date == pickedDay && $0.count > 0 }) { return pickedDay }
+        return week.days.last { $0.count > 0 }?.date ?? week.days.last?.date ?? .now
+    }
+
+    /// To the week before or after with anything in it.
+    private func weekStep(_ groups: [HistoryList.Day], from week: WatchedWeek, back: Bool) -> (() -> Void)? {
+        let end = week.start.addingTimeInterval(7 * 86_400 - 1)
+        guard let next = back ? groups.first(where: { $0.day < week.start && Self.counts($0) })?.day : groups.last(where: { $0.day > end && Self.counts($0) })?.day else { return nil }
+        return { withAnimation(.soft) { pickedWeek = WatchedWeek.start(of: next); pickedDay = nil } }
+    }
+
+    private func weekHeader(_ groups: [HistoryList.Day], _ week: WatchedWeek, isCompact: Bool) -> some View {
+        let day = day(in: week)
+        return HistoryWeekHeader(week: week, title: dayTitle(day), day: Binding(get: { day }, set: { pickedDay = $0 }), isCompact: isCompact,
+                                 earlier: weekStep(groups, from: week, back: true), later: weekStep(groups, from: week, back: false))
+    }
+    #endif
+
     private func grid(_ groups: [HistoryList.Day]) -> some View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: Layout.sectionSpacing) {
@@ -277,13 +389,21 @@ struct HistoryView: View {
                         }
                         .focusSection()
                         #endif
-                        #if os(iOS)
-                        // iPad: this week's watching heads the page, as on iPhone.
-                        if query.isEmpty, !isSelecting, WatchLog.isEnabled { HistoryWeekCard() }
-                        #endif
+                        #if os(tvOS)
                         VideoSections(sections: groups.map { (dayTitle($0.day), $0.entries) }) { record in
                             card(record)
                         }
+                        #else
+                        if let week = week(groups) {
+                            let day = day(in: week)
+                            weekHeader(groups, week, isCompact: false)
+                            // (The day picked is named at the head of the page.)
+                            VideoSections(sections: groups.filter { $0.day == day }.map { ("", $0.entries) }) { card($0) }
+                            VideoSections(sections: groups.filter { $0.day != day }.map { (dayTitle($0.day), $0.entries) }) { card($0) }
+                        } else {
+                            VideoSections(sections: groups.map { (dayTitle($0.day), $0.entries) }) { card($0) }
+                        }
+                        #endif
                     }
                     .padding(.horizontal, Layout.sidePadding).padding(.vertical, Layout.pagePadding)
                 }
@@ -294,13 +414,16 @@ struct HistoryView: View {
     /// each swiped away on its own or picked in Select.
     private func phoneList(_ groups: [HistoryList.Day]) -> some View {
         List(selection: $selection) {
-            if query.isEmpty, !isSelecting, WatchLog.isEnabled {
-                HistoryWeekCard()
-                    .listRowInsets(EdgeInsets(top: 4, leading: Layout.pagePadding, bottom: 10, trailing: Layout.pagePadding))
+            let week = week(groups), day = week.map(day(in:))
+            if let week {
+                weekHeader(groups, week, isCompact: true)
+                    .listRowInsets(EdgeInsets(top: 4, leading: Layout.pagePadding, bottom: 12, trailing: Layout.pagePadding))
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
+                    .selectionDisabled()
             }
-            ForEach(groups, id: \.day) { group in
+            // The day picked comes first, named by the week over it.
+            ForEach(groups.filter { $0.day == day } + groups.filter { $0.day != day }, id: \.day) { group in
                 Section {
                     ForEach(group.entries) { record in
                         HistoryRow(entry: record, isSelecting: isSelecting) { removeOne(record) }
@@ -316,10 +439,12 @@ struct HistoryView: View {
                             }
                     }
                 } header: {
-                    Text(dayTitle(group.day))
-                        .font(.title3.weight(.bold))
-                        .foregroundStyle(.primary)
-                        .textCase(nil)
+                    if group.day != day {
+                        Text(dayTitle(group.day))
+                            .font(.title3.weight(.bold))
+                            .foregroundStyle(.primary)
+                            .textCase(nil)
+                    }
                 }
             }
         }
@@ -335,18 +460,36 @@ struct HistoryView: View {
     #endif
 
     #if os(macOS)
-    @State private var pageWidth: CGFloat = 0
+    /// The day's pictures over its rows: as many as two lines of them hold.
+    private static let pictured = 8
 
-    /// The days as rows (with the time each was watched; click to select, double-click or Return to
-    /// play, Delete to remove, right-click for the video's menu or to remove several), and
-    /// beside them, when the window is wide enough, this week's watching and what was left unfinished.
+    /// The week, the day picked in it as pictures, and what was left unfinished. Then every day as rows (with the time
+    /// each was watched; click to select, double-click or Return to play, Delete to remove, right-click for the video's
+    /// menu or to remove several).
     private func macPage(_ groups: [HistoryList.Day]) -> some View {
-        let showsSide = pageWidth > 920 && query.isEmpty && !isSelecting
-        return HStack(alignment: .top, spacing: 0) {
-            List(selection: $selection) {
+        let week = week(groups), day = week.map(day(in:))
+        let picked = groups.first { $0.day == day }
+        return List(selection: $selection) {
+                if let week, let picked {
+                    VStack(alignment: .leading, spacing: 28) {
+                        weekHeader(groups, week, isCompact: false)
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: Layout.gridMinimum), spacing: Layout.gridSpacing, alignment: .top)],
+                                  alignment: .leading, spacing: 24) {
+                            ForEach(picked.entries.prefix(Self.pictured)) { card($0) }
+                        }
+                        if !unfinishedThisWeek.isEmpty { HistoryUnfinishedShelf(records: unfinishedThisWeek) }
+                    }
+                    .padding(.top, 14).padding(.bottom, 18)
+                    .padding(.horizontal, Layout.sidePadding - 16)
+                    .listRowSeparator(.hidden)
+                    .selectionDisabled()
+                }
                 ForEach(groups, id: \.day) { group in
+                    // (Those shown as pictures aren't said twice.)
+                    let entries = group.day == day ? Array(group.entries.dropFirst(Self.pictured)) : group.entries
+                    if !entries.isEmpty {
                     Section {
-                        ForEach(group.entries) { record in
+                        ForEach(entries) { record in
                             // Plain rows, so a click selects (a link in each took the click and opened the video).
                             // In Select, each has a tick circle and a click adds or takes away that row.
                             HStack(spacing: 10) {
@@ -370,10 +513,11 @@ struct HistoryView: View {
                                 .padding(.vertical, 3)
                         }
                     } header: {
-                        Text(dayTitle(group.day))
+                        Text(group.day == day ? "More from \(dayTitle(group.day))" : dayTitle(group.day))
                             .font(.title3.weight(.bold))
                             .foregroundStyle(.primary)
                             .padding(.top, 8)
+                    }
                     }
                 }
             }
@@ -394,22 +538,6 @@ struct HistoryView: View {
                 guard let record = visibleRecords.first(where: { ids.contains($0.id) }) else { return }
                 DeepLinkRouter.shared.open(.video(id: record.videoId, title: record.title))
             }
-            if showsSide {
-                ScrollView {
-                    VStack(spacing: 14) {
-                        if WatchLog.isEnabled { HistoryWeekCard(sidePanel: true) }
-                        HistoryUnfinishedCard(records: unfinishedThisWeek)
-                    }
-                    .padding(.vertical, 12)
-                    .padding(.trailing, Layout.sidePadding)
-                }
-                .scrollIndicators(.never)
-                .frame(width: 300)
-                .transition(.opacity.combined(with: .move(edge: .trailing)))
-            }
-        }
-        .animation(.press, value: showsSide)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pageWidth = $0 }
     }
 
     /// Started this week and not finished, newest first (Shorts left out).
@@ -779,166 +907,61 @@ private struct HistoryRow: View {
     }
 }
 
-/// Time spent watching this week, a bar for each day, and how that compares with this point last
-/// week. Shown once there's a minute or more to show. Across the top of History on iPhone; a panel
-/// beside it on the Mac, with a taller chart and the days named.
-private struct HistoryWeekCard: View {
-    @Query private var sessions: [WatchSession]
-    private let week: DateInterval
-    private let sidePanel: Bool
+#endif
 
-    init(sidePanel: Bool = false) {
-        self.sidePanel = sidePanel
-        let calendar = Calendar.current
-        let week = calendar.dateInterval(of: .weekOfYear, for: .now)
-            ?? DateInterval(start: calendar.startOfDay(for: .now), duration: 7 * 86_400)
-        self.week = week
-        let from = calendar.date(byAdding: .day, value: -7, to: week.start) ?? week.start
-        let profile = Profiles.currentId
-        _sessions = Query(filter: #Predicate<WatchSession> { $0.profileId == profile && $0.startedAt >= from })
-    }
+#if os(macOS)
+#endif
 
-    private struct Day: Identifiable {
-        let date: Date
-        let seconds: Double
-        var id: Date { date }
-    }
+#if !os(tvOS)
+/// Opens a video's page. On the Mac, not as a link: a list there opens a link in a row whenever the row is selected,
+/// wherever in it was pressed.
+private struct OpensVideo<Content: View>: View {
+    let video: VideoSummary
+    @ViewBuilder let content: Content
 
     var body: some View {
-        let calendar = Calendar.current
-        // (Shorts left out, as in Recap. Reading `serial` redraws this when one is found.)
-        let thisWeek = ShortVideos.Changes.shared.serial < 0 ? [] : sessions.filter { week.contains($0.startedAt) && !$0.isShort }
-        let total = thisWeek.reduce(0) { $0 + $1.countedSeconds }
-        if total >= 60 {
-            let days = (0..<7).compactMap { offset -> Day? in
-                guard let date = calendar.date(byAdding: .day, value: offset, to: week.start) else { return nil }
-                let seconds = thisWeek.filter { calendar.isDate($0.startedAt, inSameDayAs: date) }.reduce(0) { $0 + $1.countedSeconds }
-                return Day(date: date, seconds: seconds)
-            }
-            let layout = sidePanel ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
-                                   : AnyLayout(HStackLayout(alignment: .bottom, spacing: 18))
-            layout {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("This Week")
-                        .font(.caption.weight(.semibold))
-                        .textCase(.uppercase)
-                        .foregroundStyle(.muted)
-                    Text(Self.duration(total))
-                        .font(.title.weight(.heavy))
-                        .contentTransition(.numericText())
-                    if let comparison = comparison(total) {
-                        Text(comparison).font(.caption).foregroundStyle(.muted)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                let most = max(days.map(\.seconds).max() ?? 0, 60) / 60
-                Chart(days) { day in
-                    // A faint full-height bar for every day, so the week's shape reads before it's filled in.
-                    BarMark(x: .value("Day", day.date, unit: .day), yStart: .value("Minutes", 0), yEnd: .value("Minutes", most))
-                        .foregroundStyle(Color.cyan.opacity(0.12))
-                        .cornerRadius(4)
-                    BarMark(x: .value("Day", day.date, unit: .day), yStart: .value("Minutes", 0), yEnd: .value("Minutes", day.seconds / 60))
-                        .foregroundStyle(calendar.isDateInToday(day.date) ? Color.cyan : Color.cyan.opacity(0.5))
-                        .cornerRadius(4)
-                }
-                .chartXAxis(sidePanel ? .automatic : .hidden)
-                .chartXAxis {
-                    AxisMarks(values: .stride(by: .day)) { _ in
-                        AxisValueLabel(format: .dateTime.weekday(.narrow), centered: true)
-                    }
-                }
-                .chartYAxis(.hidden)
-                .chartXScale(domain: week.start...week.end)
-                .frame(width: sidePanel ? nil : 140, height: sidePanel ? 110 : 62)
-                .accessibilityLabel("Watching time each day this week")
-            }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 16)
-            #if os(iOS)
-            .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: Corner.panel, style: .continuous))
-            #else
-            .background(Color.primary.opacity(0.06), in: .rect(cornerRadius: Corner.card, style: .continuous))
-            #endif
-            .accessibilityElement(children: .combine)
-        }
-    }
-
-    /// Against last week up to the same day and time, so a Tuesday isn't measured against a whole week.
-    private func comparison(_ total: Double) -> String? {
-        let elapsed = Date.now.timeIntervalSince(week.start)
-        let lastStart = week.start.addingTimeInterval(-7 * 86_400)
-        let lastSoFar = sessions.filter { $0.startedAt >= lastStart && $0.startedAt < lastStart.addingTimeInterval(elapsed) && !$0.isShort }
-            .reduce(0) { $0 + $1.countedSeconds }
-        guard lastSoFar >= 60 else { return nil }
-        let difference = total - lastSoFar
-        if abs(difference) < 5 * 60 { return "About the same as last week" }
-        return "\(Self.duration(abs(difference))) \(difference > 0 ? "more" : "less") than last week"
-    }
-
-    static func duration(_ seconds: Double) -> String {
-        let minutes = Int(seconds / 60)
-        let units: Set<Duration.UnitsFormatStyle.Unit> = minutes >= 60 ? [.hours, .minutes] : [.minutes]
-        return Duration.seconds(minutes * 60).formatted(.units(allowed: units, width: .narrow))
+        #if os(macOS)
+        Button { DeepLinkRouter.shared.open(.video(id: video.id, title: video.title)) } label: { content }.buttonStyle(.plain)
+        #else
+        NavigationLink(value: Route.video(video)) { content }.buttonStyle(.plain)
+        #endif
     }
 }
 #endif
 
 #if os(macOS)
-/// Beside the Mac's History: the videos started this week and not finished, the first few one click
-/// from picking up again.
-private struct HistoryUnfinishedCard: View {
+/// In the Mac's History: the videos started this week and not finished, one click from picking up again.
+private struct HistoryUnfinishedShelf: View {
     let records: [HistoryEntry]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            // Laid out as This Week's card above it: heading, the figure, a line under it.
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Left Unfinished")
-                    .font(.caption.weight(.semibold))
-                    .textCase(.uppercase)
-                    .foregroundStyle(.muted)
-                if records.isEmpty {
-                    Text("Everything you started this week is finished.")
-                        .font(.caption)
-                        .foregroundStyle(.muted)
-                } else {
-                    Text(records.count == 1 ? "1 video" : "\(records.count) videos")
-                        .font(.title.weight(.heavy))
-                        .contentTransition(.numericText())
-                    Text("Started this week and not finished")
-                        .font(.caption)
-                        .foregroundStyle(.muted)
-                }
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text("Left Unfinished").subsectionTitle()
+                Text("\(videoCount(records.count)) started this week").font(.subheadline).foregroundStyle(.muted)
             }
-            ForEach(records.prefix(4)) { record in
-                NavigationLink(value: Route.video(record.summary)) {
-                    HStack(spacing: 10) {
-                        VideoThumbnail(video: record.summary, progress: record.progress, cornerRadius: Corner.small, maxPixels: 200)
-                            .frame(width: 72)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(record.summary.displayTitle).font(.callout.weight(.medium)).lineLimit(2)
-                            if let left = remaining(record) {
-                                Text(left).font(.caption).foregroundStyle(.muted)
+            ScrollView(.horizontal) {
+                LazyHStack(alignment: .top, spacing: 18) {
+                    ForEach(records) { record in
+                        OpensVideo(video: record.summary) {
+                            VStack(alignment: .leading, spacing: 8) {
+                                VideoThumbnail(video: record.summary, cornerRadius: Corner.picture, showsDuration: false, maxPixels: 440)
+                                    .overlay(alignment: .bottom) { ProgressLine(progress: record.progress ?? 0).frame(height: 4).padding(9) }
+                                    .hoverLift()
+                                Text(record.summary.displayTitle).font(.callout.weight(.semibold)).lineLimit(2)
+                                if let left = remaining(record) { Text(left).font(.caption).foregroundStyle(.muted) }
                             }
+                            .frame(width: 190, alignment: .leading)
+                            .contentShape(.rect)
                         }
-                        Spacer(minLength: 0)
+                        .videoMenu(record.summary)
+                        .help("Resume")
                     }
-                    .contentShape(.rect)
                 }
-                .buttonStyle(.plain)
-                .hoverLift()
-                .help("Resume")
+                .padding(.vertical, 6)
             }
-            if records.count > 4 {
-                Text("and \(records.count - 4) more in the list")
-                    .font(.caption)
-                    .foregroundStyle(.muted)
-            }
+            .scrollIndicators(.hidden)
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.primary.opacity(0.06), in: .rect(cornerRadius: Corner.card, style: .continuous))
     }
 
     private func remaining(_ record: HistoryEntry) -> String? {
@@ -986,19 +1009,25 @@ private struct HistoryCard: View {
             } else {
                 // The picture and the words open the video; the channel's picture opens the channel.
                 VStack(alignment: .leading, spacing: Self.captionSpacing) {
-                    NavigationLink(value: Route.video(video)) { thumbnail.contentShape(Rectangle()) }
-                        .buttonStyle(.plain)
+                    OpensVideo(video: video) { thumbnail.contentShape(Rectangle()) }
                         .accessibilityHidden(true)
                     HStack(alignment: .top, spacing: 12) {
+                        #if os(macOS)
+                        AvatarView(url: video.channelId.flatMap { avatars[$0] }, name: video.author ?? "", size: 36)
+                            .onTapGesture { if let id = video.channelId, !id.isEmpty { DeepLinkRouter.shared.open(.channel(id: id, name: video.author)) } }
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityLabel(video.author.map { "\($0)'s channel" } ?? "Channel")
+                            .help(video.author.map { "Go to \($0)" } ?? "Go to channel")
+                        #else
                         ChannelAvatarLink(video: video)
-                        NavigationLink(value: Route.video(video)) {
+                        #endif
+                        OpensVideo(video: video) {
                             HStack(alignment: .top, spacing: 0) {
                                 captions
                                 Spacer(minLength: 0)
                             }
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
                         .speaksMarks(of: video)
                     }
                 }
@@ -1183,7 +1212,7 @@ struct ChannelView: View {
         Group {
             if let page {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 32) {
+                    VStack(alignment: .leading, spacing: Self.headGap) {
                         hero(page)
                         VStack(alignment: .leading, spacing: 16) {
                             listHeader
@@ -1192,15 +1221,14 @@ struct ChannelView: View {
                                 if showingShorts {
                                     ShortsGrid(videos: videos) { Task { await loadMore() } }
                                 } else {
-                                    VideoGrid(videos: videos) { Task { await loadMore() } }
-                                        .environment(\.showsVideoChannel, false)
+                                    videoList.environment(\.showsVideoChannel, false)
                                 }
                             }
                             .opacity(isSwitching ? 0.4 : 1)
                             .animation(.easeOut(duration: 0.15), value: isSwitching)
                             if videos.isEmpty, !isSwitching, !isRefreshing, failedList == nil {
-                                ContentUnavailableView(showingShorts ? "No Shorts" : "No Videos", systemImage: "play.square.stack",
-                                                       description: Text(showingShorts ? "This channel has no Shorts to show." : "This channel has no videos to show."))
+                                EmptyPage(showingShorts ? "No Shorts" : "No Videos", symbol: "play.square.stack",
+                                          showingShorts ? "This channel has no Shorts to show." : "This channel has no videos to show.")
                                     .frame(maxWidth: .infinity, minHeight: 240)
                             }
                             if isLoadingMore { ProgressView().frame(maxWidth: .infinity) }
@@ -1210,19 +1238,13 @@ struct ChannelView: View {
                     }
                     .padding(.bottom, Layout.pagePadding)
                 }
-                #if !os(iOS)
                 .ignoresSafeArea(edges: .top)
-                #endif
                 #if os(iOS)
                 .refreshable { await refresh() }
                 #endif
             } else if let errorMessage {
-                ContentUnavailableView {
-                    Label("Couldn't Load Channel", systemImage: "exclamationmark.triangle")
-                } description: {
-                    Text(errorMessage)
-                } actions: {
-                    Button("Try Again") { Task { await refresh() } }.actionButtonStyle()
+                EmptyPage("Couldn't Load Channel", symbol: "exclamationmark.triangle", errorMessage) {
+                    Button("Try Again") { Task { await refresh() } }.actionButtonStyle(prominent: .metubeRed)
                 }
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1240,8 +1262,9 @@ struct ChannelView: View {
         .toolbar(removing: .title)
         #endif
         #if os(iOS)
-        // The name is in the header below the banner; a large title on top of the artwork only clashes with it.
+        // The name is in the header, over the banner's foot.
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(removing: .title)
         #endif
         #if os(macOS)
         .toolbar {
@@ -1292,35 +1315,15 @@ struct ChannelView: View {
         }
     }
 
-    /// Banner runs edge to edge and extends under the sidebar (backgroundExtensionEffect);
-    /// identity and the one prominent action sit below it in the content layer.
+    #if os(tvOS)
+    private static let headGap: CGFloat = 32
+    private let bannerHeight: CGFloat = 320
+    private let avatarSize: CGFloat = 120
+
+    /// The banner edge to edge, and who it is and the one thing to do under it.
     private func hero(_ page: ChannelPage) -> some View {
         VStack(alignment: .leading, spacing: 20) {
             banner(page)
-            #if os(iOS)
-            // iPhone and iPad: the picture overlapping the banner's foot, the name and figures under it,
-            // then Subscribe.
-            VStack(alignment: .leading, spacing: 14) {
-                AvatarView(url: page.avatar, name: page.name, size: avatarSize)
-                    .padding(3)
-                    .background(.background, in: .circle)
-                    .padding(.top, -avatarSize * 0.55 - 20)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(page.name).font(.title.weight(.bold)).lineLimit(3).fixedSize(horizontal: false, vertical: true)
-                    Text([page.handle, page.subscriberCount, page.videoCount].compactMap { $0 }.joined(separator: " · "))
-                        .font(.subheadline).foregroundStyle(.muted)
-                        .lineLimit(3).fixedSize(horizontal: false, vertical: true)
-                }
-                HStack(spacing: 10) {
-                    SubscribeButton(channelId: page.id, name: page.name, avatarURL: page.avatar)
-                    Spacer(minLength: 0)
-                }
-                if let description = page.description, !description.isEmpty {
-                    ExpandableText(text: RichText.tidied(description), lineLimit: 3).foregroundStyle(.muted)
-                }
-            }
-            .padding(.horizontal, Layout.sidePadding)
-            #else
             HStack(alignment: .center, spacing: 18) {
                 AvatarView(url: page.avatar, size: avatarSize)
                 VStack(alignment: .leading, spacing: 4) {
@@ -1334,28 +1337,17 @@ struct ChannelView: View {
             }
             .padding(.horizontal, Layout.sidePadding)
             .reachableRow()
-
             if let description = page.description, !description.isEmpty {
-                #if os(tvOS)
                 Text(description)
                     .lineLimit(3)
                     .foregroundStyle(.muted)
                     .frame(maxWidth: Layout.readableWidth, alignment: .leading)
                     .padding(.horizontal, Layout.sidePadding)
-                #else
-                ExpandableText(text: RichText.tidied(description), lineLimit: 2)
-                    .foregroundStyle(.muted)
-                    .frame(maxWidth: Layout.readableWidth, alignment: .leading)
-                    .padding(.horizontal, Layout.sidePadding)
-                    .selectableText()
-                #endif
             }
-            #endif
         }
     }
 
-    /// The channel's banner, edge to edge. A fixed-size frame with the image as an overlay, so a
-    /// fill-mode image can't widen the page; fading into the page below so nothing sits on a hard edge.
+    /// A fixed-size frame with the image as an overlay, so a fill-mode image can't widen the page.
     private func banner(_ page: ChannelPage) -> some View {
         Color.clear
             .frame(maxWidth: .infinity)
@@ -1367,30 +1359,41 @@ struct ChannelView: View {
                     LinearGradient(colors: [.red.opacity(0.35), .clear], startPoint: .topLeading, endPoint: .bottomTrailing)
                 }
             }
-            .overlay {
-                #if !os(iOS)
-                LinearGradient(colors: [.black.opacity(0.55), .clear, .clear, .black.opacity(0.35)],
-                               startPoint: .top, endPoint: .bottom)
-                #endif
-            }
-            #if os(iOS)
-            // Edge to edge, starting below the navigation bar.
-            .clipped()
-            #else
+            .overlay { LinearGradient(colors: [.black.opacity(0.55), .clear, .clear, .black.opacity(0.35)], startPoint: .top, endPoint: .bottom) }
             .clipped()
             .backgroundExtensionEffect()
-            #endif
     }
 
-    #if os(tvOS)
-    private let bannerHeight: CGFloat = 320
-    private let avatarSize: CGFloat = 120
-    #elseif os(iOS)
-    private let bannerHeight: CGFloat = 160
-    private let avatarSize: CGFloat = 84
+    private var videoList: some View { VideoGrid(videos: videos) { Task { await loadMore() } } }
     #else
-    private let bannerHeight: CGFloat = 220
-    private let avatarSize: CGFloat = 76
+    private static let headGap: CGFloat = 22
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    private var isCompact: Bool { sizeClass == .compact }
+    #else
+    private let isCompact = false
+    #endif
+
+    private func hero(_ page: ChannelPage) -> some View { ChannelHead(page: page, isCompact: isCompact) }
+
+    /// The latest one big. Under it, rows on iPhone and a grid elsewhere.
+    @ViewBuilder private var videoList: some View {
+        if isCompact {
+            LazyVStack(alignment: .leading, spacing: 14) {
+                ForEach(videos) { video in
+                    Group {
+                        if video.id == videos.first?.id { VideoCard(video: video, progress: progress[video.id]).padding(.bottom, 6) } else { RelatedRow(video: video, pictureWidth: 152) }
+                    }
+                    .onAppear { if video.id == videos.last?.id { Task { await loadMore() } } }
+                }
+            }
+        } else {
+            LeadGrid(items: videos, minimum: 230) { Task { await loadMore() } } card: { video in
+                VideoCard(video: video, progress: progress[video.id])
+            }
+        }
+    }
+    @Environment(\.watchProgress) private var progress
     #endif
 
     private func load() async {
@@ -1439,6 +1442,7 @@ struct ChannelView: View {
     private var listHeader: some View {
         HStack(alignment: .center, spacing: 12) {
             if shortsEnabled {
+                #if os(tvOS)
                 Picker("Show", selection: $showingShorts) {
                     Text("Videos").tag(false)
                     Text("Shorts").tag(true)
@@ -1446,6 +1450,11 @@ struct ChannelView: View {
                 .pickerStyle(.tabs)
                 .fixedSize()
                 .accessibilityLabel("Videos or Shorts")
+                #else
+                PillTabs([(false, "Videos"), (true, "Shorts")], selection: $showingShorts)
+                    .frame(width: 190)
+                    .accessibilityLabel("Videos or Shorts")
+                #endif
             } else {
                 Text("Videos").sectionTitle()
             }

@@ -8,7 +8,7 @@ enum FeedFilter {
 }
 
 /// Home's group and Unwatched filters, kept between launches (see `WatchedSetting`).
-@MainActor
+@MainActor @Observable
 final class FeedFilters {
     static let shared = FeedFilters()
     private let group = WatchedSetting(FeedFilter.groupKey, default: "")
@@ -22,6 +22,8 @@ final class FeedFilters {
         get { unwatched.value }
         set { unwatched.value = newValue }
     }
+    /// The one channel the timeline shows, picked on Home. (Not kept: the next launch starts with everyone's.)
+    var channelId: String?
 }
 
 /// Feed filters as a row of glass chips: All, each group, Unwatched, and Edit Groups.
@@ -75,10 +77,9 @@ struct FeedFilterBar: View {
     }
 }
 
-/// The concept's filter chip: a 34 pt capsule. Unselected is glass with a faint white wash and
-/// 85% white text; selected is solid white with dark text. Used by the feed and search chips.
+/// A filter chip: a quiet capsule, and solid in the page's ink when chosen. Home's, Search's and a channel's.
 struct ChipLabel: View {
-    let title: String
+    var title = ""
     var symbol: String? = nil
     var selected = false
     var chevron = false
@@ -90,10 +91,10 @@ struct ChipLabel: View {
     /// (Larger with the text size chosen in Settings, to a point: chips sit in one row.)
     @ScaledMetric(relativeTo: .footnote) private var textScale: CGFloat = 1
     private var scale: CGFloat { min(textScale, 1.4) }
-    private var height: CGFloat { 34 * scale }
-    private var fontSize: CGFloat { 13.5 * scale }
-    private let inset: CGFloat = 14
-    static let spacing: CGFloat = 10
+    private var height: CGFloat { 36 * scale }
+    private var fontSize: CGFloat { 14 * scale }
+    private var inset: CGFloat { title.isEmpty ? 0 : 16 }
+    static let spacing: CGFloat = 8
     #endif
 
     var body: some View {
@@ -118,23 +119,19 @@ struct ChipLabel: View {
                     .contentTransition(.symbolEffect(.replace))
                     .bounceWhenSelected(selected)
             }
-            Text(title).lineLimit(1)
+            if !title.isEmpty { Text(title).lineLimit(1) }
             if chevron { Image(systemName: "chevron.down").font(.system(size: fontSize * 0.7, weight: .bold)) }
         }
         .font(.system(size: fontSize, weight: .semibold))
-        // Selected: full-strength text on a soft wash of the text colour, rather than a solid (glaring)
-        // white capsule.
-        .foregroundStyle(selected ? AnyShapeStyle(.primary) : AnyShapeStyle(.primary.opacity(0.85)))
-        // (The same weight chosen or not: heavier words made the chip wider, and every chip after it jumped.
-        // The firmer wash and full-strength text say it's chosen.)
+        .foregroundStyle(selected ? AnyShapeStyle(Color.onInk) : AnyShapeStyle(.primary.opacity(0.9)))
+        // (The same weight chosen or not: heavier words made the chip wider, and every chip after it jumped.)
         .padding(.horizontal, inset)
+        .frame(minWidth: height)
         .frame(height: height)
-        // One interactive glass capsule whose tint changes when selected: it morphs (and squashes under
-        // the finger) instead of swapping fills.
-        .glassCapsule(tint: selected ? Color.primary.opacity(0.36) : nil)
-        // (Drawn at 34, pressed anywhere in 44.)
-        .contentShape(Rectangle().inset(by: -5))
-        .animation(.morph, value: selected)
+        .background(selected ? Color.ink.opacity(0.94) : Color.primary.opacity(0.1), in: .capsule)
+        // (Drawn at 36, pressed anywhere in 44.)
+        .contentShape(Rectangle().inset(by: -4))
+        .animation(.press, value: selected)
         #endif
     }
 }
@@ -142,7 +139,9 @@ struct ChipLabel: View {
 /// Buttons whose label is a `ChipLabel` draw nothing around it except their pressed state.
 struct ChipButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.opacity(configuration.isPressed ? 0.8 : 1)
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.94 : 1)
+            .animation(.pop, value: configuration.isPressed)
     }
 }
 
@@ -251,8 +250,7 @@ struct GroupsEditor: View {
         List {
             if groups.isEmpty {
                 LibraryEmptyState {
-                    ContentUnavailableView("No Groups Yet", systemImage: "folder",
-                                           description: Text("Filter Home by groups of channels, like “Music” or “Tech”."))
+                    EmptyPage("No Groups Yet", symbol: "folder", "Filter Home by groups of channels, like “Music” or “Tech”.")
                 }
             }
             ForEach(groups) { group in
@@ -381,8 +379,7 @@ private struct GroupEditor: View {
         // Deleted on another device (or folded into its copy from there) while open here: a deleted
         // group can't be read.
         if group.isDeleted || group.modelContext == nil {
-            ContentUnavailableView("Group Deleted", systemImage: "folder.badge.minus",
-                                   description: Text("This group was deleted on another device."))
+            EmptyPage("Group Deleted", symbol: "folder.badge.minus", "This group was deleted on another device.")
         } else {
             editor
         }
@@ -501,8 +498,7 @@ private struct TVGroupForm: View {
     var body: some View {
         // Deleted on another device while open here: a deleted group can't be read.
         if let editing, editing.isDeleted || editing.modelContext == nil {
-            ContentUnavailableView("Group Deleted", systemImage: "folder.badge.minus",
-                                   description: Text("This group was deleted on another device."))
+            EmptyPage("Group Deleted", symbol: "folder.badge.minus", "This group was deleted on another device.")
         } else {
             form
         }

@@ -162,6 +162,7 @@ final class ProfileState {
         if SiriContext.talksToSystem { KoTubeShortcuts.updateAppShortcutParameters() }
         UserDefaults.standard.set(id, forKey: Profiles.currentKey)
         UserDefaults.standard.set("", forKey: FeedFilter.groupKey)
+        FeedFilters.shared.channelId = nil
         RecentSearches.shared.profileChanged()
         #if !os(tvOS)
         // Spotlight holds one profile's library at a time: emptied and filled with the new one's.

@@ -184,10 +184,26 @@ struct DownloadedBadge: View {
 
 // MARK: - Downloads page
 
-/// Everything downloaded (and downloading), with sizes, total space, and delete.
+/// Everything downloaded (and downloading): the room it takes, then the videos and the music, together or apart.
 struct DownloadsView: View {
-    /// Nil: everything, with Videos and Music each a page of its own. True: Music's page, false: Videos'.
-    var music: Bool? = nil
+    /// Nil: everything. True: music only, false: videos only.
+    @State private var music: Bool?
+    /// The one pointed at in the strip.
+    @State private var named: String?
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    private var isCompact: Bool { sizeClass == .compact }
+    #else
+    private let isCompact = false
+    #endif
+
+    init(music: Bool? = nil) { _music = State(initialValue: music) }
+
+    private var hasBoth: Bool { downloads.items.contains(where: \.isMusic) && downloads.items.contains { !$0.isMusic } }
+
+    /// What the page lists. (With only one kind left there's nothing to choose between, whatever was chosen before.)
+    private var kind: Bool? { hasBoth ? music : nil }
+
     private let downloads = DownloadManager.shared
     @State private var confirmDeleteAll = false
     @State private var query = ""
@@ -196,8 +212,8 @@ struct DownloadsView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private var pageItems: [DownloadManager.Item] {
-        guard let music else { return downloads.items }
-        return downloads.items.filter { $0.isMusic == music }
+        guard let kind else { return downloads.items }
+        return downloads.items.filter { $0.isMusic == kind }
     }
 
     private var shownItems: [DownloadManager.Item] {
@@ -211,50 +227,29 @@ struct DownloadsView: View {
     var body: some View {
         Group {
             if pageItems.isEmpty {
-                ContentUnavailableView(music == true ? "No Music" : music == false ? "No Videos" : "No Downloads",
-                                       systemImage: "arrow.down.circle",
-                                       description: Text("Download a video from its page or menu to watch it offline."))
-            } else if shownItems.isEmpty {
-                ContentUnavailableView.search(text: query)
+                EmptyPage("No Downloads", symbol: "arrow.down.circle", "Download a video from its page or menu to watch it offline.")
+            } else if isCompact || typeSize.isAccessibilitySize {
+                rows
             } else {
-                let songs = shownItems.filter(\.isMusic), videos = shownItems.filter { !$0.isMusic }
-                List {
-                    if music == nil, query.isEmpty, !songs.isEmpty, !videos.isEmpty {
-                        // Both kinds: each opens to a page of its own, so Music isn't under every video.
-                        Section {
-                            kindLink(music: false, videos)
-                            kindLink(music: true, songs)
-                        }
-                        section("Downloading", shownItems.filter { $0.state != .finished }, isLast: true)
-                    } else {
-                        if music != nil, query.isEmpty { playButtons }
-                        section(music == nil ? "Videos" : "", videos, isLast: songs.isEmpty)
-                        section(music == nil ? "Music" : "", songs, isLast: true)
-                    }
-                }
-                #if os(macOS)
-                .listStyle(.inset)
-                #else
-                .listStyle(.plain)
-                #endif
+                pictures
             }
         }
-        .navigationTitle(music == true ? "Music" : music == false ? "Videos" : "Downloads")
+        .animation(.soft, value: music)
+        .navigationTitle("Downloads")
         .houseLights(.video(pageItems.first?.id))
-        .navigationSubtitle(pageItems.isEmpty ? "" : summaryLine)
-        .listSearch($query, in: music == true ? "Music" : music == false ? "Videos" : "Downloads")
+        .listSearch($query, in: "Downloads")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
                     Toggle("Remove Watched Downloads", isOn: Binding(get: { downloads.autoTidy }, set: { downloads.autoTidy = $0 }))
-                    Button(music == true ? "Delete All Music…" : music == false ? "Delete All Videos…" : "Delete All Downloads…",
+                    Button(kind == true ? "Delete All Music…" : kind == false ? "Delete All Videos…" : "Delete All Downloads…",
                            systemImage: "trash", role: .destructive) { confirmDeleteAll = true }
                         .disabled(pageItems.isEmpty)
                 } label: {
                     Label("Download Options", systemImage: "ellipsis")
                 }
                 // On the button that asked, not the page.
-                .confirmationDialog(music == true ? "Delete all downloaded music?" : music == false ? "Delete all downloaded videos?" : "Delete all downloads?",
+                .confirmationDialog(kind == true ? "Delete all downloaded music?" : kind == false ? "Delete all downloaded videos?" : "Delete all downloads?",
                                     isPresented: $confirmDeleteAll, titleVisibility: .visible) {
                     // (Only what this page lists: Music leaves the videos alone, and the reverse.)
                     Button("Delete \(formatBytes(pageItems.reduce(0) { $0 + $1.bytes }))", role: .destructive) {
@@ -264,6 +259,113 @@ struct DownloadsView: View {
                     Text("They're removed from this device only.")
                 }
             }
+        }
+        .namesItself(!pageItems.isEmpty && query.isEmpty)
+    }
+
+    // MARK: The head of the page
+
+    private var heading: some View {
+        VStack(alignment: .leading, spacing: isCompact ? 16 : 22) {
+            let layout = isCompact ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5)) : AnyLayout(HStackLayout(alignment: .lastTextBaseline, spacing: 18))
+            HStack(alignment: .lastTextBaseline, spacing: 14) {
+                layout {
+                    Text("Downloads")
+                        #if os(macOS)
+                        .font(.system(size: 44, weight: .bold)).tracking(-1.2)
+                        #else
+                        .font(.largeTitle.weight(.bold)).tracking(-0.8)
+                        #endif
+                        .lineLimit(1).minimumScaleFactor(0.7).layoutPriority(1)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(summaryLine).font(.subheadline.monospacedDigit()).foregroundStyle(.muted).lineLimit(2).contentTransition(.numericText())
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if !isCompact, hasBoth { kinds }
+            }
+            // The room each takes.
+            let sized = pageItems.filter { $0.bytes > 0 }
+            if sized.count > 1 {
+                VStack(alignment: .leading, spacing: 8) {
+                    LengthStrip(items: sized.sorted { $0.bytes > $1.bytes }.map { item in
+                        .init(id: item.id, title: name(item), weight: Int(item.bytes / 1_000), detail: formatBytes(item.bytes),
+                              picture: DownloadManager.thumbnailFile(for: item.id))
+                    }, picked: named, height: isCompact ? 54 : 62) { named = named == $0.id ? nil : $0.id }
+                    if let item = sized.first(where: { $0.id == named }) {
+                        Text("\(name(item)), \(formatBytes(item.bytes))").font(.footnote).foregroundStyle(.muted).lineLimit(1).transition(.opacity)
+                    }
+                }
+                .animation(.press, value: named)
+            }
+            if isCompact, hasBoth { kinds }
+            playButtons
+        }
+    }
+
+    private var kinds: some View {
+        PillTabs([(nil, "All"), (false, "Videos"), (true, "Music")], selection: $music)
+            .frame(maxWidth: isCompact ? .infinity : 280)
+            .accessibilityLabel("Videos or music")
+    }
+
+    private func name(_ item: DownloadManager.Item) -> String { item.summary.title.isEmpty ? (item.details?.title ?? "") : item.summary.title }
+
+    // MARK: The downloads
+
+    /// iPhone: rows, each swiped away.
+    private var rows: some View {
+        List {
+            if query.isEmpty {
+                heading
+                    .listRowInsets(EdgeInsets(top: 4, leading: Layout.pagePadding, bottom: 14, trailing: Layout.pagePadding))
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+                    .buttonStyle(.borderless)
+            }
+            if shownItems.isEmpty { ContentUnavailableView.search(text: query).listRowSeparator(.hidden).listRowBackground(Color.clear) }
+            section("", ordered, isLast: true)
+        }
+        .listStyle(.plain)
+        .navigationLinkIndicatorVisibility(.hidden)
+    }
+
+    /// The Mac and iPad: pictures, with a ring on the ones on their way.
+    private var pictures: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 26) {
+                if query.isEmpty { heading }
+                if shownItems.isEmpty { ContentUnavailableView.search(text: query).frame(maxWidth: .infinity, minHeight: 240) }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 230), spacing: Layout.gridSpacing, alignment: .top)], alignment: .leading, spacing: 24) {
+                    ForEach(ordered) { item in
+                        DownloadCard(item: item, name: name(item), channel: channel(item), detail: detail(item))
+                            .contextMenu { menu(item) }
+                    }
+                }
+                if downloads.autoTidy { Text("Watched videos are removed automatically.").font(.footnote).foregroundStyle(.muted) }
+            }
+            .padding(.horizontal, Layout.sidePadding).padding(.top, 14).padding(.bottom, Layout.pagePadding)
+        }
+    }
+
+    /// The ones on their way first.
+    private var ordered: [DownloadManager.Item] {
+        let shown = shownItems
+        return shown.filter { $0.state != .finished } + shown.filter { $0.state == .finished }
+    }
+
+    @ViewBuilder private func menu(_ item: DownloadManager.Item) -> some View {
+        if item.state == .finished {
+            VideoContextMenu(video: item.summary)
+            Divider()
+        }
+        if item.state == .downloading { Button("Pause", systemImage: "pause") { downloads.pause(item.id) } }
+        if item.state == .paused {
+            Button("Resume", systemImage: "arrow.down") { downloads.resume(item.id) }
+        } else if item.state == .failed {
+            Button("Try Again", systemImage: "arrow.clockwise") { downloads.resume(item.id) }
+        }
+        if item.state != .finished {
+            Button("Cancel Download", systemImage: "trash", role: .destructive) { downloads.remove(item.id) }
         }
     }
 
@@ -275,6 +377,7 @@ struct DownloadsView: View {
                     row(item)
                         // (Clear, or a tapped row would stay grey behind the player: see History.)
                         .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                         .swipeActions {
                             Button(item.state == .finished ? "Delete" : "Cancel",
                                    systemImage: item.state == .finished ? "trash" : "xmark") {
@@ -316,61 +419,26 @@ struct DownloadsView: View {
         var parts: [String] = []
         if videos > 0 { parts.append("\(videos) video\(videos == 1 ? "" : "s")") }
         if songs > 0 { parts.append("\(songs) song\(songs == 1 ? "" : "s")") }
-        parts.append(formatBytes(music == nil ? downloads.totalBytes : pageItems.reduce(0) { $0 + $1.bytes }))
-        if music == nil, downloads.savedBytes > 0 { parts.append("\(formatBytes(downloads.savedBytes)) saved") }
+        parts.append(formatBytes(kind == nil ? downloads.totalBytes : pageItems.reduce(0) { $0 + $1.bytes }))
+        if kind == nil, downloads.savedBytes > 0 { parts.append("\(formatBytes(downloads.savedBytes)) saved") }
         return parts.joined(separator: " · ")
     }
 
-    /// Videos or Music, with how many and their size, opening to its own page.
-    private func kindLink(music: Bool, _ items: [DownloadManager.Item]) -> some View {
-        NavigationLink(value: Route.downloadsOf(music: music)) {
-            HStack(spacing: 14) {
-                // (Both filled, as a pair should be.)
-                Image(systemName: music ? "music.note.list" : "play.rectangle.fill")
-                    // (Grows with the text beside it, its square with it.)
-                    .font(.system(size: 20 * iconScale, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 44 * iconScale, height: 44 * iconScale)
-                    .background(music ? Color.pink.gradient : Color.metubeRed.gradient, in: .rect(cornerRadius: Corner.picture, style: .continuous))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(music ? "Music" : "Videos").font(.headline)
-                    Text("\(items.count) \(music ? (items.count == 1 ? "song" : "songs") : (items.count == 1 ? "video" : "videos")) · \(formatBytes(items.reduce(0) { $0 + $1.bytes }))")
-                        .font(.subheadline).foregroundStyle(.muted)
-                }
-            }
-            .padding(.vertical, 4)
-        }
-    }
-
-    /// Play and Shuffle, over a page of one kind.
     private var playButtons: some View {
-        HStack(spacing: 12) {
-            Button { play(shuffled: false) } label: {
-                Label("Play", systemImage: "play.fill").lineLimit(1).fixedSize().frame(maxWidth: .infinity)
-            }
-            .leadsPlayRow()
-            Button { play(shuffled: true) } label: {
-                Label("Shuffle", systemImage: "shuffle").lineLimit(1).fixedSize().frame(maxWidth: .infinity)
-            }
+        ListButtons {
+            Button { play(shuffled: false) } label: { Label("Play", systemImage: "play.fill").lineLimit(1).fixedSize().frame(maxWidth: isCompact ? .infinity : nil) }
+        } more: {
+            Button("Shuffle", systemImage: "shuffle") { play(shuffled: true) }.help("Play them in any order")
         }
-        .labelStyle(.titleAndIcon)
-        .buttonStyle(.bordered)
-        .buttonBorderShape(.capsule)
-        .controlSize(.large)
-        .fontWeight(.semibold)
-        .tint(.gray)
-        .foregroundStyle(.primary)
         .disabled(!pageItems.contains { $0.state == .finished })
-        .listRowSeparator(.hidden)
-        .listRowBackground(Color.clear)
-        .padding(.vertical, 6)
     }
 
     /// Plays this page's downloads from the top, or shuffled, one after another.
     private func play(shuffled: Bool) {
         let ready = pageItems.filter { $0.state == .finished }.map(\.summary)
-        let id = PlayQueue.downloadsPrefix + (music == true ? "music" : "videos")
-        guard let first = PlayQueue.shared.play(list: id, name: music == true ? "Downloaded Music" : "Downloaded Videos",
+        let isMusic = kind == true || (!hasBoth && pageItems.first?.isMusic == true)
+        let id = PlayQueue.downloadsPrefix + (isMusic ? "music" : kind == nil && hasBoth ? "all" : "videos")
+        guard let first = PlayQueue.shared.play(list: id, name: isMusic ? "Downloaded Music" : kind == nil && hasBoth ? "Downloads" : "Downloaded Videos",
                                                 videos: ready, shuffled: shuffled) else { return }
         DeepLinkRouter.shared.open(.video(id: first.id, title: first.title))
     }
@@ -457,6 +525,91 @@ struct DownloadsView: View {
         case .paused: "Paused · \(Int(item.progress * 100))%"
         case .failed: item.error ?? "Failed"
         }
+    }
+}
+
+/// A download as a picture: how far along it is and what can be done about it, then its channel, quality and size.
+private struct DownloadCard: View {
+    let item: DownloadManager.Item
+    let name: String
+    let channel: String?
+    let detail: String
+    private let downloads = DownloadManager.shared
+    private var isDone: Bool { item.state == .finished }
+
+    var body: some View {
+        NavigationLink(value: Route.video(item.summary)) {
+            VStack(alignment: .leading, spacing: 10) {
+                picture
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(name).font(.headline).lineLimit(2).multilineTextAlignment(.leading)
+                    if let channel { Text(channel).font(.subheadline).foregroundStyle(.muted).lineLimit(1) }
+                    Text(detail).font(.subheadline.monospacedDigit()).foregroundStyle(.muted).lineLimit(2)
+                }
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(!isDone)
+        .overlay(alignment: .top) {
+            if !isDone { Color.clear.aspectRatio(16 / 9, contentMode: .fit).overlay { ring } }
+        }
+    }
+
+    private var picture: some View {
+        Color.clear
+            .aspectRatio(16 / 9, contentMode: .fit)
+            .overlay {
+                RemoteImage(url: DownloadManager.thumbnailFile(for: item.id), maxPixels: 720,
+                            fallback: item.summary.thumbnail.flatMap(URL.init(string:))) { Rectangle().fill(.quaternary) }
+                    .scaledToFill()
+            }
+            .opacity(isDone ? 1 : 0.45)
+            .overlay(alignment: .bottomTrailing) {
+                if let duration = item.summary.duration {
+                    Text(duration).font(.caption.monospacedDigit().weight(.semibold)).foregroundStyle(.white)
+                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .background(.black.opacity(0.6), in: .capsule).padding(10)
+                }
+            }
+            .clipShape(.rect(cornerRadius: Corner.card, style: .continuous))
+            .hoverLift()
+    }
+
+    /// Pressed: paused, resumed or tried again.
+    private var ring: some View {
+        let (title, symbol): (String, String) = switch item.state {
+        case .paused: ("Resume", "arrow.down")
+        case .failed: ("Try Again", "arrow.clockwise")
+        case .downloading: ("Pause", "pause.fill")
+        default: ("Waiting", "clock")
+        }
+        return Button {
+            switch item.state {
+            case .downloading: downloads.pause(item.id)
+            case .paused, .failed: downloads.resume(item.id)
+            default: break
+            }
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 17, weight: .bold))
+                .foregroundStyle(.white)
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: 56, height: 56)
+                .background(.black.opacity(0.5), in: .circle)
+                .overlay {
+                    Circle().stroke(.white.opacity(0.28), lineWidth: 4.5).padding(5)
+                    Circle().trim(from: 0, to: item.progress).stroke(.white, style: StrokeStyle(lineWidth: 4.5, lineCap: .round))
+                        .rotationEffect(.degrees(-90)).padding(5)
+                        .animation(.soft, value: item.progress)
+                }
+                .contentShape(.circle)
+        }
+        .buttonStyle(.pressable)
+        .disabled(![.downloading, .paused, .failed].contains(item.state))
+        .accessibilityLabel(title)
+        .accessibilityValue("\(Int(item.progress * 100)) percent")
+        .help(title)
     }
 }
 

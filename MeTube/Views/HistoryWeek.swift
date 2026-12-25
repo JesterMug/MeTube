@@ -77,7 +77,6 @@ struct HistoryWeekHeader: View {
     /// Nil where there's nothing further that way.
     let earlier: (() -> Void)?
     let later: (() -> Void)?
-    @Environment(\.dynamicTypeSize) private var typeSize
 
     private var chosen: WatchedWeek.Day? { week.days.first { $0.date == day } }
 
@@ -94,25 +93,22 @@ struct HistoryWeekHeader: View {
     var body: some View {
         VStack(alignment: .leading, spacing: isCompact ? 18 : 24) {
             HStack(alignment: .lastTextBaseline, spacing: 14) {
-                let layout = isCompact ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5)) : AnyLayout(HStackLayout(alignment: .lastTextBaseline, spacing: 18))
-                layout {
-                    Text(title)
-                        #if os(macOS)
-                        .font(.system(size: 44, weight: .bold)).tracking(-1.2)
-                        #else
-                        .font(.largeTitle.weight(.bold)).tracking(-0.8)
-                        #endif
-                        .lineLimit(1).minimumScaleFactor(0.6)
-                        .contentTransition(.opacity)
-                        .accessibilityAddTraits(.isHeader)
-                    Text(line).font(.subheadline.monospacedDigit()).foregroundStyle(.muted).lineLimit(typeSize.isAccessibilitySize ? nil : isCompact ? 2 : 1).contentTransition(.numericText())
+                Group {
+                    if isCompact {
+                        VStack(alignment: .leading, spacing: 5) { name; words }
+                    } else {
+                        // (Side by side where the whole of it fits, else the words under the day.)
+                        ViewThatFits(in: .horizontal) {
+                            HStack(alignment: .lastTextBaseline, spacing: 18) { name; words.lineLimit(1) }
+                            VStack(alignment: .leading, spacing: 5) { name; words }
+                        }
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 GlassEffectContainer(spacing: 4) { HStack(spacing: 8) {
                     Button("Earlier Week", systemImage: "chevron.left") { earlier?() }.disabled(earlier == nil).help("The week before")
-                    if later != nil {
-                        Button("Later Week", systemImage: "chevron.right") { later?() }.help("The week after").transition(.scale.combined(with: .opacity))
-                    }
+                    // (There on the newest week too: it would take Earlier's place under the pointer.)
+                    Button("Later Week", systemImage: "chevron.right") { later?() }.disabled(later == nil).help("The week after")
                 }
                 .buttonStyle(RoundGlassStyle()) }
             }
@@ -120,6 +116,20 @@ struct HistoryWeekHeader: View {
         }
         .feels(.tick, trigger: day)
     }
+
+    private var name: some View {
+        Text(title)
+            #if os(macOS)
+            .font(.system(size: 44, weight: .bold)).tracking(-1.2)
+            #else
+            .font(.largeTitle.weight(.bold)).tracking(-0.8)
+            #endif
+            .lineLimit(1).minimumScaleFactor(0.6)
+            .contentTransition(.opacity)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private var words: some View { Text(line).font(.subheadline.monospacedDigit()).foregroundStyle(.muted).contentTransition(.numericText()) }
 }
 
 private struct WeekWall: View {
@@ -135,7 +145,9 @@ private struct WeekWall: View {
     private var wide: CGFloat { gap < 8 ? 2.1 : 2.5 }
 
     var body: some View {
-        let most = max(week.days.map(\.seconds).max() ?? 0, 60)
+        // (Weeks brought in from elsewhere don't say how long anything was watched: there every video is as tall as the next.)
+        let longest = week.days.map(\.seconds).max() ?? 0, isTimed = longest >= 60
+        let most = isTimed ? longest : Double(max(week.days.map(\.blocks.count).max() ?? 0, 3))
         let unit = max(0, width - gap * 6) / (6 + wide)
         HStack(alignment: .bottom, spacing: gap) {
             ForEach(week.days.enumerated(), id: \.element.id) { place, each in
@@ -144,7 +156,7 @@ private struct WeekWall: View {
                     withAnimation(.soft) { day = each.date }
                 } label: {
                     VStack(spacing: 4) {
-                        DayBlocks(day: each, room: height - Self.names, most: most)
+                        DayBlocks(day: each, room: height - Self.names, most: most, isTimed: isTimed)
                             .opacity(isChosen ? 1 : 0.5)
                             .scaleEffect(y: isGrown ? 1 : 0.2, anchor: .bottom)
                             .opacity(isGrown ? 1 : 0)
@@ -178,8 +190,9 @@ private struct WeekWall: View {
 private struct DayBlocks: View {
     let day: WatchedWeek.Day
     let room: CGFloat
-    /// The longest day's time: as tall as there's room.
+    /// The longest day's time (or with no times, the most videos in a day): as tall as there's room.
     let most: Double
+    let isTimed: Bool
     private static let gap: CGFloat = 4, least: CGFloat = 12
 
     var body: some View {
@@ -207,7 +220,7 @@ private struct DayBlocks: View {
     /// As tall as the time spent on each, none too thin to be seen, and never more than there's room for.
     private var heights: [CGFloat] {
         let space = room - Self.gap * CGFloat(day.blocks.count - 1) - (day.more > 0 ? 14 + Self.gap : 0)
-        var heights: [CGFloat] = day.blocks.map { max(Self.least, space * CGFloat($0.seconds / most)) }
+        var heights: [CGFloat] = day.blocks.map { max(Self.least, space * CGFloat((isTimed ? $0.seconds : 1) / most)) }
         let total = heights.reduce(0, +)
         if total > space { heights = heights.map { $0 * space / total } }
         return heights

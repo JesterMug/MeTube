@@ -115,7 +115,8 @@ struct LibraryCommands: Commands {
         // No field to type in (a window too small to show it): Go To instead, never nothing.
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(0.4))
-            if !search.isEditing { search.taken(); window.showPalette = true }
+            // (One that took the cursor and has been left already isn't missing.)
+            if search.isWanted { search.taken(); window.showPalette = true }
         }
     }
 }

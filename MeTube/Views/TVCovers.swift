@@ -12,6 +12,8 @@ struct TVCoverChooser: View {
     @Environment(\.dismiss) private var dismiss
     @FocusState private var on: Choice?
     @State private var tried: Choice?
+    /// Chosen in place of a photo of yours: asked about first.
+    @State private var replacing: Choice?
 
     private enum Choice: Hashable { case videos, art(CoverArt) }
     private static let side: CGFloat = 186
@@ -62,6 +64,21 @@ struct TVCoverChooser: View {
         .onChange(of: on) { before, on in if before != nil, let on { tried = on } }
         .houseLights(.list(cover: current, first: videos.first?.id))
         .onExitCommand { dismiss() }
+        // (A photo can't be chosen here, so one that's replaced couldn't be put back.)
+        .alert("Replace the Cover Image?", isPresented: Binding(get: { replacing != nil }, set: { if !$0 { replacing = nil } }), presenting: replacing) { choice in
+            Button("Replace", role: .destructive) { choose(choice) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("The image it has now is removed on all your devices.")
+        }
+    }
+
+    /// The cover is one of your own pictures, not one of KoTube's.
+    private var hasPhoto: Bool { current.map { cover in !CoverArt.groups.flatMap(\.art).contains { $0.data == cover } } ?? false }
+
+    private func choose(_ choice: Choice) {
+        if case .art(let art) = choice { use(art.data) } else { use(nil) }
+        dismiss()
     }
 
     @ViewBuilder private var preview: some View {
@@ -76,8 +93,7 @@ struct TVCoverChooser: View {
 
     private func tile<Picture: View>(_ choice: Choice, _ name: String, _ light: Light, @ViewBuilder picture: () -> Picture) -> some View {
         Button {
-            if case .art(let art) = choice { use(art.data) } else { use(nil) }
-            dismiss()
+            if hasPhoto { replacing = choice } else { choose(choice) }
         } label: {
             Color.clear.frame(width: Self.side, height: Self.side).overlay { picture() }.clipShape(.rect(cornerRadius: 33, style: .continuous))
         }

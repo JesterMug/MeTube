@@ -212,6 +212,12 @@ struct FeedView: View {
             guard scenePhase != .background else { return }
             await feed.refreshIfStale(channels: channels)
         }
+        #if !os(tvOS)
+        // Unsubscribed from the channel whose videos these are: everyone's again.
+        .onChange(of: subscriptions.count) {
+            if let id = filters.channelId, !subscriptions.contains(where: { $0.channelId == id }) { filters.channelId = nil }
+        }
+        #endif
         .onChange(of: Connection.shared.isConnected) { _, isBack in
             if isBack { Task { await feed.connectionReturned(channels: channels) } }
         }
@@ -680,17 +686,20 @@ struct ContinueListeningRow: View {
     var mixes: [MusicMix] = []
 
     #if os(macOS)
-    private static let side: CGFloat = 132
+    private static let small: CGFloat = 132
     #else
-    private static let side: CGFloat = 124
+    private static let small: CGFloat = 124
     #endif
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// (Large text: bigger covers and a second line, or a name is a few letters.)
+    private var side: CGFloat { typeSize.isAccessibilitySize ? 176 : Self.small }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Continue Listening").sectionTitle()
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: 14) {
-                    ForEach(mixes, id: \.playlistId) { mix in MixTile(mix: mix, side: Self.side) }
+                    ForEach(mixes, id: \.playlistId) { mix in MixTile(mix: mix, side: side) }
                     ForEach(records) { record in
                         NavigationLink(value: Route.video(record.summary)) { cover(record) }
                             .buttonStyle(.plain)
@@ -717,17 +726,17 @@ struct ContinueListeningRow: View {
                         fallback: URL(string: thumbnailURL(for: record.videoId))) {
                 Rectangle().fill(.quaternary)
             }
-            .frame(width: Self.side, height: Self.side)
+            .frame(width: side, height: side)
             .clipShape(.rect(cornerRadius: Corner.picture, style: .continuous))
             .overlay(alignment: .bottom) {
                 if record.isInProgress, let progress = record.progress {
                     ProgressView(value: progress).tint(Color.metubeRed).padding(6)
                 }
             }
-            Text(WatchKind.songTitle(record.title, artist: artist)).font(.subheadline.weight(.semibold)).lineLimit(1)
+            Text(WatchKind.songTitle(record.title, artist: artist)).font(.subheadline.weight(.semibold)).lineLimit(typeSize.isAccessibilitySize ? 2 : 1, reservesSpace: true)
             Text(artist.isEmpty ? (record.author ?? "") : artist).font(.footnote).foregroundStyle(.muted).lineLimit(1)
         }
-        .frame(width: Self.side, alignment: .leading)
+        .frame(width: side, alignment: .leading)
         .contentShape(.rect)
         .hoverLift()
         .accessibilityElement(children: .combine)

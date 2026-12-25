@@ -560,13 +560,15 @@ struct PickForMeCard: View {
                     .font(.subheadline)
                     .foregroundStyle(.muted)
                     .fixedSize(horizontal: false, vertical: true)
-                // In a row when they fit, otherwise on two lines: never cut off at the card's edge.
+                // In a row when they fit, otherwise on two lines or three: never cut off at the card's edge.
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: ChipLabel.spacing) { chips(quickChoices) }
                     VStack(alignment: .leading, spacing: ChipLabel.spacing) {
                         HStack(spacing: ChipLabel.spacing) { chips(Array(quickChoices.prefix(2))) }
                         HStack(spacing: ChipLabel.spacing) { chips(Array(quickChoices.dropFirst(2))) }
                     }
+                    // (Large text: one to a line.)
+                    VStack(alignment: .leading, spacing: ChipLabel.spacing) { chips(quickChoices) }
                 }
                 .padding(.vertical, 4)
             }

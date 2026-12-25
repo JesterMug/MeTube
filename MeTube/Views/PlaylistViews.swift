@@ -167,7 +167,7 @@ struct PlaylistView: View {
 
     /// A picture for the cover, or (nil) back to the one made from its videos.
     private func setCover(_ data: Data?) {
-        guard let playlist, !playlist.isDeleted, playlist.modelContext != nil else { return }
+        guard let playlist, !playlist.isDeleted, playlist.modelContext != nil, data != playlist.cover else { return }
         let before = playlist.cover
         withAnimation(.soft) {
             playlist.cover = data
@@ -284,7 +284,8 @@ struct PlaylistView: View {
     /// Plays what's chosen from the top, or shuffled.
     private func play(shuffled: Bool) {
         let name = context.playable(playlistId).name
-        guard let first = PlayQueue.shared.play(list: playlistId, name: name, videos: chosenVideos, shuffled: shuffled) else { return }
+        let chosen = chosenVideos
+        guard let first = PlayQueue.shared.play(list: playlistId, name: name, videos: chosen, shuffled: shuffled, isPart: chosen.count < items.count) else { return }
         DeepLinkRouter.shared.open(.video(id: first.id, title: first.title))
     }
 
@@ -335,7 +336,7 @@ struct PlaylistView: View {
 
     private func dial(size: CGFloat) -> some View {
         VStack(spacing: 8) {
-            Text("How long have you got?").font(.subheadline.weight(.semibold)).foregroundStyle(.muted).accessibilityHidden(true)
+            Text("How long have you got?").font(.subheadline.weight(.semibold)).foregroundStyle(.muted).multilineTextAlignment(.center).accessibilityHidden(true)
             TimeDial(minutes: $minutes, size: size)
         }
     }
@@ -611,6 +612,7 @@ struct PlaylistView: View {
                 TVButtonRow {
                     Button { play(shuffled: false) } label: { Label("Play All", systemImage: "play.fill").lineLimit(1).fixedSize() }
                         .actionButtonStyle(prominent: .metubeRed)
+                        .startsHere()
                     Button { play(shuffled: true) } label: { Label("Shuffle", systemImage: "shuffle").lineLimit(1).fixedSize() }
                         .actionButtonStyle()
                     optionsMenu.buttonStyle(TVActionButtonStyle(round: true))
@@ -1186,14 +1188,13 @@ struct LibraryView: View {
     private var tvPlaylists: some View {
         VStack(alignment: .leading, spacing: 30) {
             if appState.importingPlaylist { ProgressView() }
-            LazyVGrid(columns: TVCoverGrid.columns, alignment: .leading, spacing: 56) {
-                ForEach(playlists.filter { !$0.isBuiltIn }) { list in
+            TVCoverRows(items: playlists.filter { !$0.isBuiltIn }) { list in
                     let listStats = stats[list.playlistId] ?? PlaylistStats(), total = listStats.seconds
                     // ("+" while some lengths are still being looked up: the total so far, not the whole.)
                     TVCoverTile(name: list.name, videos: listStats.covers, cover: list.cover, route: .playlist(list.playlistId),
                                 detail: videoCount(listStats.count) + (total > 0 ? " · " + playlistLength(total, more: listStats.unknownLengths > 0) : ""))
                     .onScreenItem(playlist: list.playlistId)
-                }
+            } last: {
                 TVNewPlaylistTile { appState.requestNewPlaylist(adding: nil) }
             }
             if !playlists.contains(where: { !$0.isBuiltIn }) {

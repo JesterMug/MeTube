@@ -109,7 +109,8 @@ final class WindowSearch {
 
     func began() {
         isEditing = true
-        if !isNarrowed { open() }
+        // (Narrowing a page asks nobody else: what was last typed isn't looked for again.)
+        if isNarrowed { finder.text = "" } else { open() }
     }
 
     func ended() {
@@ -249,6 +250,8 @@ private struct SearchTextField: NSViewRepresentable {
             Task { @MainActor in
                 guard let field, let window = field.window, search.isWanted else { return }
                 search.taken()
+                // (Settings may be in front: typing goes to the window whose field it is.)
+                if !window.isKeyWindow { window.makeKeyAndOrderFront(nil) }
                 if field.currentEditor() == nil { window.makeFirstResponder(field) }
             }
         }

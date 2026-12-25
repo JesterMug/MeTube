@@ -16,8 +16,8 @@ struct TVChannelWall: View {
         let new = subscriptions.filter { fresh.contains($0.channelId) }, rest = subscriptions.filter { !fresh.contains($0.channelId) }
         ScrollView {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 24, alignment: .top), count: typeSize.isAccessibilitySize ? 4 : 6), spacing: 54) {
-                ForEach(new) { bubble($0, isNew: true, last: last[$0.channelId]) }
-                ForEach(rest) { bubble($0, isNew: false, last: last[$0.channelId]) }
+                // (One list: a channel whose new video was just watched moves down it, and the remote with it.)
+                ForEach(new + rest) { bubble($0, isNew: fresh.contains($0.channelId), last: last[$0.channelId]) }
             }
             .padding(.top, 110)
             .padding(.bottom, 80)

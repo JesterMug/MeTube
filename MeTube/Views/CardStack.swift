@@ -249,8 +249,9 @@ private struct StackWords: View {
                                         removal: .offset(x: isForward ? -26 : 26).combined(with: .opacity)))
             // (The largest text: the round ones under Resume, where they don't fit beside it.)
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 10) { resume; others }
-                VStack(alignment: .leading, spacing: 10) { resume; others }
+                HStack(spacing: 10) { resume; others(goesBack: true) }
+                HStack(spacing: 10) { resume; others(goesBack: false) }
+                VStack(alignment: .leading, spacing: 10) { resume; others(goesBack: true) }
             }
             .controlSize(.large)
             .padding(.top, isWide ? 8 : 12)
@@ -274,11 +275,15 @@ private struct StackWords: View {
         .actionButtonStyle(prominent: .metubeRed)
     }
 
-    private var others: some View {
+    /// `goesBack`: with room for the one before too (on the Mac, where nothing's dragged with a finger).
+    private func others(goesBack: Bool) -> some View {
         GlassEffectContainer(spacing: 4) {
             HStack(spacing: 10) {
                 WatchLaterButton(video: record.summary).help("Save to Watch Later")
                 if place != nil {
+                    #if os(macOS)
+                    if goesBack { Button("Previous", systemImage: "chevron.left") { step(-1) }.help("Back in the stack") }
+                    #endif
                     Button("Next", systemImage: "chevron.right") { step(1) }.help("Next in the stack")
                 }
             }

@@ -2161,8 +2161,22 @@ final class PlaybackSession {
 
     // MARK: Now Playing info
 
+    #if os(tvOS)
+    @ObservationIgnored private var votes: ReturnYouTubeDislike.Votes?
+    @ObservationIgnored private var infoDescription: String?
+
+    /// How many like and dislike it, once that's known.
+    func setVotes(_ votes: ReturnYouTubeDislike.Votes) {
+        self.votes = votes
+        setInfo(description: infoDescription)
+    }
+    #endif
+
     /// Title and description for the system player's info panel (tvOS/iOS).
     func setInfo(description: String?) {
+        #if os(tvOS)
+        infoDescription = description
+        #endif
         #if os(tvOS) || os(iOS)
         func item(_ id: AVMetadataIdentifier, _ value: String) -> AVMetadataItem {
             let item = AVMutableMetadataItem()
@@ -2172,6 +2186,14 @@ final class PlaybackSession {
             return item
         }
         var items = [item(.commonIdentifierTitle, details.title)]
+        #if os(tvOS)
+        // By the title while the player's controls show: whose it is, and what people thought of it.
+        let counts = votes.map { ["\(compactCount($0.likes)) likes", "\(compactCount($0.dislikes)) dislikes"] } ?? []
+        let line = ([details.author].compactMap { $0 }.filter { !$0.isEmpty } + counts).joined(separator: " · ")
+        if !line.isEmpty { items.append(item(.iTunesMetadataTrackSubTitle, line)) }
+        // (The Info tab has that line for its heading: the title comes first in what's under it.)
+        let description: String? = line.isEmpty ? description : [details.title, description ?? ""].filter { !$0.isEmpty }.joined(separator: "\n")
+        #endif
         if let description, !description.isEmpty { items.append(item(.commonIdentifierDescription, description)) }
         player.currentItem?.externalMetadata = items
         #endif

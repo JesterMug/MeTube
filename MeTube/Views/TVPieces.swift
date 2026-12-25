@@ -22,6 +22,8 @@ final class RoomLamp {
 
 extension EnvironmentValues {
     @Entry var roomLamp: RoomLamp?
+    /// Where the remote is as the page opens (see `startsHere`).
+    @Entry var pageStart: FocusState<Bool>.Binding?
 }
 
 private struct LightsRoom: ViewModifier {
@@ -37,6 +39,17 @@ private struct LightsRoom: ViewModifier {
 extension View {
     /// The page takes this light while the remote is here.
     func lightsRoom(_ light: Light?) -> some View { modifier(LightsRoom(light: light)) }
+
+    /// Where the remote is as a page in two parts opens.
+    func startsHere() -> some View { modifier(StartsHere()) }
+}
+
+private struct StartsHere: ViewModifier {
+    @Environment(\.pageStart) private var start
+
+    func body(content: Content) -> some View {
+        if let start { content.focused(start) } else { content }
+    }
 }
 
 // MARK: - Pages in two parts
@@ -45,6 +58,7 @@ extension View {
 struct TVSidePage<About: View, List: View>: View {
     @ViewBuilder let about: About
     @ViewBuilder let list: List
+    @FocusState private var isAtStart: Bool
 
     var body: some View {
         HStack(spacing: 0) {
@@ -64,6 +78,8 @@ struct TVSidePage<About: View, List: View>: View {
         }
         .padding(.horizontal, Layout.sidePadding)
         .toolbar(.hidden, for: .navigationBar)
+        .environment(\.pageStart, $isAtStart)
+        .defaultFocus($isAtStart, true, priority: .userInitiated)
     }
 }
 
@@ -72,7 +88,7 @@ struct TVSideArt<Art: View>: View {
     let side: CGFloat
     @ViewBuilder let art: (CGFloat) -> Art
     @Environment(\.dynamicTypeSize) private var typeSize
-    var body: some View { art(typeSize.isAccessibilitySize ? side * 0.72 : side) }
+    var body: some View { art(side * (typeSize.isAccessibilitySize ? 0.55 : typeSize >= .xLarge ? 0.78 : 1)) }
 }
 
 /// The name of such a page, and what's under it.
@@ -80,12 +96,15 @@ struct TVSideTitle: View {
     let title: String
     let detail: String
     var about: String?
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(title).tvFont(64, weight: .bold, like: .title2, most: 1.3).tracking(-1.6).lineLimit(2).minimumScaleFactor(0.7).accessibilityAddTraits(.isHeader)
+            Text(title).tvFont(64, weight: .bold, like: .title2, most: 1.3).tracking(-1.6).lineLimit(2).minimumScaleFactor(0.7)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
             Text(detail).font(.body.monospacedDigit()).foregroundStyle(.muted).contentTransition(.numericText())
-            if let about { DescriptionText(text: about, lines: 3) }
+            if let about { DescriptionText(text: about, lines: typeSize >= .xLarge ? 2 : 3) }
         }
     }
 }
@@ -119,6 +138,13 @@ struct TVVideoRow: View {
         .lightsRoom(.video(video.id))
         .speaksMarks(of: video)
         .videoMenu(video)
+        // Its length, if the list didn't give one: asked for once it has stayed on screen a moment.
+        .task(id: video.id) {
+            guard video.duration == nil else { return }
+            try? await Task.sleep(for: .milliseconds(350))
+            if !Task.isCancelled { DurationStore.shared.request(video.id, channelId: video.channelId) }
+        }
+        .onDisappear { if video.duration == nil { DurationStore.shared.cancel(video.id) } }
     }
 }
 
@@ -193,8 +219,40 @@ struct TVCoverTile: View {
     }
 }
 
-enum TVCoverGrid {
-    static let columns = Array(repeating: GridItem(.flexible(), spacing: 48, alignment: .top), count: 5)
+/// Covers five to a line. Each line is a place for the remote as wide as the page, so Down from its far end reaches a
+/// shorter one under it.
+struct TVCoverRows<Item: Identifiable, Tile: View, Last: View>: View {
+    let items: [Item]
+    @ViewBuilder let tile: (Item) -> Tile
+    /// After them all.
+    @ViewBuilder let last: Last
+    private static var across: Int { 5 }
+
+    private struct Line: Identifiable {
+        let id: Int
+        let items: [Item]
+    }
+
+    private var lines: [Line] {
+        // (One more, empty, where the last is full: what comes after goes there.)
+        (0...items.count / Self.across).map { Line(id: $0, items: Array(items.dropFirst($0 * Self.across).prefix(Self.across))) }
+    }
+
+    var body: some View {
+        let lines = lines
+        VStack(alignment: .leading, spacing: 56) {
+            ForEach(lines) { line in
+                if !line.items.isEmpty || Last.self != EmptyView.self {
+                    HStack(alignment: .top, spacing: 48) {
+                        ForEach(line.items) { tile($0) }
+                        if line.id == lines.count - 1 { last }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .focusSection()
+                }
+            }
+        }
+    }
 }
 
 struct TVNewPlaylistTile: View {

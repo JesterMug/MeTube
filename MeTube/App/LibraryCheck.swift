@@ -2222,6 +2222,31 @@ extension EngineCheck {
                 offlineQueue.followLibrary { _ in ("Playlist", []) }
                 expect("a playlist deleted while it plays: the list ends", offlineQueue.list == nil, true)
 
+                // Part of a playlist (Watch Later's dial): the rest of it stays out, whatever is saved as it plays.
+                let partQueue = PlayQueue(), wholeList = dragged
+                partQueue.play(list: "p", name: "Later", videos: [wholeList[0], wholeList[2]], isPart: true)
+                partQueue.opening(wholeList[0].id)
+                partQueue.followLibrary { _ in ("Later", wholeList) }
+                let partKept = partQueue.list?.videos.map(\.id).joined() ?? "-"
+                partQueue.setShuffled(true, current: "A", inOrder: wholeList)
+                partQueue.followLibrary { _ in ("Later", wholeList) }
+                let partShuffled = "\(partQueue.list?.videos.count ?? 0)"
+                partQueue.setShuffled(false, current: "A", inOrder: wholeList)
+                let partBack = partQueue.list?.videos.map(\.id).joined() ?? "-"
+                partQueue.followLibrary { _ in ("Later", [wholeList[0], wholeList[1]]) }
+                expect("part of a playlist: only what was chosen plays, less what's taken out", [partKept, partShuffled, partBack, partQueue.list?.videos.map(\.id).joined() ?? "-"], ["AC", "2", "AC", "A"])
+                // The strip over a list: it ends where the page does, with nothing in it too thin to see.
+                let strip = LengthStrip.widths([600, 300, 3, 2], room: 400, least: 24), crowded = LengthStrip.widths([1, 1, 1], room: 40, least: 24)
+                expect("strip: as wide as the page, none too thin, in proportion", [strip.map { "\(Int($0.rounded()))" }.joined(separator: " "), "\(Int(strip.reduce(0, +).rounded()))", "\(crowded.count { $0 >= 24 })"], ["235 117 24 24", "400", "3"])
+                // Apple TV's Up Next: what's queued, then the rest of the list.
+                let linedQueue = PlayQueue()
+                linedQueue.play(list: "p", name: "Mix", videos: dragged)
+                linedQueue.opening("B")
+                linedQueue.playNext(dragged[3])
+                let whileListed = linedQueue.lined(after: "B").map(\.id).joined()
+                linedQueue.reset()
+                expect("lined up: what's queued, then the rest of the playlist, each once", [whileListed, "\(linedQueue.lined(after: "B").count)"], ["DC", "0"])
+
                 // Back on a video's page goes through the videos played on that page, not ones from before it.
                 let sitting = NowPlaying()
                 sitting.played(from: dragged[0], to: dragged[1])

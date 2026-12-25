@@ -21,6 +21,10 @@ What each version of KoTube brought, as told in the app's What's New. Fixes and 
 - **Space does what you expect.** Press it straight after moving through a video, and it pauses. A slow spot shows it's loading.
 - **Downloads play to the end of the list.** Saving something else no longer cuts it short.
 - **Lighter on the Mac.** Scrolling through a long feed takes about 40% less memory, and is smoother.
+- **KoTube's player, more often.** When YouTube turns down a search or a list, your videos still open in KoTube's player. When it turns down videos, KoTube goes back to its own player as soon as one plays.
+- **Up Next on Apple TV is all of it.** What you queued and the rest of the playlist are there, before what comes after them.
+- **Pause a mix and pick it up again.** Play on a mix's page carries on from the same place in the same song.
+- **Search every download and channel.** A search looks through all of them, whichever tab or group is chosen.
 - **One video at a time.** Open one that's private or gone, and the video before it goes quiet until you leave.
 - **Search from Siri.** On the Mac, Siri and Shortcuts put you in the search field, ready to type.
 - **Sponsors skipped again.** Replay or loop a video and they're skipped each time.

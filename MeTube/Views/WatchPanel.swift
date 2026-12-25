@@ -50,9 +50,9 @@ struct PillTabs<Value: Hashable>: View {
                     Text(name)
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
-                        .minimumScaleFactor(0.8)
+                        .minimumScaleFactor(0.75)
                         .foregroundStyle(isChosen ? AnyShapeStyle(.primary) : AnyShapeStyle(.muted))
-                        .padding(.horizontal, 14)
+                        .padding(.horizontal, choices.count > 3 ? 4 : 8)
                         .frame(maxWidth: .infinity, minHeight: Self.height - 6)
                         .background {
                             if isChosen { Capsule().fill(.primary.opacity(0.14)).matchedGeometryEffect(id: "chosen", in: space) }
@@ -142,11 +142,17 @@ struct WatchActions: View {
     @State private var dislikes: Int?
     private let downloads = DownloadManager.shared
     private var height: CGFloat { fills ? 52 : 44 }
-    private var place: ActionPlace { ActionPlace(fills: fills, height: height) }
+    private var place: ActionPlace { ActionPlace(fills: fills, height: height, isTight: isTight) }
+    private var isShared: Bool { SharePlayModel.shared.isActive }
+    /// Its download is in the row. (iPhone has no room for that beside SharePlay: it stays under More.)
+    private var showsDownload: Bool { downloads.item(video.id) != nil && !(fills && isShared) }
+    /// A sixth button in iPhone's row: the counts have what the others can spare.
+    private var isTight: Bool { showsDownload || isShared }
+    private var counted: ActionPlace { ActionPlace(fills: fills, height: height, isNumber: true, hasCount: dislikes != nil, isTight: isTight) }
 
     var body: some View {
         HStack(spacing: 0) {
-            LikeButton(video: video, style: .symbol).modifier(ActionPlace(fills: fills, height: height, hasCount: dislikes != nil))
+            LikeButton(video: video, style: .symbol).modifier(counted)
             // (There from the start, with its number once that's known.)
             if showDislikes {
                 HStack(spacing: 6) {
@@ -154,7 +160,7 @@ struct WatchActions: View {
                     if let dislikes { Text(compactCount(dislikes)).font(.subheadline.weight(.semibold).monospacedDigit()) }
                 }
                 .foregroundStyle(.muted)
-                .modifier(ActionPlace(fills: fills, height: height, hasCount: dislikes != nil))
+                .modifier(counted)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(dislikes.map { "\(compactCount($0)) dislikes" } ?? "")
                 .accessibilityHidden(dislikes == nil)
@@ -164,12 +170,12 @@ struct WatchActions: View {
             WatchLaterButton(video: video).modifier(place)
                 .help("Save to Watch Later, or take it out again")
             // (Its ring while it downloads, and its tick after. Before that it's under More.)
-            if downloads.item(video.id) != nil {
+            if showsDownload {
                 DownloadButton(video: video, details: details, known: sizes).menuStyle(.button).modifier(place)
                     .transition(.scale.combined(with: .opacity))
             }
             // (Watching together: there to see, and to leave. Otherwise it's under More.)
-            if SharePlayModel.shared.isActive {
+            if isShared {
                 SharePlayButton(video: video).menuStyle(.button).menuIndicator(.hidden).foregroundStyle(.green).modifier(place)
                     .transition(.scale.combined(with: .opacity))
             }
@@ -177,7 +183,7 @@ struct WatchActions: View {
                 .simultaneousGesture(TapGesture().onEnded { TasteSignals.note(.shared, videoId: video.id, text: video.title) })
                 .modifier(place)
                 .help("Share")
-            Menu { more } label: { Label("More", systemImage: "ellipsis").modifier(ActionPlace(fills: fills, height: height)) }
+            Menu { more } label: { Label("More", systemImage: "ellipsis").modifier(place) }
                 .menuStyle(.button)
                 .menuIndicator(.hidden)
                 .buttonStyle(.plain)
@@ -189,10 +195,15 @@ struct WatchActions: View {
         .glassEffect(.regular, in: .capsule)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Video actions")
-        .animation(.pop, value: downloads.item(video.id) == nil)
+        .animation(.pop, value: showsDownload)
         .animation(.press, value: dislikes)
         .task(id: "\(video.id)|\(appState.notice ?? "")") { said = TasteFeedback.said(video.id) }
-        .task(id: "\(video.id)|\(showDislikes)") { dislikes = showDislikes ? await ReturnYouTubeDislike.votes(for: video.id)?.dislikes : nil }
+        .task(id: "\(video.id)|\(showDislikes)") {
+            dislikes = nil
+            guard showDislikes else { return }
+            let found = await ReturnYouTubeDislike.votes(for: video.id)?.dislikes
+            if !Task.isCancelled { dislikes = found }
+        }
         // How big each quality would be, once the video has loaded.
         .task(id: details?.id) {
             sizes = [:]
@@ -203,8 +214,8 @@ struct WatchActions: View {
     @ViewBuilder private var more: some View {
         SaveMenuItems(video: video)
         Divider()
-        if downloads.item(video.id) == nil { DownloadButton(video: video, details: details, known: sizes) }
-        if !SharePlayModel.shared.isActive { SharePlayButton(video: video) }
+        if !showsDownload { DownloadButton(video: video, details: details, known: sizes) }
+        if !isShared { SharePlayButton(video: video) }
         if TasteProfile.isEnabled {
             Divider()
             taste(more: true)
@@ -223,15 +234,19 @@ struct WatchActions: View {
 private struct ActionPlace: ViewModifier {
     let fills: Bool
     let height: CGFloat
-    /// A count beside its symbol: more of the row is its.
+    /// Likes or dislikes, with its count beside its symbol once that's known: more of the row is its.
+    var isNumber = false
     var hasCount = false
+    var isTight = false
+    private var least: CGFloat { hasCount && fills ? isTight ? 70 : 92 : 44 }
+    private var most: CGFloat? { fills ? isTight && !isNumber ? 44 : .infinity : nil }
 
     func body(content: Content) -> some View {
         content
             .labelStyle(.iconOnly)
-            .buttonStyle(ActionPress(fills: fills, height: height, least: hasCount && fills ? 92 : 44))
+            .buttonStyle(ActionPress(fills: fills, height: height, least: least, most: most))
             .font(.system(size: fills ? 20 : 17, weight: .medium))
-            .frame(minWidth: hasCount && fills ? 92 : 44, maxWidth: fills ? .infinity : nil, minHeight: height)
+            .frame(minWidth: least, maxWidth: most, minHeight: height)
             .contentShape(Rectangle())
     }
 }
@@ -241,12 +256,13 @@ private struct ActionPress: ButtonStyle {
     let fills: Bool
     let height: CGFloat
     var least: CGFloat = 44
+    var most: CGFloat?
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             // (Room beside a count, which is wider than a symbol.)
             .padding(.horizontal, fills ? 0 : 10)
-            .frame(minWidth: least, maxWidth: fills ? .infinity : nil, minHeight: height)
+            .frame(minWidth: least, maxWidth: most, minHeight: height)
             .contentShape(Rectangle())
             .scaleEffect(configuration.isPressed ? 0.86 : 1)
             .animation(.pop, value: configuration.isPressed)
@@ -286,13 +302,19 @@ struct QuietDescription: View {
                     .buttonStyle(.plain)
                     .accessibilityHint("Shows the whole description")
                 } else {
-                    Text(RichText.attributed(line, timestamps: seek != nil)).lineSpacing(3).foregroundStyle(.muted).selectableText()
+                    // (All of it shows, so there's no More for the views and the date to be under.)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(RichText.attributed(line, timestamps: seek != nil)).lineSpacing(3).foregroundStyle(.muted).selectableText()
+                        if !stats.isEmpty { Text(stats).font(.footnote).foregroundStyle(.muted) }
+                    }
                 }
             }
             .font(.callout)
             .richTextLinks()
             .frame(maxWidth: 700, alignment: .leading)
             .collapsesInPlace(isOpen: expanded)
+        } else if !stats.isEmpty {
+            Text(stats).font(.footnote).foregroundStyle(.muted)
         }
     }
 

@@ -59,6 +59,9 @@ final class EngineRest: Sendable {
     /// For channels' lists of videos, which YouTube goes on answering while it refuses videos. They rest only
     /// when one of them is refused.
     static let lists = EngineRest(defaults: .standard, key: "engine.rest.lists")
+    /// For the videos you open. On only when a video's own streams are what was refused (a search or a list refused says
+    /// nothing about them), and over as soon as one plays.
+    static let videos = EngineRest(defaults: .standard, key: "engine.rest.videos")
 
     struct Spell: Equatable, Sendable {
         var until: Date
@@ -145,6 +148,18 @@ final class EngineRest: Sendable {
         guard let after, after != before else { return }
         defaults.set([after.until.timeIntervalSince1970, after.length], forKey: key)
         Log.engine.notice("YouTube is being asked too much (\(self.key, privacy: .public)): nothing in the background for \(Int(after.length / 60)) minutes")
+    }
+
+    /// It's answering again: nothing more to wait for, and the next rest is a short one.
+    func answered() {
+        guard spell.withLock({ spell in defer { spell = nil }; return spell != nil }) else { return }
+        defaults.removeObject(forKey: key)
+    }
+
+    /// What asking for a video's streams came to: refused, or (with its full streams) answered. Streams that came another
+    /// way with the full ones refused are a refusal, and any other reason for missing them is neither.
+    func heard(full: Bool, skipped: [String], now: Date = .now) {
+        if full { answered() } else if skipped.contains(where: EngineTrouble.isRefusal) { refused(now: now) }
     }
 
     /// Whether an answer to a video's own request is the bot check (it comes as an answer like any other).

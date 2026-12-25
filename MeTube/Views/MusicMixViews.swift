@@ -66,6 +66,8 @@ struct MixTile: View {
     let mix: MusicMix
     let side: CGFloat
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     var body: some View {
         NavigationLink(value: Route.playlist(mix.playlistId)) {
             VStack(alignment: .leading, spacing: 6) {
@@ -73,7 +75,7 @@ struct MixTile: View {
                 CoverDrawer(tracks: mix.tracks, side: side * 0.86, rise: side * 0.14)
                     .frame(width: side, height: side)
                     .onScreenItem(playlist: mix.playlistId)
-                Text(mix.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                Text(mix.title).font(.subheadline.weight(.semibold)).lineLimit(typeSize.isAccessibilitySize ? 2 : 1, reservesSpace: true)
                 Text(mix.reason).font(.footnote).foregroundStyle(.muted).lineLimit(1)
             }
             .frame(width: side, alignment: .leading)
@@ -170,8 +172,12 @@ struct MusicMixPage: View {
     }
     #endif
 
-    /// The mix is what's playing, and it's playing now.
-    private var isPlaying: Bool { PlayQueue.shared.list?.playlistId == mixId && NowPlaying.shared.model?.playback?.isPlayingOn == true }
+    /// The mix is what's on, playing or paused, in whichever player has it.
+    private var playing: (any VideoTransport)? {
+        guard PlayQueue.shared.list?.playlistId == mixId, let playing = NowPlaying.shared.playing, !playing.isOver, !playing.hasEnded else { return nil }
+        return playing
+    }
+    private var isPlaying: Bool { playing?.isPlayingOn == true }
 
     #if !os(tvOS)
     private func page(_ mix: MusicMix) -> some View {
@@ -220,8 +226,11 @@ struct MusicMixPage: View {
 
     private func buttons(_ mix: MusicMix, fills: Bool) -> some View {
         ListButtons {
-            if isPlaying {
-                Button { NowPlaying.shared.model?.playback?.togglePlayPause() } label: { Label("Pause", systemImage: "pause.fill").lineLimit(1).fixedSize().frame(maxWidth: fills ? .infinity : nil) }
+            if let playing {
+                // (Paused, it goes on from there. Pressed with something else on, the mix starts.)
+                Button { playing.togglePlayPause() } label: {
+                    Label(isPlaying ? "Pause" : "Play", systemImage: isPlaying ? "pause.fill" : "play.fill").lineLimit(1).fixedSize().frame(maxWidth: fills ? .infinity : nil)
+                }
             } else {
                 NavigationLink(value: Route.playAll(playlistId: mixId, shuffled: false)) {
                     Label("Play", systemImage: "play.fill").lineLimit(1).fixedSize().frame(maxWidth: fills ? .infinity : nil)
@@ -273,6 +282,7 @@ struct MusicMixPage: View {
             Label("Play", systemImage: "play.fill").lineLimit(1).fixedSize().frame(maxWidth: fill ? .infinity : nil)
         }
         .actionButtonStyle(prominent: .metubeRed)
+        .startsHere()
         NavigationLink(value: Route.playAll(playlistId: mixId, shuffled: true)) {
             Label("Shuffle", systemImage: "shuffle").lineLimit(1).fixedSize().frame(maxWidth: fill ? .infinity : nil)
         }

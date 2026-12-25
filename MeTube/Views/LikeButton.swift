@@ -68,7 +68,13 @@ struct LikeButton: View {
 
     var body: some View {
         content
-            .task(id: "\(video.id)|\(showDislikes)") { votes = showDislikes ? await ReturnYouTubeDislike.votes(for: video.id) : nil }
+            .task(id: "\(video.id)|\(showDislikes)") {
+                // (Never another video's: gone as this one opens, and an answer that comes after it has left is too late.)
+                votes = nil
+                guard showDislikes else { return }
+                let found = await ReturnYouTubeDislike.votes(for: video.id)
+                if !Task.isCancelled { votes = found }
+            }
             .animation(.morph, value: isLiked)
             .animation(.press, value: votes)
             #if os(iOS)

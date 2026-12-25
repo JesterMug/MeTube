@@ -316,6 +316,7 @@ struct SharedPlaylistView: View {
             Label("Play All", systemImage: "play.fill").lineLimit(1).fixedSize()
         }
         .actionButtonStyle(prominent: .metubeRed)
+        .startsHere()
         NavigationLink(value: Route.playAll(playlistId: id, shuffled: true)) {
             Label("Shuffle", systemImage: "shuffle").lineLimit(1).fixedSize()
         }
@@ -461,12 +462,12 @@ struct SharedPlaylistRows: View {
             VStack(alignment: .leading, spacing: 14) {
                 Text("Shared Playlists").sectionTitle()
                 #if os(tvOS)
-                LazyVGrid(columns: TVCoverGrid.columns, alignment: .leading, spacing: 56) {
-                    ForEach(store.shown) { list in
-                        TVCoverTile(name: list.name, videos: Array(list.videos.prefix(4)), cover: list.cover, route: .sharedPlaylist(list.id),
-                                    detail: videoCount(list.items.count) + " · " + list.sharingLine)
-                        .onScreenItem(playlist: list.id)
-                    }
+                TVCoverRows(items: store.shown) { list in
+                    TVCoverTile(name: list.name, videos: Array(list.videos.prefix(4)), cover: list.cover, route: .sharedPlaylist(list.id),
+                                detail: videoCount(list.items.count) + " · " + list.sharingLine)
+                    .onScreenItem(playlist: list.id)
+                } last: {
+                    EmptyView()
                 }
                 .padding(.top, 22)
                 #else

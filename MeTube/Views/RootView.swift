@@ -1196,7 +1196,8 @@ struct ChannelListView: View {
     private var sections: [(letter: String, channels: [Subscription])] {
         var shown = query.isEmpty ? subscriptions : subscriptions.filter { $0.name.localizedStandardContains(query) }
         #if os(iOS)
-        if let group = groups.first(where: { $0.groupId == groupId }) {
+        // (A search is through all of them: the groups aren't on screen to say otherwise.)
+        if query.isEmpty, let group = groups.first(where: { $0.groupId == groupId }) {
             let ids = Set(group.channelIds)
             shown = shown.filter { ids.contains($0.channelId) }
         }

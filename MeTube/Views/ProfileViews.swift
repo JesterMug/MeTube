@@ -53,7 +53,8 @@ struct ProfileAvatar: View {
 
     private static let decoded: NSCache<NSData, Picture> = {
         let cache = NSCache<NSData, Picture>()
-        cache.countLimit = 12
+        // (A page of playlists with covers of their own, and the sidebar's: fewer, and each redraw decoded them again.)
+        cache.countLimit = 40
         return cache
     }()
 

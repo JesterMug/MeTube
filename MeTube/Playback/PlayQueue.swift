@@ -23,6 +23,8 @@ final class PlayQueue {
         /// The order it plays in (the playlist's own, or a shuffle of it).
         var videos: [VideoSummary]
         var isShuffled = false
+        /// Only some of it was chosen (Watch Later's dial): what else is in the playlist isn't added as it plays.
+        var isPart = false
     }
 
     private(set) var list: PlayingList?
@@ -114,13 +116,13 @@ final class PlayQueue {
     /// Plays the playlist as the list (Play All, Shuffle, or opening one of its videos). Returns the
     /// video to start with: `first` if it's in the playlist, else the top of the order.
     @discardableResult
-    func play(list playlistId: String, name: String, videos: [VideoSummary], shuffled: Bool = false, startingWith first: String? = nil) -> VideoSummary? {
+    func play(list playlistId: String, name: String, videos: [VideoSummary], shuffled: Bool = false, startingWith first: String? = nil, isPart: Bool = false) -> VideoSummary? {
         let videos = Self.distinct(videos)
         guard !videos.isEmpty else { leaveList(); return nil }
         var order = shuffled ? videos.shuffled() : videos
         // Shuffled from a chosen video: that one first, the rest in the shuffle.
         if shuffled, let first, let index = order.firstIndex(where: { $0.id == first }) { order.insert(order.remove(at: index), at: 0) }
-        list = PlayingList(playlistId: playlistId, name: name, videos: order, isShuffled: shuffled)
+        list = PlayingList(playlistId: playlistId, name: name, videos: order, isShuffled: shuffled, isPart: isPart)
         listCursor = nil
         listCursorIndex = 0
         revision += 1
@@ -184,7 +186,8 @@ final class PlayQueue {
             let index = playing.videos.firstIndex { $0.id == anchor } ?? -1
             playing.videos = Array(playing.videos.prefix(index + 1)) + playing.videos.dropFirst(index + 1).shuffled()
         } else {
-            let inOrder = Self.distinct(inOrder)
+            let chosen = playing.isPart ? Set(playing.videos.map(\.id)) : nil
+            let inOrder = Self.distinct(inOrder).filter { chosen?.contains($0.id) ?? true }
             // No order to go back to (the playlist is gone): it stays as it is, shuffled.
             guard !inOrder.isEmpty else { return }
             playing.videos = inOrder
@@ -201,11 +204,11 @@ final class PlayQueue {
     func follow(playlistId: String, name: String, videos: [VideoSummary]) {
         guard var playing = list, playing.playlistId == playlistId else { return }
         let videos = Self.distinct(videos)
-        if playing.isShuffled {
+        if playing.isShuffled || playing.isPart {
             let now = Dictionary(videos.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             let kept = playing.videos.compactMap { now[$0.id] }
             let known = Set(kept.map(\.id))
-            playing.videos = kept + videos.filter { !known.contains($0.id) }
+            playing.videos = playing.isPart ? kept : kept + videos.filter { !known.contains($0.id) }
         } else {
             playing.videos = videos
         }
@@ -270,6 +273,13 @@ final class PlayQueue {
     }
 
     // MARK: What's next
+
+    /// What's certain to come after `current`: what's queued, then the rest of the playlist being played.
+    func lined(after current: String) -> [VideoSummary] {
+        var seen: Set<String> = [current]
+        let place = list?.videos.firstIndex { $0.id == (listCursor ?? current) }
+        return (items + (place.flatMap { list?.videos.dropFirst($0 + 1) } ?? [])).filter { seen.insert($0.id).inserted }
+    }
 
     /// The video to play when `current` ends: anything queued first, then the rest of the playlist
     /// being played, then (with Autoplay) Up Next.

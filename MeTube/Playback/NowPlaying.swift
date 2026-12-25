@@ -16,6 +16,8 @@ import SwiftUI
     var duration: Double? { get }
     /// Closed for good: another video has taken its place.
     var isOver: Bool { get }
+    /// At its end, with Replay for its button.
+    var hasEnded: Bool { get }
     func resume()
     func pause()
     func togglePlayPause()

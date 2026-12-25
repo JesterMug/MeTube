@@ -24,7 +24,9 @@ final class WatchModel {
 
     /// The video before it isn't heard under this one's message.
     private func silenceOthers() {
-        guard isVisible, let other = NowPlaying.shared.model, other !== self, other.playback?.isPlaying == true || other.embedded?.isPlaying == true else { return }
+        guard isVisible, let other = NowPlaying.shared.model, other !== self, other.playback?.isPlaying == true || other.embedded?.isPlaying == true,
+              // (Watched together: paused here, it would pause for everyone.)
+              !SharePlayModel.shared.isWatching(other.summary.id) else { return }
         other.pausePlayer()
         silenced = other
     }
@@ -584,7 +586,14 @@ final class WatchModel {
     private func fetchDetails() async throws -> VideoDetails {
         wasRefused = false
         if failedRoutes.isEmpty, Self.forcedRoute == nil, Self.avoidedRoutes.isEmpty, let ready = await NextVideo.shared.take(summary.id) { return ready }
-        let details = try await YouTubeEngine.shared.video(summary.id, avoid: failedRoutes + Self.avoidedRoutes, route: Self.forcedRoute, embeds: NextVideo.embeds)
+        let details: VideoDetails
+        do {
+            details = try await YouTubeEngine.shared.video(summary.id, avoid: failedRoutes + Self.avoidedRoutes, route: Self.forcedRoute, embeds: NextVideo.embeds)
+        } catch {
+            if EngineTrouble.isRefusal(error.localizedDescription) { EngineRest.videos.refused() }
+            throw error
+        }
+        EngineRest.videos.heard(full: details.playsInFull, skipped: details.skippedRoutes)
         if !details.skippedRoutes.isEmpty {
             Log.playback.notice("route \(details.route ?? "-", privacy: .public) for \(self.summary.id), passed over \(Log.clean(details.skippedRoutes.joined(separator: "; ")), privacy: .public)")
         }
@@ -634,7 +643,7 @@ final class WatchModel {
                 #endif
             } else {
                 // (What was fetched before the refusal still plays: see `NextVideo`.)
-                if EngineRest.skipsAsking(isRefused: EngineRest.shared.isRefused(), isAskedFor: asksAnyway || Self.forcedRoute != nil,
+                if EngineRest.skipsAsking(isRefused: EngineRest.videos.isRefused(), isAskedFor: asksAnyway || Self.forcedRoute != nil,
                                           hasTitle: !summary.title.isEmpty, hasPlayer: NextVideo.embeds), !NextVideo.shared.has(summary.id) {
                     Log.playback.notice("YouTube refused a moment ago: \(self.summary.id) goes straight to its own player")
                     throw RefusedForNow()
@@ -700,6 +709,9 @@ final class WatchModel {
                 playback?.carryAudioOnly(isMusic: isForListening)
             }
             playback?.setInfo(description: extras.description)
+            #if os(tvOS)
+            Task { [id = summary.id] in if let votes = await ReturnYouTubeDislike.votes(for: id) { playback?.setVotes(votes) } }
+            #endif
             playback?.setChapters(extras.chapters)
 
         }
@@ -928,7 +940,7 @@ struct WatchView: View {
     @State private var autoplayRevision = 0
 
     private var upNextKey: String {
-        "\(model.playback.map { ObjectIdentifier($0).hashValue } ?? 0)|\(model.upNext?.id ?? "")|\(model.upNextList.map(\.id).hashValue)|\(autoplayRevision)"
+        "\(model.playback.map { ObjectIdentifier($0).hashValue } ?? 0)|\(model.upNext?.id ?? "")|\(model.upNextList.map(\.id).hashValue)|\(PlayQueue.shared.revision)|\(autoplayRevision)"
     }
 
     private func offerUpNext() {
@@ -937,8 +949,11 @@ struct WatchView: View {
         // Autoplay off and nothing queued: Up Next's first video is still suggested, at the end.
         let autoplays = model.upNext != nil
         session.saved = model.shareSummary
-        guard let next = model.upNext ?? model.upNextList.first(where: { $0.id != model.summary.id }) else { session.upNext = nil; session.nextVideos = []; return }
-        let others = model.upNextList.filter { $0.id != next.id && $0.id != model.summary.id }
+        // (What's queued and the rest of the playlist come before what Autoplay would find.)
+        let coming = PlayQueue.shared.lined(after: model.summary.id) + model.upNextList
+        guard let next = model.upNext ?? coming.first(where: { $0.id != model.summary.id }) else { session.upNext = nil; session.nextVideos = []; return }
+        var seen: Set<String> = [next.id, model.summary.id]
+        let others = coming.filter { seen.insert($0.id).inserted }
         session.nextVideos = [next] + others.prefix(24)
         session.upNext = PlaybackSession.UpNext(video: next, others: Array(others.prefix(4)), autoplays: autoplays, play: { video in playNext(video) },
                                                 closed: { [weak session] in session?.proposalShowing = false })
@@ -1982,7 +1997,7 @@ struct WatchView: View {
             switch shownTab {
             case .next: relatedList
             case .chapters: if let playback = model.playback { ChapterRows(session: playback, show: show) }
-            case .comments: CommentsTab(videoId: model.summary.id, feed: $comments, loadsMoreOnScroll: own || isCompact)
+            case .comments: CommentsTab(videoId: model.summary.id, feed: $comments, loadsMoreOnScroll: own || isCompact, showsCount: isCompact)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -2143,6 +2158,8 @@ struct RelatedRow: View {
     var onPlay: ((VideoSummary) -> Void)? = nil
     /// Its picture's width (a playlist's rows have a page of their own, and a bigger one).
     var pictureWidth: CGFloat = 132
+    /// How far it's been watched, on its picture.
+    var progress: Double? = nil
 
     var body: some View {
         Group {
@@ -2184,7 +2201,7 @@ struct RelatedRow: View {
         // (The one that plays next has a button beside it, and less room.)
         let watched = [video.views, playsNext ? nil : video.published].compactMap { $0 }.joined(separator: " · ")
         return row.layout {
-            VideoThumbnail(video: video, cornerRadius: Corner.picture, maxPixels: row.isStacked ? VideoThumbnail.fullWidth : pictureWidth < 150 ? 299 : Int(pictureWidth * 3)).frame(width: row.isStacked ? nil : pictureWidth)
+            VideoThumbnail(video: video, progress: progress, cornerRadius: Corner.picture, maxPixels: row.isStacked ? VideoThumbnail.fullWidth : pictureWidth < 150 ? 299 : Int(pictureWidth * 3)).frame(width: row.isStacked ? nil : pictureWidth)
             VStack(alignment: .leading, spacing: 3) {
                 Text(video.displayTitle).font(.subheadline.weight(.semibold)).lineLimit(row.isStacked ? 3 : 2)
                 if let author = video.author { Text(author).font(.caption).foregroundStyle(.muted).lineLimit(1) }

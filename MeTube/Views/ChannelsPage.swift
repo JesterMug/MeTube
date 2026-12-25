@@ -13,12 +13,15 @@ struct ChannelWall: View {
     @Query(filter: ChannelGroup.inProfile, sort: \ChannelGroup.name) private var groups: [ChannelGroup]
     @State private var groupId = ""
     /// The one pointed at.
-    @State private var named: Subscription?
+    @State private var namedId: String?
+    /// (Looked up, not kept: one unsubscribed from while it's pointed at can't be read.)
+    private var named: Subscription? { namedId.flatMap { id in subscriptions.first { $0.channelId == id } } }
     @State private var lit: String?
     @State private var editingGroups = false
 
     private var shown: [Subscription] {
-        let group = groups.first { $0.groupId == groupId }.map { Set($0.channelIds) }
+        // (A search is through all of them.)
+        let group = query.isEmpty ? groups.first { $0.groupId == groupId }.map { Set($0.channelIds) } : nil
         return subscriptions.filter { sub in
             (group?.contains(sub.channelId) ?? true) && (query.isEmpty || sub.name.localizedStandardContains(query))
         }
@@ -39,9 +42,9 @@ struct ChannelWall: View {
                         .lineLimit(1).fixedSize()
                         .accessibilityAddTraits(.isHeader)
                     Text(line(shown: shown.count, new: new.count)).font(.subheadline).foregroundStyle(.muted).lineLimit(1).contentTransition(.opacity)
-                        .animation(.press, value: named?.channelId)
+                        .animation(.press, value: namedId)
                 }
-                GroupChips(groups: groups, groupId: $groupId) { editingGroups = true }
+                if query.isEmpty { GroupChips(groups: groups, groupId: $groupId) { editingGroups = true } }
                 if shown.isEmpty {
                     EmptyPage(query.isEmpty ? "No Channels in This Group" : "No Results for “\(query)”", symbol: query.isEmpty ? "folder" : "magnifyingglass",
                               query.isEmpty ? "Add some with Edit Groups." : "Check the spelling, or try another name.")
@@ -54,7 +57,7 @@ struct ChannelWall: View {
         }
         .houseLights(.picture(lit ?? new.first?.avatarURL ?? subscriptions.first?.avatarURL))
         // (Once the pointer rests: passing over a row of them would send the light through every colour.)
-        .task(id: named?.channelId) {
+        .task(id: namedId) {
             try? await Task.sleep(for: .milliseconds(180))
             guard !Task.isCancelled, let picture = named?.avatarURL else { return }
             lit = picture
@@ -83,7 +86,7 @@ struct ChannelWall: View {
                     .contentShape(.rect)
                 }
                 .buttonStyle(BubbleStyle())
-                .onHover { over in if over { named = sub } else if named?.channelId == sub.channelId { named = nil } }
+                .onHover { over in if over { namedId = sub.channelId } else if namedId == sub.channelId { namedId = nil } }
                 .accessibilityLabel(isNew ? "\(sub.name), new videos" : sub.name)
                 .transition(.scale(scale: 0.4).combined(with: .opacity))
             }

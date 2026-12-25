@@ -375,8 +375,9 @@ struct HistoryView: View {
 
     /// To the week before or after with anything in it.
     private func weekStep(_ groups: [HistoryList.Day], from week: WatchedWeek, back: Bool) -> (() -> Void)? {
-        let end = week.start.addingTimeInterval(7 * 86_400 - 1)
-        guard let next = back ? groups.first(where: { $0.day < week.start && Self.counts($0) })?.day : groups.last(where: { $0.day > end && Self.counts($0) })?.day else { return nil }
+        // (Seven days by the calendar: the week the clocks change isn't seven times 24 hours.)
+        let end = Calendar.current.date(byAdding: .day, value: 7, to: week.start) ?? week.start.addingTimeInterval(7 * 86_400)
+        guard let next = back ? groups.first(where: { $0.day < week.start && Self.counts($0) })?.day : groups.last(where: { $0.day >= end && Self.counts($0) })?.day else { return nil }
         return { withAnimation(.soft) { pickedWeek = WatchedWeek.start(of: next); pickedDay = nil } }
     }
 
@@ -513,19 +514,24 @@ struct HistoryView: View {
                                   alignment: .leading, spacing: 24) {
                             ForEach(picked.entries.prefix(Self.pictured)) { card($0) }
                         }
-                        if !unfinishedThisWeek.isEmpty { HistoryUnfinishedShelf(records: unfinishedThisWeek) }
                     }
                     .padding(.top, 14).padding(.bottom, 18)
                     .padding(.horizontal, Layout.sidePadding - 16)
                     .listRowSeparator(.hidden)
                     .selectionDisabled()
                 }
+                // (With no week too, when watch time isn't kept.)
+                if query.isEmpty, !isSelecting, !unfinishedThisWeek.isEmpty {
+                    HistoryUnfinishedShelf(records: unfinishedThisWeek)
+                        .padding(.bottom, 18)
+                        .padding(.horizontal, Layout.sidePadding - 16)
+                        .listRowSeparator(.hidden)
+                        .selectionDisabled()
+                }
                 ForEach(groups, id: \.day) { group in
-                    // (Those shown as pictures aren't said twice.)
-                    let entries = group.day == day ? Array(group.entries.dropFirst(Self.pictured)) : group.entries
-                    if !entries.isEmpty {
+                    // (The day in pictures is here too: a row is what's selected, and removed with Delete.)
                     Section {
-                        ForEach(entries) { record in
+                        ForEach(group.entries) { record in
                             // Plain rows, so a click selects (a link in each took the click and opened the video).
                             // In Select, each has a tick circle and a click adds or takes away that row.
                             HStack(spacing: 10) {
@@ -539,6 +545,8 @@ struct HistoryView: View {
                                 }
                                 HistoryRow(entry: record, isSelecting: true) { removeOne(record) }
                             }
+                            // (In line with the week and the pictures over them.)
+                            .padding(.horizontal, Layout.sidePadding - 16)
                             .contentShape(Rectangle())
                             // In Select, a click adds or takes away the row (the list's own selection would
                             // replace the picks with each click, and highlight only the last).
@@ -549,11 +557,11 @@ struct HistoryView: View {
                                 .padding(.vertical, 3)
                         }
                     } header: {
-                        Text(group.day == day ? "More from \(dayTitle(group.day))" : dayTitle(group.day))
+                        Text(dayTitle(group.day))
                             .font(.title3.weight(.bold))
                             .foregroundStyle(.primary)
                             .padding(.top, 8)
-                    }
+                            .padding(.horizontal, Layout.sidePadding - 16)
                     }
                 }
             }
@@ -1414,7 +1422,7 @@ struct ChannelView: View {
             LazyVStack(alignment: .leading, spacing: 14) {
                 ForEach(videos) { video in
                     Group {
-                        if video.id == videos.first?.id { VideoCard(video: video, progress: progress[video.id]).padding(.bottom, 6) } else { RelatedRow(video: video, pictureWidth: 152) }
+                        if video.id == videos.first?.id { VideoCard(video: video, progress: progress[video.id]).padding(.bottom, 6) } else { RelatedRow(video: video, pictureWidth: 152, progress: progress[video.id]) }
                     }
                     .onAppear { if video.id == videos.last?.id { Task { await loadMore() } } }
                 }

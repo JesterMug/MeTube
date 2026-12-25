@@ -493,12 +493,15 @@ struct CommentsTab: View {
     @Binding var feed: CommentsFeed?
     /// More come as it's scrolled. (In a page that scrolls as one, they're asked for.)
     var loadsMoreOnScroll = true
+    /// How many there are, over them (iPhone, which has no line about them on the page).
+    var showsCount = false
 
     /// Data Saver is holding the comments until they're asked for.
     private var waiting: Bool { DataSaver.holdsComments && feed?.loaded != true && feed?.isLoading != true }
 
     var body: some View {
-        Group {
+        VStack(alignment: .leading, spacing: 10) {
+            if showsCount, let count = feed?.count { Text("\(count) comments").font(.subheadline.weight(.semibold)).foregroundStyle(.muted) }
             if let feed, waiting {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Data Saver is on, so comments load when you ask for them.")

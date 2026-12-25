@@ -252,17 +252,29 @@ struct LengthStrip: View {
     private static let thinnest: CGFloat = 24
     #endif
 
+    /// How wide each is: its share of the room, with none thinner than `least`. The wider ones give up what those take,
+    /// so the list still ends where the page does. Too many for that, it goes on past it (and scrolls).
+    static func widths(_ weights: [Int], room: CGFloat, least: CGFloat) -> [CGFloat] {
+        let weights = weights.map { CGFloat(max(0, $0)) }, total = max(1, weights.reduce(0, +))
+        guard least * CGFloat(weights.count) < room else { return weights.map { max(least, $0 / total * room) } }
+        var thin = Set<Int>()
+        while true {
+            let rest = weights.indices.filter { !thin.contains($0) }
+            let share = (room - least * CGFloat(thin.count)) / max(1, rest.reduce(0) { $0 + weights[$1] })
+            let more = rest.filter { weights[$0] * share < least }
+            if more.isEmpty { return weights.indices.map { thin.contains($0) ? least : weights[$0] * share } }
+            thin.formUnion(more)
+        }
+    }
+
     var body: some View {
-        let total = max(1, items.reduce(0) { $0 + $1.weight })
         // The whole list across the page where that leaves each wide enough to see, else as long as it needs to be.
-        let room = max(0, width - Self.gap * CGFloat(items.count - 1))
-        // (A long list: each at least wide enough to see, and the strip scrolls.)
-        let perSecond = room / CGFloat(total)
+        let widths = Self.widths(items.map(\.weight), room: max(0, width - Self.gap * CGFloat(items.count - 1)), least: items.count > 24 ? Self.least : Self.thinnest)
         ScrollView(.horizontal) {
             LazyHStack(spacing: Self.gap) {
-                ForEach(items) { item in
+                ForEach(items.enumerated(), id: \.element.id) { place, item in
                     StripPiece(item: item, height: height, isLit: lit?.contains(item.id) ?? true, isPicked: picked == item.id) { choose(item) }
-                        .frame(width: max(items.count > 24 ? Self.least : Self.thinnest, CGFloat(item.weight) * perSecond))
+                        .frame(width: widths[place])
                 }
             }
             .frame(height: height * 1.16)
@@ -288,12 +300,13 @@ private struct StripPiece: View {
     var body: some View {
         #if os(tvOS)
         // (Only to look at: the dial is what the remote turns.)
-        piece
+        piece.accessibilityElement().accessibilityLabel("\(item.title), \(item.detail)")
         #else
         Button(action: choose) { piece }
             .buttonStyle(.plain)
             .onHover { isOver = $0 }
             .help("\(item.title), \(item.detail)")
+            .accessibilityLabel("\(item.title), \(item.detail)")
         #endif
     }
 
@@ -310,7 +323,6 @@ private struct StripPiece: View {
         .opacity(isLit ? (isPicked || isOver ? 1 : 0.86) : 0.38)
         .animation(.click, value: isLit)
         .animation(.pop, value: isOver)
-        .accessibilityLabel("\(item.title), \(item.detail)")
     }
 }
 

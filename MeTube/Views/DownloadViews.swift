@@ -218,7 +218,8 @@ struct DownloadsView: View {
 
     private var shownItems: [DownloadManager.Item] {
         guard !query.isEmpty else { return pageItems }
-        return pageItems.filter {
+        // (Through all of them: Videos and Music aren't on screen to choose between.)
+        return downloads.items.filter {
             ListSearch.matches(query, title: $0.summary.title.isEmpty ? ($0.details?.title ?? "") : $0.summary.title,
                                author: $0.summary.author ?? $0.details?.author)
         }
@@ -267,18 +268,11 @@ struct DownloadsView: View {
 
     private var heading: some View {
         VStack(alignment: .leading, spacing: isCompact ? 16 : 22) {
-            let layout = isCompact ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5)) : AnyLayout(HStackLayout(alignment: .lastTextBaseline, spacing: 18))
             HStack(alignment: .lastTextBaseline, spacing: 14) {
-                layout {
-                    Text("Downloads")
-                        #if os(macOS)
-                        .font(.system(size: 44, weight: .bold)).tracking(-1.2)
-                        #else
-                        .font(.largeTitle.weight(.bold)).tracking(-0.8)
-                        #endif
-                        .lineLimit(1).minimumScaleFactor(0.7).layoutPriority(1)
-                        .accessibilityAddTraits(.isHeader)
-                    Text(summaryLine).font(.subheadline.monospacedDigit()).foregroundStyle(.muted).lineLimit(2).contentTransition(.numericText())
+                // (Side by side where the whole of it fits, else the counts under the name.)
+                ViewThatFits(in: .horizontal) {
+                    if !isCompact { HStack(alignment: .lastTextBaseline, spacing: 18) { pageName; counts.lineLimit(1) } }
+                    VStack(alignment: .leading, spacing: 5) { pageName; counts.lineLimit(2) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if !isCompact, hasBoth { kinds }
@@ -300,6 +294,21 @@ struct DownloadsView: View {
             if isCompact, hasBoth { kinds }
             playButtons
         }
+    }
+
+    private var pageName: some View {
+        Text("Downloads")
+            #if os(macOS)
+            .font(.system(size: 44, weight: .bold)).tracking(-1.2)
+            #else
+            .font(.largeTitle.weight(.bold)).tracking(-0.8)
+            #endif
+            .lineLimit(1).minimumScaleFactor(0.7)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private var counts: some View {
+        Text(summaryLine).font(.subheadline.monospacedDigit()).foregroundStyle(.muted).contentTransition(.numericText())
     }
 
     private var kinds: some View {
@@ -552,7 +561,20 @@ private struct DownloadCard: View {
         .buttonStyle(.plain)
         .disabled(!isDone)
         .overlay(alignment: .top) {
-            if !isDone { Color.clear.aspectRatio(16 / 9, contentMode: .fit).overlay { ring } }
+            if !isDone {
+                Color.clear.aspectRatio(16 / 9, contentMode: .fit).overlay { ring }.overlay(alignment: .topTrailing) {
+                    Button("Cancel Download", systemImage: "xmark") { withAnimation(.soft) { downloads.remove(item.id) } }
+                        .labelStyle(.iconOnly)
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 28, height: 28)
+                        .background(.black.opacity(0.5), in: .circle)
+                        .padding(8)
+                        .contentShape(.rect)
+                        .buttonStyle(.plain)
+                        .help("Cancel this download")
+                }
+            }
         }
     }
 

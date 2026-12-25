@@ -1,3 +1,4 @@
+import Compression
 import CryptoKit
 import Foundation
 
@@ -124,8 +125,7 @@ struct EngineLibrary: Equatable, Sendable {
               Data(SHA512.hash(data: archive)).base64EncodedString() == expected.dropFirst("sha512-".count) else {
             throw LibraryError.integrity
         }
-        let tar = try gunzip(archive)
-        guard let bundle = file(named: "package/bundle/browser.js", inTar: tar) else { throw LibraryError.bundleMissing }
+        guard let bundle = try file(named: "package/bundle/browser.js", in: archive) else { throw LibraryError.bundleMissing }
         return try classicScript(from: String(decoding: bundle, as: UTF8.self), version: release.version)
     }
 
@@ -149,55 +149,70 @@ struct EngineLibrary: Equatable, Sendable {
 
     // MARK: Archive helpers
 
-    /// gzip → raw DEFLATE (Apple's `.zlib` algorithm is headerless DEFLATE, RFC 1951).
-    static func gunzip(_ data: Data) throws -> Data {
-        let bytes = [UInt8](data)
-        guard bytes.count > 18, bytes[0] == 0x1f, bytes[1] == 0x8b, bytes[2] == 8 else { throw LibraryError.notGzip }
-        let flags = bytes[3]
-        var pos = 10
-        if flags & 0x04 != 0 {                                                               // FEXTRA
-            guard pos + 1 < bytes.count else { throw LibraryError.notGzip }
-            pos += 2 + Int(bytes[pos]) + Int(bytes[pos + 1]) << 8
+    /// One file of a gzipped ustar archive (an npm release). It's read through a piece at a time and only as far as the file: whole,
+    /// a release is ten times the size of the one file wanted. Nil when it isn't there, or is cut off.
+    static func file(named name: String, in archive: Data) throws -> Data? {
+        var at = try deflated(in: archive), end = archive.endIndex - 8
+        if end < at { end = at }
+        // (Apple's `.zlib` is headerless DEFLATE, RFC 1951: what's between gzip's header and its checksum.)
+        let unpacked = try InputFilter(.decompress, using: .zlib) { count -> Data? in
+            guard at < end else { return nil }
+            let next = min(at + count, end)
+            defer { at = next }
+            return archive[at..<next]
         }
-        if flags & 0x08 != 0 { while pos < bytes.count, bytes[pos] != 0 { pos += 1 }; pos += 1 }  // FNAME
-        if flags & 0x10 != 0 { while pos < bytes.count, bytes[pos] != 0 { pos += 1 }; pos += 1 }  // FCOMMENT
-        if flags & 0x02 != 0 { pos += 2 }                                                    // FHCRC
-        // A header that runs past the data (a damaged or hostile archive) is an error, not a crash.
-        guard pos <= bytes.count - 8 else { throw LibraryError.notGzip }
-        let deflated = Data(bytes[pos..<(bytes.count - 8)])
-        return try (deflated as NSData).decompressed(using: .zlib) as Data
+        /// The next `count` bytes, or as many as there are.
+        func read(_ count: Int) throws -> [UInt8] {
+            var bytes: [UInt8] = []
+            while bytes.count < count, let piece = try unpacked.readData(ofLength: min(count - bytes.count, 65_536)), !piece.isEmpty { bytes.append(contentsOf: piece) }
+            return bytes
+        }
+        func skip(_ count: Int) throws {
+            var left = count
+            while left > 0, let piece = try unpacked.readData(ofLength: min(left, 65_536)), !piece.isEmpty { left -= piece.count }
+        }
+
+        var longName: String?
+        while true {
+            let header = try read(512)
+            guard header.count == 512 else { return nil }
+            func string(_ range: Range<Int>) -> String { String(decoding: header[range].prefix { $0 != 0 }, as: UTF8.self) }
+            let rawName = string(0..<100), prefix = string(345..<500), type = header[156]
+            if rawName.isEmpty { return nil }
+            let size = max(0, Int(string(124..<136).trimmingCharacters(in: .whitespaces), radix: 8) ?? 0)
+            let padding = (512 - size % 512) % 512
+            let path = longName ?? (prefix.isEmpty ? rawName : prefix + "/" + rawName)
+            longName = nil
+            if type == UInt8(ascii: "L") || type == UInt8(ascii: "x") {
+                // The next one's name, too long for its own header: GNU's way, or pax's.
+                let kept = min(size, 1 << 20), bytes = try read(kept)
+                longName = type == UInt8(ascii: "L") ? String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self) : paxValue("path", in: Data(bytes))
+                try skip(size - kept + padding)
+            } else if path == name, type == 0 || type == UInt8(ascii: "0") {
+                let bytes = try read(size)
+                return bytes.count == size ? Data(bytes) : nil
+            } else {
+                try skip(size + padding)
+            }
+        }
     }
 
-    /// Finds one file in a ustar archive (npm tarballs).
-    static func file(named name: String, inTar tar: Data) -> Data? {
-        let bytes = [UInt8](tar)
-        var pos = 0
-        func string(_ range: Range<Int>) -> String {
-            String(decoding: bytes[range].prefix { $0 != 0 }, as: UTF8.self)
+    /// Where the packed data starts: past gzip's header.
+    private static func deflated(in archive: Data) throws -> Data.Index {
+        let start = archive.startIndex, last = archive.endIndex
+        guard archive.count > 18, archive[start] == 0x1f, archive[start + 1] == 0x8b, archive[start + 2] == 8 else { throw LibraryError.notGzip }
+        let flags = archive[start + 3]
+        var at = start + 10
+        if flags & 0x04 != 0 {                                                         // FEXTRA
+            guard at + 1 < last else { throw LibraryError.notGzip }
+            at += 2 + Int(archive[at]) + Int(archive[at + 1]) << 8
         }
-        var longName: String?
-        while pos + 512 <= bytes.count {
-            let header = pos
-            let rawName = string(header..<header + 100)
-            if rawName.isEmpty { break }
-            let sizeText = string(header + 124..<header + 136).trimmingCharacters(in: .whitespaces)
-            let size = max(0, Int(sizeText, radix: 8) ?? 0)
-            let type = bytes[header + 156]
-            let prefix = string(header + 345..<header + 500)
-            let dataStart = header + 512
-            var path = longName ?? (prefix.isEmpty ? rawName : prefix + "/" + rawName)
-            longName = nil
-            if type == UInt8(ascii: "L") {  // GNU long name for the next entry
-                longName = string(dataStart..<min(dataStart + size, bytes.count))
-            } else if type == UInt8(ascii: "x"), let paxPath = paxValue("path", in: Data(bytes[dataStart..<min(dataStart + size, bytes.count)])) {
-                longName = paxPath
-            } else if path == name, type == 0 || type == UInt8(ascii: "0") {
-                return Data(bytes[dataStart..<min(dataStart + size, bytes.count)])
-            }
-            path = ""
-            pos = dataStart + (size + 511) / 512 * 512
-        }
-        return nil
+        if flags & 0x08 != 0 { while at < last, archive[at] != 0 { at += 1 }; at += 1 }  // FNAME
+        if flags & 0x10 != 0 { while at < last, archive[at] != 0 { at += 1 }; at += 1 }  // FCOMMENT
+        if flags & 0x02 != 0 { at += 2 }                                               // FHCRC
+        // A header that runs past the data (a damaged or hostile archive) is an error, not a crash.
+        guard at <= last - 8 else { throw LibraryError.notGzip }
+        return at
     }
 
     private static func paxValue(_ key: String, in data: Data) -> String? {

@@ -57,6 +57,7 @@ struct MacSplitView: View {
             if CommandLine.arguments.contains("--demo-travel") { TravelCheck.run(appState: appState, sidebar: toggleFloatingSidebar) }
             #endif
         }
+        .background { WithoutWindowPicture().accessibilityHidden(true) }
         .overlay(alignment: .topLeading) { morphingSidebar }
         .overlay { WindowSearchPanel(search: search) }
         .overlay { VideoFlightView(flight: flight) }
@@ -758,5 +759,18 @@ private struct SidebarSymbol: View {
 extension Color {
     /// The sidebar's "new videos" dot.
     static let accentBlue = Color(red: 0.04, green: 0.52, blue: 1.0)
+}
+/// macOS takes a picture of a window every so often, to show for a moment while the app opens again. It costs the window's size in
+/// memory, some 17 MB, kept after. The window itself comes back as it was without it.
+private struct WithoutWindowPicture: NSViewRepresentable {
+    final class Mark: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            window?.disableSnapshotRestoration()
+        }
+    }
+
+    func makeNSView(context: Context) -> Mark { Mark() }
+    func updateNSView(_ view: Mark, context: Context) {}
 }
 #endif

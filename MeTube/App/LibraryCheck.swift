@@ -1825,6 +1825,30 @@ extension EngineCheck {
                 let hour = 3600.0
                 for check in try await efficiencyChecks(in: root) { expect(check.name, check.actual, check.wanted) }
                 for check in await siriChecks() { expect(check.name, check.actual, check.wanted) }
+                // A release from npm: one file of a gzipped archive.
+                do {
+                    func entry(_ name: String, _ body: Data, type: Character = "0", prefix: String = "") -> Data {
+                        var header = Data(count: 512)
+                        func put(_ text: String, at: Int) { header.replaceSubrange(at..<at + text.utf8.count, with: Data(text.utf8)) }
+                        put(name, at: 0); put(String(format: "%011o", body.count), at: 124); put(String(type), at: 156); put(prefix, at: 345)
+                        return header + body + Data(count: (512 - body.count % 512) % 512)
+                    }
+                    func packed(_ tar: Data, name: Bool = false) -> Data {
+                        let deflated = ((try? (tar as NSData).compressed(using: .zlib)) ?? NSData()) as Data
+                        return Data([0x1f, 0x8b, 8, name ? 8 : 0, 0, 0, 0, 0, 0, 3]) + (name ? Data("release.tar".utf8) + [0] : Data()) + deflated + Data(count: 8)
+                    }
+                    let wanted = Data((0..<200_003).map { UInt8(truncatingIfNeeded: $0 &* 31 ^ $0 >> 7) }), other = Data(repeating: 7, count: 300_001), done = Data(count: 1024)
+                    let long = "package/" + String(repeating: "deep/", count: 30) + "file.js"
+                    let pax = Data("\(long.utf8.count + 9) path=\(long)\n".utf8)
+                    func taken(_ name: String, _ archive: Data) -> Data? { (try? EngineLibrary.file(named: name, in: archive)) ?? nil }
+                    let release = packed(entry("package/a.js", other) + entry("package/b.js", wanted) + entry("package/c.js", other) + done, name: true)
+                    expect("engine: the one file wanted comes whole out of a release", [taken("package/b.js", release) == wanted, taken("package/none.js", release) == nil,
+                           taken("b.js", Data([1, 2, 3]) + release) == nil, taken("package/b.js", (Data([1, 2, 3]) + release).dropFirst(3)) == wanted], [true, true, true, true])
+                    expect("engine: long names in a release, kept either way", [taken(long, packed(entry("././@LongLink", Data(long.utf8), type: "L") + entry("short", wanted) + done)) == wanted,
+                           taken(long, packed(entry("PaxHeader", pax, type: "x") + entry("short", wanted) + done)) == wanted, taken("package/lib/b.js", packed(entry("b.js", wanted, prefix: "package/lib") + done)) == wanted], [true, true, true])
+                    expect("engine: a damaged or cut-off release gives nothing", [taken("package/b.js", Data(release.prefix(release.count / 3))) == nil, taken("package/b.js", Data("not an archive at all".utf8)) == nil,
+                           taken("package/b.js", packed(entry("package/b.js", wanted).prefix(90_000))) == nil], [true, true, true])
+                }
                 expect("engine: updates wait for Wi-Fi for a week, and for Low Data Mode to end",
                        [EngineUpdater.isDue(since: 13 * hour, wanted: 0, isMobile: false, isLowData: false), EngineUpdater.isDue(since: 2 * hour, wanted: 0, isMobile: false, isLowData: false),
                         EngineUpdater.isDue(since: nil, wanted: 0, isMobile: false, isLowData: false), EngineUpdater.isDue(since: 13 * hour, wanted: 900 * hour, isMobile: true, isLowData: false),

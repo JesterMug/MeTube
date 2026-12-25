@@ -193,7 +193,7 @@ enum GlowStore {
 
     private nonisolated(unsafe) static let made: NSCache<NSString, CGImage> = {
         let cache = NSCache<NSString, CGImage>()
-        cache.countLimit = 16  // (1.3 MB each. A page's is made again in a few thousandths of a second.)
+        cache.countLimit = 4  // (1.3 MB each. A page's is made again in a few thousandths of a second.)
         return cache
     }()
 

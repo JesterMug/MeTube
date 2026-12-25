@@ -2,6 +2,9 @@ import CryptoKit
 import ImageIO
 import os
 import SwiftUI
+#if os(macOS)
+import VideoToolbox
+#endif
 
 /// Pictures kept with a download (the channel's picture, the chapters' pictures), so its page is
 /// whole offline. Each lives in its download's own folder, and goes with it.
@@ -97,12 +100,8 @@ final class ImageCache: @unchecked Sendable {
     private var probing = false
 
     private init() {
-        #if os(tvOS)
-        let held = 8
-        #else
-        let held = 32
-        #endif
-        urlCache = URLCache(memoryCapacity: held * 1024 * 1024, diskCapacity: 512 * 1024 * 1024)
+        // (Little of it in memory: what's on screen is kept decoded, above, and the rest is quick to read from disk.)
+        urlCache = URLCache(memoryCapacity: 8 * 1024 * 1024, diskCapacity: 512 * 1024 * 1024)
         // Pictures are kept on disk (scrolling back is instant), but with no cookies.
         let config = PrivateNetwork.configuration(.default)
         config.urlCache = urlCache
@@ -421,8 +420,38 @@ final class ImageCache: @unchecked Sendable {
             kCGImageSourceShouldCacheImmediately: true,
             kCGImageSourceThumbnailMaxPixelSize: maxPixels,
         ]
+        #if os(macOS)
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary).map(onSurface)
+        #else
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        #endif
     }
+
+    #if os(macOS)
+    /// The same picture on a surface the system draws straight from. Any other kind is drawn once into a copy the system keeps for as
+    /// long as the picture lives, so every picture was held twice: hundreds of megabytes in a long feed.
+    private static func onSurface(_ image: CGImage) -> CGImage {
+        // (See-through ones stay as they are: a surface's picture comes back without its transparency.)
+        guard [.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo), image.bitsPerComponent == 8,
+              let space = image.colorSpace, space.model == .rgb else { return image }
+        var made: CVPixelBuffer?
+        CVPixelBufferCreate(nil, image.width, image.height, kCVPixelFormatType_32BGRA,
+                            [kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary, kCVPixelBufferCGImageCompatibilityKey: true] as CFDictionary, &made)
+        guard let surface = made else { return image }
+        CVBufferSetAttachment(surface, kCVImageBufferCGColorSpaceKey, space, .shouldPropagate)
+        CVPixelBufferLockBaseAddress(surface, [])
+        let context = CGContext(data: CVPixelBufferGetBaseAddress(surface), width: image.width, height: image.height, bitsPerComponent: 8,
+                                bytesPerRow: CVPixelBufferGetBytesPerRow(surface), space: space,
+                                bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue)
+        context?.setBlendMode(.copy)
+        context?.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        CVPixelBufferUnlockBaseAddress(surface, [])
+        guard context != nil else { return image }
+        var drawn: CGImage?
+        VTCreateCGImageFromCVPixelBuffer(surface, options: nil, imageOut: &drawn)
+        return drawn ?? image
+    }
+    #endif
 }
 
 /// Bumped when pictures can load again after some failed (see `ImageCache.arrived`): every picture

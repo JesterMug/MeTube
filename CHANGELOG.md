@@ -20,6 +20,7 @@ What each version of KoTube brought, as told in the app's What's New. Fixes and 
 - **Go To on iPad.** With a keyboard, ⌘K finds your playlists, channels and videos too.
 - **Space does what you expect.** Press it straight after moving through a video, and it pauses. A slow spot shows it's loading.
 - **Downloads play to the end of the list.** Saving something else no longer cuts it short.
+- **Lighter on the Mac.** Scrolling through a long feed takes about 40% less memory, and is smoother.
 - **One video at a time.** Open one that's private or gone, and the video before it goes quiet until you leave.
 - **Search from Siri.** On the Mac, Siri and Shortcuts put you in the search field, ready to type.
 - **Sponsors skipped again.** Replay or loop a video and they're skipped each time.

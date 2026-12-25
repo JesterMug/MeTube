@@ -8,7 +8,8 @@ enum WindowControl {
     /// its ordinary window. Without that last case, leaving full screen while KoTube was in the
     /// background (a video ending on a second display) left the window full screen showing the page.
     static var keyWindow: NSWindow? {
-        NSApp.keyWindow ?? NSApp.mainWindow
+        // (A popover can have the keys, and is no window to type in or to put in full screen.)
+        NSApp.keyWindow.flatMap { $0.canBecomeMain ? $0 : nil } ?? NSApp.mainWindow
             ?? NSApp.windows.first { $0.isVisible && $0.canBecomeMain && !($0 is NSPanel) }
     }
 

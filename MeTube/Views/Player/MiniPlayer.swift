@@ -32,6 +32,7 @@ struct MacMiniPlayerBar: View {
                     }
                 }
                 .frame(width: 142, height: 80)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { VideoFlight.current?.small = $0 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(model.title).font(.body.weight(.semibold)).lineLimit(1)
                     Text(model.problem?.title ?? model.author).font(.callout).foregroundStyle(.secondary).lineLimit(1)

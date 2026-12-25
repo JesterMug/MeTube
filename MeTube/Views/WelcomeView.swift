@@ -311,6 +311,10 @@ struct WelcomeView: View {
     private static var finding: [Feature] {
         var new = [Feature(symbol: "circle.lefthalf.filled", color: .purple, title: "Every page in its own light",
                            detail: "A page takes its colours from the video, playlist or channel on it.", since: "0.46.4")]
+        #if !os(tvOS)
+        new.insert(Feature(symbol: "play.rectangle.fill", color: .metubeRed, title: "A new page for watching",
+                           detail: "Up Next, chapters and comments are a tap apart, and everything else you can do is in one row.", since: "0.46.4"), at: 0)
+        #endif
         #if os(macOS)
         new.append(Feature(symbol: "magnifyingglass", color: .blue, title: "Search from any page",
                            detail: "Go to a page, find something in your library or search YouTube. Press ⌘F, or ⌘K to look everywhere.", since: "0.46.4"))

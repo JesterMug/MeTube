@@ -632,7 +632,7 @@ struct RootView: View {
                 } label: { Label("Watch Later", systemImage: "clock.fill") }
                 Tab(value: AppTab.liked) {
                     NavigationStack(path: sidebarPath(.liked)) { PlaylistView(playlistId: Playlist.likedId).withRoutes() }
-                } label: { Label("Liked", systemImage: "hand.thumbsup.fill") }
+                } label: { Label("Liked", systemImage: "heart.fill") }
                 Tab(value: AppTab.history) {
                     NavigationStack(path: sidebarPath(.history)) { HistoryView().withRoutes() }
                 } label: { Label("History", systemImage: "clock.arrow.circlepath") }

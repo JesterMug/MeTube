@@ -13,9 +13,10 @@ struct DownloadButton: View {
     /// Loaded details, for size estimates (nil while loading).
     var details: VideoDetails?
     private let downloads = DownloadManager.shared
-    /// iPhone watch page: draw the label as an action pill (inside the menu's label, where iOS keeps it).
-    var pill = false
-    @State private var sizes: [Int: Int64] = [:]
+    /// Sizes worked out already (in a menu there's no time to).
+    var known: [Int: Int64] = [:]
+    @State private var worked: [Int: Int64] = [:]
+    private var sizes: [Int: Int64] { worked.isEmpty ? known : worked }
 
     var body: some View {
         let item = downloads.item(video.id)
@@ -64,12 +65,7 @@ struct DownloadButton: View {
                 }
             }
         } label: {
-            #if os(iOS)
-            // The watch page's round button: the symbol alone (a ring while it downloads).
-            if pill { label(item).iconPillStyle() } else { label(item) }
-            #else
             label(item)
-            #endif
         }
         .menuIndicator(.hidden)
         .disabled(details?.isLive == true)
@@ -77,7 +73,7 @@ struct DownloadButton: View {
             // Once the video has loaded: is it downloadable at all, and how big would each quality be?
             guard let details else { return }
             guard sizes.isEmpty else { return }
-            sizes = await DownloadManager.estimatedSizes(for: details)
+            worked = await DownloadManager.estimatedSizes(for: details)
         }
         // Download → ring → check: the symbol and width animate between states.
         .animation(.morph, value: item?.state)

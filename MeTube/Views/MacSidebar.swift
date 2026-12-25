@@ -31,6 +31,7 @@ struct MacSplitView: View {
     @State private var panel = FloatingSidebar()
     /// The search field in its toolbar, on every page.
     @State private var search = WindowSearch()
+    @State private var flight = VideoFlight()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.appearsActive) private var appearsActive
 
@@ -49,9 +50,15 @@ struct MacSplitView: View {
         .environment(panel)
         // A narrow window keeps more of itself for the page.
         .onGeometryChange(for: Bool.self) { $0.size.width < MacSidebarStyle.narrowWindow } action: { panel.isNarrow = $0 }
-        .onAppear { panel.toggle = toggleFloatingSidebar }
+        .onAppear {
+            panel.toggle = toggleFloatingSidebar
+            #if DEBUG
+            if CommandLine.arguments.contains("--demo-travel") { TravelCheck.run(appState: appState, sidebar: toggleFloatingSidebar) }
+            #endif
+        }
         .overlay(alignment: .topLeading) { morphingSidebar }
         .overlay { WindowSearchPanel(search: search) }
+        .overlay { VideoFlightView(flight: flight) }
         .onChange(of: panel.isBeside(appState) ? panel.pageRoom : 0, initial: true) { _, room in appState.sidebarRoom = room }
         .onChange(of: selection) { closeFloatingSidebar() }
         .onChange(of: feedPath) { closeFloatingSidebar() }
@@ -85,7 +92,7 @@ struct MacSplitView: View {
             }
             Section("Library") {
                 row(.watchLater, "Watch Later", "clock", count: itemCounts[Playlist.watchLaterId])
-                row(.liked, "Liked Videos", "hand.thumbsup", count: itemCounts[Playlist.likedId])
+                row(.liked, "Liked Videos", "heart", count: itemCounts[Playlist.likedId])
                 row(.history, "History", "clock.arrow.circlepath")
                 row(.downloads, "Downloads", "arrow.down.circle",
                     count: DownloadManager.shared.finishedCount)
@@ -201,6 +208,30 @@ struct MacSplitView: View {
             withTransaction(instant) { panel.laidOutOpen = opening }
             withAnimation(.easeOut(duration: 0.2)) { panel.settling = false }
         }
+    }
+
+    /// Watching a video, the sidebar folds into its pill and the video has the room. Back on a page, it's as it was
+    /// left. (The page under it is another one by then, so it's laid out at its width from the start.)
+    private func foldSidebar(_ watching: Bool) {
+        if watching {
+            guard !panel.isFolded else { return }
+            panel.isFolded = true
+            panel.wasOpen = panel.open
+        } else {
+            guard panel.isFolded else { return }
+            panel.isFolded = false
+        }
+        // (Opening or closing when the page changed: that one's finish no longer comes.)
+        panel.settling = false
+        let open = watching ? false : panel.wasOpen || panel.open
+        guard panel.open != open else { return }
+        var instant = Transaction(animation: nil)
+        instant.disablesAnimations = true
+        withTransaction(instant) {
+            panel.open = open
+            panel.laidOutOpen = open
+        }
+        withAnimation(motion) { panel.drawnOpen = open }
     }
 
     /// A soft spring, the sidebar growing from the pill. With Reduce Motion, a short plain ease.
@@ -334,12 +365,17 @@ struct MacSplitView: View {
             history.note { WindowHistory.Place(selection: selection, path: feedPath) }
         }
         .onChange(of: feedPath, initial: true) { history.showing(feedPath); search.showing(feedPath.last) }
+        .onChange(of: feedPath.last?.isVideoPage == true, initial: true) { _, watching in foldSidebar(watching) }
+        .onChange(of: feedPath.last) { old, new in
+            if case .video(let video)? = new { flight.opens(video.id) } else if case .video(let video)? = old { flight.closes(NowPlaying.shared.model?.summary.id ?? video.id) }
+        }
         // The window in front is the one the pages without a history of their own go by.
-        .onChange(of: appearsActive) { _, active in if active { WindowHistory.current = history; search.isFront() } }
+        .onChange(of: appearsActive) { _, active in if active { WindowHistory.current = history; VideoFlight.current = flight; search.isFront() } }
         // Full screen has no toolbar: nothing is left typing into a field out of sight.
         .onChange(of: appState.playerFullScreen) { _, full in if full, search.isEditing { search.leave() } }
         .onAppear {
             WindowHistory.current = history
+            VideoFlight.current = flight
             search.isFront()
             search.choose = onChoose
             history.openNowPlaying = onOpenNowPlaying
@@ -617,6 +653,9 @@ final class FloatingSidebar {
     var drawnOpen = true
     /// the width the page is laid out for (see `toggleFloatingSidebar`).
     var laidOutOpen = true
+    /// Folded away for a video, and whether it was open before.
+    @ObservationIgnored var isFolded = false
+    @ObservationIgnored var wasOpen = true
     /// opening or closing (Up Next waits out of sight meanwhile).
     var settling = false
     /// Opens or closes it (set by its window).

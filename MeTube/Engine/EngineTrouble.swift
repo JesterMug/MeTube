@@ -53,7 +53,7 @@ enum EngineTrouble {
 ///
 /// Better still is not to get there: YouTube allows a connection so many questions an hour (about a thousand,
 /// between all your devices), and opening a video needs a few. What nobody is waiting for has an hourly
-/// allowance of its own, well short of that.
+/// allowance of its own, well short of that with several devices at it.
 final class EngineRest: Sendable {
     static let shared = EngineRest(defaults: .standard, key: "engine.rest")
     /// For channels' lists of videos, which YouTube goes on answering while it refuses videos. They rest only
@@ -82,7 +82,7 @@ final class EngineRest: Sendable {
 
         func isOver(_ now: Date) -> Bool { now.timeIntervalSince(began) >= 3600 || now < began }
     }
-    static let hourlyAllowance = 200
+    static let hourlyAllowance = 60
     /// How long that many questions take, at an hour's allowance an hour.
     static func minutes(toAsk questions: Int) -> Double { Double(questions) / Double(hourlyAllowance) * 60 }
 
@@ -101,6 +101,13 @@ final class EngineRest: Sendable {
         }
         spell = OSAllocatedUnfairLock(initialState: kept(key).map { Spell(until: $0.0, length: $0.1) })
         hour = OSAllocatedUnfairLock(initialState: kept(key + ".hour").map { Hour(began: $0.0, asked: Int($0.1)) })
+    }
+
+    /// Whether a video being opened goes straight to YouTube's own player: refused a short while ago, KoTube would
+    /// only be refused again, and each time makes it last. Not when it's asked for (Try Again), nor when there's
+    /// nothing to show of the video without asking (opened from a link).
+    static func skipsAsking(isRefused: Bool, isAskedFor: Bool, hasTitle: Bool, hasPlayer: Bool) -> Bool {
+        isRefused && !isAskedFor && hasTitle && hasPlayer
     }
 
     /// Nothing is asked in the background: YouTube refused, or this hour's allowance is used up.

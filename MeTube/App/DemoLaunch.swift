@@ -488,7 +488,7 @@ enum DemoSample {
                 "description": CommandLine.arguments.contains("--demo-comments")
                     ? (1...14).map { "Paragraph \($0) of a long description, with enough words in it to run over more than one line on a television across the room, as many real ones do." }.joined(separator: "\n\n")
                     : "A sample video.", "published": "Dec 1, 2026", "subscriberCount": "1K subscribers",
-                "related": (1...6).map { ["id": "sample0000\($0)", "title": "Next Sample \($0)", "author": "Sample Channel", "duration": "10:00"] },
+                "related": (1...6).map { ["id": "sample0000\($0)", "title": "Next Sample \($0)", "author": "Sample Channel", "duration": "10:00", "views": "\($0 * 47)K views", "published": "\($0) days ago"] },
                 "chapters": (0..<8).map { ["title": "Chapter \($0 + 1)", "start": Double($0 * 75)] as [String: Any] }] as [String: Any])
         case "comments" where CommandLine.arguments.contains("--demo-comments"):
             // A page that arrives, a second that fails the first time it's asked for, then arrives.

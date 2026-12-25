@@ -16,6 +16,11 @@ import Foundation
             ("refusals: YouTube's embedded player is tried first", ["\(engine("Sign in to confirm you're not a bot").triesYouTubePlayer)"], ["true"]),
             ("refusals: not allowed in the embedded player, with the connection refused and without", said([embed(150, refused: true), embed(101, refused: true), embed(150, refused: false)]),
              ["refusedAndNotEmbeddable", "refusedAndNotEmbeddable", "onlyOnYouTube"]),
+            ("refusals: while it lasts, a video goes straight to YouTube's player", ["\(EngineRest.skipsAsking(isRefused: true, isAskedFor: false, hasTitle: true, hasPlayer: true))"], ["true"]),
+            ("refusals: but it's asked again for Try Again, a link, Apple TV, and once it's over",
+             [EngineRest.skipsAsking(isRefused: true, isAskedFor: true, hasTitle: true, hasPlayer: true), EngineRest.skipsAsking(isRefused: true, isAskedFor: false, hasTitle: false, hasPlayer: true),
+              EngineRest.skipsAsking(isRefused: true, isAskedFor: false, hasTitle: true, hasPlayer: false), EngineRest.skipsAsking(isRefused: false, isAskedFor: false, hasTitle: true, hasPlayer: true)].map { "\($0)" },
+             ["false", "false", "false", "false"]),
             ("refusals: its other answers", said([embed(100, refused: true), embed(5, refused: true), embed(153, refused: false), embed(nil, refused: true)]),
              ["unavailable", "refusedForNow", "refused", "unreachable"]),
         ]

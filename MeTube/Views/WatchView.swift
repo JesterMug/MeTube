@@ -418,6 +418,7 @@ final class WatchModel {
     /// Try Again after it couldn't play: from the start, on every route.
     func prepareRetry() {
         problem = nil
+        asksAnyway = true
         failedRoutes = []
         recovery.startOver()
         #if os(tvOS)
@@ -577,6 +578,8 @@ final class WatchModel {
     /// YouTube is turning this connection away for now (the bot check), rather than keeping this video to itself.
     var isRefusedForNow: Bool { wasRefused || details?.skippedRoutes.contains(where: EngineTrouble.isRefusal) == true }
     private var wasRefused = false
+    /// Try Again: YouTube is asked whatever it said a moment ago.
+    @ObservationIgnored private var asksAnyway = false
 
     private func fetchDetails() async throws -> VideoDetails {
         wasRefused = false
@@ -630,6 +633,12 @@ final class WatchModel {
                 print("[downloads] playing offline copy at \(package.lastPathComponent)")
                 #endif
             } else {
+                // (What was fetched before the refusal still plays: see `NextVideo`.)
+                if EngineRest.skipsAsking(isRefused: EngineRest.shared.isRefused(), isAskedFor: asksAnyway || Self.forcedRoute != nil,
+                                          hasTitle: !summary.title.isEmpty, hasPlayer: NextVideo.embeds), !NextVideo.shared.has(summary.id) {
+                    Log.playback.notice("YouTube refused a moment ago: \(self.summary.id) goes straight to its own player")
+                    throw RefusedForNow()
+                }
                 details = try await fetchDetails()
             }
             #else
@@ -659,11 +668,11 @@ final class WatchModel {
         } catch {
             // Left, or another video chosen, before it had loaded: there's nothing to say or play.
             guard !Task.isCancelled else { return }
-            wasRefused = EngineTrouble.isRefusal(error.localizedDescription)
+            wasRefused = error is RefusedForNow || EngineTrouble.isRefusal(error.localizedDescription)
             #if !os(tvOS)
             // Refused (the bot check, a video YouTube won't serve to other players): YouTube's own
             // player is tried before giving up. Offline it fails too, and says so.
-            let problem = PlaybackProblem(error, afterStreamFailure: !failedRoutes.isEmpty)
+            let problem = error is RefusedForNow ? .refusedForNow : PlaybackProblem(error, afterStreamFailure: !failedRoutes.isEmpty)
             if problem.triesYouTubePlayer, !isOffline {
                 startEmbedded(context: context, autoplay: autoplay)
                 PlayQueue.shared.started(summary.id)
@@ -803,7 +812,7 @@ struct WatchView: View {
                     .actionButtonStyle()
                     .tint(.white)
                     if let channelId = model.channelId {
-                        SubscribeButton(channelId: channelId, name: model.author, avatarURL: model.channelAvatar)
+                        SubscribeButton(channelId: channelId, name: model.author, avatarURL: model.channelAvatar, isPlain: true)
                     }
                 }
                 .lineLimit(1)
@@ -998,6 +1007,18 @@ struct WatchView: View {
     @State private var model: WatchModel
     @State private var showUpNext = false
     @State private var counted = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// The lists are beside the video, in view with it.
+    @State private var hasPanelBeside = false
+    /// Bumped to bring the lists into view where they're further down the page.
+    @State private var listsAsked = 0
+    private static let listsId = "lists"
+    /// The video's comments, for the line under it and the list.
+    @State private var comments: CommentsFeed?
+    /// The page is scrolled down: something is under the toolbar.
+    @State private var isScrolled = false
+    /// The list in the panel beside the video.
+    @State private var tab = WatchTab.next
     /// The page's own sizes, grown and shrunk with the reader's text size.
     @ScaledMetric(relativeTo: .title2) private var titleScale: CGFloat = 1
     @ScaledMetric(relativeTo: .subheadline) private var detailScale: CGFloat = 1
@@ -1103,6 +1124,8 @@ struct WatchView: View {
         // The title is large right under the video; the toolbar keeps just its buttons.
         .toolbar(removing: .title)
         .toolbar(appState.playerFullScreen && isOnScreen ? .hidden : .automatic, for: .windowToolbar)
+        // (With no title in it, this keeps the window's search at the far end.)
+        .toolbar { ToolbarSpacer(.flexible) }
         // (The green button or ⌃⌘F makes just the window full screen, page and all; only the player's
         // own button fills it with the video.)
         // It can't play here (or only in YouTube's player): back to the page, which says why.
@@ -1116,25 +1139,6 @@ struct WatchView: View {
             guard appState.playerFullScreen else { return }
             withAnimation(.soft) { appState.playerFullScreen = false }
         }
-        .toolbar {
-            // With no title in the toolbar, keep the actions at the trailing edge (Back stays leading).
-            ToolbarSpacer(.flexible)
-            ToolbarItemGroup(placement: .primaryAction) {
-                // (Symbols, with their names on pointing at them: the search field needs the room.)
-                Group {
-                    Menu { SaveMenuItems(video: model.shareSummary) } label: { Label("Save", systemImage: "bookmark") }
-                        .help("Save")
-                    DownloadButton(video: model.shareSummary, details: model.details)
-                    SharePlayButton(video: model.shareSummary)
-                        .help("SharePlay")
-                    ShareLink(item: model.summary.watchURL) { Label("Share", systemImage: "square.and.arrow.up") }
-                        .simultaneousGesture(TapGesture().onEnded { TasteSignals.note(.shared, videoId: model.summary.id, text: model.title) })
-                        .help("Share")
-                }
-                .labelStyle(.iconOnly)
-            }
-        }
-        .labelStyle(.titleAndIcon)
         #endif
         // Player keys also work while focus is elsewhere on the page (but not while typing).
         .onKeyPress(phases: .all) { press in
@@ -1395,7 +1399,7 @@ struct WatchView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 28) {
                         infoColumn
-                        relatedColumn.padding(.horizontal, Layout.pagePadding)
+                        lists(own: false).padding(.horizontal, Layout.pagePadding)
                     }
                     .padding(.top, 16)
                     .padding(.bottom, 32)
@@ -1425,24 +1429,47 @@ struct WatchView: View {
     /// which with the sidebar open took a very wide window, so it was usually down below.
     private var regularPage: some View {
         GeometryReader { geo in
-            let room = geo.size.width - 2 * Layout.pagePadding - 40
+            let room = geo.size.width - 2 * Self.margin - Self.gap
             let sideWidth = min(380, max(300, room * 0.3))
+            let top = Self.top
             let wide = !isTheatre && (room - sideWidth >= 560 || isShort(geo.size, room: room - sideWidth))
+            // Beside something: a column with a scroll of its own.
+            let columns = wide || (isTheatre && geo.size.width - 2 * Layout.pagePadding - 40 - 360 >= 560)
+            ScrollViewReader { reader in
             ScrollView {
                 WatchPageLayout(shape: isTheatre ? .theatre(height: geo.size.height - 40) : wide ? .beside(width: sideWidth) : .below) {
                     player
+                        #if os(macOS)
+                        .opacity(VideoFlight.current?.hides(model.summary.id) == true ? 0 : 1)
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { if isInFront { VideoFlight.current?.stage = $0 } }
+                        #endif
                     VStack(alignment: .leading, spacing: 0) { infoColumn }.frame(maxWidth: .infinity, alignment: .leading)
-                    VStack(spacing: 0) { relatedColumn }
+                    // (Always one of the three, with nothing in it for a video that's gone.)
+                    VStack(spacing: 0) { panel(height: columns ? max(320, geo.size.height - Self.top) : nil) }
+                        .id(Self.listsId)
+                        // Beside the video it stays where it is as the page scrolls.
+                        .visualEffect { content, place in
+                            content.offset(y: wide ? max(0, -place.frame(in: .scrollView(axis: .vertical)).minY + top) : 0)
+                        }
                         #if os(macOS)
                         .opacity(sidebarPanel?.settling == true ? 0 : 1)
                         #endif
                 }
+                .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView(axis: .vertical)).minY < -4 } action: { isScrolled = $0 }
                 .padding(isTheatre ? EdgeInsets(top: 16, leading: 0, bottom: 16, trailing: 0)
-                                   : EdgeInsets(top: Layout.pagePadding, leading: Layout.pagePadding,
-                                                bottom: Layout.pagePadding, trailing: Layout.pagePadding))
+                                   : EdgeInsets(top: Self.top, leading: Self.margin, bottom: Self.margin, trailing: Self.margin))
+            }
+            // (Nothing's under the toolbar until the page scrolls, so nothing is drawn behind it.)
+            .scrollEdgeEffectHidden(!isScrolled, for: .top)
+            .onChange(of: wide, initial: true) { _, wide in hasPanelBeside = wide }
+            // A list asked for from the player or the page, somewhere below: brought into view.
+            .onChange(of: listsAsked) { if !wide { withAnimation(.soft) { reader.scrollTo(Self.listsId, anchor: .top) } } }
             }
         }
     }
+
+    /// The page's measures: round the video, and between it and the panel.
+    private static let margin: CGFloat = 36, gap: CGFloat = 32, top: CGFloat = 14
 
     /// A short, wide window (iPhone Duo open): the video across the top would leave little room for
     /// anything else, so Up Next goes beside a smaller one.
@@ -1547,12 +1574,12 @@ struct WatchView: View {
                         // Opened from a link, the page knows only the video's ID until its details
                         // arrive: the title's and channel's places are kept, so nothing below moves.
                         Text(verbatim: "A video's title, while it loads\nover two lines")
-                            .font(.system(size: (isCompact ? 21 : 24) * titleScale, weight: .bold))
+                            .font(.system(size: (isCompact ? 23 : 27) * titleScale, weight: .bold)).tracking(-0.5)
                             .redacted(reason: .placeholder)
                             .accessibilityHidden(true)
                     } else {
                         Text(model.title)
-                            .font(.system(size: (isCompact ? 21 : 24) * titleScale, weight: .bold))
+                            .font(.system(size: (isCompact ? 23 : 27) * titleScale, weight: .bold)).tracking(-0.5)
                             .selectableText()
                     }
                     #if os(iOS)
@@ -1569,18 +1596,12 @@ struct WatchView: View {
                 }
                 if model.channelId == nil, isLoadingDetails {
                     channelPlaceholder
-                } else {
+                } else if isCompact {
                     channelRow
+                } else {
+                    wideChannelRow
                 }
-                #if os(iOS)
-                actionPills
-                #else
-                if model.embedded == nil { shortcutHints }
-                #endif
-                if let playback = model.playback { ChaptersRow(session: playback) }
-                if !isCompact {
-                    DescriptionBox(stats: model.stats, text: description)
-                }
+                if isCompact { actions(fills: true) } else { QuietDescription(stats: model.stats, text: description).id(model.summary.id) }
                 #if !os(tvOS)
                 // Under the description: it arrives a moment after the page, and what's being read
                 // above it mustn't move.
@@ -1588,13 +1609,12 @@ struct WatchView: View {
                     AppleMusicRow(song: song).transition(.opacity)
                 }
                 #endif
-                // Live streams have live chat instead of comments; a private or removed video has none to show.
-                if model.details?.isLive == true || isGone {
-                    EmptyView()
-                } else if isCompact {
-                    CommentsPreview(videoId: model.summary.id).id(model.summary.id)
-                } else {
-                    CommentsSection(videoId: model.summary.id).id(model.summary.id)
+                // (A live stream has a chat instead, and a private or removed video has none.)
+                if !isCompact, model.details?.isLive != true, !isGone {
+                    CommentLine(videoId: model.summary.id, feed: $comments) {
+                        withAnimation(.click) { tab = .comments }
+                        listsAsked += 1
+                    }
                 }
             }
             .frame(maxWidth: Layout.readableWidth + 200, alignment: .leading)
@@ -1722,11 +1742,11 @@ struct WatchView: View {
                 // (Back and Forward are the window's own, in its toolbar: they step through the same videos.
                 // In full screen there's no toolbar, so the player has them there.)
                 GlassPlayer(session: playback, channelName: model.author, cornerRadius: isTheatre ? 0 : 26,
-                            isCovered: fillsWindow, isTheatre: isTheatre, onToggleTheatre: { toggleTheatre() }, onToggleFullScreen: { setFullScreen(true) }, onNext: skipToNext)
+                            isCovered: fillsWindow, isTheatre: isTheatre, onToggleTheatre: { toggleTheatre() }, onToggleFullScreen: { setFullScreen(true) }, onNext: skipToNext, onChapters: hasPanelBeside ? showChapters : nil)
                 #else
                 GlassPlayer(session: playback, channelName: model.author, cornerRadius: isCompact ? 0 : 26, isCovered: phoneFullScreen,
                             video: model.shareSummary, onClose: isCompact ? { if let minimizeVideo { minimizeVideo() } else { dismiss() } } : nil,
-                            onToggleFullScreen: { setPhoneFullScreen(true) }, onNext: skipToNext, onBack: goBack, onForward: goForward)
+                            onToggleFullScreen: { setPhoneFullScreen(true) }, onNext: skipToNext, onChapters: hasPanelBeside ? showChapters : nil, onBack: goBack, onForward: goForward)
                 #endif
             } else if let embedded = model.embedded {
                 #if os(iOS)
@@ -1806,33 +1826,43 @@ struct WatchView: View {
 
     @ViewBuilder private var channelRow: some View {
         if let channelId = model.channelId {
-            #if os(macOS)
-            // All on one line when it fits with the channel's name and details in full; otherwise the
-            // channel and Subscribe, then Like and Watch Later under them. Nothing is squeezed.
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 14) {
-                    channelLink(channelId)
-                    Spacer(minLength: 8)
-                    macActions
-                    subscribe(channelId)
-                }
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 14) {
-                        channelLink(channelId)
-                        Spacer(minLength: 0)
-                        subscribe(channelId)
-                    }
-                    macActions
-                }
+            // (At the largest text sizes Subscribe goes underneath: beside it, a name was cut in the middle of a word.)
+            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(spacing: 14))
+            layout {
+                channelLink(channelId).frame(maxWidth: .infinity, alignment: .leading)
+                SubscribeButton(channelId: channelId, name: model.author, avatarURL: model.channelAvatar, isPlain: true)
             }
-            #else
-            HStack(spacing: 14) {
-                channelLink(channelId)
-                Spacer(minLength: 8)
-                SubscribeButton(channelId: channelId, name: model.author, avatarURL: model.channelAvatar)
-            }
-            #endif
         }
+    }
+
+    /// iPad and Mac: the channel, what can be done with the video, and Subscribe, on one line when it fits with the
+    /// channel's name in full. Otherwise the actions go under it. Nothing is squeezed.
+    private var wideChannelRow: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 14) {
+                if let id = model.channelId { channelLink(id) }
+                Spacer(minLength: 8)
+                actions()
+                if let id = model.channelId { subscribe(id) }
+            }
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 14) {
+                    if let id = model.channelId { channelLink(id) }
+                    Spacer(minLength: 0)
+                    if let id = model.channelId { subscribe(id) }
+                }
+                actions()
+            }
+        }
+    }
+
+    private func actions(fills: Bool = false) -> some View {
+        WatchActions(video: model.shareSummary, details: model.details, watchURL: model.summary.watchURL, fills: fills)
+    }
+
+    private func subscribe(_ channelId: String) -> some View {
+        SubscribeButton(channelId: channelId, name: model.author, avatarURL: model.channelAvatar, isPlain: true)
+            .fixedSize()
     }
 
     /// The channel's picture, name and details, opening its page.
@@ -1853,100 +1883,7 @@ struct WatchView: View {
         .buttonStyle(.plain)
     }
 
-    #if os(macOS)
-    private func subscribe(_ channelId: String) -> some View {
-        SubscribeButton(channelId: channelId, name: model.author, avatarURL: model.channelAvatar)
-            .fixedSize()
-            .padding(.leading, 6)
-    }
 
-    /// Like, and Watch Later in the same glass capsule, each on one line at its own size.
-    private var macActions: some View {
-        HStack(spacing: 10) {
-            LikeButton(video: model.shareSummary)
-                .fixedSize()
-            WatchLaterButton(video: model.shareSummary)
-                .buttonStyle(.plain)
-                .font(.system(size: 13.5, weight: .semibold))
-                .lineLimit(1)
-                .fixedSize()
-                .padding(.horizontal, 15)
-                .frame(height: 36)
-                .glassCapsule()
-                .contentShape(.capsule)
-                .help("Save to Watch Later, or take it out again")
-            TastePill(video: model.shareSummary).fixedSize()
-        }
-    }
-    #endif
-
-    #if os(iOS)
-    /// Like and Save as pills, then Share, SharePlay and Download as round buttons, under the channel
-    /// (the iPhone page has no toolbar).
-    private var actionPills: some View {
-        ScrollView(.horizontal) {
-            // One glass container so pressed pills share a lens, but with less blending distance than the
-            // gap between them: they stay separate pills instead of melting together.
-            GlassEffectContainer(spacing: 2) {
-            HStack(spacing: 10) {
-                LikeButton(video: model.shareSummary)
-                SavePill(video: model.shareSummary)
-                ShareLink(item: model.summary.watchURL) { Label("Share", systemImage: "square.and.arrow.up") }
-                    .simultaneousGesture(TapGesture().onEnded { TasteSignals.note(.shared, videoId: model.summary.id, text: model.title) })
-                    .modifier(IconPill())
-                SharePlayButton(video: model.shareSummary).modifier(IconPill())
-                DownloadButton(video: model.shareSummary, details: model.details, pill: true)
-                    .menuStyle(.button).buttonStyle(.plain)
-                TastePill(video: model.shareSummary)
-            }
-            // Room for a pressed pill to grow without being cut off by the scroll view's edges.
-            .padding(.vertical, 8)
-            .padding(.horizontal, Layout.pagePadding)
-            }
-        }
-        .scrollIndicators(.hidden)
-        .shelfScrolling()
-        .padding(.vertical, -8)
-        .padding(.horizontal, -Layout.pagePadding)
-    }
-    #else
-    /// A quiet reminder of the main player keys (all of them: ? or Playback › Keyboard Shortcuts).
-    private var shortcutHints: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) {
-                Text("Shortcuts")
-                hint(["K"], "play")
-                hint(["J", "L"], "10s")
-                hint(["←", "→"], "5s")
-                hint(["F"], "full screen")
-                hint(["<", ">"], "speed")
-                hint(["?"], "all shortcuts")
-            }
-            HStack(spacing: 8) {
-                hint(["K"], "play")
-                hint(["J", "L"], "10s")
-                hint(["F"], "full screen")
-                hint(["?"], "all shortcuts")
-            }
-        }
-        .lineLimit(1)
-        .font(.system(size: 12.5))
-        .foregroundStyle(.muted)
-        .accessibilityElement(children: .combine)
-    }
-
-    private func hint(_ keys: [String], _ action: String) -> some View {
-        HStack(spacing: 3) {
-            ForEach(keys, id: \.self) { key in
-                Text(key).font(.system(size: 11.5, weight: .semibold))
-                    .padding(.horizontal, 7).padding(.vertical, 2)
-                    .background(.primary.opacity(0.1), in: .rect(cornerRadius: Corner.small, style: .continuous))
-                    .foregroundStyle(.primary.opacity(0.85))
-            }
-            Text(action).padding(.leading, 2)
-        }
-    }
-    #endif
 
     /// The player's Next button: whatever would play when this ends (queued, the playlist's next, or
     /// Autoplay's choice). Nil, and so no button, when nothing would.
@@ -1976,13 +1913,106 @@ struct WatchView: View {
     /// Private or removed, with nothing came back for it: Up Next and Comments are left out.
     private var isGone: Bool { model.problem?.isLasting == true && model.extras == nil }
 
-    @ViewBuilder private var relatedColumn: some View {
-        if !isGone { relatedList }
+    // MARK: The panel
+
+    private func showChapters() { withAnimation(.click) { tab = .chapters } }
+
+    private var tabs: [WatchTab] {
+        WatchTab.allCases.filter { item in
+            switch item {
+            case .next: true
+            case .chapters: (model.playback?.chapters.count ?? 0) > 1
+            // (A live stream has a chat instead.)
+            case .comments: model.details?.isLive != true
+            }
+        }
+    }
+    private var shownTab: WatchTab { tabs.contains(tab) ? tab : .next }
+
+    /// Up Next, the chapters and the comments, one at a time beside the video, with a scroll of its own so the
+    /// video stays in view.
+    /// Under the video (`height` nil) it's part of the page.
+    @ViewBuilder private func panel(height: CGFloat?) -> some View {
+        if !isGone { lists(own: height != nil).frame(height: height, alignment: .top) }
+    }
+
+    /// `own`: they scroll by themselves (beside the video), rather than with the page (iPhone).
+    @ViewBuilder private func lists(own: Bool) -> some View {
+        if !isGone {
+            VStack(spacing: 14) {
+                HStack(spacing: 6) {
+                    WatchTabBar(tabs: tabs, tab: Binding(get: { shownTab }, set: { tab = $0 }))
+                    if queue.canUndoUpNext {
+                        Button("Undo") { withAnimation(.soft) { queue.undoUpNextChange() } }
+                            .font(.subheadline.weight(.semibold))
+                            .buttonStyle(.plain)
+                            .padding(.horizontal, 6)
+                            .frame(minHeight: 36)
+                            .contentShape(Rectangle().inset(by: -5))
+                            .fixedSize()
+                            .transition(.opacity)
+                    }
+                    if shownTab == .next { upNextMenu.transition(.scale(scale: 0.8).combined(with: .opacity)) }
+                }
+                if own {
+                    ScrollViewReader { reader in
+                        // (Room at the sides for a row's highlight.)
+                        ScrollView { list(own: true) { reader.scrollTo($0, anchor: .center) }.padding(.bottom, 24).padding(.horizontal, 8) }
+                            .scrollIndicators(.hidden)
+                    }
+                        .padding(.horizontal, -8)
+                        .id("\(shownTab.rawValue)\(model.summary.id)")
+                        // The rows fade out at the foot, where more follow.
+                        .mask {
+                            VStack(spacing: 0) {
+                                Color.black
+                                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 28)
+                            }
+                        }
+                } else {
+                    list(own: false)
+                }
+            }
+            .animation(.soft, value: queue.canUndoUpNext)
+        }
+    }
+
+    private func list(own: Bool, show: ((Double) -> Void)? = nil) -> some View {
+        Group {
+            switch shownTab {
+            case .next: relatedList
+            case .chapters: if let playback = model.playback { ChapterRows(session: playback, show: show) }
+            case .comments: CommentsTab(videoId: model.summary.id, feed: $comments, loadsMoreOnScroll: own || isCompact)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .transition(.opacity)
+    }
+
+    /// Autoplay, and clearing Up Next.
+    private var upNextMenu: some View {
+        Menu {
+            Toggle("Autoplay", systemImage: "play.circle", isOn: Binding(get: { queue.autoplays }, set: { _ in withAnimation(.press) { queue.toggleAutoplay() } }))
+                .toggleStyle(.automatic)
+            if queue.autoplays, !model.upNextList.isEmpty {
+                Button("Clear Up Next", systemImage: "trash", role: .destructive) {
+                    withAnimation(.soft) { queue.clearUpNext(playing: model.summary.id, shown: model.upNextList) }
+                }
+            }
+        } label: {
+            Image(systemName: "ellipsis").frame(width: 34, height: 36).contentShape(Rectangle().inset(by: -5))
+        }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .buttonStyle(.plain)
+        .foregroundStyle(.muted)
+        .fixedSize()
+        .accessibilityLabel("Up Next Options")
+        .help(queue.autoplays ? "Autoplay is on. More for Up Next" : "Autoplay is off. More for Up Next")
     }
 
     private var relatedList: some View {
-        @Bindable var queue = queue
-        return VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 6) {
             if queue.list != nil {
                 PlayingListSection(current: model.summary.id, onPlay: { play($0) })
                     .transition(.move(edge: .top).combined(with: .opacity))
@@ -1990,56 +2020,6 @@ struct WatchView: View {
             if !queue.isEmpty {
                 QueueSection(onPlay: { play($0) })
                     .transition(.move(edge: .top).combined(with: .opacity))
-            }
-            HStack {
-                Text("Up Next").font(.system(size: 19 * titleScale, weight: .semibold)).accessibilityAddTraits(.isHeader)
-                Spacer()
-                if queue.canUndoUpNext {
-                    Button("Undo") { withAnimation(.soft) { queue.undoUpNextChange() } }
-                        .font(.system(size: 13 * titleScale, weight: .semibold))
-                        .buttonStyle(.plain)
-                        .padding(.horizontal, 10)
-                        .frame(minHeight: 30)
-                        // (Drawn small beside the heading, pressed anywhere in 44.)
-                        .contentShape(Rectangle().inset(by: -7))
-                        .transition(.opacity)
-                } else if queue.autoplays, !model.upNextList.isEmpty {
-                    Menu {
-                        Button("Clear Up Next", systemImage: "trash", role: .destructive) {
-                            withAnimation(.soft) { queue.clearUpNext(playing: model.summary.id, shown: model.upNextList) }
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis").frame(width: 34, height: 30).contentShape(Rectangle().inset(by: -7))
-                    }
-                    .menuIndicator(.hidden)
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-                    .fixedSize()
-                    .accessibilityLabel("Up Next Options")
-                    .transition(.opacity)
-                }
-                // A small capsule, red while on: a full-size switch would outweigh the heading.
-                Button { withAnimation(.morph) { queue.toggleAutoplay() } } label: {
-                    Label("Autoplay", systemImage: queue.autoplays ? "play.circle.fill" : "play.circle")
-                        .contentTransition(.symbolEffect(.replace))
-                        .symbolEffect(.bounce, value: queue.autoplays)
-                        .font(.system(size: 13 * titleScale, weight: .semibold))
-                        .foregroundStyle(queue.autoplays ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: 30)
-                        .glassCapsule(tint: queue.autoplays ? Color.accentFill : nil)
-                        .contentShape(Rectangle().inset(by: -7))
-                }
-                .buttonStyle(.plain)
-                .fixedSize()
-                #if os(iOS)
-                .feels(.tick, trigger: queue.autoplays)
-                #endif
-                #if os(macOS)
-                .help(queue.autoplays ? "Autoplay is on: the next video plays when this one ends" : "Autoplay is off")
-                #endif
-                .accessibilityAddTraits(queue.autoplays ? .isSelected : [])
-                .accessibilityHint("Plays the next video when this one ends")
             }
             if !Connection.shared.isConnected, model.upNextList.isEmpty {
                 Text("More videos show here once you're back online.")
@@ -2085,24 +2065,7 @@ struct DescriptionBox: View {
                 #if !os(tvOS)
                 // The video's hashtags up front: each searches for itself.
                 let tags = RichText.hashtags(in: text)
-                if !tags.isEmpty {
-                    ScrollView(.horizontal) {
-                        HStack(spacing: 8) {
-                            ForEach(tags, id: \.self) { tag in
-                                Button { DeepLinkRouter.shared.open(.search("#\(tag)")) } label: {
-                                    Text("#\(tag)")
-                                        .font(.footnote.weight(.semibold))
-                                        .padding(.horizontal, 12).padding(.vertical, 7)
-                                        .background(.tint.opacity(0.14), in: .capsule)
-                                        .foregroundStyle(.tint)
-                                        .contentShape(Rectangle().inset(by: -6))
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
-                    .scrollIndicators(.hidden)
-                }
+                if !tags.isEmpty { HashtagRow(tags: tags) }
                 #endif
                 // Collapsed, blank lines would waste the three-line preview. Links, @channels,
                 // #hashtags and times in it all work (see `RichText`).
@@ -2131,6 +2094,32 @@ struct DescriptionBox: View {
     }
 }
 
+#if !os(tvOS)
+/// A video's hashtags: each searches for itself.
+struct HashtagRow: View {
+    let tags: [String]
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                ForEach(tags, id: \.self) { tag in
+                    Button { DeepLinkRouter.shared.open(.search("#\(tag)")) } label: {
+                        Text("#\(tag)")
+                            .font(.footnote.weight(.semibold))
+                            .padding(.horizontal, 12).padding(.vertical, 7)
+                            .background(.tint.opacity(0.14), in: .capsule)
+                            .foregroundStyle(.tint)
+                            .contentShape(Rectangle().inset(by: -6))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .scrollIndicators(.hidden)
+    }
+}
+#endif
+
 /// Arranging a video in Up Next: taking it out, moving it, or dropping another on its place.
 struct UpNextArrangement {
     var isFirst: Bool
@@ -2152,6 +2141,8 @@ struct RelatedRow: View {
     var arrangement: UpNextArrangement? = nil
     /// iPhone and iPad: play in place on the same page instead of pushing a page.
     var onPlay: ((VideoSummary) -> Void)? = nil
+    /// Its picture's width (a playlist's rows have a page of their own, and a bigger one).
+    var pictureWidth: CGFloat = 132
 
     var body: some View {
         Group {
@@ -2162,7 +2153,6 @@ struct RelatedRow: View {
             } else {
                 NavigationLink(value: Route.video(video)) { row }
                     .buttonStyle(.plain)
-                    .hoverLift()
                     .videoMenu(video) { arrangeItems }
             }
         }
@@ -2187,43 +2177,49 @@ struct RelatedRow: View {
 
     @Environment(\.dynamicTypeSize) private var typeSize
 
+    @State private var hovered = false
+
     private var row: some View {
         let row = ThumbnailRowLayout(typeSize)
+        // (The one that plays next has a button beside it, and less room.)
+        let watched = [video.views, playsNext ? nil : video.published].compactMap { $0 }.joined(separator: " · ")
         return row.layout {
-            VideoThumbnail(video: video, cornerRadius: Corner.card).frame(width: row.isStacked ? nil : 168)
-            VStack(alignment: .leading, spacing: 5) {
-                if playsNext {
-                    HStack(spacing: 6) {
-                        Text("Plays Next")
-                            .font(.caption2.weight(.bold))
-                            .textCase(.uppercase)
-                            .foregroundStyle(.accentWords)
-                        Spacer(minLength: 0)
-                        if let arrangement {
-                            // Not this one: the next in Up Next plays instead.
-                            Button { withAnimation(.soft) { arrangement.remove() } } label: {
-                                Image(systemName: "xmark")
-                                    .font(.caption2.weight(.bold))
-                                    .foregroundStyle(.secondary)
-                                    .frame(width: 24, height: 24)
-                                    .background(.quaternary, in: .circle)
-                                    .contentShape(Rectangle().inset(by: -10))
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("Skip")
-                            .accessibilityHint("Takes this video out of Up Next")
-                            #if os(macOS)
-                            .help("Don't play this next")
-                            #endif
-                        }
-                    }
+            VideoThumbnail(video: video, cornerRadius: Corner.picture, maxPixels: row.isStacked ? VideoThumbnail.fullWidth : pictureWidth < 150 ? 299 : Int(pictureWidth * 3)).frame(width: row.isStacked ? nil : pictureWidth)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(video.displayTitle).font(.subheadline.weight(.semibold)).lineLimit(row.isStacked ? 3 : 2)
+                if let author = video.author { Text(author).font(.caption).foregroundStyle(.muted).lineLimit(1) }
+                // Which one plays when this ends, and how many have watched it.
+                if playsNext || !watched.isEmpty {
+                    let next = Text(playsNext ? "Plays next" : "").fontWeight(.semibold).foregroundStyle(.accentWords)
+                    Text("\(next)\(playsNext && !watched.isEmpty ? " · " : "")\(watched)").font(.caption).foregroundStyle(.muted).lineLimit(1)
                 }
-                Text(video.displayTitle).font(.subheadline.weight(.semibold)).lineLimit(3)
-                Text(video.metadataLine).font(.caption).foregroundStyle(.muted).lineLimit(2)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: row.isStacked ? nil : pictureWidth * 9 / 16, alignment: .leading)
+            if playsNext, let arrangement, !row.isStacked {
+                // Not this one: the next in Up Next plays instead.
+                Button { withAnimation(.soft) { arrangement.remove() } } label: {
+                    Image(systemName: "xmark")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.muted)
+                        .frame(width: 26, height: 26)
+                        .background(.fill.tertiary, in: .circle)
+                        .contentShape(Rectangle().inset(by: -9))
+                }
+                .buttonStyle(.plain)
+                .frame(minHeight: 74)
+                .accessibilityLabel("Skip")
+                .accessibilityHint("Takes this video out of Up Next")
+                #if os(macOS)
+                .help("Don't play this next")
+                #endif
+            }
         }
+        .padding(8)
+        .background(.primary.opacity(hovered ? 0.06 : 0), in: .rect(cornerRadius: Corner.card, style: .continuous))
         .contentShape(Rectangle())
+        .padding(.horizontal, -8)
+        .onHover { hovered = $0 }
+        .animation(.press, value: hovered)
     }
 }
 
@@ -2264,94 +2260,6 @@ struct UpNextVideoID: Codable, Transferable {
     }
 }
 
-#endif
-
-#if os(iOS)
-/// The iPhone watch page's action pills: 38 pt capsules on a quiet fill.
-private struct ActionPill: ViewModifier {
-    func body(content: Content) -> some View {
-        content.pillStyle().buttonStyle(.plain)
-    }
-}
-
-/// A round action button: the symbol alone (its name is still read out by VoiceOver).
-private struct IconPill: ViewModifier {
-    func body(content: Content) -> some View {
-        content.iconPillStyle().buttonStyle(.plain)
-    }
-}
-
-extension View {
-    /// The look of an action pill: 38 pt capsule on a quiet fill. For menus, apply it to the label.
-    func pillStyle() -> some View { modifier(PillLook()) }
-
-    /// A round action button, the same height as the pills beside it: the symbol alone.
-    func iconPillStyle() -> some View { modifier(IconPillLook()) }
-}
-
-/// (Both larger with the text size chosen in Settings, to a point: they sit in one row.)
-private struct PillLook: ViewModifier {
-    @ScaledMetric(relativeTo: .footnote) private var textScale: CGFloat = 1
-    private var scale: CGFloat { max(1, min(textScale, 1.4)) }
-
-    func body(content: Content) -> some View {
-        content
-            .noSquish()
-            .labelStyle(.titleAndIcon)
-            .font(.system(size: 13.5 * scale, weight: .semibold))
-            .foregroundStyle(.primary)
-            .padding(.horizontal, 15)
-            .frame(height: 38 * scale)
-            .glassCapsule()
-            // (Drawn at 38, pressed anywhere in 44, as the round ones beside it.)
-            .contentShape(Rectangle().inset(by: -3))
-    }
-}
-
-private struct IconPillLook: ViewModifier {
-    @ScaledMetric(relativeTo: .footnote) private var textScale: CGFloat = 1
-    private var scale: CGFloat { max(1, min(textScale, 1.4)) }
-
-    func body(content: Content) -> some View {
-        content
-            .labelStyle(.iconOnly)
-            .font(.system(size: 15 * scale, weight: .semibold))
-            .foregroundStyle(.primary)
-            .frame(width: 38 * scale, height: 38 * scale)
-            .glassCapsule()
-            .contentShape(Rectangle().inset(by: -3))
-    }
-}
-#endif
-
-#if os(iOS)
-/// The watch page's Save menu. Fills in (and reads Saved) once the video is in Watch Later, with a light
-/// tap as it changes.
-private struct SavePill: View {
-    let video: VideoSummary
-    @Query private var saved: [PlaylistItem]
-
-    init(video: VideoSummary) {
-        self.video = video
-        let id = video.id, watchLater = Playlist.watchLaterId, profile = Profiles.currentId
-        _saved = Query(filter: #Predicate<PlaylistItem> { $0.playlistId == watchLater && $0.videoId == id && $0.profileId == profile })
-    }
-
-    var body: some View {
-        let isSaved = !saved.isEmpty
-        Menu { SaveMenuItems(video: video) } label: {
-            Label(isSaved ? "Saved" : "Save", systemImage: isSaved ? "bookmark.fill" : "bookmark")
-                .contentTransition(.symbolEffect(.replace))
-                .symbolEffect(.bounce, value: isSaved)
-                .pillStyle()  // the word too: Save, then Saved
-        }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .animation(.press, value: isSaved)
-        .feels(.tap, trigger: isSaved)
-    }
-}
 #endif
 
 /// The watch page's player, details and Up Next, arranged: Up Next beside the video or below it, or
@@ -2402,10 +2310,10 @@ private struct WatchPageLayout: SwiftUI.Layout {
         }
         switch shape {
         case .beside(let side):
-            let main = width - side - 40
+            let main = width - side - 32
             let player = size(views[0], main), info = size(views[1], main), related = size(views[2], side)
             return [CGRect(origin: .zero, size: player), CGRect(origin: CGPoint(x: 0, y: player.height + 18), size: info),
-                    CGRect(origin: CGPoint(x: main + 40, y: 0), size: related)]
+                    CGRect(origin: CGPoint(x: main + 32, y: 0), size: related)]
         case .below:
             let player = size(views[0], width), info = size(views[1], width), related = size(views[2], width)
             let under = player.height + 18 + info.height

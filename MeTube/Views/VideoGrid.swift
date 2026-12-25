@@ -328,6 +328,11 @@ struct VideoThumbnail: View {
                 }
             }
             .clipShape(.rect(cornerRadius: cornerRadius, style: .continuous))
+            #if os(macOS)
+            .flightCard(video.id) {
+                [sharp, given, sure].compactMap { $0 }.lazy.compactMap { ImageCache.shared.cached($0, maxPixels: maxPixels) }.first
+            }
+            #endif
             // Its length, if the list didn't give one: asked for once the card has stayed on screen a
             // moment, so scrolling quickly past a hundred cards asks about none of them.
             .task(id: video.id) {
@@ -478,55 +483,6 @@ struct TVTasteButtons: View {
         said = TasteFeedback.toggle(more: more, video, was: said, appState: appState)
     }
 }
-#else
-/// More and Less Like This for a video being watched, as one quiet capsule.
-struct TastePill: View {
-    let video: VideoSummary
-    @Environment(AppState.self) private var appState
-    @State private var said: Bool?
-
-    var body: some View {
-        if TasteProfile.isEnabled {
-            HStack(spacing: 10) {
-                button(more: true)
-                Rectangle().fill(.primary.opacity(0.2)).frame(width: 1, height: 18)
-                button(more: false)
-            }
-            .task(id: "\(video.id)\(appState.notice ?? "")") { said = TasteFeedback.said(video.id) }
-            #if os(iOS)
-            .pillStyle()
-            .feels(.tick, trigger: said)
-            #elseif os(macOS)
-            .font(.system(size: 13.5, weight: .semibold))
-            .padding(.horizontal, 12)
-            .frame(height: 36)
-            .glassCapsule()
-            .contentShape(.capsule)
-            #endif
-        }
-    }
-
-    private func button(more: Bool) -> some View {
-        Button { said = TasteFeedback.toggle(more: more, video, was: said, appState: appState) } label: {
-            Image(systemName: said == more ? (more ? "plus.circle.fill" : "minus.circle.fill") : (more ? "plus.circle" : "minus.circle"))
-                .contentTransition(.symbolEffect(.replace))
-                #if os(iOS)
-                // (A finger's width and height to press, wider than the symbol drawn.)
-                .frame(minWidth: 22, minHeight: 44)
-                .padding(.horizontal, 9)
-                .contentShape(Rectangle())
-                .padding(.horizontal, -9)
-                #else
-                .frame(minWidth: 22, minHeight: 36)
-                .contentShape(Rectangle())
-                #endif
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(more ? "More Like This" : "Less Like This")
-        .accessibilityAddTraits(said == more ? .isSelected : [])
-        .help(more ? "More Like This" : "Less Like This")
-    }
-}
 #endif
 
 struct VideoContextMenu: View {
@@ -603,6 +559,8 @@ struct SubscribeButton: View {
     let channelId: String
     let name: String
     let avatarURL: String?
+    /// The page's ink rather than the accent (the watch page, where the video leads).
+    private var isPlain = false
 
     @Environment(\.modelContext) private var context
     @Query private var matches: [Subscription]
@@ -612,7 +570,8 @@ struct SubscribeButton: View {
     @State private var notificationsDenied = false
     #endif
 
-    init(channelId: String, name: String, avatarURL: String?) {
+    init(channelId: String, name: String, avatarURL: String?, isPlain: Bool = false) {
+        self.isPlain = isPlain
         self.channelId = channelId
         self.name = name
         self.avatarURL = avatarURL
@@ -660,13 +619,19 @@ struct SubscribeButton: View {
 
     private var subscribeButton: some View {
         Button(action: toggleSubscription) {
-            pill {
-                Image(systemName: "plus")
-                Text("Subscribe")
+            if isPlain {
+                pill { Text("Subscribe") }
+                    .foregroundStyle(.background)
+                    .background(.primary, in: .capsule)
+            } else {
+                pill {
+                    Image(systemName: "plus")
+                    Text("Subscribe")
+                }
+                .foregroundStyle(.white)
+                .glassCapsule(tint: Color.accentFill)
+                .glassEffectID("subscribe", in: glassSpace)
             }
-            .foregroundStyle(.white)
-            .glassCapsule(tint: Color.accentFill)
-            .glassEffectID("subscribe", in: glassSpace)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Subscribe to \(name)")
@@ -722,8 +687,8 @@ struct SubscribeButton: View {
         HStack(spacing: 6) { content() }
             .font(.system(size: 14.5 * pillScale, weight: .semibold))
             .noSquish()
-            .padding(.horizontal, 16)
-            .frame(height: 38 * pillScale)
+            .padding(.horizontal, isPlain ? 20 : 16)
+            .frame(height: (isPlain ? 44 : 38) * pillScale)
             .contentShape(Capsule())
     }
 

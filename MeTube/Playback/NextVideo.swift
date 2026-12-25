@@ -1,5 +1,8 @@
 import Foundation
 
+/// YouTube refused this connection a moment ago, and isn't asked for this video (see `EngineRest.skipsAsking`).
+struct RefusedForNow: Error {}
+
 /// The next video's details, fetched near the end of the one playing so that it starts at once. On
 /// Wi-Fi only, one at a time, and kept a few minutes (its stream links don't last).
 @MainActor
@@ -39,6 +42,9 @@ final class NextVideo {
         loading = nil
         held = nil
     }
+
+    /// Whether this video's details are here, or on their way.
+    func has(_ id: String) -> Bool { loading?.id == id || (held?.id == id && Date.now.timeIntervalSince(held?.at ?? .distantPast) < 300) }
 
     /// What was fetched for this video, if it's still good (once: a refused stream asks afresh).
     func take(_ id: String) async -> VideoDetails? {

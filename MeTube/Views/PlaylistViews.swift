@@ -246,7 +246,7 @@ struct PlaylistView: View {
             if items.isEmpty {
                 ContentUnavailableView {
                     Label(isWatchLater ? "Nothing Saved Yet" : isLiked ? "No Liked Videos" : "Empty Playlist",
-                          systemImage: isWatchLater ? "clock" : isLiked ? "hand.thumbsup" : "list.and.film")
+                          systemImage: isWatchLater ? "clock" : isLiked ? "heart" : "list.and.film")
                 } description: {
                     Text(isWatchLater ? "Save videos from their menu to watch them later."
                          : isLiked ? "Like a video and it's kept here, on all your devices."
@@ -791,7 +791,7 @@ struct PlaylistView: View {
                     .listRowBackground(Color.clear)
             } else {
                 ForEach(shownItems) { item in
-                    RelatedRow(video: item.summary)
+                    RelatedRow(video: item.summary, pictureWidth: 168)
                         .listRowInsets(EdgeInsets(top: 7, leading: Layout.pagePadding, bottom: 7, trailing: Layout.pagePadding))
                         .listRowSeparator(.hidden)
                         .listRowBackground(Color.clear)
@@ -1086,7 +1086,7 @@ struct LibraryView: View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: typeSize.isAccessibilitySize ? max(1, tilesAcross / 2) : tilesAcross), spacing: 12) {
             tile("Watch Later", "clock.fill", .indigo, detail: videoCount(count(Playlist.watchLaterId)),
                  picture: stats[Playlist.watchLaterId]?.newest, route: .playlist(Playlist.watchLaterId))
-            tile("Liked", "hand.thumbsup.fill", .pink, detail: videoCount(count(Playlist.likedId)),
+            tile("Liked", "heart.fill", .pink, detail: videoCount(count(Playlist.likedId)),
                  picture: stats[Playlist.likedId]?.newest, route: .playlist(Playlist.likedId))
             tile("History", "clock.arrow.circlepath", .teal, detail: latestWatched == nil ? "Nothing yet" : "Watched \(relativeDate(latestWatchedAt))",
                  picture: latestWatched, route: .history)
@@ -1243,7 +1243,7 @@ struct LikeMenuItem: View {
     }
 
     var body: some View {
-        Button(matches.isEmpty ? "Like" : "Unlike", systemImage: matches.isEmpty ? "hand.thumbsup" : "hand.thumbsup.slash") {
+        Button(matches.isEmpty ? "Like" : "Unlike", systemImage: matches.isEmpty ? "heart" : "heart.slash") {
             context.toggleLike(video)
         }
     }

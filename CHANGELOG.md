@@ -4,6 +4,8 @@ What each version of KoTube brought, as told in the app's What's New. Fixes and 
 
 ## 0.46.4
 
+- **A new page for watching.** Up Next, chapters and comments are a tap apart, and everything else you can do with a video is in one row. On the Mac the sidebar folds away, and the video travels between its page and the small player.
+- **One button for the screen.** On Mac and iPad, full screen, Picture in Picture and AirPlay are in one place, with theatre on the Mac.
 - **Every page in its own light.** A page takes its colours from the video, playlist or channel on it, in light and dark.
 - **Search from any page.** On the Mac, the search field is on every page. Go to a page, find something in your library or search YouTube. Press ⌘F, or ⌘K to look everywhere.
 - **Go To on iPad.** With a keyboard, ⌘K finds your playlists, channels and videos too.

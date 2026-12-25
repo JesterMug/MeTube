@@ -393,7 +393,7 @@ struct SharedPlaylistView: View {
         #if os(iOS)
         if sizeClass == .compact {
             LazyVStack(alignment: .leading, spacing: 14) {
-                ForEach(shown) { item in RelatedRow(video: item.summary) }
+                ForEach(shown) { item in RelatedRow(video: item.summary, pictureWidth: 168) }
             }
         } else {
             VideoGrid(videos: shown.map(\.summary))

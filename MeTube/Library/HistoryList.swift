@@ -29,11 +29,11 @@ struct HistoryEntry: Identifiable, Equatable, Sendable {
         title = record.title
         author = record.author
         channelId = record.channelId
-        lengthSeconds = record.lengthSeconds
-        position = record.position
+        lengthSeconds = Incoming.length(record.lengthSeconds)
+        position = Incoming.time(record.position)
         self.day = day
         self.at = at
-        self.seconds = seconds
+        self.seconds = Incoming.time(seconds)
         self.isLatest = isLatest
     }
 

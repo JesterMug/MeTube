@@ -1024,10 +1024,7 @@ struct WatchView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     /// The lists are beside the video, in view with it.
     @State private var hasPanelBeside = false
-    /// Bumped to bring the lists into view where they're further down the page.
-    @State private var listsAsked = 0
-    private static let listsId = "lists"
-    /// The video's comments, for the line under it and the list.
+    /// The video's comments, wherever on the page they are.
     @State private var comments: CommentsFeed?
     /// The page is scrolled down: something is under the toolbar.
     @State private var isScrolled = false
@@ -1412,7 +1409,7 @@ struct WatchView: View {
                     .zIndex(1)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 28) {
-                        infoColumn
+                        infoColumn()
                         lists(own: false).padding(.horizontal, Layout.pagePadding)
                     }
                     .padding(.top, 16)
@@ -1449,7 +1446,6 @@ struct WatchView: View {
             let wide = !isTheatre && (room - sideWidth >= 560 || isShort(geo.size, room: room - sideWidth))
             // Beside something: a column with a scroll of its own.
             let columns = wide || (isTheatre && geo.size.width - 2 * Layout.pagePadding - 40 - 360 >= 560)
-            ScrollViewReader { reader in
             ScrollView {
                 WatchPageLayout(shape: isTheatre ? .theatre(height: geo.size.height - 40) : wide ? .beside(width: sideWidth) : .below) {
                     player
@@ -1457,10 +1453,9 @@ struct WatchView: View {
                         .opacity(VideoFlight.current?.hides(model.summary.id) == true ? 0 : 1)
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { if isInFront { VideoFlight.current?.stage = $0 } }
                         #endif
-                    VStack(alignment: .leading, spacing: 0) { infoColumn }.frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 0) { infoColumn(hasComments: columns) }.frame(maxWidth: .infinity, alignment: .leading)
                     // (Always one of the three, with nothing in it for a video that's gone.)
                     VStack(spacing: 0) { panel(height: columns ? max(320, geo.size.height - Self.top) : nil) }
-                        .id(Self.listsId)
                         // Beside the video it stays where it is as the page scrolls.
                         .visualEffect { content, place in
                             content.offset(y: wide ? max(0, -place.frame(in: .scrollView(axis: .vertical)).minY + top) : 0)
@@ -1476,9 +1471,6 @@ struct WatchView: View {
             // (Nothing's under the toolbar until the page scrolls, so nothing is drawn behind it.)
             .scrollEdgeEffectHidden(!isScrolled, for: .top)
             .onChange(of: wide, initial: true) { _, wide in hasPanelBeside = wide }
-            // A list asked for from the player or the page, somewhere below: brought into view.
-            .onChange(of: listsAsked) { if !wide { withAnimation(.soft) { reader.scrollTo(Self.listsId, anchor: .top) } } }
-            }
         }
     }
 
@@ -1580,7 +1572,8 @@ struct WatchView: View {
         #endif
     }
 
-    private var infoColumn: some View {
+    /// `hasComments`: they go under everything else about the video, where Up Next is beside it.
+    private func infoColumn(hasComments: Bool = false) -> some View {
             VStack(alignment: .leading, spacing: 16) {
                 if model.embedded != nil { embeddedNotice }
                 VStack(alignment: .leading, spacing: 5) {
@@ -1627,11 +1620,8 @@ struct WatchView: View {
                 if model.details?.isLive != true, !isGone {
                     if isCompact {
                         CommentsCard(videoId: model.summary.id, feed: $comments).id(model.summary.id)
-                    } else {
-                        CommentLine(videoId: model.summary.id, feed: $comments) {
-                            withAnimation(.click) { tab = .comments }
-                            listsAsked += 1
-                        }
+                    } else if hasComments {
+                        CommentsSection(videoId: model.summary.id, feed: $comments).id(model.summary.id).padding(.top, 10)
                     }
                 }
             }
@@ -1651,9 +1641,12 @@ struct WatchView: View {
                 Text(model.isRefusedForNow
                      ? "Playing in YouTube's player for now. YouTube has had a lot of requests from your connection, so it only plays videos in its own player. This usually passes by itself. Until then, skipping sponsors and choosing the quality aren't available."
                      : "Playing in YouTube's player. YouTube only lets its own player show this video in full, so skipping sponsors and choosing the quality aren't available for it.")
+                    // (All of it, however short the window is.)
+                    .fixedSize(horizontal: false, vertical: true)
                 if SharePlayModel.shared.isWatching(model.summary.id) {
                     Text("SharePlay can't keep this video in step. Press play at the same time as everyone else.")
                         .foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Button { retryIfNotPlayingHere() } label: {
                     Label("Try Again in KoTube's Player", systemImage: "arrow.clockwise")
@@ -1935,21 +1928,21 @@ struct WatchView: View {
 
     private func showChapters() { withAnimation(.click) { tab = .chapters } }
 
-    private var tabs: [WatchTab] {
+    private func tabs(own: Bool) -> [WatchTab] {
         WatchTab.allCases.filter { item in
             switch item {
             case .next: true
             case .chapters: (model.playback?.chapters.count ?? 0) > 1
-            // (A live stream has a chat instead, and iPhone has its comments in a sheet: see `CommentsCard`.)
-            case .comments: model.details?.isLive != true && !isCompact
+            // (A live stream has a chat instead. With the lists beside the video its comments are under it, and iPhone
+            // has them in a sheet: see `CommentsCard`.)
+            case .comments: model.details?.isLive != true && !isCompact && !own
             }
         }
     }
-    private var shownTab: WatchTab { tabs.contains(tab) ? tab : .next }
+    private func shownTab(own: Bool) -> WatchTab { tabs(own: own).contains(tab) ? tab : .next }
 
-    /// Up Next, the chapters and the comments, one at a time beside the video, with a scroll of its own so the
-    /// video stays in view.
-    /// Under the video (`height` nil) it's part of the page.
+    /// Up Next or the chapters beside the video, with a scroll of their own so the video stays in view.
+    /// Under the video (`height` nil), with the comments as well, it's part of the page.
     @ViewBuilder private func panel(height: CGFloat?) -> some View {
         if !isGone { lists(own: height != nil).frame(height: height, alignment: .top) }
     }
@@ -1958,7 +1951,7 @@ struct WatchView: View {
     @ViewBuilder private func lists(own: Bool) -> some View {
         if !isGone {
             VStack(spacing: 14) {
-                listsHeader.barTextSize()
+                listsHeader(own: own).barTextSize()
                 if own {
                     ScrollViewReader { reader in
                         // (Room at the sides for a row's highlight.)
@@ -1966,7 +1959,7 @@ struct WatchView: View {
                             .scrollIndicators(.hidden)
                     }
                         .padding(.horizontal, -8)
-                        .id("\(shownTab.rawValue)\(model.summary.id)")
+                        .id("\(shownTab(own: true).rawValue)\(model.summary.id)")
                         // The rows fade out at the foot, where more follow.
                         .mask {
                             VStack(spacing: 0) {
@@ -1984,10 +1977,10 @@ struct WatchView: View {
 
     private func list(own: Bool, show: ((Double) -> Void)? = nil) -> some View {
         Group {
-            switch shownTab {
+            switch shownTab(own: own) {
             case .next: relatedList
             case .chapters: if let playback = model.playback { ChapterRows(session: playback, show: show) }
-            case .comments: CommentsTab(videoId: model.summary.id, feed: $comments, loadsMoreOnScroll: own)
+            case .comments: CommentsTab(videoId: model.summary.id, feed: $comments)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1995,8 +1988,9 @@ struct WatchView: View {
     }
 
     /// The lists' names, with Autoplay beside them (under them where there isn't the room). With Up Next alone, it's a heading.
-    private var listsHeader: some View {
-        let names = WatchTabBar(tabs: tabs, tab: Binding(get: { shownTab }, set: { tab = $0 }))
+    private func listsHeader(own: Bool) -> some View {
+        let tabs = tabs(own: own), shown = shownTab(own: own)
+        let names = WatchTabBar(tabs: tabs, tab: Binding(get: { shown }, set: { tab = $0 }))
         return Group {
             if tabs.count < 2 {
                 HStack(spacing: 6) {
@@ -2004,7 +1998,7 @@ struct WatchView: View {
                     Spacer(minLength: 8)
                     upNextButtons
                 }
-            } else if shownTab != .next {
+            } else if shown != .next {
                 names
             } else {
                 ViewThatFits(in: .horizontal) {

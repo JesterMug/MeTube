@@ -236,7 +236,7 @@ final class AnimatedImagePlayer {
         } else {
             var request = URLRequest(url: url)
             request.timeoutInterval = 20
-            guard let (fetched, response) = try? await URLSession.shared.data(for: request), (response as? HTTPURLResponse)?.statusCode == 200,
+            guard let (fetched, response) = try? await PrivateNetwork.session.data(for: request), (response as? HTTPURLResponse)?.statusCode == 200,
                   fetched.count <= largest else { return nil }
             kept.setObject(fetched as NSData, forKey: key, cost: fetched.count)
             data = fetched

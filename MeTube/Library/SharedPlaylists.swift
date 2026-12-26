@@ -62,6 +62,19 @@ struct SharedPlaylist: Identifiable, Codable, Hashable, Sendable {
     var zoneID: CKRecordZone.ID { CKRecordZone.ID(zoneName: zoneName, ownerName: ownerName) }
     var videos: [VideoSummary] { items.map(\.summary) }
 
+    /// Without anything in it that can't be right (see `Incoming`).
+    var checked: SharedPlaylist {
+        var list = self
+        list.cover = Incoming.cover(cover)
+        list.items = items.compactMap { item in
+            guard Incoming.isPlainId(item.videoId) else { return nil }
+            var item = item
+            item.lengthSeconds = Incoming.length(item.lengthSeconds)
+            return item
+        }
+        return list
+    }
+
     /// "Shared by you with Sam and Alex", "Shared with you by Sam".
     var sharingLine: String {
         if isOwner { return people.isEmpty ? "Not shared with anyone yet" : "Shared with " + ListFormatter.localizedString(byJoining: people) }
@@ -127,7 +140,7 @@ final class SharedPlaylists {
     var isAvailable: Bool { LibraryStore.hasCloudEntitlement }
 
     private init() {
-        if let data = try? Data(contentsOf: Self.file), let saved = try? JSONDecoder().decode([SharedPlaylist].self, from: data) { lists = saved }
+        if let data = try? Data(contentsOf: Self.file), let saved = try? JSONDecoder().decode([SharedPlaylist].self, from: data) { lists = saved.map(\.checked) }
         readBelonging()
         belongingObserver = NotificationCenter.default.addObserver(forName: NSUbiquitousKeyValueStore.didChangeExternallyNotification,
                                                                    object: NSUbiquitousKeyValueStore.default, queue: .main) { _ in
@@ -340,7 +353,7 @@ final class SharedPlaylists {
         var list = SharedPlaylist(zoneName: zoneID.zoneName, ownerName: zoneID.ownerName, name: root["name"] as? String ?? "Playlist",
                                   isOwner: mine, canEdit: mine || share?.currentUserParticipant?.permission == .readWrite)
         list.about = Self.about(root["about"] as? String)
-        list.cover = (root["cover"] as? CKAsset)?.fileURL.flatMap { try? Data(contentsOf: $0) }
+        list.cover = Self.cover(from: root["cover"] as? CKAsset)
         list.items = records.filter { $0.recordType == RecordType.item }.compactMap(Self.item(from:)).sorted { $0.addedAt > $1.addedAt }
         if let share {
             let me = share.currentUserParticipant?.userIdentity.userRecordID
@@ -355,6 +368,12 @@ final class SharedPlaylists {
     nonisolated static func about(_ text: String?) -> String? {
         guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
         return String(text.prefix(Playlist.longestAbout))
+    }
+
+    /// (Looked at before it's read: one far too large to be a cover isn't brought into memory.)
+    nonisolated private static func cover(from asset: CKAsset?) -> Data? {
+        guard let file = asset?.fileURL, let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= Incoming.largestCover else { return nil }
+        return try? Data(contentsOf: file)
     }
 
     /// A cover as an iCloud file: written to a file of its own first, as CloudKit sends files. Nil when
@@ -372,10 +391,12 @@ final class SharedPlaylists {
 
     private static func item(from record: CKRecord) -> SharedPlaylist.Item? {
         let name = record.recordID.recordName
-        guard name.hasPrefix(itemPrefix) else { return nil }
-        return SharedPlaylist.Item(videoId: String(name.dropFirst(itemPrefix.count)), title: record["title"] as? String ?? "",
+        // (Written by whoever it's shared with, and not always by this app.)
+        let videoId = String(name.dropFirst(itemPrefix.count))
+        guard name.hasPrefix(itemPrefix), Incoming.isPlainId(videoId) else { return nil }
+        return SharedPlaylist.Item(videoId: videoId, title: record["title"] as? String ?? "",
                                    author: record["author"] as? String, channelId: record["channelId"] as? String,
-                                   lengthSeconds: (record["lengthSeconds"] as? Int64).map(Int.init),
+                                   lengthSeconds: Incoming.length((record["lengthSeconds"] as? Int64).map(Int.init)),
                                    addedAt: record["addedAt"] as? Date ?? record.creationDate ?? .now)
     }
 
@@ -700,7 +721,7 @@ final class SharedPlaylists {
     nonisolated(unsafe) static var fileOverride: URL?
     /// The ones this device last knew, as saved: for a backup, read from any thread.
     nonisolated static func savedCopy() -> [SharedPlaylist] {
-        (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([SharedPlaylist].self, from: $0) } ?? []
+        (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([SharedPlaylist].self, from: $0) }?.map(\.checked) ?? []
     }
 
     nonisolated private static var file: URL {

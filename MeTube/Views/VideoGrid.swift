@@ -619,13 +619,13 @@ struct UnsubscribeButton: View {
 
     var body: some View {
         Button("Unsubscribe", systemImage: "person.badge.minus", role: .destructive) {
-            guard context.subscription(for: channelId) != nil else { return }
+            guard let before = context.subscription(for: channelId) else { return }
             // (Copies: by the time of an Undo the subscription itself is gone.)
-            let (context, id, name, avatar) = (context, channelId, name, avatarURL)
+            let (context, id, name, avatar, since, origin) = (context, channelId, name, avatarURL, before.subscribedAt, before.origin)
             withAnimation(.soft) { context.toggleSubscription(channelId: id, name: name, avatarURL: avatar) }
             appState.announce("Unsubscribed from \(name)") {
-                guard context.subscription(for: id) == nil else { return }
-                withAnimation(.soft) { context.toggleSubscription(channelId: id, name: name, avatarURL: avatar) }
+                // (As it was followed before, not as a channel found today.)
+                withAnimation(.soft) { LibraryActions.followAgain(channelId: id, name: name, avatarURL: avatar, since: since, origin: origin, in: context) }
             }
         }
     }

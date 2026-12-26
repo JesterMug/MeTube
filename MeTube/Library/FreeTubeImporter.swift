@@ -83,9 +83,9 @@ enum FreeTubeImporter {
         }
 
         for entry in history {
-            guard let id = entry["videoId"] as? String else { continue }
-            let watched = (entry["timeWatched"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) } ?? .now
-            let position = entry["watchProgress"] as? Double ?? 0
+            guard let id = entry["videoId"] as? String, Incoming.isPlainId(id) else { continue }
+            let watched = date(entry["timeWatched"]) ?? .now
+            let position = Incoming.time(entry["watchProgress"] as? Double ?? 0)
             // The watch log (for the yearly recap): FreeTube keeps one viewing per video.
             if WatchLog.isEnabled, entry["timeWatched"] != nil {
                 let sessionId = WatchLog.importedId("freetube", videoId: id, at: watched, profile: profile)
@@ -93,7 +93,7 @@ enum FreeTubeImporter {
                     context.insert(WatchSession(sessionId: sessionId, videoId: id, title: entry["title"] as? String ?? "",
                                                 channelId: entry["authorId"] as? String, channelName: entry["author"] as? String,
                                                 startedAt: watched, seconds: position,
-                                                lengthSeconds: (entry["lengthSeconds"] as? Double).map(Int.init),
+                                                lengthSeconds: Incoming.length(entry["lengthSeconds"] as? Double),
                                                 source: "freetube"))
                 }
             }
@@ -110,7 +110,7 @@ enum FreeTubeImporter {
                 title: entry["title"] as? String ?? "",
                 author: entry["author"] as? String,
                 channelId: entry["authorId"] as? String,
-                lengthSeconds: (entry["lengthSeconds"] as? Double).map(Int.init) ?? entry["lengthSeconds"] as? Int,
+                lengthSeconds: Incoming.length(entry["lengthSeconds"] as? Double),
                 position: position,
                 lastWatched: watched
             )
@@ -138,7 +138,7 @@ enum FreeTubeImporter {
             } else if let existing = context.playlist("freetube:\(sourceId)") {
                 playlist = existing
             } else {
-                let created = (doc["createdAt"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) } ?? .now
+                let created = date(doc["createdAt"]) ?? .now
                 playlist = Playlist(playlistId: "freetube:\(sourceId)", name: doc["playlistName"] as? String ?? "Playlist",
                                     details: (doc["description"] as? String).flatMap { $0.isEmpty ? nil : $0 }, createdAt: created)
                 context.insert(playlist)
@@ -147,17 +147,22 @@ enum FreeTubeImporter {
             var existing = Set(context.items(in: playlist.playlistId).map(\.videoId))
             for video in videos {
                 // (Once each: FreeTube lets a playlist hold the same video twice.)
-                guard let id = video["videoId"] as? String, existing.insert(id).inserted else { continue }
+                guard let id = video["videoId"] as? String, Incoming.isPlainId(id), existing.insert(id).inserted else { continue }
                 let summary = VideoSummary(id: id, title: video["title"] as? String ?? "", author: video["author"] as? String,
                                            channelId: video["authorId"] as? String, duration: nil, thumbnail: nil, views: nil, published: nil)
-                let length = (video["lengthSeconds"] as? Double).map(Int.init) ?? video["lengthSeconds"] as? Int
-                let added = (video["timeAdded"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) } ?? .now
+                let length = Incoming.length(video["lengthSeconds"] as? Double)
+                let added = date(video["timeAdded"]) ?? .now
                 let item = PlaylistItem(playlistId: playlist.playlistId, video: summary, lengthSeconds: length, addedAt: added)
                 item.origin = ImportOrigin.freeTube
                 context.insert(item)
                 result.playlistVideosAdded += 1
             }
         }
+    }
+
+    /// A time in FreeTube's milliseconds, where it's one that could be.
+    private static func date(_ value: Any?) -> Date? {
+        (value as? Double).flatMap { (0...4_102_444_800_000).contains($0) ? Date(timeIntervalSince1970: $0 / 1000) : nil }
     }
 
     /// Reads an NeDB file and returns its live documents.

@@ -1508,6 +1508,29 @@ extension EngineCheck {
                 let dialLengths = (0..<60).map { ($0 * 397) % 5_400 + 40 }, table = TimeFit.Table(dialLengths, upTo: DialStep.most)
                 expect("dial: each step looked up is what working it out alone gives",
                        stride(from: 5, through: 120, by: 5).allSatisfy { table.fitting($0) == TimeFit.fitting(dialLengths, minutes: $0) }, true)
+                // What's finished meanwhile isn't offered any more, by the next turn or where the dial points now.
+                let evening = LaterFit()
+                evening.load([.init(id: "long", title: "", seconds: 1_200), .init(id: "short", title: "", seconds: 600)], progress: [:])
+                evening.turn(to: 20)
+                let offered = evening.fitting ?? []
+                evening.watched(["short": 0.5])
+                let halfway = evening.fitting ?? []
+                evening.watched(["long": 1, "short": 0.5])
+                expect("dial: finished while it's set, a video isn't offered again", [offered, halfway, evening.fitting ?? [], evening.settled ?? []], [Set(["long"]), ["long"], ["short"], ["short"]])
+                // What comes from outside: an ID can't lead out of its folder, and a length or a time can be added up.
+                let strays = ["../../MeTube", "..", ".", "", "a/b", "/etc", "é", String(repeating: "a", count: 65)]
+                expect("from outside: only plain IDs, and any other keeps to a folder of its own",
+                       [strays.allSatisfy { !Incoming.isPlainId($0) }, ["dQw4w9WgXcQ", "-_aZ09-_aZ0"].allSatisfy { Incoming.isPlainId($0) && Incoming.fileName(for: $0) == $0 },
+                        Set(strays.map(Incoming.fileName)).count == strays.count && strays.allSatisfy { Incoming.isPlainId(Incoming.fileName(for: $0)) },
+                        strays.allSatisfy { DownloadManager.sideFolder(for: $0).standardizedFileURL.deletingLastPathComponent().lastPathComponent == "Downloads" }], [true, true, true, true])
+                expect("from outside: lengths and times within reason",
+                       ["\(Incoming.length(Int.max) as Int?)", "\(Incoming.length(-1) as Int?)", "\(Incoming.length(1e30) as Int?)", "\(Incoming.length(90.0) as Int?)", "\(Incoming.time(1e30))", "\(Incoming.time(.nan))", "\([Int.max, Int.max, 60].totalLength)"],
+                       ["nil", "nil", "nil", "Optional(90)", "604800.0", "0.0", "1209660"])
+                var shared = SharedPlaylist(zoneName: "z", ownerName: "o", name: "n", isOwner: false, canEdit: true)
+                shared.items = ["../../MeTube", "dQw4w9WgXcQ"].map { SharedPlaylist.Item(videoId: $0, title: "", author: nil, channelId: nil, lengthSeconds: Int.max, addedAt: .now) }
+                shared.cover = Data(count: Incoming.largestCover + 1)
+                expect("shared playlist: what can't be right is left out", [shared.checked.items.map(\.videoId), shared.checked.items.map { "\($0.lengthSeconds as Int?)" }, ["\(shared.checked.cover == nil)"]],
+                       [["dQw4w9WgXcQ"], ["nil"], ["true"]])
                 #if !os(tvOS)
                 expect("channel: taken down is told from out of reach",
                        ["This account has been terminated for violating YouTube or Google's Terms of Service.", "This channel does not exist.", "The Internet connection appears to be offline.", "Request failed with status code 429"].map(LostChannelActions.isGone),
@@ -1978,6 +2001,18 @@ extension EngineCheck {
                 }
                 let (again, _) = try await restoring.restore(data)
                 expect("restoring again adds nothing", again.added.map(\.count).reduce(0, +), 0)
+                // One made by someone else, with an ID that's a way out of its folder and times no video has.
+                if var file = try JSONSerialization.jsonObject(with: data) as? [String: Any], var sections = file["library"] as? [String: Any] {
+                    let when = LibraryBackup.text(of: .now)
+                    sections["playlistItems"] = ["../../MeTube", "badcheck001"].map { ["playlistId": "bad", "videoId": $0, "title": "", "lengthSeconds": Int.max, "addedAt": when, "profileId": ""] as [String: Any] }
+                    sections["watchTime"] = ["..", "badcheck001"].map { ["sessionId": "bad-\($0)", "profileId": "", "videoId": $0, "title": "", "startedAt": when, "seconds": 1e30, "skippedSeconds": 1e30, "lengthSeconds": 600, "source": "app"] as [String: Any] }
+                    file["library"] = sections
+                    let other = try ModelContainer(for: LibraryStore.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+                    _ = try await LibraryMaintenance(modelContainer: other).restore(try JSONSerialization.data(withJSONObject: file))
+                    let kept = try other.mainContext.fetch(FetchDescriptor<PlaylistItem>()), sat = try other.mainContext.fetch(FetchDescriptor<WatchSession>())
+                    expect("a backup's strange IDs, lengths and times aren't taken as they come",
+                           [kept.map(\.videoId).joined(), "\(kept.first?.lengthSeconds as Int?)", sat.map(\.videoId).joined(), "\(sat.first?.seconds ?? 0)"], ["badcheck001", "nil", "badcheck001", "604800.0"])
+                }
                 // What's learned: kept beside the library, in a profile of its own here.
                 let learner = "backup-check-\(UUID().uuidString)"
                 let noteId = "backupcheck\(Int.random(in: 1000...9999))"
@@ -2250,8 +2285,11 @@ extension EngineCheck {
                 linedQueue.opening("B")
                 linedQueue.playNext(dragged[3])
                 let whileListed = linedQueue.lined(after: "B").map(\.id).joined()
+                // (Taken out of the playlist while it plays: the rest of it still follows.)
+                linedQueue.follow(playlistId: "p", name: "Mix", videos: dragged.filter { $0.id != "B" })
+                let withoutIt = linedQueue.lined(after: "B").map(\.id).joined()
                 linedQueue.reset()
-                expect("lined up: what's queued, then the rest of the playlist, each once", [whileListed, "\(linedQueue.lined(after: "B").count)"], ["DC", "0"])
+                expect("lined up: what's queued, then the rest of the playlist, each once", [whileListed, withoutIt, "\(linedQueue.lined(after: "B").count)"], ["DC", "DC", "0"])
 
                 // Back on a video's page goes through the videos played on that page, not ones from before it.
                 let sitting = NowPlaying()

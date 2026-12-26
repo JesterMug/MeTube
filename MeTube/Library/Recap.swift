@@ -1160,7 +1160,7 @@ extension LibraryMaintenance {
         let backlog = (try? modelContext.fetch(FetchDescriptor<PlaylistItem>(
             predicate: #Predicate { $0.profileId == profile && $0.playlistId == later }))) ?? []
         let channels = followed.map { RecapChannel(id: $0.channelId, name: $0.name, avatarURL: $0.avatarURL ?? avatars[$0.channelId], seconds: 0, videos: 0) }
-        return (channels, addedHere(to: liked), addedHere(to: later), backlog.count, backlog.compactMap(\.lengthSeconds).reduce(0, +))
+        return (channels, addedHere(to: liked), addedHere(to: later), backlog.count, backlog.compactMap(\.lengthSeconds).totalLength)
     }
 
     /// Leaves out subscriptions that arrived in a batch (five or more within a couple of seconds of each
@@ -1199,7 +1199,7 @@ extension LibraryMaintenance {
     /// Typical length of what you watched, in seconds (only videos whose length is known).
     private static func averageLength(of videos: [VideoTally]) -> Double {
         let lengths = videos.compactMap(\.length).filter { $0 > 0 }
-        return lengths.isEmpty ? 0 : Double(lengths.reduce(0, +)) / Double(lengths.count)
+        return lengths.isEmpty ? 0 : Double(lengths.totalLength) / Double(lengths.count)
     }
 }
 

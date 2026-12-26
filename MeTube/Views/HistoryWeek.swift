@@ -158,7 +158,8 @@ private struct WeekBars: View {
                 let height = isEmpty ? 4 : max(9, room * CGFloat((isTimed ? each.seconds : Double(each.count)) / most))
                 Button { withAnimation(.click) { day = each.date } } label: {
                     VStack(spacing: 7) {
-                        Text(isTimed ? Self.short(each.seconds) : "\(each.count)")
+                        // (A day brought in from elsewhere has no times.)
+                        Text(isTimed && each.seconds >= 1 ? Self.short(each.seconds) : "\(each.count)")
                             .font(.caption.weight(.semibold).monospacedDigit())
                             .fixedSize()
                             .opacity(isChosen && !isEmpty ? 1 : 0)

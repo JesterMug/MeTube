@@ -451,7 +451,7 @@ extension LibraryMaintenance {
             if entry.newest == nil { entry.newest = item.summary }
             if entry.covers.count < 4 { entry.covers.append(item.summary) }
             entry.count += 1
-            entry.seconds += item.lengthSeconds ?? 0
+            entry.seconds += Incoming.length(item.lengthSeconds) ?? 0
             if item.lengthSeconds == nil, !lengthless.contains(item.videoId) { entry.unknownLengths += 1 }
             stats[item.playlistId] = entry
         }

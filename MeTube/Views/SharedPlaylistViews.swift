@@ -331,7 +331,7 @@ struct SharedPlaylistView: View {
     #endif
 
     private func summary(_ list: SharedPlaylist) -> String {
-        let total = list.items.compactMap(\.lengthSeconds).reduce(0, +)
+        let total = list.items.compactMap(\.lengthSeconds).totalLength
         let count = videoCount(list.items.count)
         guard total > 0 else { return count }
         return count + " · " + Self.length(total)

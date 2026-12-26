@@ -521,7 +521,7 @@ final class DownloadManager: NSObject {
 
     private static var indexURL: URL { folder.appending(path: "index.json") }
 
-    nonisolated static func sideFolder(for id: String) -> URL { folder.appending(path: id, directoryHint: .isDirectory) }
+    nonisolated static func sideFolder(for id: String) -> URL { folder.appending(path: Incoming.fileName(for: id), directoryHint: .isDirectory) }
 
     #if DEBUG
     /// `--demo-downloads`: finished sample videos and songs to look at, in memory only (nothing is
@@ -647,7 +647,7 @@ final class DownloadManager: NSObject {
         let safeName = String(track.name.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) ? Character($0) : "_" })
         let name = "\(track.language)-\(track.isAuto ? "auto" : "manual")-\(safeName)"
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return base.appending(path: "MeTube/Downloads/\(videoId)/\(name).json")
+        return base.appending(path: "MeTube/Downloads/\(Incoming.fileName(for: videoId))/\(name).json")
     }
 
     /// The saved thumbnail, for the Downloads page when offline.

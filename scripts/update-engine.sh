@@ -55,7 +55,7 @@ ENGINE_FILES=(engine/package.json engine/package-lock.json MeTube/Resources/engi
 restore_engine() {
   step "Restoring the last working engine"
   git -C "$ROOT" checkout -- "${ENGINE_FILES[@]}"
-  (cd "$ENGINE" && npm ci --silent >/dev/null 2>&1)
+  (cd "$ENGINE" && npm ci --ignore-scripts --silent >/dev/null 2>&1)
 }
 fail() {  # message
   echo "✗ $1"
@@ -90,7 +90,7 @@ fi
 
 # ---------- update ----------
 step "Installing youtubei.js@$LATEST"
-(cd "$ENGINE" && npm install --silent "youtubei.js@$LATEST") || { restore_engine; fail "Couldn't install youtubei.js $LATEST"; }
+(cd "$ENGINE" && npm install --ignore-scripts --silent "youtubei.js@$LATEST") || { restore_engine; fail "Couldn't install youtubei.js $LATEST"; }
 
 step "Building engine.js"
 (cd "$ENGINE" && npm run -s build) || { restore_engine; fail "youtubei.js $LATEST didn't bundle"; }

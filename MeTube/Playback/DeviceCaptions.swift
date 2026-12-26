@@ -363,7 +363,7 @@ enum DeviceCaptions {
     }
 
     private static func file(_ videoId: String) -> URL {
-        URL.cachesDirectory.appending(path: "MeTube/Captions/\(videoId).json")
+        URL.cachesDirectory.appending(path: "MeTube/Captions/\(Incoming.fileName(for: videoId)).json")
     }
 
     private static func save(_ cues: [HLSSource.Cue], for videoId: String) {

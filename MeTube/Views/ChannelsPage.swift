@@ -12,11 +12,7 @@ struct ChannelWall: View {
     @Environment(\.watchProgress) private var progress
     @Query(filter: ChannelGroup.inProfile, sort: \ChannelGroup.name) private var groups: [ChannelGroup]
     @State private var groupId = ""
-    /// The one pointed at.
-    @State private var namedId: String?
-    /// (Looked up, not kept: one unsubscribed from while it's pointed at can't be read.)
-    private var named: Subscription? { namedId.flatMap { id in subscriptions.first { $0.channelId == id } } }
-    @State private var lit: String?
+    @State private var pointed = PointedChannel()
     @State private var editingGroups = false
 
     private var shown: [Subscription] {
@@ -41,8 +37,7 @@ struct ChannelWall: View {
                         #endif
                         .lineLimit(1).fixedSize()
                         .accessibilityAddTraits(.isHeader)
-                    Text(line(shown: shown.count, new: new.count)).font(.subheadline).foregroundStyle(.muted).lineLimit(1).contentTransition(.opacity)
-                        .animation(.press, value: namedId)
+                    ChannelWallLine(pointed: pointed, subscriptions: subscriptions, shown: shown.count, new: new.count)
                 }
                 if query.isEmpty { GroupChips(groups: groups, groupId: $groupId) { editingGroups = true } }
                 if shown.isEmpty {
@@ -55,23 +50,9 @@ struct ChannelWall: View {
             }
             .padding(.horizontal, Layout.sidePadding).padding(.top, 14).padding(.bottom, Layout.pagePadding)
         }
-        .houseLights(.picture(lit ?? new.first?.avatarURL ?? subscriptions.first?.avatarURL))
-        // (Once the pointer rests: passing over a row of them would send the light through every colour.)
-        .task(id: namedId) {
-            try? await Task.sleep(for: .milliseconds(180))
-            guard !Task.isCancelled, let picture = named?.avatarURL else { return }
-            lit = picture
-        }
+        .houseLights(.picture(pointed.lit ?? new.first?.avatarURL ?? subscriptions.first?.avatarURL))
         .sheet(isPresented: $editingGroups) { GroupsEditor(startsNewGroup: groups.isEmpty) }
         .feels(.tick, trigger: groupId)
-    }
-
-    private func line(shown: Int, new: Int) -> String {
-        if let named {
-            guard let video = feed.videos.first(where: { $0.channelId == named.channelId }) else { return "\(named.name), nothing lately" }
-            return [video.displayTitle, video.age].compactMap { $0 }.joined(separator: ", ")
-        }
-        return (shown == 1 ? "1 channel" : "\(shown) channels") + (new > 0 ? ", \(new) with something new" : "")
     }
 
     private func bubbles(_ channels: [Subscription], size: CGFloat, isNew: Bool) -> some View {
@@ -86,12 +67,51 @@ struct ChannelWall: View {
                     .contentShape(.rect)
                 }
                 .buttonStyle(BubbleStyle())
-                .onHover { over in if over { namedId = sub.channelId } else if namedId == sub.channelId { namedId = nil } }
+                .onHover { over in if over { pointed.id = sub.channelId } else if pointed.id == sub.channelId { pointed.id = nil } }
                 .contextMenu { UnsubscribeButton(sub) }
                 .accessibilityLabel(isNew ? "\(sub.name), new videos" : sub.name)
                 .transition(.scale(scale: 0.4).combined(with: .opacity))
             }
         }
+    }
+}
+
+/// The channel under the pointer. (Apart from the wall, which isn't drawn again as the pointer passes over it.)
+@MainActor @Observable
+private final class PointedChannel {
+    var id: String?
+    /// The picture lighting the page.
+    var lit: String?
+}
+
+/// How many channels there are, or what the one pointed at last posted.
+private struct ChannelWallLine: View {
+    let pointed: PointedChannel
+    let subscriptions: [Subscription]
+    let shown: Int
+    let new: Int
+    @Environment(FeedModel.self) private var feed
+
+    /// (Looked up, not kept: one unsubscribed from while it's pointed at can't be read.)
+    private var named: Subscription? { pointed.id.flatMap { id in subscriptions.first { $0.channelId == id } } }
+
+    private var words: String {
+        if let named {
+            guard let video = feed.videos.first(where: { $0.channelId == named.channelId }) else { return "\(named.name), nothing lately" }
+            return [video.displayTitle, video.age].compactMap { $0 }.joined(separator: ", ")
+        }
+        return (shown == 1 ? "1 channel" : "\(shown) channels") + (new > 0 ? ", \(new) with something new" : "")
+    }
+
+    var body: some View {
+        Text(words).font(.subheadline).foregroundStyle(.muted).lineLimit(1).contentTransition(.opacity)
+            .animation(.press, value: pointed.id)
+            // (Once the pointer rests: passing over a row of them would send the light through every colour.)
+            .task(id: pointed.id) {
+                try? await Task.sleep(for: .milliseconds(180))
+                guard !Task.isCancelled, let picture = named?.avatarURL else { return }
+                pointed.lit = picture
+            }
     }
 }
 

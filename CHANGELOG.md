@@ -4,15 +4,15 @@ What each version of KoTube brought, as told in the app's What's New. Fixes and 
 
 ## 0.46.4
 
-- **A new page for watching.** The top comment opens the rest, Autoplay is beside Up Next, and everything else you can do with a video is in one row. On the Mac the sidebar folds away, and the video travels between its page and the small player.
+- **A new page for watching.** Everything you can do with a video is in one row, with Autoplay beside Up Next. On iPhone the top comment opens the rest. On Mac and iPad the comments are under the video and Up Next is beside it. On the Mac the sidebar folds away, and the video travels between its page and the small player.
 - **A new look on Apple TV.** Home fills the screen with the video you're on, and every page takes its light from what you've moved to.
 - **Like it while you watch.** On Apple TV, Like, Watch Later and Subscribe are in the player. Swipe down for Up Next, chapters and comments.
 - **Likes and dislikes.** Both are beside each other on every video, on Apple TV too.
 - **One button for the screen.** On Mac and iPad, full screen, Picture in Picture and AirPlay are in one place, with theatre on the Mac.
 - **Everything you've started, in a stack.** On Home, slide the top card aside to see the next. Press a channel to see only its videos.
-- **How long have you got?** Turn the dial on Watch Later, and it plays what fits the time. It keeps up with your finger, however long the list.
+- **How long have you got?** Turn the dial on Watch Later, and it plays what fits the time. It keeps up with your finger, however long the list, and leaves out what you've finished.
 - **Your week in History.** A bar for each day shows how long you watched, and pressing one takes you to it.
-- **Let go of a channel anywhere.** Unsubscribe from a channel's menu wherever it's listed, with Undo. One that YouTube has taken down can be removed from its page too.
+- **Let go of a channel anywhere.** Unsubscribe from a channel's menu wherever it's listed, and undo it if you didn't mean to. Apple TV asks first. One that YouTube has taken down can be removed from its page too.
 - **Covers ready to use.** Pick one of KoTube's pictures for a playlist, or a picture from its videos, on Apple TV too. A new cover can be undone.
 - **New pages throughout.** Library, Downloads, Channels, Browse, playlists, mixes and Settings are easier to look through.
 - **Every page in its own light.** A page takes its colours from the video, playlist or channel on it, in light and dark.
@@ -21,6 +21,8 @@ What each version of KoTube brought, as told in the app's What's New. Fixes and 
 - **Space does what you expect.** Press it straight after moving through a video, and it pauses. A slow spot shows it's loading.
 - **Downloads play to the end of the list.** Saving something else no longer cuts it short.
 - **Lighter on the Mac.** Scrolling through a long feed takes about 40% less memory, and is smoother.
+- **Long lists scroll smoothly.** Watch Later and playlists no longer stop for a moment on the way down.
+- **Safer with other people's lists.** What's in a shared playlist, a backup or an import is checked before KoTube uses it.
 - **KoTube's player, more often.** When YouTube turns down a search or a list, your videos still open in KoTube's player. When it turns down videos, KoTube goes back to its own player as soon as one plays.
 - **Up Next on Apple TV is all of it.** What you queued and the rest of the playlist are there, before what comes after them.
 - **Pause a mix and pick it up again.** Play on a mix's page carries on from the same place in the same song.

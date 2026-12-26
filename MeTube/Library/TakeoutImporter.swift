@@ -434,7 +434,7 @@ enum TakeoutImporter {
     private static func videoId(in row: [String], at column: Int) -> String? {
         guard row.count > column else { return nil }
         let id = row[column].trimmingCharacters(in: .whitespaces)
-        return id.count == 11 ? id : nil
+        return id.count == 11 && Incoming.isPlainId(id) ? id : nil
     }
 
     /// Playlists an earlier import brought in that are gone from YouTube's list of playlists: their
@@ -648,10 +648,10 @@ enum TakeoutImporter {
 
     static func videoId(fromWatchURL string: String) -> String? {
         guard let components = URLComponents(string: string) else { return nil }
-        if let id = components.queryItems?.first(where: { $0.name == "v" })?.value, id.count == 11 { return id }
+        if let id = components.queryItems?.first(where: { $0.name == "v" })?.value, id.count == 11, Incoming.isPlainId(id) { return id }
         if components.host?.contains("youtu.be") == true {
             let id = components.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-            return id.count == 11 ? id : nil
+            return id.count == 11 && Incoming.isPlainId(id) ? id : nil
         }
         return nil
     }
@@ -708,7 +708,7 @@ enum TakeoutImporter {
 extension TakeoutImporter.Snapshot {
     private static func url(for profile: String) -> URL {
         URL.applicationSupportDirectory.appending(path: "MeTube/Takeout", directoryHint: .isDirectory)
-            .appending(path: "\(profile.isEmpty ? "main" : profile).json")
+            .appending(path: "\(profile.isEmpty ? "main" : Incoming.fileName(for: profile)).json")
     }
 
     static func load(profile: String) -> Self? {

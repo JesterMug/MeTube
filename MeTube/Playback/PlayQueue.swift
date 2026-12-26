@@ -277,8 +277,10 @@ final class PlayQueue {
     /// What's certain to come after `current`: what's queued, then the rest of the playlist being played.
     func lined(after current: String) -> [VideoSummary] {
         var seen: Set<String> = [current]
-        let place = list?.videos.firstIndex { $0.id == (listCursor ?? current) }
-        return (items + (place.flatMap { list?.videos.dropFirst($0 + 1) } ?? [])).filter { seen.insert($0.id).inserted }
+        let videos = list?.videos ?? []
+        // (The one playing was taken out of its playlist: what slid into its place is next, as in `nextInList`.)
+        let from = videos.firstIndex { $0.id == (listCursor ?? current) }.map { $0 + 1 } ?? (listCursor == nil ? videos.count : min(listCursorIndex, videos.count))
+        return (items + videos.dropFirst(from)).filter { seen.insert($0.id).inserted }
     }
 
     /// The video to play when `current` ends: anything queued first, then the rest of the playlist

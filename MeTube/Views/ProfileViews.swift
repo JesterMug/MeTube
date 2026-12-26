@@ -58,11 +58,26 @@ struct ProfileAvatar: View {
         return cache
     }()
 
+    /// No larger than it's drawn anywhere, whatever the file says it is: a cover can come from someone else.
+    private static func picture(from data: Data) -> Picture? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let facts = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = facts[kCGImagePropertyPixelWidth] as? Int, let height = facts[kCGImagePropertyPixelHeight] as? Int,
+              max(width, height) <= 8_192,
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+                                                                          kCGImageSourceThumbnailMaxPixelSize: 1_280] as CFDictionary) else { return nil }
+        #if canImport(UIKit)
+        return UIImage(cgImage: image)
+        #else
+        return NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+        #endif
+    }
+
     /// A saved photo or cover drawn, decoded once and kept.
     static func image(from data: Data) -> Image? {
         let key = data as NSData
         let image: Picture? = decoded.object(forKey: key) ?? {
-            guard let made = Picture(data: data) else { return nil }
+            guard let made = picture(from: data) else { return nil }
             decoded.setObject(made, forKey: key)
             return made
         }()

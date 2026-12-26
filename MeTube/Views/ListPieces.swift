@@ -62,18 +62,35 @@ final class LaterFit {
     private(set) var settled: Set<String>?
     private(set) var videos: [Video] = []
     @ObservationIgnored private var table = TimeFit.Table([], upTo: DialStep.most)
+    @ObservationIgnored private var left: [Int?] = []
     @ObservationIgnored private var settling: Task<Void, Never>?
 
     /// The list, or what's been watched of it, changed. (Not what's been watched to its end, and only what's left of one
     /// that's been started.)
     func load(_ videos: [Video], progress: [String: Double]) {
         if videos != self.videos { self.videos = videos }
-        table = TimeFit.Table(videos.map { item -> Int? in
-            let seen = progress[item.id] ?? 0
-            return Watched.isFinished(progress: seen, length: nil) ? nil : Int(Double(item.seconds) * (1 - seen))
-        }, upTo: DialStep.most)
+        measure(progress)
         // (No lengths, no dial: nothing would be left to turn it back with.)
         if videos.isEmpty { minutes = nil }
+        refit()
+        settle()
+    }
+
+    /// How long is left of each of them.
+    private func measure(_ progress: [String: Double]) {
+        left = videos.map { video in
+            let seen = progress[video.id] ?? 0
+            return Watched.isFinished(progress: seen, length: nil) ? nil : Int(Double(video.seconds) * (1 - seen))
+        }
+        table = TimeFit.Table(left, upTo: DialStep.most)
+    }
+
+    /// Something was watched. The next turn of the dial goes by it, and what's on the page changes only when one has been
+    /// finished (or started again): a video playing moves on every half minute, and the list would shift under a finger.
+    func watched(_ progress: [String: Double]) {
+        let before = left
+        measure(progress)
+        guard zip(before, left).contains(where: { ($0 == nil) != ($1 == nil) }) else { return }
         refit()
         settle()
     }
@@ -612,7 +629,7 @@ struct ListButtons<Play: View, More: View>: View {
 struct ListRow: View {
     let video: VideoSummary
     let place: Int
-    let progress: Double?
+    private var progress: Double? { WatchProgress.shared.byVideo[video.id] }
     @State private var isOver = false
 
     var body: some View {

@@ -135,9 +135,11 @@ cd Packages/KoTubeUnderstanding && swift test
 ## Privacy
 
 - No account, no analytics, no tracking. The privacy manifest declares no tracking.
-- Your library lives on your devices and in your own private iCloud database, with its fields encrypted. Nobody else, including the developer, can read it.
+- Your library lives on your devices and in your own private iCloud database, with its fields encrypted. Nobody else, including the developer, can read it. A playlist you share is stored with ordinary iCloud sharing.
 - Apple Intelligence features run on the device.
-- Requests go to YouTube for videos and to SponsorBlock, DeArrow and Return YouTube Dislike for their features. Those services see the video IDs being looked up.
+- Requests go to YouTube for videos and to SponsorBlock, DeArrow and Return YouTube Dislike for their features. SponsorBlock gets only the start of a hash. The others see the video IDs being looked up.
+- Songs are matched with Apple's music search, which gets the song's name and artist. Recognising a song uses Shazam, which gets a fingerprint of the sound.
+- New versions of youtubei.js are looked for on npm. Encrypted DNS, if you turn it on, uses Cloudflare or Quad9.
 
 ## More
 

@@ -43,12 +43,12 @@ enum KeptPictures {
 
     /// Whether this download has its pictures kept already.
     static func hasPictures(videoId: String) -> Bool {
-        FileManager.default.fileExists(atPath: downloads.appending(path: "\(videoId)/pictures").path(percentEncoded: false))
+        FileManager.default.fileExists(atPath: downloads.appending(path: "\(Incoming.fileName(for: videoId))/pictures").path(percentEncoded: false))
     }
 
     /// Fetches the pictures and keeps them in the download's folder. Ones kept already are skipped.
     static func keep(_ urls: [URL], videoId: String) async {
-        let folder = downloads.appending(path: "\(videoId)/pictures", directoryHint: .isDirectory)
+        let folder = downloads.appending(path: "\(Incoming.fileName(for: videoId))/pictures", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         for url in Set(urls) {
             let key = name(url)
@@ -534,6 +534,9 @@ struct RemoteImage<Placeholder: View>: View {
                 }
                 guard !Task.isCancelled else { return }
                 if let image {
+                    // (Its bars are found here, so drawing it doesn't have to look for them.)
+                    if trimsBars { await Task.detached(priority: .userInitiated) { _ = ImageCache.shared.trimmed(image) }.value }
+                    guard !Task.isCancelled else { return }
                     loaded = image
                     loadedURL = url
                     return

@@ -1,10 +1,10 @@
 import SwiftUI
 
-// Comments on the watch page, in three shapes:
-// - `CommentLine`: Mac and iPad, the top comment on one line under the description.
-// - `CommentsTab`: the list, beside the video or under it.
+// Comments on the watch page:
+// - `CommentsSection`: Mac and iPad, under the video. In a narrow window, the same list (`CommentsTab`) beside Up Next's name.
+// - `CommentsCard`: iPhone, the top comment, and the rest in a sheet.
 // - `TVCommentsShelf`: Apple TV, a shelf of focusable cards; selecting one opens it with its replies.
-// All three read from a `CommentsFeed`, and replies expand in place from a `ReplyThread`.
+// All of them read from a `CommentsFeed`, and replies expand in place from a `ReplyThread`.
 
 // MARK: - Data
 
@@ -491,8 +491,6 @@ struct CommentsTab: View {
     let videoId: String
     /// The page's, kept while another list is showing.
     @Binding var feed: CommentsFeed?
-    /// More come as it's scrolled. (In a page that scrolls as one, they're asked for.)
-    var loadsMoreOnScroll = true
 
     /// Data Saver is holding the comments until they're asked for.
     private var waiting: Bool { DataSaver.holdsComments && feed?.loaded != true && feed?.isLoading != true }
@@ -508,7 +506,7 @@ struct CommentsTab: View {
                         .buttonBorderShape(.capsule)
                 }
             } else if let feed {
-                CommentsList(feed: feed, loadsMoreOnScroll: loadsMoreOnScroll)
+                CommentsList(feed: feed)
             } else {
                 ProgressView().frame(maxWidth: .infinity)
             }
@@ -540,10 +538,12 @@ struct CommentsCard: View {
                     await feed?.loadFirst()
                     if feed?.comments.first != nil { showsAll = true }
                 }
+            } else if feed?.failed == true {
+                Task { await feed?.loadMore(retry: true) }
             }
         } label: { card }
             .buttonStyle(.pressable)
-            .accessibilityHint(waiting ? "Loads the comments" : first == nil ? "" : "Opens all the comments")
+            .accessibilityHint(waiting ? "Loads the comments" : feed?.failed == true ? "Tries again" : first == nil ? "" : "Opens all the comments")
             .feels(.tap, trigger: showsAll)
             .sheet(isPresented: $showsAll) { if let feed { CommentsSheet(feed: feed) } }
             .modifier(FeedLoader(videoId: videoId, feed: $feed))
@@ -623,49 +623,26 @@ private struct CommentsSheet: View {
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         .presentationContentInteraction(.scrolls)
+        // (A channel, a tag or a video in a comment opens its page, which this would cover.)
+        .onChange(of: DeepLinkRouter.shared.serial) { dismiss() }
     }
 }
 
-/// The top comment on one line, with how many there are: opens the comments beside the video.
-struct CommentLine: View {
+/// The comments under a video, with how many there are (the Mac and iPad, where Up Next is beside it).
+struct CommentsSection: View {
     let videoId: String
     @Binding var feed: CommentsFeed?
-    let onOpen: () -> Void
-
-    private var first: Comment? { feed?.comments.first }
-    /// Data Saver is holding the comments until they're asked for.
-    private var waiting: Bool { DataSaver.holdsComments && feed?.loaded != true && feed?.isLoading != true }
-
-    private var words: String {
-        if let first { return first.text.isEmpty ? (first.image?.animated == true ? "GIF" : "Picture") : first.text.replacingOccurrences(of: "\n", with: " ") }
-        if waiting { return "Data Saver is on. Open to load the comments." }
-        if feed?.turnedOff == true { return "Comments are turned off for this video." }
-        if feed?.failed == true { return "Comments couldn't be loaded." }
-        return feed?.loaded == true && feed?.isLoading == false ? "No comments yet." : "Loading comments"
-    }
 
     var body: some View {
-        Button(action: onOpen) {
-            HStack(spacing: 12) {
-                if let first {
-                    AvatarView(url: first.avatar, name: first.author, size: 30)
-                } else {
-                    Image(systemName: "bubble.left").foregroundStyle(.muted).frame(width: 30, height: 30)
-                }
-                Text(words).lineLimit(1).foregroundStyle(first == nil ? AnyShapeStyle(.muted) : AnyShapeStyle(.primary))
-                Spacer(minLength: 8)
-                if let count = feed?.count { Text("\(count) comments").foregroundStyle(.muted).lineLimit(1).fixedSize().contentTransition(.numericText()) }
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("Comments").sectionTitle()
+                if let count = feed?.count { Text(count).font(.title3.monospacedDigit()).foregroundStyle(.muted) }
             }
-            .font(.callout)
-            .padding(.horizontal, 14)
-            .frame(height: 56)
-            .quietCard()
-            .contentShape(.rect(cornerRadius: Corner.card, style: .continuous))
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            CommentsTab(videoId: videoId, feed: $feed)
         }
-        .buttonStyle(.pressable)
-        .accessibilityHint("Shows the comments")
-        .animation(.soft, value: first?.id)
-        .modifier(FeedLoader(videoId: videoId, feed: $feed))
     }
 }
 

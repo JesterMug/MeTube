@@ -148,7 +148,7 @@ enum VideoKinds {
         request.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15",
                          forHTTPHeaderField: "User-Agent")
         request.setValue("CONSENT=YES+1; SOCS=CAI", forHTTPHeaderField: "Cookie")
-        guard let (_, response) = try? await URLSession.shared.data(for: request, delegate: StayPut.shared),
+        guard let (_, response) = try? await PrivateNetwork.session.data(for: request, delegate: StayPut.shared),
               let http = response as? HTTPURLResponse else { return nil }
         if http.statusCode == 200 { return true }
         if http.statusCode == 404 { return false }

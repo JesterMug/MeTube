@@ -474,17 +474,24 @@ extension View {
     /// The floating video over a tab's pages (iPhone and iPad), while a video is playing and no watch
     /// page is showing.
     func floatingVideo(open: @escaping () -> Void) -> some View {
-        overlay {
-            // The animations stay on the floating video: on the whole page they also caught the
-            // status bar coming back as a video page closed, and the page's title was left under it.
-            ZStack {
-                if NowPlaying.shared.showsMiniPlayer {
-                    FloatingVideo(onOpen: open)
-                }
+        overlay { FloatingVideoPlace(open: open) }
+    }
+}
+
+/// (A view of its own: the tab bar closes up as a page is scrolled, and following that redrew every tab.)
+private struct FloatingVideoPlace: View {
+    let open: () -> Void
+
+    var body: some View {
+        // The animations stay on the floating video: on the whole page they also caught the
+        // status bar coming back as a video page closed, and the page's title was left under it.
+        ZStack {
+            if NowPlaying.shared.showsMiniPlayer {
+                FloatingVideo(onOpen: open)
             }
-            .animation(.soft, value: NowPlaying.shared.showsMiniPlayer)
-            .animation(MiniPlayer.barChange, value: NowPlaying.shared.tabBarCollapsed)
         }
+        .animation(.soft, value: NowPlaying.shared.showsMiniPlayer)
+        .animation(MiniPlayer.barChange, value: NowPlaying.shared.tabBarCollapsed)
     }
 }
 #endif

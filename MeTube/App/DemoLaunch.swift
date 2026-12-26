@@ -2,6 +2,8 @@
 import AVFoundation
 #if os(macOS)
 import AppKit
+#else
+import UIKit
 #endif
 import Foundation
 import QuartzCore
@@ -109,6 +111,66 @@ enum DemoLaunch {
             try? line.write(toFile: path, atomically: true, encoding: .utf8)
         }
     }
+
+    #if os(iOS)
+    /// `--demo-scroll-list <file>`: the page scrolled down, back up and down again by itself, as fast as a flick, and how
+    /// long the main thread was busy with each frame (with where on the page the slowest were).
+    @MainActor static func scrollList() {
+        guard let path = value("--demo-scroll-list") else { return }
+        let speed = value("--demo-scroll-speed").flatMap(Double.init) ?? 2_400
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(5))
+            func scrollViews(in view: UIView) -> [UIScrollView] { ((view as? UIScrollView).map { [$0] } ?? []) + view.subviews.flatMap(scrollViews) }
+            let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+            // (The page's own: the one that goes on furthest down.)
+            guard let page = windows.flatMap(scrollViews).filter({ $0.window != nil && $0.bounds.height > 300 }).max(by: { $0.contentSize.height < $1.contentSize.height }) else {
+                try? "scroll: no page\n".write(toFile: path, atomically: true, encoding: .utf8)
+                return
+            }
+            var lines = ""
+            for (name, way) in [("down", 1.0), ("up", -1), ("down again", 1)] {
+                var woke = CACurrentMediaTime(), frames: [(busy: Double, at: Double)] = []
+                let watcher = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.afterWaiting.rawValue | CFRunLoopActivity.beforeWaiting.rawValue, true, Int.max) { _, activity in
+                    MainActor.assumeIsolated {
+                        if activity == .afterWaiting { woke = CACurrentMediaTime() } else { frames.append(((CACurrentMediaTime() - woke) * 1_000, page.contentOffset.y)) }
+                    }
+                }
+                let from = page.contentOffset.y, began = CACurrentMediaTime()
+                let mover = FrameMover {
+                    let end = max(0, page.contentSize.height - page.bounds.height + page.adjustedContentInset.bottom)
+                    page.contentOffset.y = min(end, max(-page.adjustedContentInset.top, from + way * speed * (CACurrentMediaTime() - began)))
+                }
+                CFRunLoopAddObserver(CFRunLoopGetMain(), watcher, .commonModes)
+                try? await Task.sleep(for: .seconds(5))
+                mover.stop()
+                CFRunLoopRemoveObserver(CFRunLoopGetMain(), watcher, .commonModes)
+                // (The passes with something drawn in them.)
+                let busy = frames.map(\.busy).filter { $0 > 0.5 }.sorted()
+                guard !busy.isEmpty else { continue }
+                let worst = frames.sorted { $0.busy > $1.busy }.prefix(8).map { String(format: "%.0f at %.0f", $0.busy, $0.at) }.joined(separator: ", ")
+                lines += String(format: "%@: %d frames, busy %.1f ms in the middle, %.1f at nine in ten, %d over 8 ms, %d over 16 ms. Slowest: ", name, busy.count,
+                                busy[busy.count / 2], busy[busy.count * 9 / 10], busy.count { $0 > 8 }, busy.count { $0 > 16 }) + worst + "\n"
+                try? await Task.sleep(for: .milliseconds(700))
+            }
+            print(lines)
+            try? lines.write(toFile: path, atomically: true, encoding: .utf8)
+        }
+    }
+
+    /// Something done with every frame.
+    private final class FrameMover: NSObject {
+        private var link: CADisplayLink?
+        private let move: () -> Void
+        @MainActor init(_ move: @escaping () -> Void) {
+            self.move = move
+            super.init()
+            link = CADisplayLink(target: self, selector: #selector(step))
+            link?.add(to: .main, forMode: .common)
+        }
+        @objc private func step() { move() }
+        @MainActor func stop() { link?.invalidate() }
+    }
+    #endif
 
     #if os(macOS)
     /// `--demo-scroll <points a second>`: after eight seconds the page scrolls down for five seconds and back up,

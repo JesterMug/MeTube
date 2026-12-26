@@ -58,6 +58,7 @@ private struct TVChannelBubble: View {
     let last: String
     let focused: (String) -> Void
     @FocusState private var isFocused: Bool
+    @State private var isAsking = false
 
     var body: some View {
         NavigationLink(value: Route.channel(id: sub.channelId, name: sub.name)) {
@@ -68,7 +69,12 @@ private struct TVChannelBubble: View {
             .frame(maxWidth: .infinity)
         }
         .buttonStyle(.tvAvatar)
-        .contextMenu { UnsubscribeButton(sub) }
+        .contextMenu { Button("Unsubscribe", systemImage: "person.badge.minus", role: .destructive) { isAsking = true } }
+        // (Asked here: a notice on Apple TV has no Undo to press.)
+        .alert("Unsubscribe from \(sub.name)?", isPresented: $isAsking) {
+            UnsubscribeButton(sub)
+            Button("Cancel", role: .cancel) {}
+        }
         .focused($isFocused)
         .lightsRoom(.picture(sub.avatarURL))
         .onChange(of: isFocused) { _, now in if now { focused(last) } }

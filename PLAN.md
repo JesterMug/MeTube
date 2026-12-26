@@ -126,8 +126,7 @@ cd engine && npm i youtubei.js@latest && npm run build && npm test
      Watch Later button on the detail page). Playlist pages: rename, delete, and Remove Watched Videos.
      Mac sidebar lists Watch Later and every playlist; iPhone and Apple TV get a Library tab (with History).
    - **FreeTube import** now brings playlists too, with Watch Later mapped to Watch Later. It's safe to run
-     again because IDs come from FreeTube's. It imported 1,456 videos in 9 playlists plus Watch Later
-     (1,160 videos).
+     again because IDs come from FreeTube's.
    - **Channel groups** (`ChannelGroup`): filter the feed by group from the feed's Filter menu (chips on
      Apple TV); manage them in Edit Groups or from a channel page's Groups menu.
    - **Hide Watched** filter (finished = 90%+). Shorts were already removed in M1.

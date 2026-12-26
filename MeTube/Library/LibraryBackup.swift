@@ -342,6 +342,12 @@ protocol Backupable: PersistentModel {
 /// A model's backed-up copy. `Fields` lists its coding keys, so coverage can be checked.
 protocol BackupRecord: Codable, Sendable {
     associatedtype Fields: CodingKey, CaseIterable
+    /// The record as it can be kept, or nil where it can't be: a backup can be made by anyone (see `Incoming`).
+    func checked() -> Self?
+}
+
+extension BackupRecord {
+    func checked() -> Self? { self }
 }
 
 /// One model's records in a backup.
@@ -392,7 +398,7 @@ extension Backupable {
     }
 
     static func decodeSection(from container: KeyedDecodingContainer<BackupKey>) throws -> (any BackupSection)? {
-        try container.decodeIfPresent([Backup].self, forKey: BackupKey(backupName)).map { BackupRecords<Self>(records: $0) }
+        try container.decodeIfPresent([Backup].self, forKey: BackupKey(backupName)).map { BackupRecords<Self>(records: $0.compactMap { $0.checked() }) }
     }
 
     static func coverageProblems() -> [String] {
@@ -439,6 +445,13 @@ extension WatchRecord: Backupable {
             case videoId, title, author, channelId, lengthSeconds, position, lastWatched, profileId
         }
         typealias Fields = CodingKeys
+        func checked() -> Self? {
+            guard Incoming.isPlainId(videoId) else { return nil }
+            var record = self
+            record.lengthSeconds = Incoming.length(lengthSeconds)
+            record.position = Incoming.time(position)
+            return record
+        }
     }
     static var backupName: String { "history" }
     static var backupNoun: BackupNoun? { BackupNoun("history entry", "history entries") }
@@ -499,6 +512,11 @@ extension Playlist: Backupable {
         var cover: Data?  // absent from backups made before covers could be chosen
         enum CodingKeys: String, CodingKey, CaseIterable { case playlistId, name, details, createdAt, updatedAt, profileId, cover }
         typealias Fields = CodingKeys
+        func checked() -> Self? {
+            var record = self
+            record.cover = Incoming.cover(cover)
+            return record
+        }
     }
     static var backupName: String { "playlists" }
     static var backupNoun: BackupNoun? { BackupNoun("playlist") }
@@ -534,6 +552,12 @@ extension PlaylistItem: Backupable {
             case playlistId, videoId, title, author, channelId, lengthSeconds, addedAt, profileId, origin
         }
         typealias Fields = CodingKeys
+        func checked() -> Self? {
+            guard Incoming.isPlainId(videoId) else { return nil }
+            var record = self
+            record.lengthSeconds = Incoming.length(lengthSeconds)
+            return record
+        }
     }
     static var backupName: String { "playlistItems" }
     static var backupNoun: BackupNoun? { BackupNoun("playlist video") }
@@ -628,6 +652,14 @@ extension WatchSession: Backupable {
             case sessionId, profileId, videoId, title, channelId, channelName, startedAt, seconds, skippedSeconds, lengthSeconds, source, kind
         }
         typealias Fields = CodingKeys
+        func checked() -> Self? {
+            guard Incoming.isPlainId(videoId) else { return nil }
+            var record = self
+            record.seconds = Incoming.time(seconds)
+            record.skippedSeconds = Incoming.time(skippedSeconds)
+            record.lengthSeconds = Incoming.length(lengthSeconds)
+            return record
+        }
     }
     static var backupName: String { "watchTime" }
     var backup: Backup {
@@ -717,7 +749,7 @@ extension LibraryMaintenance {
     func restoreShared(_ backedUp: [SharedPlaylist], saving: Bool = false) -> Int {
         let here = Set(SharedPlaylists.savedCopy().map(\.id))
         var made = 0
-        for shared in backedUp where !here.contains(shared.id) {
+        for shared in backedUp.map(\.checked) where !here.contains(shared.id) {
             let id = "shared-copy:" + shared.zoneName
             let profile = Profiles.mainId
             let existing = (try? modelContext.fetchCount(FetchDescriptor<Playlist>(predicate: #Predicate { $0.playlistId == id }))) ?? 0

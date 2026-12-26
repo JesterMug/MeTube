@@ -135,6 +135,8 @@ final class SharePlayModel {
     }
 
     private func configure(_ session: GroupSession<WatchTogether>) {
+        // (From another person's device: only ever a video.)
+        guard Incoming.isPlainId(session.activity.videoId) else { return session.leave() }
         sessionSubscriptions.removeAll()
         joinTask?.cancel()
         coordinated = nil
@@ -165,7 +167,7 @@ final class SharePlayModel {
         session.$activity
             .receive(on: DispatchQueue.main)
             .sink { [weak self] activity in
-                guard let self else { return }
+                guard let self, Incoming.isPlainId(activity.videoId) else { return }
                 if self.sharedVideo?.id != activity.videoId {
                     self.sharedVideo = activity.summary
                     self.openRequests += 1

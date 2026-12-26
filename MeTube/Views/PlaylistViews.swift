@@ -63,6 +63,33 @@ struct SaveMenuItems: View {
     #endif
 }
 
+/// Where a list is scrolled to. (Apart from its page: only what shows it is drawn again as it changes.)
+@MainActor @Observable
+final class ListScroll {
+    /// The heading's own name has gone under the bar.
+    var isPastName = false
+    @ObservationIgnored var isMoving = false
+}
+
+#if os(iOS)
+/// iPhone: the list's name in the bar, once the heading's has scrolled away.
+struct BarName: View {
+    let name: String
+    let scroll: ListScroll
+
+    var body: some View {
+        // (Beside four buttons there's little room: a short name shrinks to fit rather than losing its end.)
+        Text(name).font(.headline).lineLimit(1).minimumScaleFactor(0.7).opacity(scroll.isPastName ? 1 : 0).animation(.easeOut(duration: 0.2), value: scroll.isPastName)
+    }
+}
+#endif
+
+/// Keeps the dial to what's left to watch, with nothing of its own to show.
+private struct LaterWatched: View {
+    let later: LaterFit
+    var body: some View { Color.clear.onChange(of: WatchProgress.shared.byVideo) { _, now in later.watched(now) } }
+}
+
 /// One playlist (or Watch Later) as a grid, newest additions first.
 struct PlaylistView: View {
     let playlistId: String
@@ -70,7 +97,9 @@ struct PlaylistView: View {
     @Environment(AppState.self) private var appState
     @Query(filter: Playlist.inProfile) private var lists: [Playlist]
     @Query(filter: PlaylistItem.inProfile) private var items: [PlaylistItem]
-    @Environment(\.watchProgress) private var progress
+    /// (Read straight from its store, and not in the page's own body on iPhone and iPad: a video playing moves it every
+    /// half minute, and the whole page would be drawn again each time.)
+    private var progress: [String: Double] { WatchProgress.shared.byVideo }
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
     #endif
@@ -90,8 +119,11 @@ struct PlaylistView: View {
     @State private var query = ""
     /// Watch Later's dial, and what fits.
     @State private var later = LaterFit()
-    /// Its videos, read once rather than on each redraw (the dial redraws the page at every step).
+    /// Its videos, how many there are and how long they last: read when the list changes, not on each redraw. A list can
+    /// hold a thousand, each read from its encrypted fields.
     @State private var summaries: [VideoSummary] = []
+    @State private var countLine: String?
+    @State private var scroll = ListScroll()
     /// The ones that fit in the time on the dial, once it has come to rest (nil with any length).
     private var fitting: Set<String>? { later.settled }
     @State private var rereading: Task<Void, Never>?
@@ -106,8 +138,6 @@ struct PlaylistView: View {
     @State private var sharingFailed = false
     @Environment(\.dismiss) private var dismiss
     #if os(iOS)
-    /// iPhone: the name shows in the bar once the header's own name has scrolled away.
-    @State private var barTitleShown = false
     @State private var editMode: EditMode = .inactive
     /// Bumped as a video is removed or moved by a swipe: a tap of feedback.
     @State private var swiped = 0
@@ -208,14 +238,25 @@ struct PlaylistView: View {
     }
     private var isLiked: Bool { playlistId == Playlist.likedId }
 
-    private func reread(after delay: Duration = .zero) {
+    /// Reads it again once a burst of saves has settled.
+    private func reread(after delay: Duration) {
         rereading?.cancel()
         rereading = Task {
-            if delay > .zero { try? await Task.sleep(for: delay) }
-            guard !Task.isCancelled else { return }
-            summaries = items.map(\.summary)
-            if isWatchLater { later.load(items.compactMap { item in item.lengthSeconds.flatMap { $0 > 0 ? .init(id: item.videoId, title: item.title, seconds: $0) : nil } }, progress: progress) }
+            try? await Task.sleep(for: delay)
+            // (Lengths being filled in and iCloud's changes can wait for the list to stop, but not for ever.)
+            for _ in 0..<40 where scroll.isMoving && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(150)) }
+            if !Task.isCancelled { read() }
         }
+    }
+
+    /// The whole list, read now.
+    @discardableResult private func read() -> [VideoSummary] {
+        rereading?.cancel()
+        let videos = items.map(\.summary)
+        summaries = videos
+        countLine = wholeLine
+        if isWatchLater { later.load(items.compactMap { item in Incoming.length(item.lengthSeconds).flatMap { $0 > 0 ? .init(id: item.videoId, title: item.title, seconds: $0) : nil } }, progress: progress) }
+        return videos
     }
 
     /// What Play plays: what fits, or the shortest where nothing does, or everything.
@@ -231,14 +272,12 @@ struct PlaylistView: View {
         return shown.filter { fitting.contains($0.videoId) } + shown.filter { !fitting.contains($0.videoId) }
     }
 
-    #if os(tvOS)
-    /// The same from the copies already read: the dial asks at every step.
+    /// The same from the copies already read.
     private var listedVideos: [VideoSummary] {
-        guard summaries.count == items.count else { return listed.map(\.summary) }
-        guard let fitting else { return summaries }
-        return summaries.filter { fitting.contains($0.id) } + summaries.filter { !fitting.contains($0.id) }
+        let shown = query.isEmpty ? readVideos : readVideos.filter { ListSearch.matches(query, title: $0.title, author: $0.author) }
+        guard let fitting else { return shown }
+        return shown.filter { fitting.contains($0.id) } + shown.filter { !fitting.contains($0.id) }
     }
-    #endif
 
     /// Plays what's chosen from the top, or shuffled.
     private func play(shuffled: Bool) {
@@ -264,7 +303,7 @@ struct PlaylistView: View {
                 Button { play(shuffled: false) } label: { LaterPlayTitle(later: later).fixedSize().frame(maxWidth: isCentred ? .infinity : nil) }
             } more: {
                 Button("Shuffle", systemImage: "shuffle") { play(shuffled: true) }.help("Play them in any order")
-                if !isCentred { PlaylistDownloadButton(playlistId: playlistId, videos: summaries.count == items.count ? summaries : items.map(\.summary)) }
+                if !isCentred { PlaylistDownloadButton(playlistId: playlistId, videos: readVideos) }
                 if isWatchLater {
                     Button("Pick for Me", systemImage: "wand.and.stars") { pickingForMe = true }
                         .help(AppleIntelligence.isReady ? "Something that fits your time and your mood" : "Something that fits the time you have")
@@ -339,24 +378,30 @@ struct PlaylistView: View {
             space.size.width < 790 ? .least : space.size.width < 980 || space.size.height < 600 ? .tight : .full
         } action: { headingRoom = $0 }
         #endif
-        .onAppear { reread() }
-        .onChange(of: items.count) { reread() }
+        .onAppear { if summaries.isEmpty { read() } else { reread(after: .milliseconds(100)) } }
+        // (Which videos and in what order, told without reading any of them.)
+        .onChange(of: items.map(ObjectIdentifier.init)) {
+            let videos = read()
+            // A video opened from this page plays the playlist from there. (Changes to a playlist while
+            // it plays are followed from the root view, whether or not its page is open.)
+            PlayQueue.shared.browsedPlaylistChanged(playlistId: playlistId, name: pageTitle, videos: videos)
+        }
+        // What's been watched to its end isn't offered by the dial any more.
+        .background { if isWatchLater { LaterWatched(later: later) } }
         .onReceive(NotificationCenter.libraryShapeChanged) { reread(after: .milliseconds(400)) }
-        .onDisappear { rereading?.cancel() }
+        .onDisappear { rereading?.cancel(); scroll.isMoving = false }
         #if DEBUG
         .task { if isWatchLater { DemoLaunch.turnDial { later.turn(to: $0) } } }
+        #if os(iOS)
+        .task { DemoLaunch.scrollList() }
         #endif
-        // A video opened from this page plays the playlist from there. (Changes to a playlist while
-        // it plays are followed from the root view, whether or not its page is open.)
-        .onChange(of: items.map(\.videoId)) {
-            PlayQueue.shared.browsedPlaylistChanged(playlistId: playlistId, name: pageTitle, videos: items.map(\.summary))
-        }
+        #endif
         // Asked for from Control Center: opened by the Watch Later page on screen (as it appears, or
         // at once if it's already there), never by one covered by another page.
         .onPageShowing { showing in
             isShowing = showing
             guard showing else { return PlayQueue.shared.stopBrowsing(playlistId) }
-            PlayQueue.shared.browse(playlistId: playlistId, name: pageTitle, videos: items.map(\.summary))
+            PlayQueue.shared.browse(playlistId: playlistId, name: pageTitle, videos: readVideos)
             if isWatchLater, DeepLinkRouter.shared.takePickForMe(), !items.isEmpty { pickingForMe = true }
         }
         .onChange(of: DeepLinkRouter.shared.pickForMeRequests) {
@@ -406,7 +451,7 @@ struct PlaylistView: View {
             #if os(iOS)
             ToolbarItemGroup(placement: .primaryAction) {
                 // (Beside Play on iPad.)
-                if !items.isEmpty, sizeClass == .compact { PlaylistDownloadButton(playlistId: playlistId, videos: summaries.count == items.count ? summaries : items.map(\.summary), inToolbar: true) }
+                if !items.isEmpty, sizeClass == .compact { PlaylistDownloadButton(playlistId: playlistId, videos: readVideos, inToolbar: true) }
                 optionsMenu
             }
             #elseif os(macOS)
@@ -572,7 +617,7 @@ struct PlaylistView: View {
                 }
                 .padding(.top, 14)
             } list: {
-                ForEach(items, id: \.videoId) { item in TVVideoRow(video: item.summary, progress: progress[item.videoId]) }
+                ForEach(listedVideos) { video in TVVideoRow(video: video, progress: progress[video.id]) }
             }
         }
     }
@@ -581,14 +626,16 @@ struct PlaylistView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         wideHeading.padding(.bottom, 8)
-                        if shownItems.isEmpty {
+                        let videos = listedVideos
+                        if videos.isEmpty {
                             ContentUnavailableView.search(text: query).frame(maxWidth: .infinity, minHeight: 240)
                         } else {
-                            VideoGrid(videos: listed.map(\.summary), lit: fitting)
+                            VideoGrid(videos: videos, lit: fitting)
                         }
                     }
                     .padding(.horizontal, Layout.sidePadding).padding(.vertical, Layout.pagePadding)
                 }
+                .onScrollPhaseChange { _, phase in scroll.isMoving = phase != .idle }
     }
     #endif
 
@@ -672,8 +719,8 @@ struct PlaylistView: View {
         .onAppear { rebuildRows() }
         .onChange(of: query) { rebuildRows() }
         .onChange(of: sortOrder) { rebuildRows() }
-        .onChange(of: progress) { rebuildRows() }
-        .onChange(of: items.count) { rebuildRows() }
+        .onChange(of: progress) { followProgress() }
+        .onChange(of: items.map(ObjectIdentifier.init)) { rebuildRows() }
         // Saves (a video added or moved, lengths filled in, iCloud) arrive in bursts: once they settle.
         // (The place a playing video is at isn't one of them: its bar follows `progress`.)
         .onReceive(NotificationCenter.libraryShapeChanged) { rebuildRows(after: .milliseconds(400)) }
@@ -727,6 +774,16 @@ struct PlaylistView: View {
             guard !Task.isCancelled else { return }
             builtRows = macRows
         }
+    }
+
+    /// Only the rows whose videos moved on.
+    private func followProgress() {
+        let progress = progress
+        var rows = builtRows
+        for (index, row) in builtRows.enumerated() where row.progress != progress[row.id] && !row.item.isDeleted && row.item.modelContext != nil {
+            rows[index] = PlaylistRow(item: row.item, position: row.position, progress: progress[row.id])
+        }
+        builtRows = rows
     }
 
     /// The video a dragged link is to, if it's a YouTube watch link.
@@ -870,14 +927,11 @@ struct PlaylistView: View {
         .listStyle(.plain)
         .navigationLinkIndicatorVisibility(.hidden)
         .environment(\.editMode, $editMode)
-        .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 250 } action: { _, past in
-            withAnimation(.easeOut(duration: 0.2)) { barTitleShown = past }
-        }
+        .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 250 } action: { _, past in scroll.isPastName = past }
+        .onScrollPhaseChange { _, phase in scroll.isMoving = phase != .idle }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .principal) {
-                Text(pageTitle).font(.headline).lineLimit(1).opacity(barTitleShown ? 1 : 0)
-            }
+            ToolbarItem(placement: .principal) { BarName(name: pageTitle, scroll: scroll) }
             editButton
         }
         .onChange(of: canEdit) { _, can in if !can { editMode = .inactive } }
@@ -943,9 +997,9 @@ struct PlaylistView: View {
                     .frame(width: 320)
                     ScrollView {
                         LazyVStack(spacing: 2) {
-                            if shownItems.isEmpty { ContentUnavailableView.search(text: query).frame(minHeight: 240) }
-                            ForEach(shownItems.enumerated(), id: \.element.videoId) { place, item in
-                                ListRow(video: item.summary, place: place + 1, progress: progress[item.videoId])
+                            if listedVideos.isEmpty { ContentUnavailableView.search(text: query).frame(minHeight: 240) }
+                            ForEach(listedVideos.enumerated(), id: \.element.id) { place, video in
+                                ListRow(video: video, place: place + 1)
                             }
                         }
                         .padding(.vertical, Layout.pagePadding)
@@ -962,7 +1016,7 @@ struct PlaylistView: View {
                 Button { play(shuffled: false) } label: { Label("Play All", systemImage: "play.fill").lineLimit(1).frame(maxWidth: .infinity) }
             } more: {
                 Button("Shuffle", systemImage: "shuffle") { play(shuffled: true) }
-                PlaylistDownloadButton(playlistId: playlistId, videos: summaries.count == items.count ? summaries : items.map(\.summary))
+                PlaylistDownloadButton(playlistId: playlistId, videos: readVideos)
             }
         }
     }
@@ -993,8 +1047,10 @@ struct PlaylistView: View {
     }
     #endif
 
-    private var summaryLine: String {
-        let total = items.compactMap(\.lengthSeconds).reduce(0, +)
+    private var summaryLine: String { countLine ?? wholeLine }
+
+    private var wholeLine: String {
+        let total = items.compactMap(\.lengthSeconds).totalLength
         let count = "\(items.count) video\(items.count == 1 ? "" : "s")"
         guard total > 0 else { return count }
         let lengthless = PlaylistLengths.withoutLength()

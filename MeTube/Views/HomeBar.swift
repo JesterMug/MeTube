@@ -108,7 +108,11 @@ struct ChannelBubbles: View {
                             .contentShape(.circle)
                     }
                     .buttonStyle(BubbleStyle())
-                    .contextMenu { Button("Go to Channel", systemImage: "person.crop.circle") { open(sub) } }
+                    .contextMenu {
+                        Button("Go to Channel", systemImage: "person.crop.circle") { open(sub) }
+                        Divider()
+                        UnsubscribeButton(sub)
+                    }
                     .help(sub.name)
                     .accessibilityLabel(isNew ? "\(sub.name), new videos" : sub.name)
                     .accessibilityAddTraits(isPicked ? .isSelected : [])

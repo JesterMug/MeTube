@@ -602,6 +602,71 @@ func copyToPasteboard(_ string: String) {
 /// The one prominent action on channel and watch pages. Not subscribed: a red "Subscribe" (HIG: one
 /// primary action, tinted for focus). Subscribed: "🔔 Subscribed ⌄" in regular glass: the
 /// bell says whether new videos are announced, and the menu turns that on or off, or unsubscribes.
+/// Unsubscribe, in the menu of a channel wherever it's listed. (Also the only way to let go of one YouTube has taken down,
+/// whose page has nothing on it.)
+struct UnsubscribeButton: View {
+    let channelId: String
+    let name: String
+    let avatarURL: String?
+    @Environment(\.modelContext) private var context
+    @Environment(AppState.self) private var appState
+
+    init(channelId: String, name: String, avatarURL: String?) {
+        (self.channelId, self.name, self.avatarURL) = (channelId, name, avatarURL)
+    }
+
+    init(_ sub: Subscription) { self.init(channelId: sub.channelId, name: sub.name, avatarURL: sub.avatarURL) }
+
+    var body: some View {
+        Button("Unsubscribe", systemImage: "person.badge.minus", role: .destructive) {
+            guard context.subscription(for: channelId) != nil else { return }
+            // (Copies: by the time of an Undo the subscription itself is gone.)
+            let (context, id, name, avatar) = (context, channelId, name, avatarURL)
+            withAnimation(.soft) { context.toggleSubscription(channelId: id, name: name, avatarURL: avatar) }
+            appState.announce("Unsubscribed from \(name)") {
+                guard context.subscription(for: id) == nil else { return }
+                withAnimation(.soft) { context.toggleSubscription(channelId: id, name: name, avatarURL: avatar) }
+            }
+        }
+    }
+}
+
+/// A channel's page with nothing to show: try again, and Unsubscribe while it's followed.
+struct LostChannelActions: View {
+    let isGone: Bool
+    let retry: () -> Void
+    @Query private var matches: [Subscription]
+
+    init(channelId: String, isGone: Bool, retry: @escaping () -> Void) {
+        self.isGone = isGone
+        self.retry = retry
+        let profile = Profiles.currentId
+        _matches = Query(filter: #Predicate<Subscription> { $0.channelId == channelId && $0.profileId == profile })
+    }
+
+    var body: some View {
+        // (Taken down, it won't come back by asking: what's left to do leads.)
+        Group {
+            if let sub = matches.first, isGone { UnsubscribeButton(sub).labelStyle(.titleOnly).actionButtonStyle(prominent: .metubeRed) }
+            Button("Try Again", action: retry).actionButtonStyle(prominent: isGone && !matches.isEmpty ? nil : .metubeRed)
+            if let sub = matches.first, !isGone { UnsubscribeButton(sub).labelStyle(.titleOnly).actionButtonStyle() }
+        }
+        #if !os(tvOS)
+        .buttonBorderShape(.capsule)
+        #endif
+        #if os(macOS)
+        .controlSize(.extraLarge)
+        #elseif os(iOS)
+        .controlSize(.large)
+        #endif
+    }
+
+    /// YouTube says there's no such channel any more, rather than that it couldn't be reached.
+    static func isGone(_ message: String) -> Bool {
+        message.range(of: "terminated|does not exist|doesn.t exist|no longer available|has been (removed|closed|deleted)", options: [.regularExpression, .caseInsensitive]) != nil
+    }
+}
+
 struct SubscribeButton: View {
     let channelId: String
     let name: String

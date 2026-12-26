@@ -1,5 +1,4 @@
 #if !os(tvOS)
-import SwiftData
 import SwiftUI
 
 /// A playlist as its cover, its name under it.
@@ -33,35 +32,42 @@ struct PlaylistTile: View {
     }
 }
 
-/// The five places a library has, each drawn as what's in it: Watch Later fanned out, the week in History, the ring
-/// round Downloads, the newest liked picture, and Recap.
+/// The five places a library has. Each is made the same way (its symbol, its name, a line about it) with the last few
+/// pictures in it fanned out in the corner.
 struct LibraryPlaces: View {
     let watchLater: Int
     let laterCovers: [VideoSummary]
     let liked: Int
-    let newestLiked: VideoSummary?
-    let lastWatched: Date?
+    let likedCovers: [VideoSummary]
+    /// The last few watched, and when (nil: not read yet).
+    let recent: (videos: [VideoSummary], at: Date?)?
     let downloads: String
 
     @State private var width: CGFloat = 0
     private var isWide: Bool { width >= 700 }
     @Environment(\.dynamicTypeSize) private var typeSize
+    private static let gap: CGFloat = 12, row: CGFloat = 136
 
     var body: some View {
         Group {
             if typeSize.isAccessibilitySize {
                 // The largest text: one under the other, each with the page's width.
-                VStack(spacing: 12) { Group { later; history; kept; likedVideos; recap }.frame(minHeight: 128) }
+                VStack(spacing: Self.gap) { Group { later; history; kept; likedVideos; recap }.frame(minHeight: 136) }
             } else if isWide {
-                VStack(spacing: 16) {
-                    HStack(spacing: 16) { later.containerRelativeFrame(.horizontal) { width, _ in width * 0.4 }; history; kept }.frame(height: 210)
-                    HStack(spacing: 16) { likedVideos; recap }.frame(height: 128)
+                // Watch Later as tall as the four beside it.
+                HStack(spacing: 16) {
+                    later.frame(width: ((width - 32) * 0.36).rounded())
+                    VStack(spacing: 16) {
+                        HStack(spacing: 16) { history; kept }.frame(height: Self.row)
+                        HStack(spacing: 16) { likedVideos; recap }.frame(height: Self.row)
+                    }
                 }
+                .frame(height: Self.row * 2 + 16)
             } else {
-                VStack(spacing: 12) {
-                    later.frame(height: 156)
-                    HStack(spacing: 12) { history; kept }.frame(height: 156)
-                    HStack(spacing: 12) { likedVideos; recap }.frame(height: 116)
+                VStack(spacing: Self.gap) {
+                    later.frame(height: 148)
+                    HStack(spacing: Self.gap) { history; kept }.frame(height: Self.row)
+                    HStack(spacing: Self.gap) { likedVideos; recap }.frame(height: Self.row)
                 }
             }
         }
@@ -70,73 +76,65 @@ struct LibraryPlaces: View {
     }
 
     private var later: some View {
-        Place(title: "Watch Later", detail: videoCount(watchLater), route: .playlist(Playlist.watchLaterId)) {
-            if laterCovers.isEmpty {
-                PlaceSymbol(name: "clock")
-            } else {
-                PictureFan(videos: laterCovers, width: width >= 1000 ? 196 : 146)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                    .padding(.trailing, 20).padding(.top, 12)
-            }
+        Place(title: "Watch Later", detail: videoCount(watchLater), symbol: "clock.fill", color: .orange, route: .playlist(Playlist.watchLaterId), artTop: isWide ? 58 : 14) {
+            if !laterCovers.isEmpty { PictureFan(videos: laterCovers, width: isWide ? min(210, width * 0.21) : 146) }
         }
     }
 
     private var history: some View {
-        Place(title: "History", detail: lastWatched.map { "Watched \(relativeDate($0))" } ?? "Nothing yet", route: .history) {
-            if lastWatched == nil { PlaceSymbol(name: "clock.arrow.circlepath") } else { SmallWeek().padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 66) }
-        }
+        Place(title: "History", detail: recent.map { $0.at.map { "Watched \(relativeDate($0))" } ?? "Nothing yet" } ?? " ",
+              symbol: "clock.arrow.circlepath", color: .blue, route: .history) { fan(recent?.videos ?? []) }
     }
 
     private var kept: some View {
-        Place(title: "Downloads", detail: downloads, route: .downloads) { DownloadsRing(size: isWide ? 96 : 68) }
+        Place(title: "Downloads", detail: downloads, symbol: "arrow.down", color: .green, route: .downloads) { DownloadsArt(width: small) }
     }
 
     private var likedVideos: some View {
-        Place(title: "Liked", detail: videoCount(liked), route: .playlist(Playlist.likedId), isOnPicture: newestLiked != nil) {
-            if let newestLiked {
-                Color.clear
-                    .overlay {
-                        RemoteImage(url: URL(string: thumbnailURL(for: newestLiked.id)), maxPixels: 640, trimsBars: true) { Color.clear }.scaledToFill()
-                    }
-                    .overlay { LinearGradient(colors: [.black.opacity(0.1), .black.opacity(0.68)], startPoint: .top, endPoint: .bottom) }
-                    .clipped()
-            } else {
-                PlaceSymbol(name: "hand.thumbsup")
-            }
-        }
+        Place(title: "Liked", detail: videoCount(liked), symbol: "hand.thumbsup.fill", color: .pink, route: .playlist(Playlist.likedId)) { fan(likedCovers) }
     }
 
     private var recap: some View {
-        Place(title: "Recap", detail: "Your \(RecapPeriod.year(of: .now).title)", route: .recap, isOnPicture: true) {
-            RecapBackground(theme: RecapCard.intro.theme, animated: false)
-            PlaceSymbol(name: "sparkles").foregroundStyle(.white)
-        }
+        Place(title: "Recap", detail: "Your \(RecapPeriod.year(of: .now).title)", symbol: "sparkles", color: .purple, route: .recap) { RecapFan(height: small * 0.82) }
+    }
+
+    /// The four smaller ones' pictures.
+    private var small: CGFloat { isWide ? 88 : 72 }
+
+    @ViewBuilder private func fan(_ videos: [VideoSummary]) -> some View {
+        if !videos.isEmpty { PictureFan(videos: videos, width: small) }
     }
 }
 
 private struct Place<Art: View>: View {
     let title: String
     let detail: String
+    let symbol: String
+    let color: Color
     let route: Route
-    var isOnPicture = false
+    /// How far down its pictures are.
+    var artTop: CGFloat = 14
     @ViewBuilder let art: Art
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         NavigationLink(value: route) {
-            ZStack(alignment: .bottomLeading) {
-                Rectangle().fill(.primary.opacity(0.08))
-                // (The largest text needs the room: only what's behind the words stays.)
-                if isOnPicture || !typeSize.isAccessibilitySize { art }
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title).font(.headline)
-                    Text(detail).font(.footnote.monospacedDigit()).foregroundStyle(isOnPicture ? AnyShapeStyle(.white.opacity(0.85)) : AnyShapeStyle(.muted))
-                }
-                .foregroundStyle(isOnPicture ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
-                .lineLimit(1).minimumScaleFactor(0.8)
-                .padding(.horizontal, 16).padding(.bottom, 14)
+            VStack(alignment: .leading, spacing: 0) {
+                Image(systemName: symbol)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 32, height: 32)
+                    .background(color.gradient, in: .rect(cornerRadius: 10, style: .continuous))
+                Spacer(minLength: 12)
+                Text(title).font(.headline)
+                Text(detail).font(.footnote.monospacedDigit()).foregroundStyle(.muted).contentTransition(.numericText())
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .lineLimit(1).minimumScaleFactor(0.8)
+            .padding(16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            // (The largest text needs the room: the words alone.)
+            .overlay(alignment: .topTrailing) { if !typeSize.isAccessibilitySize { art.padding(.trailing, 12).padding(.top, artTop) } }
+            .background(.primary.opacity(0.08))
             .clipShape(.rect(cornerRadius: Corner.panel, style: .continuous))
             .contentShape(.rect(cornerRadius: Corner.panel, style: .continuous))
         }
@@ -149,79 +147,52 @@ private struct Place<Art: View>: View {
     }
 }
 
-/// A place with nothing in it yet, or no picture of its own.
-private struct PlaceSymbol: View {
-    let name: String
-    var body: some View {
-        Image(systemName: name)
-            .font(.system(size: 22, weight: .semibold))
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-            .padding(16)
-    }
-}
-
-/// History's week, as small as a tile: each day a stack of what was watched.
-private struct SmallWeek: View {
-    @Query private var sessions: [WatchSession]
-    private let start: Date
-
-    init() {
-        let start = WatchedWeek.start(of: .now), profile = Profiles.currentId
-        self.start = start
-        _sessions = Query(filter: #Predicate<WatchSession> { $0.profileId == profile && $0.startedAt >= start })
-    }
-
-    /// Each day's videos, the longest watched first, and how long.
-    private var days: [[(id: String, seconds: Double)]] {
-        let calendar = Calendar.current
-        let byDay = Dictionary(grouping: sessions.filter { !$0.isShort }) { calendar.dateComponents([.day], from: start, to: $0.startedAt).day ?? 0 }
-        return (0..<7).map { day in
-            let perVideo = Dictionary((byDay[day] ?? []).map { ($0.videoId, $0.countedSeconds) }, uniquingKeysWith: +)
-            return perVideo.sorted { ($0.value, $0.key) > ($1.value, $1.key) }.prefix(4).map { ($0.key, $0.value) }
-        }
-    }
-
-    var body: some View {
-        let days = days
-        let most = max(60, days.map { $0.reduce(0) { $0 + $1.seconds } }.max() ?? 60)
-        GeometryReader { space in
-            HStack(alignment: .bottom, spacing: 4) {
-                ForEach(0..<7, id: \.self) { day in
-                    VStack(spacing: 2) {
-                        ForEach(days[day], id: \.id) { block in
-                            Color.clear
-                                .overlay { RemoteImage(url: URL(string: thumbnailURL(for: block.id)), maxPixels: 160, trimsBars: true) { Rectangle().fill(.quaternary) }.scaledToFill() }
-                                .frame(height: max(4, (space.size.height - 6) * block.seconds / most))
-                                .clipShape(.rect(cornerRadius: 4, style: .continuous))
-                        }
-                        if days[day].isEmpty { Capsule().fill(.primary.opacity(0.18)).frame(height: 4) }
-                    }
-                    .frame(maxWidth: .infinity)
-                }
-            }
-            .frame(height: space.size.height, alignment: .bottom)
-        }
-        .accessibilityHidden(true)
-    }
-}
-
-/// How far along what's downloading is, and full when there's nothing on its way.
-private struct DownloadsRing: View {
-    let size: CGFloat
+/// The newest downloads fanned out, or how far along the ones on their way are.
+private struct DownloadsArt: View {
+    let width: CGFloat
     private let downloads = DownloadManager.shared
 
     var body: some View {
         let coming = downloads.items.filter { [.queued, .preparing, .downloading, .paused].contains($0.state) }
-        let done = coming.isEmpty ? (downloads.finishedCount > 0 ? 1 : 0) : coming.reduce(0) { $0 + $1.progress } / Double(coming.count)
-        ZStack {
-            Circle().stroke(.primary.opacity(0.16), lineWidth: size * 0.12)
-            Circle().trim(from: 0, to: done).stroke(.primary, style: StrokeStyle(lineWidth: size * 0.12, lineCap: .round)).rotationEffect(.degrees(-90))
-            Image(systemName: coming.isEmpty && done == 1 ? "checkmark" : "arrow.down").font(.system(size: size * 0.3, weight: .bold)).contentTransition(.symbolEffect(.replace))
+        if !coming.isEmpty {
+            let done = coming.reduce(0) { $0 + $1.progress } / Double(coming.count)
+            ZStack {
+                Circle().stroke(.primary.opacity(0.16), lineWidth: 5)
+                Circle().trim(from: 0, to: done).stroke(.primary, style: StrokeStyle(lineWidth: 5, lineCap: .round)).rotationEffect(.degrees(-90))
+                Text(done, format: .percent.precision(.fractionLength(0))).font(.system(size: 12, weight: .bold).monospacedDigit()).contentTransition(.numericText())
+            }
+            .frame(width: 50, height: 50)
+            .animation(.soft, value: done)
+            .padding(4)
+        } else {
+            let kept = downloads.items.filter { $0.state == .finished }.prefix(3).map(\.summary)
+            if !kept.isEmpty { PictureFan(videos: Array(kept), width: width, kept: { DownloadManager.thumbnailFile(for: $0) }) }
         }
-        .frame(width: size, height: size)
-        .animation(.soft, value: done)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .padding(18)
+    }
+}
+
+/// Three of Recap's cards, fanned out as the pictures are.
+private struct RecapFan: View {
+    let height: CGFloat
+    private static let cards: [(theme: RecapTheme, turn: Double, x: CGFloat, y: CGFloat)] = [
+        (RecapCard.time.theme, -13, -0.36, 0.05), (RecapCard.personality.theme, 12, 0.36, 0.05), (RecapCard.intro.theme, -1, 0, 0),
+    ]
+
+    var body: some View {
+        let width = height * 0.7
+        ZStack {
+            ForEach(Self.cards.indices, id: \.self) { place in
+                let card = Self.cards[place]
+                RecapBackground(theme: card.theme, animated: false)
+                    .overlay { if place == Self.cards.count - 1 { Image(systemName: "sparkles").font(.system(size: height * 0.3, weight: .semibold)).foregroundStyle(.white) } }
+                    .frame(width: width, height: height)
+                    .clipShape(.rect(cornerRadius: height * 0.15, style: .continuous))
+                    .shadow(color: .black.opacity(0.35), radius: 7, y: 4)
+                    .rotationEffect(.degrees(card.turn))
+                    .offset(x: card.x * width, y: card.y * height)
+            }
+        }
+        .frame(width: width * 1.9, height: height * 1.1)
         .accessibilityHidden(true)
     }
 }

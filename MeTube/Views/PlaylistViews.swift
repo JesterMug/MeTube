@@ -88,15 +88,13 @@ struct PlaylistView: View {
     /// Chosen in Pick for Me; played once the sheet has closed.
     @State private var pickedVideo: VideoSummary?
     @State private var query = ""
-    /// Watch Later's dial: how long there is (nil: any length).
-    @State private var minutes: Int?
-    /// Every video with a known length, for the strip. (Kept: each is read from its encrypted fields.)
-    @State private var strip: [LengthStrip.Item] = []
+    /// Watch Later's dial, and what fits.
+    @State private var later = LaterFit()
     /// Its videos, read once rather than on each redraw (the dial redraws the page at every step).
     @State private var summaries: [VideoSummary] = []
-    /// The ones that fit in the time on the dial (nil with any length).
-    @State private var fitting: Set<String>?
-    @State private var stripRebuild: Task<Void, Never>?
+    /// The ones that fit in the time on the dial, once it has come to rest (nil with any length).
+    private var fitting: Set<String>? { later.settled }
+    @State private var rereading: Task<Void, Never>?
     #if !os(tvOS)
     /// How much of the heading there's room for: all of it, all of it smaller, or no pictures beside the dial.
     private enum HeadingRoom { case full, tight, least }
@@ -210,60 +208,21 @@ struct PlaylistView: View {
     }
     private var isLiked: Bool { playlistId == Playlist.likedId }
 
-    private func rebuildStrip(after delay: Duration = .zero) {
-        stripRebuild?.cancel()
-        stripRebuild = Task {
+    private func reread(after delay: Duration = .zero) {
+        rereading?.cancel()
+        rereading = Task {
             if delay > .zero { try? await Task.sleep(for: delay) }
             guard !Task.isCancelled else { return }
-            let now = items.compactMap { item in
-                item.lengthSeconds.flatMap { $0 > 0 ? LengthStrip.Item(id: item.videoId, title: item.title, seconds: $0) : nil }
-            }
-            if now != strip { strip = now }
             summaries = items.map(\.summary)
-            // (No lengths, no dial: nothing would be left to turn it back with.)
-            if strip.isEmpty { minutes = nil }
-            refit()
+            if isWatchLater { later.load(items.compactMap { item in item.lengthSeconds.flatMap { $0 > 0 ? .init(id: item.videoId, title: item.title, seconds: $0) : nil } }, progress: progress) }
         }
     }
-
-    /// What fits in the time on the dial. (Not what's been watched to its end, and only what's left of one that's been started.)
-    private func refit() {
-        guard isWatchLater, let minutes else { fitting = nil; return }
-        let progress = progress
-        let left = strip.map { item -> Int? in
-            let seen = progress[item.id] ?? 0
-            return Watched.isFinished(progress: seen, length: nil) ? nil : Int(Double(item.seconds) * (1 - seen))
-        }
-        fitting = Set(TimeFit.fitting(left, minutes: minutes).map { strip[$0].id })
-    }
-
-    /// The shortest one, where not even that fits.
-    private var shortest: LengthStrip.Item? { strip.min { $0.seconds < $1.seconds } }
 
     /// What Play plays: what fits, or the shortest where nothing does, or everything.
-    private var chosenVideos: [VideoSummary] {
-        guard let fitting else { return items.map(\.summary) }
-        if fitting.isEmpty { return items.filter { $0.videoId == shortest?.id }.map(\.summary) }
-        return items.filter { fitting.contains($0.videoId) }.map(\.summary)
-    }
+    private var chosenVideos: [VideoSummary] { items.filter { later.plays($0.videoId) }.map(\.summary) }
 
-    /// The first few of those, for the heading: only they are read.
-    private var fanned: [VideoSummary] {
-        let shortest = fitting?.isEmpty == true ? shortest?.id : nil
-        return items.lazy.filter { item in fitting.map { $0.contains(item.videoId) || item.videoId == shortest } ?? true }.prefix(3).map(\.summary)
-    }
-
-    private var headingLine: String {
-        guard let fitting else { return summaryLine }
-        guard !fitting.isEmpty else { return shortest.map { "The shortest is \(playlistLength($0.seconds, more: false))" } ?? summaryLine }
-        let total = strip.reduce(0) { $0 + (fitting.contains($1.id) ? $1.seconds : 0) }
-        return "\(videoCount(fitting.count)) \(fitting.count == 1 ? "fits" : "fit"), \(playlistLength(total, more: false)) in all"
-    }
-
-    private var playTitle: String {
-        guard let fitting else { return "Play All" }
-        return fitting.isEmpty ? "Play It Anyway" : fitting.count == 1 ? "Play This One" : "Play These \(fitting.count)"
-    }
+    /// Its videos as already read (or read now, in the moment before that).
+    private var readVideos: [VideoSummary] { summaries.count == items.count ? summaries : items.map(\.summary) }
 
     /// The ones that fit first, and the rest after them, dimmed.
     private var listed: [PlaylistItem] {
@@ -289,31 +248,20 @@ struct PlaylistView: View {
         DeepLinkRouter.shared.open(.video(id: first.id, title: first.title))
     }
 
-    /// A piece of the strip pressed: in Watch Later the dial turns to its length, elsewhere it plays from there.
-    private func chose(_ item: LengthStrip.Item) {
-        if isWatchLater {
-            withAnimation(.click) { minutes = min(DialStep.most, max(DialStep.minutes, Int((Double(item.seconds) / 300).rounded(.up)) * DialStep.minutes)) }
-        } else {
-            DeepLinkRouter.shared.open(.video(id: item.id, title: item.title))
-        }
-    }
-
     #if !os(tvOS)
     private func heading(isCentred: Bool) -> some View {
-        ListHeading(title: isLiked ? "Liked" : pageTitle, summary: isWatchLater || isLiked ? headingLine : "Playlist · \(headingLine)",
+        ListHeading(title: isLiked ? "Liked" : pageTitle, summary: isWatchLater ? "" : isLiked ? summaryLine : "Playlist · \(summaryLine)",
                     about: playlist?.about, isCentred: isCentred, isTight: isTight) {
             if isWatchLater {
-                if isCentred || headingRoom != .least { PictureFan(videos: fanned, width: isTight ? 140 : 220) }
+                if isCentred || headingRoom != .least { LaterFan(later: later, videos: readVideos, width: isTight ? 140 : 220) }
             } else if !isLiked {
-                CoverButton(videos: items.prefix(4).map(\.summary), image: playlist?.cover, size: isTight ? 118 : isCentred ? 200 : 196) { pickingCover = true }
+                CoverButton(videos: items.prefix(4).map(\.summary), image: playlist?.cover, size: isCentred ? Self.phoneCover : headingRoom == .full ? 240 : headingRoom == .tight ? 212 : 176) { pickingCover = true }
             }
         } line: {
-            EmptyView()
+            if isWatchLater { LaterLine(later: later, whole: summaryLine).font(.subheadline.monospacedDigit()).foregroundStyle(.muted) }
         } buttons: {
             ListButtons {
-                Button { play(shuffled: false) } label: {
-                    Label(playTitle, systemImage: "play.fill").lineLimit(1).fixedSize().frame(maxWidth: isCentred ? .infinity : nil).contentTransition(.numericText())
-                }
+                Button { play(shuffled: false) } label: { LaterPlayTitle(later: later).fixedSize().frame(maxWidth: isCentred ? .infinity : nil) }
             } more: {
                 Button("Shuffle", systemImage: "shuffle") { play(shuffled: true) }.help("Play them in any order")
                 if !isCentred { PlaylistDownloadButton(playlistId: playlistId, videos: summaries.count == items.count ? summaries : items.map(\.summary)) }
@@ -328,27 +276,31 @@ struct PlaylistView: View {
         }
     }
 
-    @ViewBuilder private var lengths: some View {
-        if strip.count > 1, !isLiked {
-            LengthStrip(items: strip, lit: fitting, height: isTight ? 40 : isWatchLater ? 62 : 52, choose: chose)
-        }
-    }
+    /// iPhone's: as large as leaves the name, Play and the first videos on the screen with it.
+    static let phoneCover: CGFloat = 248
 
     private func dial(size: CGFloat) -> some View {
         VStack(spacing: 8) {
             Text("How long have you got?").font(.subheadline.weight(.semibold)).foregroundStyle(.muted).multilineTextAlignment(.center).accessibilityHidden(true)
-            TimeDial(minutes: $minutes, size: size)
+            LaterDial(later: later, size: size)
         }
     }
 
-    /// The heading beside the dial, then the strip (the Mac and iPad).
+    private func laterStrip(height: CGFloat) -> some View {
+        LaterStrip(later: later, height: height) { video in
+            withAnimation(.click) { later.turn(to: min(DialStep.most, max(DialStep.minutes, Int((Double(video.seconds) / 300).rounded(.up)) * DialStep.minutes))) }
+            later.settle()
+        }
+    }
+
+    /// The heading beside the dial, then the strip under them (the Mac and iPad).
     private var wideHeading: some View {
         VStack(alignment: .leading, spacing: isTight ? 14 : 22) {
             HStack(spacing: 28) {
                 heading(isCentred: false)
-                if isWatchLater, !strip.isEmpty { dial(size: isTight ? 150 : 232) }
+                if isWatchLater, !later.videos.isEmpty { dial(size: isTight ? 150 : 232) }
             }
-            lengths
+            if isWatchLater { laterStrip(height: isTight ? 40 : 62) }
         }
     }
     #endif
@@ -387,11 +339,13 @@ struct PlaylistView: View {
             space.size.width < 790 ? .least : space.size.width < 980 || space.size.height < 600 ? .tight : .full
         } action: { headingRoom = $0 }
         #endif
-        .onAppear { rebuildStrip() }
-        .onChange(of: items.count) { rebuildStrip() }
-        .onReceive(NotificationCenter.libraryShapeChanged) { rebuildStrip(after: .milliseconds(400)) }
-        .onChange(of: minutes) { withAnimation(.soft) { refit() } }
-        .onDisappear { stripRebuild?.cancel() }
+        .onAppear { reread() }
+        .onChange(of: items.count) { reread() }
+        .onReceive(NotificationCenter.libraryShapeChanged) { reread(after: .milliseconds(400)) }
+        .onDisappear { rereading?.cancel() }
+        #if DEBUG
+        .task { if isWatchLater { DemoLaunch.turnDial { later.turn(to: $0) } } }
+        #endif
         // A video opened from this page plays the playlist from there. (Changes to a playlist while
         // it plays are followed from the root view, whether or not its page is open.)
         .onChange(of: items.map(\.videoId)) {
@@ -601,8 +555,7 @@ struct PlaylistView: View {
     /// Watch Later has its dial. The rest have their cover and buttons on the left and their videos on the right.
     @ViewBuilder private var tvPage: some View {
         if isWatchLater {
-            TVLaterPage(minutes: $minutes, fan: fanned, summary: headingLine, strip: strip, fitting: fitting, playTitle: playTitle,
-                        videos: listedVideos, progress: progress, play: { play(shuffled: $0) }, pick: { pickingForMe = true }) { optionsMenu }
+            TVLaterPage(later: later, all: readVideos, summary: summaryLine, videos: listedVideos, progress: progress, play: { play(shuffled: $0) }, pick: { pickingForMe = true }) { optionsMenu }
         } else {
             TVSidePage {
                 TVSideArt(side: 420) { PlaylistCover(videos: items.prefix(4).map(\.summary), image: playlist?.cover, corner: 51).frame(width: $0, height: $0) }
@@ -946,17 +899,16 @@ struct PlaylistView: View {
         VStack(spacing: isWatchLater ? 14 : 22) {
             if isWatchLater {
                 // The dial leads: what it chooses is what Play plays.
-                PictureFan(videos: fanned, width: 164)
+                LaterFan(later: later, videos: readVideos, width: 164)
                 VStack(spacing: 4) {
                     Text(pageTitle).font(.largeTitle.weight(.bold)).tracking(-0.8).accessibilityAddTraits(.isHeader)
-                    Text(headingLine).font(.subheadline.monospacedDigit()).foregroundStyle(.muted).contentTransition(.numericText())
+                    LaterLine(later: later, whole: summaryLine).font(.subheadline.monospacedDigit()).foregroundStyle(.muted)
                 }
-                if !strip.isEmpty { dial(size: 224) }
-                lengths
+                if !later.videos.isEmpty { dial(size: 224) }
+                laterStrip(height: 40)
                 watchLaterButtons
             } else {
                 heading(isCentred: true)
-                lengths
             }
         }
         .frame(maxWidth: .infinity)
@@ -965,7 +917,7 @@ struct PlaylistView: View {
 
     private var watchLaterButtons: some View {
         ListButtons {
-            Button { play(shuffled: false) } label: { Label(playTitle, systemImage: "play.fill").lineLimit(1).frame(maxWidth: .infinity).contentTransition(.numericText()) }
+            Button { play(shuffled: false) } label: { LaterPlayTitle(later: later).frame(maxWidth: .infinity) }
         } more: {
             Button("Shuffle", systemImage: "shuffle") { play(shuffled: true) }
             Button("Pick for Me", systemImage: "wand.and.stars") { pickingForMe = true }
@@ -984,7 +936,6 @@ struct PlaylistView: View {
                         VStack(alignment: .leading, spacing: 18) {
                             CoverButton(videos: items.prefix(4).map(\.summary), image: playlist?.cover, size: 320) { pickingCover = true }
                             sideHeading
-                            lengths
                         }
                         .padding(.vertical, Layout.pagePadding)
                     }
@@ -1006,7 +957,7 @@ struct PlaylistView: View {
     }
 
     private var sideHeading: some View {
-        ListHeading(title: pageTitle, summary: "Playlist · \(headingLine)", about: playlist?.about) { EmptyView() } line: { EmptyView() } buttons: {
+        ListHeading(title: pageTitle, summary: "Playlist · \(summaryLine)", about: playlist?.about) { EmptyView() } line: { EmptyView() } buttons: {
             ListButtons {
                 Button { play(shuffled: false) } label: { Label("Play All", systemImage: "play.fill").lineLimit(1).frame(maxWidth: .infinity) }
             } more: {
@@ -1060,9 +1011,8 @@ struct LibraryView: View {
     /// thousands of saved videos, and the page would otherwise re-read them all after every save).
     @State private var stats: [String: PlaylistStats] = [:]
     #if !os(tvOS)
-    /// The video watched last: History's picture (nil with nothing watched).
-    @State private var latestWatched: VideoSummary?
-    @State private var latestWatchedAt = Date.now
+    /// The last few watched, and when: from the same list as History's page, so the two never disagree. (Nil: not read yet.)
+    @State private var recent: (videos: [VideoSummary], at: Date?)?
     #endif
     @State private var statsRefresh: Task<Void, Never>?
     #if os(iOS)
@@ -1081,8 +1031,8 @@ struct LibraryView: View {
                 #endif
                 #if !os(tvOS)
                 LibraryPlaces(watchLater: count(Playlist.watchLaterId), laterCovers: stats[Playlist.watchLaterId]?.covers ?? [],
-                              liked: count(Playlist.likedId), newestLiked: stats[Playlist.likedId]?.newest,
-                              lastWatched: latestWatched == nil ? nil : latestWatchedAt, downloads: downloadsDetail)
+                              liked: count(Playlist.likedId), likedCovers: stats[Playlist.likedId]?.covers ?? [],
+                              recent: recent, downloads: downloadsDetail)
                 #endif
                 #if os(tvOS)
                 tvPlaylists
@@ -1152,13 +1102,13 @@ struct LibraryView: View {
         let profile = Profiles.currentId
         let newStats = await worker.playlistStats(profile: profile)
         #if !os(tvOS)
-        let latest = await worker.latestWatched(profile: profile)  // the History tile (the sidebar on Apple TV)
+        let watched = await worker.historyStart(profile: profile, limit: 24).days.flatMap(\.entries).filter(\.isLatest)
         #endif
         guard !Task.isCancelled else { return }
         if newStats != stats { stats = newStats }
         #if !os(tvOS)
-        if latest?.video.id != latestWatched?.id { latestWatched = latest?.video }
-        if let at = latest?.at, at != latestWatchedAt { latestWatchedAt = at }
+        let videos = watched.lazy.filter { !ShortVideos.contains($0.videoId) }.prefix(3).map(\.summary), at = watched.first?.at
+        if recent == nil || recent?.videos != Array(videos) || recent?.at != at { recent = (Array(videos), at) }
         #endif
     }
 

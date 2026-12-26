@@ -56,6 +56,6 @@ struct EmptyPage<Actions: View>: View {
 struct FindSomethingButton: View {
     var title = "Find Something"
     var body: some View {
-        Button(title) { DeepLinkRouter.shared.open(.search("")) }.actionButtonStyle(prominent: .metubeRed)
+        Button { DeepLinkRouter.shared.open(.search("")) } label: { Text(title).lineLimit(1).minimumScaleFactor(0.7) }.actionButtonStyle(prominent: .metubeRed)
     }
 }

@@ -17,6 +17,35 @@ struct WatchTabBar: View {
     }
 }
 
+/// Whether the next video plays by itself: filled with the app's colour while it does.
+struct AutoplayButton: View {
+    private let queue = PlayQueue.shared
+
+    var body: some View {
+        let isOn = queue.autoplays
+        Button { withAnimation(.press) { queue.toggleAutoplay() } } label: {
+            HStack(spacing: 6) {
+                Image(systemName: isOn ? "play.circle.fill" : "play.circle").contentTransition(.symbolEffect(.replace)).symbolEffect(.bounce, value: isOn)
+                Text("Autoplay")
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(isOn ? AnyShapeStyle(.white) : AnyShapeStyle(.muted))
+            .padding(.leading, 10).padding(.trailing, 13)
+            .frame(minHeight: 36)
+            .glassCapsule(tint: isOn ? Color.accentFill : nil)
+            // (Drawn at 36, pressed anywhere in 44.)
+            .contentShape(Rectangle().inset(by: -4))
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .feels(.tick, trigger: isOn)
+        .help(isOn ? "Autoplay is on: the next video plays when this one ends" : "Autoplay is off")
+        .accessibilityLabel("Autoplay")
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+        .accessibilityHint("Plays the next video when this one ends")
+    }
+}
+
 extension View {
     /// In a bar, whose height is fixed: its words grow only as far as they fit, as in the system's own bars.
     func barTextSize() -> some View { dynamicTypeSize(...DynamicTypeSize.xxLarge) }
@@ -146,9 +175,10 @@ struct WatchActions: View {
     private var isShared: Bool { SharePlayModel.shared.isActive }
     /// Its download is in the row. (iPhone has no room for that beside SharePlay: it stays under More.)
     private var showsDownload: Bool { downloads.item(video.id) != nil && !(fills && isShared) }
-    /// A sixth button in iPhone's row: the counts have what the others can spare.
+    /// A sixth button in iPhone's row.
     private var isTight: Bool { showsDownload || isShared }
-    private var counted: ActionPlace { ActionPlace(fills: fills, height: height, isNumber: true, hasCount: dislikes != nil, isTight: isTight) }
+    /// Likes and dislikes, side by side however wide the row is.
+    private var counted: ActionPlace { ActionPlace(fills: fills, height: height, isNumber: true, isTight: isTight) }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -160,6 +190,7 @@ struct WatchActions: View {
                     if let dislikes { Text(compactCount(dislikes)).font(.subheadline.weight(.semibold).monospacedDigit()) }
                 }
                 .foregroundStyle(.muted)
+                .padding(.horizontal, fills ? ActionPlace.beside(isTight) : 0)
                 .modifier(counted)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(dislikes.map { "\(compactCount($0)) dislikes" } ?? "")
@@ -179,7 +210,8 @@ struct WatchActions: View {
                 SharePlayButton(video: video).menuStyle(.button).menuIndicator(.hidden).foregroundStyle(.green).modifier(place)
                     .transition(.scale.combined(with: .opacity))
             }
-            ShareLink(item: watchURL) { Label("Share", systemImage: "square.and.arrow.up") }
+            // (Its box is the heavy part, and hangs low under the arrow: lifted, it's level with the others.)
+            ShareLink(item: watchURL) { Label { Text("Share") } icon: { Image(systemName: "square.and.arrow.up").offset(y: fills ? -2 : -1.5) } }
                 .simultaneousGesture(TapGesture().onEnded { TasteSignals.note(.shared, videoId: video.id, text: video.title) })
                 .modifier(place)
                 .help("Share")
@@ -191,6 +223,8 @@ struct WatchActions: View {
         }
         .barTextSize()
         .padding(.horizontal, 4)
+        // (The first is as far from the row's round end as the last.)
+        .padding(.leading, fills ? 6 : 0)
         .frame(height: height)
         .glassEffect(.regular, in: .capsule)
         .accessibilityElement(children: .contain)
@@ -234,34 +268,39 @@ struct WatchActions: View {
 private struct ActionPlace: ViewModifier {
     let fills: Bool
     let height: CGFloat
-    /// Likes or dislikes, with its count beside its symbol once that's known: more of the row is its.
+    /// Likes or dislikes, with its count beside its symbol: as wide as that, where the others share out the rest of the row.
     var isNumber = false
-    var hasCount = false
+    /// With one more button than usual.
     var isTight = false
-    private var least: CGFloat { hasCount && fills ? isTight ? 70 : 92 : 44 }
-    private var most: CGFloat? { fills ? isTight && !isNumber ? 44 : .infinity : nil }
+    private var least: CGFloat { isTight && fills && !isNumber ? 40 : 44 }
+    private var most: CGFloat? { fills && !isNumber ? .infinity : nil }
+
+    /// The room at each side of a count.
+    static func beside(_ isTight: Bool) -> CGFloat { isTight ? 6 : 9 }
 
     func body(content: Content) -> some View {
         content
             .labelStyle(.iconOnly)
-            .buttonStyle(ActionPress(fills: fills, height: height, least: least, most: most))
+            .buttonStyle(ActionPress(height: height, pad: fills ? isNumber ? Self.beside(isTight) : 0 : 10, least: least, most: most))
             .font(.system(size: fills ? 20 : 17, weight: .medium))
             .frame(minWidth: least, maxWidth: most, minHeight: height)
+            // (A count is never squeezed for the others' sake.)
+            .fixedSize(horizontal: isNumber, vertical: false)
             .contentShape(Rectangle())
     }
 }
 
 /// (The whole place takes the press, not only the symbol.)
 private struct ActionPress: ButtonStyle {
-    let fills: Bool
     let height: CGFloat
+    /// (Room beside a count, which is wider than a symbol.)
+    var pad: CGFloat = 0
     var least: CGFloat = 44
     var most: CGFloat?
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            // (Room beside a count, which is wider than a symbol.)
-            .padding(.horizontal, fills ? 0 : 10)
+            .padding(.horizontal, pad)
             .frame(minWidth: least, maxWidth: most, minHeight: height)
             .contentShape(Rectangle())
             .scaleEffect(configuration.isPressed ? 0.86 : 1)

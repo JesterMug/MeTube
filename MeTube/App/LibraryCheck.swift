@@ -1505,6 +1505,14 @@ extension EngineCheck {
                            let total = TimeFit.fitting(lengths, minutes: minutes).reduce(0) { $0 + lengths[$1] }
                            return total <= minutes * 60 + 30 && total * 10 >= minutes * 60 * 8
                        }, [true, true, true, true, true])
+                let dialLengths = (0..<60).map { ($0 * 397) % 5_400 + 40 }, table = TimeFit.Table(dialLengths, upTo: DialStep.most)
+                expect("dial: each step looked up is what working it out alone gives",
+                       stride(from: 5, through: 120, by: 5).allSatisfy { table.fitting($0) == TimeFit.fitting(dialLengths, minutes: $0) }, true)
+                #if !os(tvOS)
+                expect("channel: taken down is told from out of reach",
+                       ["This account has been terminated for violating YouTube or Google's Terms of Service.", "This channel does not exist.", "The Internet connection appears to be offline.", "Request failed with status code 429"].map(LostChannelActions.isGone),
+                       [true, true, false, false])
+                #endif
                 // A week of History.
                 func week(_ watched: [(day: Int, hour: Double, seconds: Double)], now: Double) -> WatchedWeek {
                     var calendar = Calendar(identifier: .gregorian)
@@ -1518,10 +1526,8 @@ extension EngineCheck {
                 }
                 let sample = week([(0, 9, 600), (0, 10, 1_200), (2, 20, 900), (-7, 8, 300), (-7, 23, 5_000), (-9, 8, 4_000), (7, 1, 700)], now: 12)
                 expect("history: a week's days, their time, and the week before up to the same hour",
-                       [sample.days.map(\.count), [Int(sample.seconds), Int(sample.secondsBefore)], sample.days[0].blocks.map { Int($0.seconds) }],
-                       [[2, 0, 1, 0, 0, 0, 0], [2_700, 300], [1_200, 600]])
-                expect("history: a busy day shows its longest, and how many more",
-                       { let busy = week((0..<10).map { (1, Double($0), Double(60 + $0)) }, now: 100).days[1]; return [busy.blocks.count, busy.more, busy.count, Int(busy.blocks[0].seconds)] }(), [7, 3, 10, 69])
+                       [sample.days.map(\.count), [Int(sample.seconds), Int(sample.secondsBefore)], sample.days.map { Int($0.seconds) }],
+                       [[2, 0, 1, 0, 0, 0, 0], [2_700, 300], [1_800, 0, 900, 0, 0, 0, 0]])
                 expect("covers: every picture is in the app, once in the chooser",
                        [CoverArt.allCases.filter { $0.file == nil }.map(\.rawValue), CoverArt.groups.flatMap(\.art).map(\.rawValue).sorted()],
                        [[], CoverArt.allCases.map(\.rawValue).sorted()])
@@ -2235,8 +2241,8 @@ extension EngineCheck {
                 let partBack = partQueue.list?.videos.map(\.id).joined() ?? "-"
                 partQueue.followLibrary { _ in ("Later", [wholeList[0], wholeList[1]]) }
                 expect("part of a playlist: only what was chosen plays, less what's taken out", [partKept, partShuffled, partBack, partQueue.list?.videos.map(\.id).joined() ?? "-"], ["AC", "2", "AC", "A"])
-                // The strip over a list: it ends where the page does, with nothing in it too thin to see.
-                let strip = LengthStrip.widths([600, 300, 3, 2], room: 400, least: 24), crowded = LengthStrip.widths([1, 1, 1], room: 40, least: 24)
+                // Watch Later's strip: it ends where the page does, with nothing in it too thin to see.
+                let strip = LaterStrip.widths([600, 300, 3, 2], room: 400, least: 24), crowded = LaterStrip.widths([1, 1, 1], room: 40, least: 24)
                 expect("strip: as wide as the page, none too thin, in proportion", [strip.map { "\(Int($0.rounded()))" }.joined(separator: " "), "\(Int(strip.reduce(0, +).rounded()))", "\(crowded.count { $0 >= 24 })"], ["235 117 24 24", "400", "3"])
                 // Apple TV's Up Next: what's queued, then the rest of the list.
                 let linedQueue = PlayQueue()

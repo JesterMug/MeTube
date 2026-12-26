@@ -383,8 +383,31 @@ struct HistoryView: View {
 
     private func weekHeader(_ groups: [HistoryList.Day], _ week: WatchedWeek, isCompact: Bool) -> some View {
         let day = day(in: week)
-        return HistoryWeekHeader(week: week, title: dayTitle(day), day: Binding(get: { day }, set: { pickedDay = $0 }), isCompact: isCompact,
+        return HistoryWeekHeader(week: week, total: videoCount(history.list.videoCount), day: Binding(get: { day }, set: { pickedDay = $0 }), isCompact: isCompact,
                                  earlier: weekStep(groups, from: week, back: true), later: weekStep(groups, from: week, back: false))
+    }
+    #endif
+
+    #if !os(tvOS)
+    /// "3 videos · 14 min"
+    private func dayDetail(_ day: HistoryList.Day) -> String {
+        let seconds = day.entries.reduce(0) { $0 + $1.seconds }
+        return videoCount(day.entries.count) + (seconds < 60 ? "" : " · " + WatchedWeek.length(seconds))
+    }
+
+    private func details(_ groups: [HistoryList.Day]) -> [String: String] {
+        Dictionary(groups.map { (dayTitle($0.day), dayDetail($0)) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// A day's name, with how much was watched of it at the other end of the line.
+    private func dayHeader(_ day: HistoryList.Day) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(dayTitle(day.day)).font(.title3.weight(.bold)).foregroundStyle(Color.primary)
+            Spacer(minLength: 0)
+            Text(dayDetail(day)).font(.subheadline.monospacedDigit()).foregroundStyle(.muted)
+        }
+        .textCase(nil)
+        .lineLimit(1).minimumScaleFactor(0.8)
     }
     #endif
 
@@ -421,11 +444,10 @@ struct HistoryView: View {
                         if let week = week(groups) {
                             let day = day(in: week)
                             weekHeader(groups, week, isCompact: false)
-                            // (The day picked is named at the head of the page.)
-                            VideoSections(sections: groups.filter { $0.day == day }.map { ("", $0.entries) }) { card($0) }
-                            VideoSections(sections: groups.filter { $0.day != day }.map { (dayTitle($0.day), $0.entries) }) { card($0) }
+                            // The day picked comes first.
+                            VideoSections(sections: (groups.filter { $0.day == day } + groups.filter { $0.day != day }).map { (dayTitle($0.day), $0.entries) }, details: details(groups)) { card($0) }
                         } else {
-                            VideoSections(sections: groups.map { (dayTitle($0.day), $0.entries) }) { card($0) }
+                            VideoSections(sections: groups.map { (dayTitle($0.day), $0.entries) }, details: details(groups)) { card($0) }
                         }
                         #endif
                     }
@@ -459,7 +481,7 @@ struct HistoryView: View {
                     .listRowBackground(Color.clear)
                     .selectionDisabled()
             }
-            // The day picked comes first, named by the week over it.
+            // The day picked comes first.
             ForEach(groups.filter { $0.day == day } + groups.filter { $0.day != day }, id: \.day) { group in
                 Section {
                     ForEach(group.entries) { record in
@@ -476,12 +498,7 @@ struct HistoryView: View {
                             }
                     }
                 } header: {
-                    if group.day != day {
-                        Text(dayTitle(group.day))
-                            .font(.title3.weight(.bold))
-                            .foregroundStyle(.primary)
-                            .textCase(nil)
-                    }
+                    dayHeader(group).listRowInsets(EdgeInsets(top: 8, leading: Layout.pagePadding, bottom: 8, trailing: Layout.pagePadding))
                 }
             }
         }
@@ -510,6 +527,7 @@ struct HistoryView: View {
                 if let week, let picked {
                     VStack(alignment: .leading, spacing: 28) {
                         weekHeader(groups, week, isCompact: false)
+                        dayHeader(picked)
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: Layout.gridMinimum), spacing: Layout.gridSpacing, alignment: .top)],
                                   alignment: .leading, spacing: 24) {
                             ForEach(picked.entries.prefix(Self.pictured)) { card($0) }
@@ -557,9 +575,7 @@ struct HistoryView: View {
                                 .padding(.vertical, 3)
                         }
                     } header: {
-                        Text(dayTitle(group.day))
-                            .font(.title3.weight(.bold))
-                            .foregroundStyle(.primary)
+                        dayHeader(group)
                             .padding(.top, 8)
                             .padding(.horizontal, Layout.sidePadding - 16)
                     }
@@ -1292,8 +1308,9 @@ struct ChannelView: View {
                 .refreshable { await refresh() }
                 #endif
             } else if let errorMessage {
-                EmptyPage("Couldn't Load Channel", symbol: "exclamationmark.triangle", errorMessage) {
-                    Button("Try Again") { Task { await refresh() } }.actionButtonStyle(prominent: .metubeRed)
+                let isGone = LostChannelActions.isGone(errorMessage)
+                EmptyPage(isGone ? "This Channel Is Gone" : "Couldn't Load Channel", symbol: isGone ? "person.slash" : "exclamationmark.triangle", errorMessage) {
+                    LostChannelActions(channelId: channelId, isGone: isGone) { Task { await refresh() } }
                 }
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)

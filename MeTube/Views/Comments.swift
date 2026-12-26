@@ -493,15 +493,12 @@ struct CommentsTab: View {
     @Binding var feed: CommentsFeed?
     /// More come as it's scrolled. (In a page that scrolls as one, they're asked for.)
     var loadsMoreOnScroll = true
-    /// How many there are, over them (iPhone, which has no line about them on the page).
-    var showsCount = false
 
     /// Data Saver is holding the comments until they're asked for.
     private var waiting: Bool { DataSaver.holdsComments && feed?.loaded != true && feed?.isLoading != true }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if showsCount, let count = feed?.count { Text("\(count) comments").font(.subheadline.weight(.semibold)).foregroundStyle(.muted) }
+        Group {
             if let feed, waiting {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Data Saver is on, so comments load when you ask for them.")
@@ -517,6 +514,115 @@ struct CommentsTab: View {
             }
         }
         .modifier(FeedLoader(videoId: videoId, feed: $feed))
+    }
+}
+
+/// iPhone: how many comments there are and the top one, in a card. Pressed, the rest open in a sheet, with the video still
+/// playing over it.
+struct CommentsCard: View {
+    let videoId: String
+    @Binding var feed: CommentsFeed?
+    @State private var showsAll = false
+
+    private var first: Comment? { feed?.comments.first }
+    /// Data Saver is holding the comments until they're asked for.
+    private var waiting: Bool { DataSaver.holdsComments && feed?.loaded != true && feed?.isLoading != true }
+    private var isEmpty: Bool { feed?.loaded == true && feed?.isLoading == false && first == nil }
+
+    var body: some View {
+        // (Not disabled with nothing to open: that would grey out Try Again inside it too.)
+        Button {
+            if first != nil {
+                showsAll = true
+            } else if waiting {
+                // Loaded now, and opened once there's something to show.
+                Task {
+                    await feed?.loadFirst()
+                    if feed?.comments.first != nil { showsAll = true }
+                }
+            }
+        } label: { card }
+            .buttonStyle(.pressable)
+            .accessibilityHint(waiting ? "Loads the comments" : first == nil ? "" : "Opens all the comments")
+            .feels(.tap, trigger: showsAll)
+            .sheet(isPresented: $showsAll) { if let feed { CommentsSheet(feed: feed) } }
+            .modifier(FeedLoader(videoId: videoId, feed: $feed))
+    }
+
+    private var card: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                Text("Comments").font(.subheadline.weight(.semibold))
+                if let count = feed?.count { Text(count).font(.subheadline.monospacedDigit()).foregroundStyle(.muted).contentTransition(.numericText()) }
+                Spacer(minLength: 0)
+                if first != nil {
+                    Image(systemName: "chevron.up.chevron.down").font(.caption.weight(.semibold)).foregroundStyle(.muted).accessibilityHidden(true)
+                }
+            }
+            if let first {
+                HStack(alignment: .top, spacing: 10) {
+                    AvatarView(url: first.avatar, name: first.author, size: 26)
+                    Text(first.text.isEmpty ? (first.image?.animated == true ? "GIF" : "Picture") : first.text)
+                        .font(.subheadline)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
+                }
+                .transition(.opacity)
+            } else if waiting {
+                quiet("Data Saver is on. Tap to load the comments.")
+            } else if feed?.turnedOff == true {
+                quiet("Comments are turned off for this video.")
+            } else if feed?.failed == true {
+                let again = Button("Try Again") { Task { await feed?.loadMore(retry: true) } }.font(.subheadline.weight(.semibold)).buttonStyle(.borderless).fixedSize()
+                ViewThatFits(in: .horizontal) {
+                    HStack { quiet("Comments couldn't be loaded.").fixedSize(); Spacer(minLength: 8); again }
+                    VStack(alignment: .leading, spacing: 10) { quiet("Comments couldn't be loaded."); again }
+                }
+            } else if isEmpty {
+                quiet("No comments yet.")
+            } else {
+                // (As tall as it will be, so nothing under it moves.)
+                HStack(alignment: .top, spacing: 10) {
+                    Circle().fill(.quaternary).frame(width: 26, height: 26)
+                    Text("The top comment on this video, on its way, and two lines of it").font(.subheadline).lineLimit(2, reservesSpace: true).redacted(reason: .placeholder)
+                }
+                .accessibilityHidden(true)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .quietCard(cornerRadius: Corner.card)
+        .contentShape(.rect(cornerRadius: Corner.card, style: .continuous))
+        .animation(.soft, value: first?.id)
+    }
+
+    private func quiet(_ words: String) -> some View { Text(words).font(.subheadline).foregroundStyle(.muted) }
+}
+
+/// All the comments with their replies, in a sheet that can be pulled up.
+private struct CommentsSheet: View {
+    let feed: CommentsFeed
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                CommentsList(feed: feed, loadsMoreOnScroll: true)
+                    .padding(.horizontal, Layout.pagePadding)
+                    .padding(.vertical, 12)
+            }
+            .returnsOnCollapse()
+            .navigationTitle("Comments")
+            .navigationSubtitle(feed.count ?? "")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(role: .close) { dismiss() } } }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .presentationContentInteraction(.scrolls)
     }
 }
 

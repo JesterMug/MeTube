@@ -3,12 +3,10 @@ import SwiftUI
 
 /// Watch Later on Apple TV: the dial on the left, turned with the remote, and what fits on the right.
 struct TVLaterPage<Options: View>: View {
-    @Binding var minutes: Int?
-    let fan: [VideoSummary]
+    let later: LaterFit
+    let all: [VideoSummary]
     let summary: String
-    let strip: [LengthStrip.Item]
-    let fitting: Set<String>?
-    let playTitle: String
+    /// What fits first, and the rest after it.
     let videos: [VideoSummary]
     let progress: [String: Double]
     let play: (_ shuffled: Bool) -> Void
@@ -21,19 +19,18 @@ struct TVLaterPage<Options: View>: View {
     var body: some View {
         HStack(alignment: .top, spacing: 96) {
             // (No lengths known yet: nothing to turn it for.)
-            if !strip.isEmpty { TVDial(minutes: $minutes) { onPlay = true }.padding(.top, 130) }
+            if !later.videos.isEmpty { TVDial(minutes: Binding(get: { later.minutes }, set: { later.turn(to: $0) })) { later.settle(); onPlay = true }.padding(.top, 130) }
             ScrollView {
                 VStack(alignment: .leading, spacing: 38) {
                     HStack(spacing: 66) {
-                        PictureFan(videos: fan, width: 380)
-                        Text(summary).tvFont(41, weight: .bold, like: .title3, most: 1.4).tracking(-0.8).lineLimit(3)
-                            .contentTransition(.numericText())
+                        LaterFan(later: later, videos: all, width: 380)
+                        LaterLine(later: later, whole: summary).tvFont(41, weight: .bold, like: .title3, most: 1.4).tracking(-0.8).lineLimit(3)
                             .accessibilityAddTraits(.isHeader)
                         Spacer(minLength: 0)
                     }
-                    if strip.count > 1 { LengthStrip(items: strip, lit: fitting, height: 104) { _ in } }
+                    LaterStrip(later: later, height: 104) { _ in }
                     TVButtonRow(spacing: 22) {
-                        Button { play(false) } label: { Label(playTitle, systemImage: "play.fill").lineLimit(1).fixedSize().contentTransition(.numericText()) }
+                        Button { play(false) } label: { LaterPlayTitle(later: later).fixedSize() }
                             .actionButtonStyle(prominent: .metubeRed)
                             .focused($onPlay)
                         Group {
@@ -46,14 +43,14 @@ struct TVLaterPage<Options: View>: View {
                     .reachableRow()
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 34, alignment: .top), count: typeSize.isAccessibilitySize ? 2 : 3), alignment: .leading, spacing: 44) {
                         ForEach(videos) { video in
-                            VideoCard(video: video, progress: progress[video.id]).opacity(fitting?.contains(video.id) == false ? 0.42 : 1)
+                            VideoCard(video: video, progress: progress[video.id]).opacity(later.settled?.contains(video.id) == false ? 0.42 : 1)
                         }
                     }
                     .focusSection()
                 }
                 .padding(.top, 72)
                 .padding(.bottom, 90)
-                .animation(.soft, value: fitting)
+                .animation(.soft, value: later.settled)
             }
             .scrollIndicators(.hidden)
             .scrollClipDisabled()

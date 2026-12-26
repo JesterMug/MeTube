@@ -87,6 +87,7 @@ struct ChannelWall: View {
                 }
                 .buttonStyle(BubbleStyle())
                 .onHover { over in if over { namedId = sub.channelId } else if namedId == sub.channelId { namedId = nil } }
+                .contextMenu { UnsubscribeButton(sub) }
                 .accessibilityLabel(isNew ? "\(sub.name), new videos" : sub.name)
                 .transition(.scale(scale: 0.4).combined(with: .opacity))
             }

@@ -4,6 +4,7 @@ import AVFoundation
 import AppKit
 #endif
 import Foundation
+import QuartzCore
 import SwiftData
 
 /// Debug-only launch arguments for driving the app from the command line (simulators, screenshots):
@@ -81,6 +82,32 @@ enum DemoLaunch {
             }
         }
         thread.start()
+    }
+
+    /// `--demo-turn-dial <file>`: Watch Later's dial turned round and back by itself, a step every 60 ms, and how long the
+    /// main thread was busy with each step.
+    @MainActor static func turnDial(_ set: @escaping (Int?) -> Void) {
+        guard let path = value("--demo-turn-dial") else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(4))
+            var woke = CACurrentMediaTime(), busy: [Double] = [], since = 0.0
+            let watcher = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.afterWaiting.rawValue | CFRunLoopActivity.beforeWaiting.rawValue, true, 0) { _, activity in
+                if activity == .afterWaiting { woke = CACurrentMediaTime() } else { since += CACurrentMediaTime() - woke }
+            }
+            CFRunLoopAddObserver(CFRunLoopGetMain(), watcher, .commonModes)
+            for step in Array(1...24) + Array((1...24).reversed()) + Array(1...24) {
+                let began = CACurrentMediaTime()
+                since = 0
+                set(step * DialStep.minutes)
+                try? await Task.sleep(for: .milliseconds(60))
+                busy.append(max(since, CACurrentMediaTime() - began - 0.06) * 1_000)
+            }
+            CFRunLoopRemoveObserver(CFRunLoopGetMain(), watcher, .commonModes)
+            let sorted = busy.sorted()
+            let line = String(format: "dial: %d steps, busy %.1f ms in the middle, %.1f at nine in ten, %.1f at worst\n", busy.count, sorted[sorted.count / 2], sorted[sorted.count * 9 / 10], sorted.last ?? 0)
+            print(line)
+            try? line.write(toFile: path, atomically: true, encoding: .utf8)
+        }
     }
 
     #if os(macOS)

@@ -262,13 +262,7 @@ struct SharedPlaylistView: View {
     }
 
     private func header(_ list: SharedPlaylist) -> some View {
-        VStack(alignment: .leading, spacing: 22) {
-            heading(list)
-            if strip(list).count > 1 {
-                LengthStrip(items: strip(list)) { DeepLinkRouter.shared.open(.video(id: $0.id, title: $0.title)) }
-            }
-        }
-        .padding(.bottom, 6)
+        heading(list).padding(.bottom, 6)
     }
 
     private var isCompact: Bool {
@@ -279,13 +273,9 @@ struct SharedPlaylistView: View {
         #endif
     }
 
-    private func strip(_ list: SharedPlaylist) -> [LengthStrip.Item] {
-        list.items.compactMap { item in item.lengthSeconds.flatMap { $0 > 0 ? .init(id: item.videoId, title: item.title, seconds: $0) : nil } }
-    }
-
     private func heading(_ list: SharedPlaylist) -> some View {
         ListHeading(title: list.name, summary: "Shared playlist · \(summary(list))", about: list.about, isCentred: isCompact) {
-            CoverButton(videos: Array(list.videos.prefix(4)), image: list.cover, size: isCompact ? 200 : 196, change: list.canEdit ? { pickingCover = true } : nil)
+            CoverButton(videos: Array(list.videos.prefix(4)), image: list.cover, size: isCompact ? PlaylistView.phoneCover : 240, change: list.canEdit ? { pickingCover = true } : nil)
         } line: {
             sharingLine(list).multilineTextAlignment(isCompact ? .center : .leading)
         } buttons: {

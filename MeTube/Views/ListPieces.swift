@@ -5,30 +5,142 @@ import SwiftUI
 enum TimeFit {
     /// Places in `lengths` (in seconds, nil where it isn't known). Half a minute over still counts.
     static func fitting(_ lengths: [Int?], minutes: Int, among most: Int = 400) -> [Int] {
-        // In half minutes: fine enough for a dial of five-minute steps, and few enough to work out as it's turned.
-        let room = minutes * 2 + 1
-        var best = [Int](repeating: 0, count: room + 1)
-        var taken: [(place: Int, size: Int, at: [Bool])] = []
-        for (place, length) in lengths.prefix(most).enumerated() {
-            guard let length, length > 0 else { continue }
-            let size = (length + 29) / 30
-            guard size <= room else { continue }
-            // (Its length counts first, then a little for being near the top.)
-            let worth = size * 1_000 + max(1, 400 - place)
-            var at = [Bool](repeating: false, count: room + 1)
-            for space in stride(from: room, through: size, by: -1) where best[space - size] + worth > best[space] {
-                best[space] = best[space - size] + worth
-                at[space] = true
-            }
-            taken.append((place, size, at))
-        }
-        var space = room, chosen: [Int] = []
-        for item in taken.reversed() where item.at[space] {
-            chosen.append(item.place)
-            space -= item.size
-        }
-        return chosen.reversed()
+        Table(lengths, upTo: minutes, among: most).fitting(minutes)
     }
+
+    /// Every step of the dial worked out in one go, so that turning it only looks each one up.
+    struct Table {
+        private var taken: [(place: Int, size: Int, at: [Bool])] = []
+        private let room: Int
+
+        init(_ lengths: [Int?], upTo minutes: Int, among most: Int = 400) {
+            // In half minutes: fine enough for a dial of five-minute steps.
+            room = minutes * 2 + 1
+            var best = [Int](repeating: 0, count: room + 1)
+            for (place, length) in lengths.prefix(most).enumerated() {
+                guard let length, length > 0 else { continue }
+                let size = (length + 29) / 30
+                guard size <= room else { continue }
+                // (Its length counts first, then a little for being near the top.)
+                let worth = size * 1_000 + max(1, 400 - place)
+                var at = [Bool](repeating: false, count: room + 1)
+                for space in stride(from: room, through: size, by: -1) where best[space - size] + worth > best[space] {
+                    best[space] = best[space - size] + worth
+                    at[space] = true
+                }
+                taken.append((place, size, at))
+            }
+        }
+
+        func fitting(_ minutes: Int) -> [Int] {
+            var space = min(room, minutes * 2 + 1), chosen: [Int] = []
+            for item in taken.reversed() where item.at[space] {
+                chosen.append(item.place)
+                space -= item.size
+            }
+            return chosen.reversed()
+        }
+    }
+}
+
+/// Watch Later's dial: how long there is, and what fits in it.
+@MainActor @Observable
+final class LaterFit {
+    /// One whose length is known.
+    struct Video: Equatable {
+        let id: String
+        let title: String
+        let seconds: Int
+    }
+
+    /// Nil: any length.
+    private(set) var minutes: Int?
+    /// What fits where the dial points now (nil with any length).
+    private(set) var fitting: Set<String>?
+    /// The same, once the dial has come to rest. The list goes by this one: put in order again at every step, a long one
+    /// couldn't keep up with a finger.
+    private(set) var settled: Set<String>?
+    private(set) var videos: [Video] = []
+    @ObservationIgnored private var table = TimeFit.Table([], upTo: DialStep.most)
+    @ObservationIgnored private var settling: Task<Void, Never>?
+
+    /// The list, or what's been watched of it, changed. (Not what's been watched to its end, and only what's left of one
+    /// that's been started.)
+    func load(_ videos: [Video], progress: [String: Double]) {
+        if videos != self.videos { self.videos = videos }
+        table = TimeFit.Table(videos.map { item -> Int? in
+            let seen = progress[item.id] ?? 0
+            return Watched.isFinished(progress: seen, length: nil) ? nil : Int(Double(item.seconds) * (1 - seen))
+        }, upTo: DialStep.most)
+        // (No lengths, no dial: nothing would be left to turn it back with.)
+        if videos.isEmpty { minutes = nil }
+        refit()
+        settle()
+    }
+
+    func turn(to minutes: Int?) {
+        guard minutes != self.minutes else { return }
+        self.minutes = minutes
+        refit()
+        settling?.cancel()
+        settling = Task {
+            try? await Task.sleep(for: .milliseconds(320))
+            if !Task.isCancelled { settle() }
+        }
+    }
+
+    /// Let go of: the list follows now.
+    func settle() {
+        settling?.cancel()
+        guard settled != fitting else { return }
+        withAnimation(.soft) { settled = fitting }
+    }
+
+    private func refit() {
+        let now = minutes.map { minutes in Set(table.fitting(minutes).map { videos[$0].id }) }
+        if now != fitting { fitting = now }
+    }
+
+    /// The shortest one, where not even that fits.
+    private var shortest: Video? { videos.min { $0.seconds < $1.seconds } }
+
+    /// Whether Play plays it: it fits, or it's the shortest where nothing does, or any length will do.
+    func plays(_ id: String) -> Bool { fitting.map { $0.isEmpty ? id == shortest?.id : $0.contains(id) } ?? true }
+
+    func line(whole: String) -> String {
+        guard let fitting else { return whole }
+        guard !fitting.isEmpty else { return shortest.map { "The shortest is \(playlistLength($0.seconds, more: false))" } ?? whole }
+        let total = videos.reduce(0) { $0 + (fitting.contains($1.id) ? $1.seconds : 0) }
+        return "\(videoCount(fitting.count)) \(fitting.count == 1 ? "fits" : "fit"), \(playlistLength(total, more: false)) in all"
+    }
+
+    var playTitle: String {
+        guard let fitting else { return "Play All" }
+        return fitting.isEmpty ? "Play It Anyway" : fitting.count == 1 ? "Play This One" : "Play These \(fitting.count)"
+    }
+}
+
+// (Each of these follows the dial by itself, so a step redraws them and not the page they're on. Their words change at once:
+// numbers rolling from one to the next are blurred on the way, and that alone took longer than a step of the dial lasts.)
+
+/// The first few that fit.
+struct LaterFan: View {
+    let later: LaterFit
+    let videos: [VideoSummary]
+    let width: CGFloat
+    var body: some View { PictureFan(videos: Array(videos.lazy.filter { later.plays($0.id) }.prefix(3)), width: width) }
+}
+
+/// How many fit, and how long they are.
+struct LaterLine: View {
+    let later: LaterFit
+    let whole: String
+    var body: some View { Text(later.line(whole: whole)) }
+}
+
+struct LaterPlayTitle: View {
+    let later: LaterFit
+    var body: some View { Label(later.playTitle, systemImage: "play.fill").lineLimit(1) }
 }
 
 /// The first few videos, fanned out like cards in a hand.
@@ -36,30 +148,134 @@ struct PictureFan: View {
     let videos: [VideoSummary]
     var width: CGFloat = 220
 
+    /// A picture kept on this device, for what's downloaded.
+    var kept: (String) -> URL? = { _ in nil }
+
     private static let poses: [(x: CGFloat, y: CGFloat, turn: Double)] = [(0, 0, -3), (0.064, 0.064, 3.5), (-0.027, 0.136, -8)]
+    /// Small, they're spread wider: only slivers of the ones behind would show.
+    private static let spread: [(x: CGFloat, y: CGFloat, turn: Double)] = [(0, 0.04, -2), (0.15, 0, 9), (-0.15, 0.02, -12)]
+    private var isSmall: Bool { width < 120 }
 
     var body: some View {
         ZStack {
             ForEach(videos.prefix(3).enumerated(), id: \.element.id) { place, video in
-                let pose = Self.poses[place]
+                let pose = (isSmall ? Self.spread : Self.poses)[place]
                 Color.clear
                     .frame(width: width, height: width * 9 / 16)
                     .overlay {
-                        RemoteImage(url: URL(string: "https://i.ytimg.com/vi/\(video.id)/hq720.jpg"), maxPixels: 720,
-                                    fallback: URL(string: thumbnailURL(for: video.id))) { Rectangle().fill(.quaternary) }
+                        RemoteImage(url: kept(video.id) ?? URL(string: "https://i.ytimg.com/vi/\(video.id)/hq720.jpg"), maxPixels: isSmall ? 400 : 720,
+                                    fallback: URL(string: thumbnailURL(for: video.id)), trimsBars: isSmall) { Rectangle().fill(.quaternary) }
                             .scaledToFill()
                     }
-                    .clipShape(.rect(cornerRadius: Corner.card, style: .continuous))
-                    .shadow(color: .black.opacity(0.4), radius: 18, y: 12)
+                    .clipShape(.rect(cornerRadius: min(Corner.card, width * 0.12), style: .continuous))
+                    .shadow(color: .black.opacity(0.4), radius: min(18, width * 0.1), y: min(12, width * 0.06))
                     .rotationEffect(.degrees(pose.turn))
                     .offset(x: pose.x * width, y: pose.y * width)
                     .zIndex(Double(-place))
                     .transition(.scale(scale: 0.7).combined(with: .opacity))
             }
         }
-        .frame(width: width * 1.14, height: width * 0.82)
+        .frame(width: width * (isSmall ? 1.4 : 1.14), height: width * (isSmall ? 0.78 : 0.82))
         .animation(.click, value: videos.prefix(3).map(\.id))
         .accessibilityHidden(true)
+    }
+}
+
+/// Every video in Watch Later side by side, each as wide as it's long: lit where it fits. Pressed, the dial turns to its length.
+struct LaterStrip: View {
+    let later: LaterFit
+    let height: CGFloat
+    let choose: (LaterFit.Video) -> Void
+
+    @State private var width: CGFloat = 0
+    private static let gap: CGFloat = 5, least: CGFloat = 24
+    #if os(macOS)
+    private static let thinnest: CGFloat = 8
+    #else
+    private static let thinnest: CGFloat = 24
+    #endif
+
+    /// How wide each is: its share of the room, with none thinner than `least`. The wider ones give up what those take,
+    /// so the list still ends where the page does. Too many for that, it goes on past it (and scrolls).
+    static func widths(_ weights: [Int], room: CGFloat, least: CGFloat) -> [CGFloat] {
+        let weights = weights.map { CGFloat(max(0, $0)) }, total = max(1, weights.reduce(0, +))
+        guard least * CGFloat(weights.count) < room else { return weights.map { max(least, $0 / total * room) } }
+        var thin = Set<Int>()
+        while true {
+            let rest = weights.indices.filter { !thin.contains($0) }
+            let share = (room - least * CGFloat(thin.count)) / max(1, rest.reduce(0) { $0 + weights[$1] })
+            let more = rest.filter { weights[$0] * share < least }
+            if more.isEmpty { return weights.indices.map { thin.contains($0) ? least : weights[$0] * share } }
+            thin.formUnion(more)
+        }
+    }
+
+    var body: some View {
+        let videos = later.videos
+        if videos.count > 1 {
+            // The whole list across the page where that leaves each wide enough to see, else as long as it needs to be.
+            let widths = Self.widths(videos.map(\.seconds), room: max(0, width - Self.gap * CGFloat(videos.count - 1)), least: videos.count > 24 ? Self.least : Self.thinnest)
+            ScrollView(.horizontal) {
+                LazyHStack(spacing: Self.gap) {
+                    // (Each follows the dial by itself: only those that light or go out are drawn again.)
+                    ForEach(videos.enumerated(), id: \.element.id) { place, video in
+                        StripPiece(later: later, video: video, height: height) { choose(video) }.frame(width: widths[place])
+                    }
+                }
+                .frame(height: height * 1.16)
+            }
+            .scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            .scrollClipDisabled()
+            .frame(height: height * 1.16)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Every video, as wide as it is long")
+        }
+    }
+}
+
+private struct StripPiece: View {
+    let later: LaterFit
+    let video: LaterFit.Video
+    let height: CGFloat
+    let choose: () -> Void
+    @State private var isOver = false
+
+    private var words: String { "\(video.title), \(formatDuration(video.seconds))" }
+
+    var body: some View {
+        #if os(tvOS)
+        // (Only to look at: the dial is what the remote turns.)
+        piece.accessibilityElement().accessibilityLabel(words)
+        #else
+        Button(action: choose) { piece }
+            .buttonStyle(.plain)
+            .onHover { isOver = $0 }
+            .help(words)
+            .accessibilityLabel(words)
+        #endif
+    }
+
+    private var piece: some View { StripPicture(id: video.id, height: height, isLit: later.fitting?.contains(video.id) ?? true, isOver: isOver).equatable() }
+}
+
+private struct StripPicture: View, Equatable {
+    let id: String
+    let height: CGFloat
+    let isLit: Bool
+    let isOver: Bool
+
+    var body: some View {
+        Color.clear
+            .overlay { RemoteImage(url: URL(string: thumbnailURL(for: id)), maxPixels: 320, trimsBars: true) { Rectangle().fill(.quaternary) }.scaledToFill() }
+            .clipShape(.rect(cornerRadius: Corner.picture, style: .continuous))
+            .contentShape(.rect)
+            .frame(height: height)
+            .scaleEffect(y: isLit ? (isOver ? 1.12 : 1) : 0.46)
+            .opacity(isLit ? (isOver ? 1 : 0.86) : 0.38)
+            .animation(.click, value: isLit)
+            .animation(.pop, value: isOver)
     }
 }
 
@@ -96,8 +312,7 @@ struct DialFace: View {
                 Text(minutes.map(String.init) ?? "Any")
                     .font(.system(size: size * (minutes == nil ? 0.19 : 0.235), weight: .bold).monospacedDigit())
                     .tracking(-size * 0.008)
-                    .contentTransition(.numericText(value: Double(place)))
-                    .animation(.press, value: minutes)
+                    .contentTransition(.identity)
                 Text(minutes == nil ? "length" : "minutes").font(.system(size: max(13, size * 0.058), weight: .semibold)).foregroundStyle(.muted)
             }
         }
@@ -111,20 +326,31 @@ private struct DialTicks: View {
     let size: CGFloat
     private static let count = 48
 
-    var body: some View {
-        let at = turn * Double(Self.count)
-        ForEach(0..<Self.count, id: \.self) { tick in
-            let near = max(0, 1 - abs(Double(tick) - at) / 2.2)
-            Capsule()
-                .fill(.primary)
-                .opacity(Double(tick) <= at ? 1 : 0.28)
-                .frame(width: 3, height: size * 0.09)
-                .scaleEffect(y: 0.47 + 0.38 * near + (tick % 4 == 0 ? 0.13 : 0), anchor: .bottom)
-                .offset(y: -size * 0.453)
-                .rotationEffect(.degrees(Double(tick) * 360 / Double(Self.count)))
+    var body: some View { Marks(at: turn * Double(Self.count)).foregroundStyle(.primary).frame(width: size, height: size).animation(.click, value: turn).accessibilityHidden(true) }
+
+    /// All of them drawn as one, rather than a view each to be moved at every step.
+    private struct Marks: View, @MainActor Animatable {
+        var at: Double
+        var animatableData: Double {
+            get { at }
+            set { at = newValue }
         }
-        .animation(.click, value: turn)
-        .accessibilityHidden(true)
+
+        var body: some View {
+            Canvas { context, size in
+                let side = min(size.width, size.height), whole = side * 0.09, foot = side * 0.453 - whole / 2
+                context.translateBy(x: size.width / 2, y: size.height / 2)
+                for tick in 0..<DialTicks.count {
+                    let near = max(0, 1 - abs(Double(tick) - at) / 2.2)
+                    let long = whole * (0.47 + 0.38 * near + (tick % 4 == 0 ? 0.13 : 0))
+                    var mark = context
+                    mark.rotate(by: .degrees(Double(tick) * 360 / Double(DialTicks.count)))
+                    // (Lit little by little as the dial passes it.)
+                    mark.opacity = 0.28 + 0.72 * min(1, max(0, at - Double(tick) + 1))
+                    mark.fill(Path(roundedRect: CGRect(x: -1.5, y: -foot - long, width: 3, height: long), cornerRadius: 1.5), with: .foreground)
+                }
+            }
+        }
     }
 }
 
@@ -135,6 +361,8 @@ struct TimeDial: View {
     /// Nil: any length.
     @Binding var minutes: Int?
     var size: CGFloat = 232
+    /// Let go of.
+    var rested: () -> Void = {}
 
     @State private var isTurning = false
     @FocusState private var isFocused: Bool
@@ -158,7 +386,7 @@ struct TimeDial: View {
                 isByHand = true
                 turn(to: touch.location)
             }
-            .onEnded { _ in isTurning = false; began = nil })
+            .onEnded { _ in isTurning = false; began = nil; rested() })
         .feels(.tick, trigger: place)
         .focusable()
         .focused($isFocused)
@@ -203,6 +431,13 @@ struct TimeDial: View {
     }
 }
 
+/// The dial, turning Watch Later's.
+struct LaterDial: View {
+    let later: LaterFit
+    let size: CGFloat
+    var body: some View { TimeDial(minutes: Binding(get: { later.minutes }, set: { later.turn(to: $0) }), size: size) { later.settle() } }
+}
+
 private struct DialRing: Shape {
     func path(in rect: CGRect) -> Path {
         var path = Path(ellipseIn: rect)
@@ -212,119 +447,6 @@ private struct DialRing: Shape {
 }
 
 #endif
-
-// MARK: - The strip
-
-/// Every video of a list in one line, each as wide as it is long.
-struct LengthStrip: View {
-    struct Item: Identifiable, Equatable {
-        let id: String
-        let title: String
-        /// What it's as wide as: its length, or the room it takes.
-        let weight: Int
-        let detail: String
-        /// Kept with it, where it's a download.
-        var picture: URL? = nil
-
-        init(id: String, title: String, weight: Int, detail: String, picture: URL? = nil) {
-            (self.id, self.title, self.weight, self.detail, self.picture) = (id, title, weight, detail, picture)
-        }
-
-        init(id: String, title: String, seconds: Int) {
-            self.init(id: id, title: title, weight: seconds, detail: formatDuration(seconds))
-        }
-
-        var seconds: Int { weight }
-    }
-
-    let items: [Item]
-    /// The ones lit (nil: all of them).
-    var lit: Set<String>?
-    var picked: String?
-    var height: CGFloat = 52
-    let choose: (Item) -> Void
-
-    @State private var width: CGFloat = 0
-    private static let gap: CGFloat = 5, least: CGFloat = 24
-    #if os(macOS)
-    private static let thinnest: CGFloat = 8
-    #else
-    private static let thinnest: CGFloat = 24
-    #endif
-
-    /// How wide each is: its share of the room, with none thinner than `least`. The wider ones give up what those take,
-    /// so the list still ends where the page does. Too many for that, it goes on past it (and scrolls).
-    static func widths(_ weights: [Int], room: CGFloat, least: CGFloat) -> [CGFloat] {
-        let weights = weights.map { CGFloat(max(0, $0)) }, total = max(1, weights.reduce(0, +))
-        guard least * CGFloat(weights.count) < room else { return weights.map { max(least, $0 / total * room) } }
-        var thin = Set<Int>()
-        while true {
-            let rest = weights.indices.filter { !thin.contains($0) }
-            let share = (room - least * CGFloat(thin.count)) / max(1, rest.reduce(0) { $0 + weights[$1] })
-            let more = rest.filter { weights[$0] * share < least }
-            if more.isEmpty { return weights.indices.map { thin.contains($0) ? least : weights[$0] * share } }
-            thin.formUnion(more)
-        }
-    }
-
-    var body: some View {
-        // The whole list across the page where that leaves each wide enough to see, else as long as it needs to be.
-        let widths = Self.widths(items.map(\.weight), room: max(0, width - Self.gap * CGFloat(items.count - 1)), least: items.count > 24 ? Self.least : Self.thinnest)
-        ScrollView(.horizontal) {
-            LazyHStack(spacing: Self.gap) {
-                ForEach(items.enumerated(), id: \.element.id) { place, item in
-                    StripPiece(item: item, height: height, isLit: lit?.contains(item.id) ?? true, isPicked: picked == item.id) { choose(item) }
-                        .frame(width: widths[place])
-                }
-            }
-            .frame(height: height * 1.16)
-        }
-        .scrollIndicators(.hidden)
-        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-        .scrollClipDisabled()
-        .frame(height: height * 1.16)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Every video, as wide as it is long or large")
-    }
-}
-
-private struct StripPiece: View {
-    let item: LengthStrip.Item
-    let height: CGFloat
-    let isLit: Bool
-    let isPicked: Bool
-    let choose: () -> Void
-    @State private var isOver = false
-
-    var body: some View {
-        #if os(tvOS)
-        // (Only to look at: the dial is what the remote turns.)
-        piece.accessibilityElement().accessibilityLabel("\(item.title), \(item.detail)")
-        #else
-        Button(action: choose) { piece }
-            .buttonStyle(.plain)
-            .onHover { isOver = $0 }
-            .help("\(item.title), \(item.detail)")
-            .accessibilityLabel("\(item.title), \(item.detail)")
-        #endif
-    }
-
-    private var piece: some View {
-        Color.clear
-            .overlay {
-                RemoteImage(url: item.picture ?? URL(string: thumbnailURL(for: item.id)), maxPixels: 320, fallback: item.picture == nil ? nil : URL(string: thumbnailURL(for: item.id)), trimsBars: true) { Rectangle().fill(.quaternary) }
-                    .scaledToFill()
-            }
-            .clipShape(.rect(cornerRadius: Corner.picture, style: .continuous))
-            .contentShape(.rect)
-        .frame(height: height)
-        .scaleEffect(y: isLit ? (isOver || isPicked ? 1.12 : 1) : 0.46)
-        .opacity(isLit ? (isPicked || isOver ? 1 : 0.86) : 0.38)
-        .animation(.click, value: isLit)
-        .animation(.pop, value: isOver)
-    }
-}
 
 #if !os(tvOS)
 // MARK: - The top of a list
@@ -435,14 +557,16 @@ struct ListHeading<Art: View, Line: View, Buttons: View>: View {
             .minimumScaleFactor(0.7)
             .multilineTextAlignment(isCentred ? .center : .leading)
             .accessibilityAddTraits(.isHeader)
-        Text(summary)
-            .font(.subheadline.monospacedDigit())
-            .foregroundStyle(.muted)
-            .multilineTextAlignment(isCentred ? .center : .leading)
-            .contentTransition(.numericText())
+        if !summary.isEmpty {
+            Text(summary)
+                .font(.subheadline.monospacedDigit())
+                .foregroundStyle(.muted)
+                .multilineTextAlignment(isCentred ? .center : .leading)
+                .contentTransition(.numericText())
+        }
         line
         if let about {
-            DescriptionText(text: about, alignment: isCentred ? .center : .leading, lines: isTight ? 1 : 2)
+            DescriptionText(text: about, alignment: isCentred ? .center : .leading, lines: isTight && !isCentred ? 1 : 2)
                 .frame(maxWidth: 620, alignment: isCentred ? .center : .leading)
         }
     }

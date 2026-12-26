@@ -310,27 +310,19 @@ struct WelcomeView: View {
     }
 
     private static var finding: [Feature] {
-        var new = [Feature(symbol: "circle.lefthalf.filled", color: .purple, title: "Every page in its own light",
-                           detail: "A page takes its colours from the video, playlist or channel on it.", since: "0.46.4")]
         #if !os(tvOS)
-        new.insert(Feature(symbol: "play.rectangle.fill", color: .metubeRed, title: "A new page for watching",
-                           detail: "Up Next, chapters and comments are a tap apart, and everything else you can do is in one row.", since: "0.46.4"), at: 0)
-        new += [
-            Feature(symbol: "rectangle.stack.fill", color: .orange, title: "Everything you've started, in a stack",
-                    detail: "On Home, slide the top card aside to see the next.", since: "0.46.4"),
-            Feature(symbol: "timer", color: .teal, title: "How long have you got?",
-                    detail: "Turn the dial on Watch Later, and it plays what fits.", since: "0.46.4"),
+        var new = [
+            Feature(symbol: "wand.and.sparkles", color: .metubeRed, title: "A whole new design",
+                    detail: "Every page is redrawn, and takes its colours from what's on it. Flick through what you've started on Home, turn the dial in Watch Later to play what fits your time, and see your week in History.", since: "0.46.4"),
             Feature(symbol: "photo.stack.fill", color: .pink, title: "Covers ready to use",
                     detail: "Pick one of KoTube's pictures for a playlist, or a picture from its videos.", since: "0.46.4"),
         ]
         #else
-        new.insert(Feature(symbol: "tv.fill", color: .metubeRed, title: "Home fills the screen",
-                           detail: "See the video you're on in full, with your rows under it.", since: "0.46.4"), at: 0)
-        new += [
+        var new = [
+            Feature(symbol: "wand.and.sparkles", color: .metubeRed, title: "A whole new design",
+                    detail: "Home fills the screen with the video you're on, and every page takes its colours from what you move to. Turn the dial in Watch Later to play what fits your time.", since: "0.46.4"),
             Feature(symbol: "hand.thumbsup.fill", color: .blue, title: "Like it while you watch",
                     detail: "Like, Watch Later and Subscribe are in the player. Swipe down for Up Next, chapters and comments.", since: "0.46.4"),
-            Feature(symbol: "timer", color: .teal, title: "How long have you got?",
-                    detail: "Turn the dial on Watch Later, and it plays what fits.", since: "0.46.4"),
             Feature(symbol: "photo.stack.fill", color: .orange, title: "Covers ready to use",
                     detail: "Pick one of KoTube's pictures for a playlist.", since: "0.46.4"),
         ]

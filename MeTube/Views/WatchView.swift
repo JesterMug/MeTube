@@ -1624,10 +1624,14 @@ struct WatchView: View {
                 }
                 #endif
                 // (A live stream has a chat instead, and a private or removed video has none.)
-                if !isCompact, model.details?.isLive != true, !isGone {
-                    CommentLine(videoId: model.summary.id, feed: $comments) {
-                        withAnimation(.click) { tab = .comments }
-                        listsAsked += 1
+                if model.details?.isLive != true, !isGone {
+                    if isCompact {
+                        CommentsCard(videoId: model.summary.id, feed: $comments).id(model.summary.id)
+                    } else {
+                        CommentLine(videoId: model.summary.id, feed: $comments) {
+                            withAnimation(.click) { tab = .comments }
+                            listsAsked += 1
+                        }
                     }
                 }
             }
@@ -1936,8 +1940,8 @@ struct WatchView: View {
             switch item {
             case .next: true
             case .chapters: (model.playback?.chapters.count ?? 0) > 1
-            // (A live stream has a chat instead.)
-            case .comments: model.details?.isLive != true
+            // (A live stream has a chat instead, and iPhone has its comments in a sheet: see `CommentsCard`.)
+            case .comments: model.details?.isLive != true && !isCompact
             }
         }
     }
@@ -1954,21 +1958,7 @@ struct WatchView: View {
     @ViewBuilder private func lists(own: Bool) -> some View {
         if !isGone {
             VStack(spacing: 14) {
-                HStack(spacing: 6) {
-                    WatchTabBar(tabs: tabs, tab: Binding(get: { shownTab }, set: { tab = $0 }))
-                    if queue.canUndoUpNext {
-                        Button("Undo") { withAnimation(.soft) { queue.undoUpNextChange() } }
-                            .font(.subheadline.weight(.semibold))
-                            .buttonStyle(.plain)
-                            .padding(.horizontal, 6)
-                            .frame(minHeight: 36)
-                            .contentShape(Rectangle().inset(by: -5))
-                            .fixedSize()
-                            .transition(.opacity)
-                    }
-                    if shownTab == .next { upNextMenu.transition(.scale(scale: 0.8).combined(with: .opacity)) }
-                }
-                .barTextSize()
+                listsHeader.barTextSize()
                 if own {
                     ScrollViewReader { reader in
                         // (Room at the sides for a row's highlight.)
@@ -1997,33 +1987,67 @@ struct WatchView: View {
             switch shownTab {
             case .next: relatedList
             case .chapters: if let playback = model.playback { ChapterRows(session: playback, show: show) }
-            case .comments: CommentsTab(videoId: model.summary.id, feed: $comments, loadsMoreOnScroll: own || isCompact, showsCount: isCompact)
+            case .comments: CommentsTab(videoId: model.summary.id, feed: $comments, loadsMoreOnScroll: own)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .transition(.opacity)
     }
 
-    /// Autoplay, and clearing Up Next.
-    private var upNextMenu: some View {
-        Menu {
-            Toggle("Autoplay", systemImage: "play.circle", isOn: Binding(get: { queue.autoplays }, set: { _ in withAnimation(.press) { queue.toggleAutoplay() } }))
-                .toggleStyle(.automatic)
-            if queue.autoplays, !model.upNextList.isEmpty {
+    /// The lists' names, with Autoplay beside them (under them where there isn't the room). With Up Next alone, it's a heading.
+    private var listsHeader: some View {
+        let names = WatchTabBar(tabs: tabs, tab: Binding(get: { shownTab }, set: { tab = $0 }))
+        return Group {
+            if tabs.count < 2 {
+                HStack(spacing: 6) {
+                    Text("Up Next").sectionTitle()
+                    Spacer(minLength: 8)
+                    upNextButtons
+                }
+            } else if shownTab != .next {
+                names
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { names; upNextButtons }
+                    VStack(spacing: 10) {
+                        names
+                        HStack(spacing: 6) { AutoplayButton(); Spacer(minLength: 8); upNextExtras }
+                    }
+                }
+            }
+        }
+    }
+
+    private var upNextButtons: some View { HStack(spacing: 4) { upNextExtras; AutoplayButton() } }
+
+    /// Undo for a few seconds after something's taken out, else clearing it all.
+    @ViewBuilder private var upNextExtras: some View {
+        if queue.canUndoUpNext {
+            Button("Undo") { withAnimation(.soft) { queue.undoUpNextChange() } }
+                .font(.subheadline.weight(.semibold))
+                .buttonStyle(.plain)
+                .padding(.horizontal, 8)
+                .frame(minHeight: 36)
+                .contentShape(Rectangle().inset(by: -5))
+                .fixedSize()
+                .transition(.opacity)
+        } else if queue.autoplays, !model.upNextList.isEmpty {
+            Menu {
                 Button("Clear Up Next", systemImage: "trash", role: .destructive) {
                     withAnimation(.soft) { queue.clearUpNext(playing: model.summary.id, shown: model.upNextList) }
                 }
+            } label: {
+                Image(systemName: "ellipsis").frame(width: 34, height: 36).contentShape(Rectangle().inset(by: -5))
             }
-        } label: {
-            Image(systemName: "ellipsis").frame(width: 34, height: 36).contentShape(Rectangle().inset(by: -5))
+            .menuStyle(.button)
+            .menuIndicator(.hidden)
+            .buttonStyle(.plain)
+            .foregroundStyle(.muted)
+            .fixedSize()
+            .accessibilityLabel("Up Next Options")
+            .help("More for Up Next")
+            .transition(.opacity)
         }
-        .menuStyle(.button)
-        .menuIndicator(.hidden)
-        .buttonStyle(.plain)
-        .foregroundStyle(.muted)
-        .fixedSize()
-        .accessibilityLabel("Up Next Options")
-        .help(queue.autoplays ? "Autoplay is on. More for Up Next" : "Autoplay is off. More for Up Next")
     }
 
     private var relatedList: some View {

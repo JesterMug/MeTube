@@ -68,6 +68,7 @@ private struct TVChannelBubble: View {
             .frame(maxWidth: .infinity)
         }
         .buttonStyle(.tvAvatar)
+        .contextMenu { UnsubscribeButton(sub) }
         .focused($isFocused)
         .lightsRoom(.picture(sub.avatarURL))
         .onChange(of: isFocused) { _, now in if now { focused(last) } }

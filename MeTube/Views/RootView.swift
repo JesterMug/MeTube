@@ -1138,6 +1138,7 @@ struct ChannelListView: View {
                                             .frame(width: 88)
                                         }
                                         .buttonStyle(BubbleStyle())
+                                        .contextMenu { UnsubscribeButton(sub) }
                                         .accessibilityLabel("\(sub.name), new videos")
                                     }
                                 }
@@ -1153,7 +1154,12 @@ struct ChannelListView: View {
                 ForEach(sections, id: \.letter) { section in
                     Section(section.letter) {
                         // (Clear, for the page's light.)
-                        ForEach(section.channels) { row($0, isNew: fresh.contains($0.channelId)).listRowBackground(Color.clear).listRowSeparator(.hidden) }
+                        ForEach(section.channels) { sub in
+                            row(sub, isNew: fresh.contains(sub.channelId))
+                                .listRowBackground(Color.clear).listRowSeparator(.hidden)
+                                .swipeActions(edge: .trailing, allowsFullSwipe: false) { UnsubscribeButton(sub).tint(.red) }
+                                .contextMenu { UnsubscribeButton(sub) }
+                        }
                     }
                     .id(section.letter)
                 }

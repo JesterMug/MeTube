@@ -311,6 +311,7 @@ struct MacSplitView: View {
         } icon: {
             AvatarView(url: sub.avatarURL, name: sub.name, size: 22)
         }
+        .contextMenu { UnsubscribeButton(sub) }
         .modifier(Reselect { backToTop(of: AppTab.channel(sub.channelId)) })
         .tag(AppTab.channel(sub.channelId))
     }

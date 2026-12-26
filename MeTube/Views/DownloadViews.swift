@@ -188,8 +188,6 @@ struct DownloadedBadge: View {
 struct DownloadsView: View {
     /// Nil: everything. True: music only, false: videos only.
     @State private var music: Bool?
-    /// The one pointed at in the strip.
-    @State private var named: String?
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
     private var isCompact: Bool { sizeClass == .compact }
@@ -276,20 +274,6 @@ struct DownloadsView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if !isCompact, hasBoth { kinds }
-            }
-            // The room each takes.
-            let sized = pageItems.filter { $0.bytes > 0 }
-            if sized.count > 1 {
-                VStack(alignment: .leading, spacing: 8) {
-                    LengthStrip(items: sized.sorted { $0.bytes > $1.bytes }.map { item in
-                        .init(id: item.id, title: name(item), weight: Int(item.bytes / 1_000), detail: formatBytes(item.bytes),
-                              picture: DownloadManager.thumbnailFile(for: item.id))
-                    }, picked: named, height: isCompact ? 54 : 62) { named = named == $0.id ? nil : $0.id }
-                    if let item = sized.first(where: { $0.id == named }) {
-                        Text("\(name(item)), \(formatBytes(item.bytes))").font(.footnote).foregroundStyle(.muted).lineLimit(1).transition(.opacity)
-                    }
-                }
-                .animation(.press, value: named)
             }
             if isCompact, hasBoth { kinds }
             playButtons

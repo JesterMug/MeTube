@@ -457,12 +457,4 @@ extension LibraryMaintenance {
         }
         return stats
     }
-
-    /// The video watched last (History's picture in Library), or nil with no history.
-    func latestWatched(profile: String) -> (video: VideoSummary, at: Date)? {
-        var descriptor = FetchDescriptor<WatchRecord>(predicate: #Predicate { $0.profileId == profile },
-                                                      sortBy: [SortDescriptor(\.lastWatched, order: .reverse)])
-        descriptor.fetchLimit = 1
-        return (try? modelContext.fetch(descriptor))?.first.map { ($0.summary, $0.lastWatched) }
-    }
 }

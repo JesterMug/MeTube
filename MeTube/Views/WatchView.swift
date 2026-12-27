@@ -83,6 +83,7 @@ final class WatchModel {
         if problem != nil { silenceOthers() }
         // YouTube's player was closed while the page was covered (another video took over): loaded again.
         if embedded?.isClosed == true {
+            keepPlace(unlessOver: true)
             embedded = nil
             details = nil
             wasPlayingWhenHidden = false
@@ -90,6 +91,7 @@ final class WatchModel {
         }
         #endif
         if playback?.isStopped == true {
+            keepPlace(unlessOver: true)
             playback = nil
             details = nil
             wasPlayingWhenHidden = false
@@ -377,6 +379,7 @@ final class WatchModel {
         #if !os(tvOS)
         let window = playback?.isInPictureInPicture == true ? PlaybackSession.pictureInPicture?.1 : nil
         #endif
+        keepPlace()
         playback?.stop(leaving: false)
         playback = nil
         details = nil
@@ -430,9 +433,22 @@ final class WatchModel {
         // Tried again from the start: nothing held from before.
         for kind in ["video", "page", "extras"] { RequestCache.shared.forget("\(kind)|\(summary.id)") }
         #if !os(tvOS)
+        if embedded != nil { keepPlace(unlessOver: true) }
         embedded?.close()
         embedded = nil
         #endif
+    }
+
+    /// Loaded again now, it carries on from here: a song would start over, and a video near its end would count
+    /// as finished. (`unlessOver`: one that had finished starts again all the same.)
+    private func keepPlace(unlessOver: Bool = false) {
+        #if os(tvOS)
+        let place = playback?.place ?? 0, length = playback?.duration
+        #else
+        let place = embedded?.currentPosition ?? playback?.place ?? 0, length = embedded?.duration ?? playback?.duration
+        #endif
+        guard place > 0, !unlessOver || length.map({ Watched.isFinished(position: place, length: $0) }) != true else { return }
+        PlaybackSession.nextStart = (summary.id, place, .now)
     }
 
     /// It can't play: said on the page, and a private or removed video is remembered for History.
@@ -474,6 +490,7 @@ final class WatchModel {
             return playback.refresh(with: again)
         }
         DownloadManager.shared.foundDamaged(summary.id)
+        keepPlace()
         playback.stop(leaving: false)
         self.playback = nil
         lastDetails = details
@@ -546,8 +563,7 @@ final class WatchModel {
         Log.playback.notice("route \(route, privacy: .public) failed for \(self.summary.id); trying the next one")
         failedRoutes.append(route)
         let wasPlaying = playback?.carriesOnPlaying ?? true
-        // (Said outright: a song in a mix would start over, and one near its end would count as finished.)
-        if let playback, playback.place > 0 { PlaybackSession.nextStart = (summary.id, playback.place, .now) }
+        keepPlace()
         playback?.stop(leaving: false)
         playback = nil
         lastDetails = details

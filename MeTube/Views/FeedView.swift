@@ -74,6 +74,9 @@ struct FeedView: View {
         return Set(ids)
     }
 
+    /// Among the songs Home knows of (Continue Listening's).
+    @MainActor static func isKnownMusic(_ videoId: String) -> Bool { knownMusic?.contains(videoId) == true }
+
     @MainActor private static func remember(music: Set<String>) {
         guard music != knownMusic else { return }
         knownMusic = music
@@ -728,11 +731,6 @@ struct ContinueListeningRow: View {
             }
             .frame(width: side, height: side)
             .clipShape(.rect(cornerRadius: Corner.picture, style: .continuous))
-            .overlay(alignment: .bottom) {
-                if record.isInProgress, let progress = record.progress {
-                    ProgressView(value: progress).tint(Color.metubeRed).padding(6)
-                }
-            }
             Text(WatchKind.songTitle(record.title, artist: artist)).font(.subheadline.weight(.semibold)).lineLimit(typeSize.isAccessibilitySize ? 2 : 1, reservesSpace: true)
             Text(artist.isEmpty ? (record.author ?? "") : artist).font(.footnote).foregroundStyle(.muted).lineLimit(1)
         }

@@ -121,11 +121,14 @@ enum WatchKind {
         plainTitle.range(of: #"\((?:[^)]*\s)?cover(?:ed)?(?:\s+(?:by|ver\.?|version|song)\b[^)]*)?\s*\)"#, options: .regularExpression) != nil
     }
 
+    /// No song is longer (a concert, an album, an hour's mix is).
+    static let longestSong = 15 * 60
+
     /// A song by its own signs: an auto-generated "Topic" or VEVO channel, a title that says so, or
     /// "Artist - Song" on the artist's own channel. Long videos (concerts, mixes, albums) aren't songs.
     static func looksLikeSong(_ viewing: Viewing) -> Bool {
         let length = viewing.length
-        guard (length ?? 0) <= 15 * 60 else { return false }
+        guard (length ?? 0) <= longestSong else { return false }
         let channel = (viewing.channelName ?? "").lowercased()
         if channel.hasSuffix(" - topic") || channel.hasSuffix("vevo") { return true }
         let title = plain(viewing.title)

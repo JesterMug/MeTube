@@ -100,14 +100,9 @@ final class EmbeddedPlayback {
         record.channelId = channelId ?? record.channelId
         self.record = record
         context.saveOrLog()
-        // Picks up where you left off, as KoTube's player does, unless it was nearly finished.
-        if let chosen = PlaybackSession.start(for: videoId) {
-            start = chosen
-        } else if let length = lengthSeconds, record.position > 5, !Watched.isFinished(position: record.position, length: Double(length)) {
-            start = record.position
-        } else {
-            start = 0
-        }
+        // Picks up where you left off, by the same rule as KoTube's player (a song starts over).
+        start = PlaybackSession.startingPlace(id: videoId, title: record.title, channelId: record.channelId, author: record.author,
+                                              length: lengthSeconds, left: record.position, in: context)
         position = start
         time = start
         let messages = MessageProxy()

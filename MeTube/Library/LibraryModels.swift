@@ -663,6 +663,14 @@ extension ModelContext {
         return try? fetch(descriptor).first
     }
 
+    /// YouTube called it music, by a viewing in the log.
+    func isLoggedAsMusic(_ videoId: String) -> Bool {
+        let music: String? = WatchKind.music
+        var descriptor = FetchDescriptor<WatchSession>(predicate: #Predicate { $0.videoId == videoId && $0.kind == music })
+        descriptor.fetchLimit = 1
+        return ((try? fetchCount(descriptor)) ?? 0) > 0
+    }
+
     func channelSettings(for channelId: String) -> ChannelSettings? {
         let profile = Profiles.currentId
         return try? fetch(FetchDescriptor<ChannelSettings>(predicate: #Predicate { $0.channelId == channelId && $0.profileId == profile })).first

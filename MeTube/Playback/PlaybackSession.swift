@@ -68,17 +68,24 @@ final class PlaybackSession {
         guard let nextInTurn else { return false }
         return nextInTurn.videoId == videoId && Date.now.timeIntervalSince(nextInTurn.at) < 60
     }
-    /// A song come to in turn starts at its beginning, as in any music player, not where it was once
-    /// left. (One opened by itself, from Continue Listening or History, is taken up where it stopped.)
-    static func startsOver(_ details: VideoDetails) -> Bool {
-        startsOver(id: details.id, title: details.title, channelId: details.channelId, author: details.author, length: details.lengthSeconds)
-    }
+    /// A song starts at its beginning however it's come to, as in any music player, not where it was once
+    /// left. A long recording (a concert, an hour's mix) opened by itself is taken up where it stopped.
     static func startsOver(id: String, title: String, channelId: String?, author: String?, length: Int?) -> Bool {
-        guard let nextInTurn, nextInTurn.videoId == id, Date.now.timeIntervalSince(nextInTurn.at) < 300 else { return false }
-        return isSong(id: id, title: title, channelId: channelId, author: author, length: length)
+        guard isSong(id: id, title: title, channelId: channelId, author: author, length: length) else { return false }
+        if let nextInTurn, nextInTurn.videoId == id, Date.now.timeIntervalSince(nextInTurn.at) < 300 { return true }
+        return (length ?? 0) <= WatchKind.longestSong
+    }
+    /// Where a video opening now starts, in either player: the moment asked for (a link, another device, a
+    /// stream fetched again), else where it was left. Nearly finished, or a song: the beginning.
+    static func startingPlace(id: String, title: String, channelId: String?, author: String?, length: Int?, left: Double, in context: ModelContext) -> Double {
+        if let chosen = start(for: id) { return chosen }
+        guard let length, left > 5, !Watched.isFinished(position: left, length: Double(length)),
+              !startsOver(id: id, title: title, channelId: channelId, author: author, length: length) else { return 0 }
+        // (Known as music from before this launch, with nothing in its title to say so.)
+        return length <= WatchKind.longestSong && context.isLoggedAsMusic(id) ? 0 : left
     }
     static func isSong(id: String, title: String, channelId: String?, author: String?, length: Int?) -> Bool {
-        VideoKinds.tag(for: id) == WatchKind.music
+        VideoKinds.tag(for: id) == WatchKind.music || FeedView.isKnownMusic(id)
             || WatchKind.looksLikeSong(WatchKind.Viewing(videoId: id, title: title, channelId: channelId, channelName: author, length: length, tagged: nil))
     }
     /// Holds the session (and its PiP layer) while PiP runs after its page has closed.
@@ -259,16 +266,13 @@ final class PlaybackSession {
             Self.keepOpening(details, in: context)
         }
 
-        // Resume automatically, without asking (HIG: Playing video), unless it was nearly finished.
-        if !followsGroup, let start = Self.start(for: details.id) {
+        // Resume automatically, without asking (HIG: Playing video), unless it was nearly finished or it's a song.
+        let start = followsGroup ? 0 : Self.startingPlace(id: details.id, title: details.title, channelId: details.channelId, author: details.author,
+                                                          length: details.lengthSeconds, left: record.position, in: context)
+        if start > 0 {
             player.seek(to: CMTime(seconds: start, preferredTimescale: 600))
             time = start
             takingUp = TakingUp(place: start, slack: 12)
-        } else if !followsGroup, !Self.startsOver(details), let length = details.lengthSeconds, record.position > 5,
-           !Watched.isFinished(position: record.position, length: Double(length)) {
-            player.seek(to: CMTime(seconds: record.position, preferredTimescale: 600))
-            time = record.position
-            takingUp = TakingUp(place: record.position, slack: 12)
         }
         lastTime = time
         startedFrom = time

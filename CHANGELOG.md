@@ -2,6 +2,10 @@
 
 What each version of KoTube brought, as told in the app's What's New. Fixes and smaller changes are in the commit history.
 
+## 0.46.7
+
+- **Songs start from the beginning.** However you open one, and in YouTube's player too. A mix you paused, a link with a time in it and a song from another device still carry on from their place, and so does a long recording you open yourself.
+
 ## 0.46.6
 
 - **The same controls on every video.** On the Mac, videos in YouTube's player have KoTube's controls: captions, speed, volume, theatre and full screen. The keyboard shortcuts and the Playback menu work on them too.

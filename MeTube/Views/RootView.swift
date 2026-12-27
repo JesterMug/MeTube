@@ -274,7 +274,7 @@ struct RootView: View {
     /// Acts on a request from a widget, a link, Siri or Shortcuts.
     #if !os(tvOS)
     /// A video handed over from another device: its moment is written into history (as if watched
-    /// here, which in a sense it was), so the page resumes there; then it's opened.
+    /// here, which in a sense it was), and it's opened there (a song too).
     private func continueWatching(_ activity: NSUserActivity) {
         guard let info = activity.userInfo, let id = info["videoId"] as? String else { return }
         let position = (info["position"] as? Double).map { $0.isFinite ? max(0, $0) : 0 } ?? 0
@@ -300,7 +300,8 @@ struct RootView: View {
             record.lastWatched = .now
             context.saveOrLog()
         }
-        DeepLinkRouter.shared.open(.video(id: id, title: title))
+        let isOver = length.map { Watched.isFinished(position: position, length: Double($0)) } ?? false
+        DeepLinkRouter.shared.open(.video(id: id, title: title, at: position >= 5 && !isOver ? position : nil))
     }
     #endif
 

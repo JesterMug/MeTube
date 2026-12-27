@@ -25,6 +25,38 @@ extension EngineCheck {
         while true { RunLoop.main.run(until: .now + 0.1) }
     }
 
+    /// Where a video opening starts, in either player.
+    @MainActor
+    private static func startingPlaces(in context: ModelContext) -> [(name: String, found: String, wanted: String)] {
+        func place(_ id: String, _ title: String, _ author: String, length: Int?, left: Double) -> Double {
+            PlaybackSession.startingPlace(id: id, title: title, channelId: nil, author: author, length: length, left: left, in: context)
+        }
+        var checks: [(name: String, found: String, wanted: String)] = []
+        checks.append(("starts: a song at its beginning, a video where it was left, or at its beginning once it's nearly over",
+                       "\([place("startsong01", "Hotel California", "Eagles - Topic", length: 391, left: 120), place("startvideo1", "How I built a shed", "Shed Talk", length: 900, left: 120), place("startvideo1", "How I built a shed", "Shed Talk", length: 900, left: 890), place("startvideo1", "How I built a shed", "Shed Talk", length: 900, left: 3)])",
+                       "\([0.0, 120, 0, 0])"))
+        // Nothing in its title says so: YouTube did, on a day before this one.
+        let before = place("startlogged", "Slow evening", "Someone", length: 240, left: 100)
+        for (id, length) in [("startlogged", 240), ("startlongmx", 3600)] {
+            let session = WatchSession(videoId: id, title: "Slow evening", channelId: nil, channelName: "Someone", seconds: 100, lengthSeconds: length)
+            session.kind = WatchKind.music
+            context.insert(session)
+        }
+        try? context.save()
+        checks.append(("starts: a song known from the log too, and an hour's mix where it was left",
+                       "\([before, place("startlogged", "Slow evening", "Someone", length: 240, left: 100), place("startlongmx", "Slow evening", "Someone", length: 3600, left: 1800)])",
+                       "\([100.0, 0, 1800])"))
+        // A moment asked for (a link, another device, a stream fetched again), for that video alone.
+        PlaybackSession.nextStart = ("startsong01", 95, .now)
+        checks.append(("starts: a song where it was asked to, and no other",
+                       "\([place("startsong01", "Hotel California", "Eagles - Topic", length: 391, left: 20), place("startsong02", "Take It Easy", "Eagles - Topic", length: 211, left: 20)])",
+                       "\([95.0, 0])"))
+        PlaybackSession.nextStart = nil
+        for session in (try? context.fetch(FetchDescriptor<WatchSession>())) ?? [] where ["startlogged", "startlongmx"].contains(session.videoId) { context.delete(session) }
+        try? context.save()
+        return checks
+    }
+
     /// History's names for its days, what a download is judged to be, and how far a zip is unzipped.
     @MainActor
     private static func namesKindsAndZips(in root: URL) async throws -> [(name: String, found: String, wanted: String)] {
@@ -2026,13 +2058,14 @@ extension EngineCheck {
                        ["\(Int(squareInWide?.minX ?? 0) >= 70 && Int(squareInWide?.minX ?? 0) <= 80)", "\(Int(squareInWide?.width ?? 0) >= 160 && Int(squareInWide?.width ?? 0) <= 180)",
                         "\(picture(bars: 0, barShade: 0).flatMap(ImageCache.inside) == nil)"], ["true", "true", "true"])
 
-                // A song come to in turn (a mix, the queue, Autoplay) starts over; opened by itself, or not a song, it doesn't.
+                for each in startingPlaces(in: context) { expect(each.name, each.found, each.wanted) }
+                // A song starts over however it's come to. A talk doesn't.
                 @MainActor func over(_ id: String, _ title: String, _ author: String) -> Bool { PlaybackSession.startsOver(id: id, title: title, channelId: nil, author: author, length: 215) }
                 let before = over("turncheck01", "Hotel California", "Eagles - Topic")
                 PlaybackSession.comesInTurn("turncheck01")
                 let songInTurn = over("turncheck01", "Hotel California", "Eagles - Topic")
                 PlaybackSession.comesInTurn("turncheck02")
-                expect("in turn: a song starts over, one opened by itself or a talk doesn't", [before, songInTurn, over("turncheck02", "How I built a shed", "Shed Talk")], [false, true, false])
+                expect("songs: one starts over, opened by itself or come to in turn, and a talk doesn't", [before, songInTurn, over("turncheck02", "How I built a shed", "Shed Talk")], [true, true, false])
 
                 // Marked as watched by hand: at its end, the rest of it counted once, and no longer started.
                 let marked = WatchRecord(videoId: "markcheck01", title: "Marked", author: "Someone", channelId: "UCmark", lengthSeconds: 600, position: 150, lastWatched: .now.addingTimeInterval(-86_400))

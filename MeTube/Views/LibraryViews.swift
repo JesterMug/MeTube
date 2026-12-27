@@ -600,12 +600,15 @@ struct HistoryView: View {
             }
     }
 
-    /// Started this week and not finished, newest first (Shorts left out).
+    /// Started this week and not finished, newest first (without Shorts, and songs, which start over).
     private var unfinishedThisWeek: [HistoryEntry] {
         let start = Calendar.current.dateInterval(of: .weekOfYear, for: .now)?.start ?? .now.addingTimeInterval(-7 * 86_400)
         _ = ShortVideos.Changes.shared.serial
         // Newest first: stop at the start of the week instead of reading the whole history.
-        return Array(history.list.days.prefix { $0.day >= start }.lazy.flatMap(\.entries).filter { $0.isLatest && $0.isResumable }.prefix(50))
+        return Array(history.list.days.prefix { $0.day >= start }.lazy.flatMap(\.entries).filter {
+            $0.isLatest && $0.isResumable
+                && !PlaybackSession.startsOver(id: $0.videoId, title: $0.title, channelId: $0.channelId, author: $0.author, length: $0.lengthSeconds)
+        }.prefix(50))
     }
     #endif
 

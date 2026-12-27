@@ -6,8 +6,8 @@ import WebKit
 
 /// A video played in YouTube's own embedded player, for the videos YouTube won't serve in full to
 /// KoTube's player (those made for children, or when its streams are refused). History and watch
-/// time are kept the same way as for KoTube's player. On iPhone and iPad KoTube draws the controls
-/// and drives YouTube's player through its API. On the Mac the controls are YouTube's.
+/// time are kept the same way as for KoTube's player. KoTube draws the controls and drives YouTube's
+/// player through its API (see `EmbeddedControls`, and the Mac's `EmbeddedMacControls`).
 ///
 /// It has one web view, made with it and handed from place to place (the video page, full screen,
 /// the floating video), so the video carries on where it is instead of loading again.
@@ -33,6 +33,15 @@ final class EmbeddedPlayback {
     /// Skips back and forward so far: the skip arrows turn on each.
     private(set) var skipsBack = 0
     private(set) var skipsAhead = 0
+    /// Its sound, 0...1 as KoTube's player's, and whether it's muted.
+    private(set) var volume: Float = PlaybackPreferences.volume
+    private(set) var isMuted = false
+    /// The captions it has (once it has said), and the one showing.
+    private(set) var captions: [Caption] = []
+    private(set) var caption: String?
+    struct Caption: Identifiable, Equatable { let id: String; let name: String }
+    /// What the player on screen does for the keys and the menus.
+    @ObservationIgnored var commands = PlayerCommands()
     /// In its Picture in Picture window, and whether it can go there.
     private(set) var isInPictureInPicture = false
     private(set) var canPictureInPicture = false
@@ -66,15 +75,6 @@ final class EmbeddedPlayback {
     /// Playing as the app was left: picked up again as sound if the system pauses it.
     @ObservationIgnored private var playingWhenLeft = false
     #endif
-
-    /// KoTube's controls over YouTube's player (iPhone and iPad), or YouTube's own (Mac).
-    static var drawsOwnControls: Bool {
-        #if os(iOS)
-        true
-        #else
-        false
-        #endif
-    }
 
     init(videoId: String, title: String, author: String?, channelId: String?, lengthSeconds: Int?,
          context: ModelContext, autoplay: Bool) {
@@ -149,6 +149,11 @@ final class EmbeddedPlayback {
                 }
             }
             if let length = message["duration"] as? Double, length.isFinite, length > 0, duration != length { duration = length }
+            // (Just changed here: what it says a moment later can still be from before.)
+            if Date.now.timeIntervalSince(soundChanged) > 1 {
+                if let level = message["volume"] as? Double, level.isFinite, abs(Float(level / 100) - volume) > 0.005 { volume = Float(min(max(level / 100, 0), 1)) }
+                if let muted = message["muted"] as? Bool, muted != isMuted { isMuted = muted }
+            }
             // (Not started, or held back from starting on its own: the play button, not a spinner.)
             let buffering = state == 3
             if buffering != isBuffering { isBuffering = buffering }
@@ -183,6 +188,18 @@ final class EmbeddedPlayback {
             heard = true
             save(force: true)
             onFailed?(message["code"] as? Int)
+        case "captions":
+            let found = (message["tracks"] as? [[String: Any]] ?? []).prefix(200).compactMap { track -> Caption? in
+                guard let code = track["code"] as? String, Self.isLanguage(code) else { return nil }
+                let name = track["name"] as? String ?? ""
+                return Caption(id: code, name: name.isEmpty ? Locale.current.localizedString(forIdentifier: code) ?? code : String(name.prefix(80)))
+            }
+            var seen = Set<String>()
+            let each = found.filter { seen.insert($0.id).inserted }
+            if each != captions { captions = each }
+            #if DEBUG
+            NSLog("[embed] %d captions", each.count)
+            #endif
         case "video":
             videoFrame = frame
             let possible = message["canPip"] as? Bool ?? false
@@ -266,10 +283,49 @@ final class EmbeddedPlayback {
         onStateChange?()
     }
 
-    func toggleMute() { run("player.isMuted()?player.unMute():player.mute()") }
+    @ObservationIgnored private var soundChanged = Date.distantPast
 
-    func changeVolume(by percent: Int) {
-        run("player.unMute();player.setVolume(Math.max(0,Math.min(100,player.getVolume()+\(percent))))")
+    func toggleMute() {
+        soundChanged = .now
+        isMuted.toggle()
+        run(isMuted ? "player.mute()" : "player.unMute()")
+    }
+
+    func setVolume(_ value: Float) {
+        soundChanged = .now
+        volume = min(max(value, 0), 1)
+        isMuted = volume == 0
+        // (The next video starts as loud, in whichever player.)
+        PlaybackPreferences.volume = volume
+        run("\(isMuted ? "player.mute()" : "player.unMute()");player.setVolume(\(Int((volume * 100).rounded())))")
+    }
+
+    func changeVolume(by delta: Float) { setVolume((isMuted ? 0 : volume) + delta) }
+
+    /// Nil: off.
+    func showCaption(_ code: String?) {
+        guard code.map(Self.isLanguage) ?? true else { return }
+        caption = code
+        run("window.chosen=\(code.map { "{languageCode:'\($0)'}" } ?? "null");captions()")
+    }
+
+    /// Its captions stand clear of KoTube's controls while those are up, as they do for YouTube's own. `inset`: how far
+    /// the controls are from the picture's foot.
+    func liftCaptions(_ isLifted: Bool, inset: CGFloat = 0) {
+        guard let videoFrame, !isClosed else { return }
+        webView.evaluateJavaScript("document.documentElement.style.setProperty('--kotube-lift','\(isLifted ? Self.captionLift + Int(min(max(inset, 0), 200)) : 0)px')", in: videoFrame, in: .page)
+    }
+
+    func toggleCaptions() {
+        if caption != nil { return showCaption(nil) }
+        let mine = Locale.preferredLanguages.compactMap { Locale(identifier: $0).language.languageCode?.identifier }
+        let best = mine.lazy.compactMap { code in self.captions.first { $0.id == code || $0.id.hasPrefix(code + "-") } }.first ?? captions.first
+        if let best { showCaption(best.id) }
+    }
+
+    /// "en", "pt-BR": all that's ever written into the page.
+    private static func isLanguage(_ code: String) -> Bool {
+        (2...24).contains(code.utf8.count) && code.utf8.allSatisfy { ($0 >= 48 && $0 <= 57) || ($0 >= 65 && $0 <= 90) || ($0 >= 97 && $0 <= 122) || $0 == 45 }
     }
 
     /// Into its Picture in Picture window, or back.
@@ -432,7 +488,11 @@ final class EmbeddedPlayback {
         configuration.userContentController.add(messages, name: "kotube")
         // In YouTube's player frame: tells where its `<video>` is, and moves it into Picture in Picture.
         configuration.userContentController.addUserScript(WKUserScript(source: videoFrameScript, injectionTime: .atDocumentEnd, forMainFrameOnly: false))
+        #if os(macOS)
+        let view = UntouchedWebView(frame: .zero, configuration: configuration)
+        #else
         let view = WKWebView(frame: .zero, configuration: configuration)
+        #endif
         #if os(iOS)
         view.isOpaque = false
         view.backgroundColor = .black
@@ -446,9 +506,27 @@ final class EmbeddedPlayback {
         return view
     }
 
+    #if os(macOS)
+    /// KoTube's controls are over it: YouTube's player takes no clicks, scrolls or keys of its own.
+    private final class UntouchedWebView: WKWebView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override var acceptsFirstResponder: Bool { false }
+    }
+    #endif
+
+    /// How far up captions go for KoTube's controls: over the bar, with a little to spare.
+    #if os(macOS)
+    private static let captionLift = 84
+    #else
+    private static let captionLift = 64
+    #endif
+
     private static let videoFrameScript = """
     (function(){
       if (window.top === window || !/youtube/.test(location.host)) return;
+      var style = document.createElement('style');
+      style.textContent = '.ytp-caption-window-bottom{transition:transform .25s;transform:translateY(calc(-1 * var(--kotube-lift, 0px)))}';
+      document.documentElement.appendChild(style);
       function floating(v){ return v.webkitPresentationMode === 'picture-in-picture' || document.pictureInPictureElement === v }
       function say(v){
         try{ window.webkit.messageHandlers.kotube.postMessage({type:'video', pip: floating(v),
@@ -479,8 +557,16 @@ final class EmbeddedPlayback {
         muted = CommandLine.arguments.contains("--demo-silent")
         #endif
         let id = videoId.filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
-        // iPhone and iPad: no controls of YouTube's (KoTube's are drawn over it).
-        let controls = Self.drawsOwnControls ? 0 : 1
+        // (iPhone and iPad have the device's own volume.)
+        #if os(macOS)
+        let sound = "player.setVolume(\(Int((volume * 100).rounded())));"
+        #else
+        let sound = ""
+        #endif
+        // Its captions are only told of once it has loaded them, and it shows some of its own choosing as it does:
+        // set to what was chosen here (none, to begin with) then, and again a moment into playing.
+        let loadsCaptions = "if(e.data===1&&!window.asked){window.asked=true;try{player.loadModule('captions')}catch(x){}setTimeout(captions,700);setTimeout(captions,2500)}"
+        let setsCaptions = "try{player.setOption('captions','track',window.chosen||{})}catch(e){}"
         return """
         <!DOCTYPE html><html><head>
         <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
@@ -488,15 +574,18 @@ final class EmbeddedPlayback {
         </head><body><div id="player"></div><script>
         function post(m){window.webkit.messageHandlers.kotube.postMessage(m)}
         var tag=document.createElement('script');tag.src='https://www.youtube.com/iframe_api';document.head.appendChild(tag);
-        function report(){if(window.player&&player.getCurrentTime){post({type:'tick',time:player.getCurrentTime(),duration:player.getDuration(),state:player.getPlayerState()})}}
+        function report(){if(window.player&&player.getCurrentTime){post({type:'tick',time:player.getCurrentTime(),duration:player.getDuration(),state:player.getPlayerState(),volume:player.getVolume(),muted:player.isMuted()})}}
+        function captions(){\(setsCaptions)}
+        function tracks(){try{var l=player.getOption('captions','tracklist')||[];post({type:'captions',tracks:l.map(function(t){return {code:t.languageCode,name:t.displayName||t.languageName||''}})})}catch(e){}}
         function onYouTubeIframeAPIReady(){
           window.player=new YT.Player('player',{width:'100%',height:'100%',videoId:'\(id)',host:'https://www.youtube-nocookie.com',
-            playerVars:{autoplay:\(autoplay ? 1 : 0),playsinline:1,controls:\(controls),disablekb:\(controls == 0 ? 1 : 0),fs:\(controls),iv_load_policy:3,start:\(Int(start)),rel:0,mute:\(muted ? 1 : 0),origin:'https://dev.metube.app'},
-            events:{onReady:function(){report()},
-                    onStateChange:function(e){report();if(e.data===0){post({type:'ended'})}},
+            playerVars:{autoplay:\(autoplay ? 1 : 0),playsinline:1,controls:0,disablekb:1,fs:0,iv_load_policy:3,start:\(Int(start)),rel:0,mute:\(muted ? 1 : 0),origin:'https://dev.metube.app'},
+            events:{onReady:function(){\(sound)report()},
+                    onApiChange:function(){tracks();captions()},
+                    onStateChange:function(e){report();\(loadsCaptions)if(e.data===0){post({type:'ended'})}},
                     onError:function(e){post({type:'error',code:e.data})}}});
           var last='';
-          setInterval(function(){if(window.player&&player.getCurrentTime){var k=player.getPlayerState()+':'+player.getCurrentTime().toFixed(1)+':'+player.getDuration();if(k!==last){last=k;report()}}},500);
+          setInterval(function(){if(window.player&&player.getCurrentTime){var k=player.getPlayerState()+':'+player.getCurrentTime().toFixed(1)+':'+player.getDuration()+':'+player.getVolume()+player.isMuted();if(k!==last){last=k;report()}}},500);
         }
         </script></body></html>
         """
@@ -520,6 +609,10 @@ extension EmbeddedPlayback: VideoTransport {
     var isOver: Bool { isClosed }
     func resume() { play() }
     func move(to seconds: Double) { seek(to: seconds) }
+}
+
+extension EmbeddedPlayback: PlayerVolume {
+    var isKeyingVolume: Bool { false }
 }
 
 /// A place the embedded player's web view can be shown (see `EmbeddedPlayback.entered`).

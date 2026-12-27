@@ -1198,7 +1198,7 @@ struct GlassPlayer: View {
 /// A skip symbol's arrow turning, quickly, on every skip: clockwise forward, anticlockwise back.
 /// `onAppear`: also as it appears (the lone button a double tap brings up arrives with the skip
 /// already counted). Other symbols are left as they are.
-private struct SkipTurn: ViewModifier {
+struct SkipTurn: ViewModifier {
     let symbol: String
     let pulse: Int
     var onAppear = false
@@ -1221,14 +1221,14 @@ private struct SkipTurn: ViewModifier {
     }
 }
 
-private struct Flash: Equatable {
+struct Flash: Equatable {
     let id = UUID()
     let symbol: String
     let alignment: Alignment
 }
 
 /// The symbol that pops up and fades after a click or double tap.
-private struct FlashBadge: View {
+struct FlashBadge: View {
     let flash: Flash
     @State private var shown = false
 
@@ -1247,10 +1247,23 @@ private struct FlashBadge: View {
 
 // MARK: - Volume
 
+/// A player whose sound can be changed: KoTube's, or YouTube's.
+@MainActor protocol PlayerVolume: AnyObject {
+    var isMuted: Bool { get }
+    var volume: Float { get }
+    /// Changed with the keys just now.
+    var isKeyingVolume: Bool { get }
+    func toggleMute()
+    func setVolume(_ value: Float)
+    func changeVolume(by delta: Float)
+}
+
+extension PlaybackSession: PlayerVolume {}
+
 /// Mute button whose slider slides out while the pointer is over it (YouTube). Dragging to zero
 /// mutes; dragging up unmutes. Scrolling over it changes the volume too.
 struct VolumeControl: View {
-    let session: PlaybackSession
+    let session: any PlayerVolume
     /// The button's size and its symbol's, to match the buttons beside it (the player's bar, or the Mac's
     /// smaller mini player).
     var side: CGFloat = 44

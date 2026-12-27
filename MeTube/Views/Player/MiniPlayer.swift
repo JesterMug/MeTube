@@ -59,8 +59,7 @@ struct MacMiniPlayerBar: View {
                 }
                 .fixedSize()
                 Spacer(minLength: 8)
-                // (YouTube's player has its own volume, on the video's page.)
-                if model.embedded == nil, let session = model.playback { VolumeControl(session: session, side: 34, symbolSize: 15) }
+                if let session = model.embedded as (any PlayerVolume)? ?? model.playback { VolumeControl(session: session, side: 34, symbolSize: 15) }
                 // (A symbol button as the others on the bar: one size and one style along it.)
                 barButton("arrow.up.left.and.arrow.down.right", "Back to the video", action: onOpen)
                 barButton("xmark", "Stop") { nowPlaying.stop() }

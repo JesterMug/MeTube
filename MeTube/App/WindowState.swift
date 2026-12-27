@@ -175,6 +175,9 @@ struct PlaybackCommands: Commands {
 
 /// (A view, so the items follow whether there's a video.)
 private struct PlaybackMenuItems: View {
+    /// The video, when it's in YouTube's player.
+    private var embedded: EmbeddedPlayback? { NowPlaying.shared.playing as? EmbeddedPlayback }
+
     var body: some View {
         Group {
             Button("Play/Pause") { NowPlaying.shared.playing?.togglePlayPause() }
@@ -190,22 +193,22 @@ private struct PlaybackMenuItems: View {
                 .keyboardShortcut("]", modifiers: [.command, .option])
             Divider()
             #if os(macOS)
-            Button("Theatre Mode") { PlaybackSession.current?.perform(.theatre) }
+            Button("Theatre Mode") { if let embedded { embedded.commands.toggleTheatre() } else { PlaybackSession.current?.perform(.theatre) } }
                 .keyboardShortcut("t", modifiers: [.command, .option])
             #endif
-            Button("Full Screen") { PlaybackSession.current?.perform(.fullScreen) }
+            Button("Full Screen") { if let embedded { embedded.commands.toggleFullScreen() } else { PlaybackSession.current?.perform(.fullScreen) } }
                 .keyboardShortcut("f", modifiers: [.command, .control])
             Button("Picture in Picture") {
-                if let embedded = NowPlaying.shared.playing as? EmbeddedPlayback { embedded.togglePictureInPicture() } else { PlaybackSession.current?.perform(.pictureInPicture) }
+                if let embedded { embedded.togglePictureInPicture() } else { PlaybackSession.current?.perform(.pictureInPicture) }
             }
             .keyboardShortcut("i", modifiers: [.command, .option])
-            Button("Captions") { PlaybackSession.current?.toggleCaptions() }
+            Button("Captions") { if let embedded { embedded.toggleCaptions() } else { PlaybackSession.current?.toggleCaptions() } }
             Button("Mute") { NowPlaying.shared.playing?.toggleMute() }
                 .keyboardShortcut("m", modifiers: [.command, .option])
             Divider()
-            Button("Faster") { PlaybackSession.current?.changeSpeed(by: 1) }
+            Button("Faster") { if let embedded { embedded.changeSpeed(by: 1) } else { PlaybackSession.current?.changeSpeed(by: 1) } }
                 .keyboardShortcut(".", modifiers: [.command, .option])
-            Button("Slower") { PlaybackSession.current?.changeSpeed(by: -1) }
+            Button("Slower") { if let embedded { embedded.changeSpeed(by: -1) } else { PlaybackSession.current?.changeSpeed(by: -1) } }
                 .keyboardShortcut(",", modifiers: [.command, .option])
             Divider()
             Button("Keyboard Shortcuts") { PlaybackSession.current?.perform(.help) }

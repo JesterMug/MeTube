@@ -2,6 +2,12 @@
 
 What each version of KoTube brought, as told in the app's What's New. Fixes and smaller changes are in the commit history.
 
+## 0.46.6
+
+- **The same controls on every video.** On the Mac, videos in YouTube's player have KoTube's controls: captions, speed, volume, theatre and full screen. The keyboard shortcuts and the Playback menu work on them too.
+- **Captions in YouTube's player.** On iPhone and iPad, tap the captions button to turn them on, or hold it to pick a language. They stay off until you ask for them, and move up when the controls show.
+- **Easier to see.** Buttons over YouTube's player stand out from the video, and the player is the video's own shape.
+
 ## 0.46.5
 
 - **Playlists, close at hand.** On iPhone, your playlists are in a list. When you have a lot of them, Library shows the ones you added to last. Press Playlists to see them all by name, or to search them. iPad does the same with covers.

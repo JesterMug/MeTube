@@ -1059,7 +1059,7 @@ struct WatchView: View {
     @State private var depth: Int?
 
     /// The player fills the window, over the page.
-    private var fillsWindow: Bool { appState.playerFullScreen && isOnScreen && (model.playback != nil || isLoadingVideo) }
+    private var fillsWindow: Bool { appState.playerFullScreen && isOnScreen && (model.playback != nil || model.embedded != nil || isLoadingVideo) }
 
     /// On top of the window's pages (the same video can be open further down as well).
     private var isInFront: Bool {
@@ -1102,6 +1102,23 @@ struct WatchView: View {
                                     onBack: goBack, onForward: goForward)
                             .overlay { upNextOverlay }
                             .ignoresSafeArea()
+                    } else if let embedded = model.embedded {
+                        ZStack {
+                            Color.black
+                            EmbeddedPlayerView(playback: embedded, rank: .fullScreen).accessibilityHidden(true)
+                            EmbeddedMacControls(playback: embedded, isFullScreen: true, title: model.title, channelName: model.author, safeInsets: geo.safeAreaInsets,
+                                                onToggleFullScreen: { setFullScreen(false) }, onNext: skipToNext, onBack: goBack, onForward: goForward)
+                        }
+                        // (The page's own keys are under this, and don't hear of them.)
+                        .onKeyPress(phases: .all) { press in
+                            if press.key == .escape {
+                                if press.phase == .down { setFullScreen(false) }
+                                return .handled
+                            }
+                            return embedded.handle(press, fullScreen: { setFullScreen(false) })
+                        }
+                        .overlay { upNextOverlay }
+                        .ignoresSafeArea()
                     } else {
                         // The next video on its way: full screen stays, rather than the page showing for a moment.
                         loadingFullScreen
@@ -1139,8 +1156,8 @@ struct WatchView: View {
         .toolbar { ToolbarSpacer(.flexible) }
         // (The green button or ⌃⌘F makes just the window full screen, page and all; only the player's
         // own button fills it with the video.)
-        // It can't play here (or only in YouTube's player): back to the page, which says why.
-        .onChange(of: appState.playerFullScreen && isOnScreen && model.playback == nil && !isLoadingVideo) { _, stuck in
+        // It can't play here: back to the page, which says why.
+        .onChange(of: appState.playerFullScreen && isOnScreen && model.playback == nil && model.embedded == nil && !isLoadingVideo) { _, stuck in
             if stuck { setFullScreen(false) }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { note in
@@ -1230,10 +1247,9 @@ struct WatchView: View {
                         EmbeddedPlayerView(playback: embedded, rank: .fullScreen)
                             .padding(.leading, geo.safeAreaInsets.leading)
                             .padding(.trailing, geo.safeAreaInsets.trailing)
-                        EmbeddedControls(playback: embedded, isFullScreen: true, title: model.title,
+                        EmbeddedControls(playback: embedded, isFullScreen: true, safeInsets: geo.safeAreaInsets, title: model.title,
                                          onNext: skipToNext,
                                          onToggleFullScreen: { setPhoneFullScreen(false) })
-                            .padding(geo.safeAreaInsets)
                     }
                     // (The page's own keys are under this, and don't hear of them.)
                     .onKeyPress(phases: .all) { press in
@@ -1322,6 +1338,17 @@ struct WatchView: View {
                 }
             }
         }
+        #if os(macOS)
+        // `--demo-fill-window <seconds>`: the full-screen player, in the window as it is, then the page again after as long.
+        if let wait = DemoLaunch.value("--demo-fill-window").flatMap(Double.init), DemoLaunch.value("--demo-video") == model.summary.id {
+            Task { @MainActor in
+                for on in [true, false] {
+                    try? await Task.sleep(for: .seconds(wait))
+                    withAnimation(.soft) { appState.playerFullScreen = on }
+                }
+            }
+        }
+        #endif
         // `--demo-full-screen-flip <seconds>`: full screen on and off a few times, to watch the change.
         if let every = DemoLaunch.value("--demo-full-screen-flip").flatMap(Double.init), DemoLaunch.value("--demo-video") == model.summary.id {
             Task { @MainActor in
@@ -1746,6 +1773,15 @@ struct WatchView: View {
     }
     #endif
 
+    /// Shown while full screen over this page has YouTube's player. (Over the box, not beside it: its own shape would
+    /// make the player taller.)
+    private var embeddedArtwork: some View {
+        Color.black.overlay {
+            RemoteImage(url: URL(string: "https://i.ytimg.com/vi/\(model.summary.id)/hqdefault.jpg"), maxPixels: 720) { Color.black }
+                .scaledToFill()
+        }
+    }
+
     private var player: some View {
         ZStack {
             if let playback = model.playback {
@@ -1762,19 +1798,25 @@ struct WatchView: View {
             } else if let embedded = model.embedded {
                 #if os(iOS)
                 ZStack {
-                    // Shown while full screen over this page has YouTube's player.
-                    RemoteImage(url: URL(string: "https://i.ytimg.com/vi/\(model.summary.id)/hqdefault.jpg"), maxPixels: 720) { Color.black }
-                        .scaledToFill()
-                    EmbeddedPlayerView(playback: embedded)
-                    EmbeddedControls(playback: embedded,
+                    embeddedArtwork
+                    EmbeddedPlayerView(playback: embedded).accessibilityHidden(true)
+                    EmbeddedControls(playback: embedded, isCovered: phoneFullScreen,
                                      onClose: isCompact ? { if let minimizeVideo { minimizeVideo() } else { dismiss() } } : nil,
                                      onBack: goBack, onForward: goForward, onNext: skipToNext,
                                      onToggleFullScreen: { setPhoneFullScreen(true) })
                 }
                 .clipped()
                 #else
-                EmbeddedPlayerView(playback: embedded)
-                    .modifier(TakesPlayerKeys())
+                ZStack {
+                    embeddedArtwork
+                    EmbeddedPlayerView(playback: embedded).accessibilityHidden(true)
+                    EmbeddedMacControls(playback: embedded, isCovered: fillsWindow, isTheatre: isTheatre,
+                                        onToggleTheatre: { toggleTheatre() }, onToggleFullScreen: { setFullScreen(true) }, onNext: skipToNext)
+                }
+                .clipShape(.rect(cornerRadius: isTheatre ? 0 : 26, style: .continuous))
+                .onAppear {
+                    embedded.commands = PlayerCommands(toggleTheatre: { if !appState.playerFullScreen { toggleTheatre() } }, toggleFullScreen: { setFullScreen(!appState.playerFullScreen) })
+                }
                 #endif
             } else {
                 // The artwork fills the box without shaping it: placed beside the other layers, a 4:3

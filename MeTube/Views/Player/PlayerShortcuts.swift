@@ -146,6 +146,12 @@ extension PlaybackSession {
 }
 
 extension EmbeddedPlayback {
+    static let speeds = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
+    func changeSpeed(by steps: Int) {
+        let at = Self.speeds.firstIndex { $0 >= speed - 0.01 } ?? 2
+        setSpeed(Self.speeds[min(max(at + steps, 0), Self.speeds.count - 1)])
+    }
+
     /// The keys YouTube's player has something for. The rest are left alone.
     func handle(_ press: KeyPress, fullScreen: (() -> Void)? = nil) -> KeyPress.Result {
         guard let shortcut = PlayerShortcut(press) else { return .ignored }
@@ -156,13 +162,20 @@ extension EmbeddedPlayback {
         case .forward10: if goes { skip(by: 10) }
         case .back5: if goes { skip(by: -5) }
         case .forward5: if goes { skip(by: 5) }
-        case .volumeUp: if goes { changeVolume(by: 10) }
-        case .volumeDown: if goes { changeVolume(by: -10) }
+        case .volumeUp: if goes { changeVolume(by: 0.1) }
+        case .volumeDown: if goes { changeVolume(by: -0.1) }
+        case .slower: if goes { changeSpeed(by: -1) }
+        case .faster: if goes { changeSpeed(by: 1) }
+        case .captions:
+            guard !captions.isEmpty else { return .ignored }
+            if goes { toggleCaptions() }
         case .mute: if goes { toggleMute() }
         case .pictureInPicture: if goes { togglePictureInPicture() }
         case .fullScreen:
-            guard let fullScreen else { return .ignored }
-            if goes { fullScreen() }
+            if goes { if let fullScreen { fullScreen() } else { commands.toggleFullScreen() } }
+        #if os(macOS)
+        case .theatre: if goes { commands.toggleTheatre() }
+        #endif
         default: return .ignored
         }
         return .handled
@@ -171,6 +184,8 @@ extension EmbeddedPlayback {
 
 /// YouTube's player takes the page's keys from the start, as KoTube's does.
 struct TakesPlayerKeys: ViewModifier {
+    /// Under full screen, which has them meanwhile.
+    var isCovered = false
     @FocusState private var focused: Bool
 
     func body(content: Content) -> some View {
@@ -185,7 +200,8 @@ struct TakesPlayerKeys: ViewModifier {
                 focused = true
             }
             #if os(macOS)
-            .keysAfterSearch { focused = true }
+            .keysAfterSearch { if !isCovered { focused = true } }
+            .onChange(of: isCovered) { _, covered in if !covered, !WindowControl.isTyping { focused = true } }
             #endif
     }
 }

@@ -20,7 +20,8 @@ struct ChannelHead: View {
                 VStack(alignment: .leading, spacing: 4) {
                     name
                     if let handle = page.handle { Text(handle) }
-                    Text(facts(of: [page.subscriberCount, page.videoCount]))
+                    let counts = facts(of: [page.subscriberCount, page.videoCount])
+                    if !counts.isEmpty { Text(counts) }
                 }
                 .font(.subheadline)
                 .foregroundStyle(.muted)

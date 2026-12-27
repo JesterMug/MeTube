@@ -310,15 +310,22 @@ struct MiniPlayerAccessory: View {
     }
 }
 
-/// Open, Next and Stop: the player bar's and the floating video's menu.
+/// Open, Next, Leave Playlist and Stop: the player bar's and the floating video's menu.
 private struct NowPlayingMenu: View {
     let model: WatchModel
     let onOpen: () -> Void
+    @Environment(AppState.self) private var appState
 
     var body: some View {
         Button("Open Video", systemImage: "arrow.up.left.and.arrow.down.right", action: onOpen)
         if model.upNext != nil {
             Button("Play Next Video", systemImage: "forward.fill") { NowPlaying.shared.playNext() }
+        }
+        if let list = PlayQueue.shared.list {
+            Button("Leave “\(list.name)”", systemImage: "list.and.film") {
+                PlayQueue.shared.leaveList()
+                appState.announce("Left “\(list.name)”")
+            }
         }
         Button("Stop", systemImage: "xmark", role: .destructive) { NowPlaying.shared.stop() }
     }

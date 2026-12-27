@@ -114,7 +114,7 @@ final class NowPlaying {
     /// A video ended in Picture in Picture (its page has gone): the next one plays in the same window.
     func playNextInPictureInPicture(after old: WatchModel, context: ModelContext) {
         guard pictureInPictureModel === old, let window = PlaybackSession.pictureInPicture, old.playback?.declinedUpNext != true,
-              let next = old.upNext else { return }
+              let next = old.follows else { return }
         played(from: old.shareSummary, to: next)
         old.carryUpNext(to: next)
         old.playback?.stop()
@@ -329,7 +329,7 @@ final class NowPlaying {
 
     /// Called when a video ends. On a watch page the Up Next card handles it; otherwise go straight on.
     private func finished() {
-        guard visiblePages == 0 || goesStraightOn, model?.upNext != nil else { return }
+        guard visiblePages == 0 || goesStraightOn, model?.follows != nil else { return }
         playNext()
     }
 

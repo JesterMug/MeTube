@@ -305,19 +305,20 @@ private struct ScrollingVideoRows<Follow: Equatable, Rows: View>: View {
     }
 }
 
-/// The playlist being played, on the watch page: its name, where you are in it, shuffle and repeat,
-/// and its videos (the one playing marked), each a tap away.
+/// The playlist being played, on the watch page: its name, where you are in it, shuffle and repeat, a way
+/// out of it, and its videos (the one playing marked), each a tap away.
 struct PlayingListSection: View {
     let current: String
     let onPlay: (VideoSummary) -> Void
     @Environment(\.modelContext) private var context
+    @Environment(AppState.self) private var appState
     private let queue = PlayQueue.shared
 
     var body: some View {
         if let list = queue.list {
             let position = queue.position(of: current)
             VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 10) {
+                HStack(spacing: 6) {
                     VStack(alignment: .leading, spacing: 2) {
                         Label(list.name, systemImage: "list.and.film").font(.system(size: 17, weight: .semibold)).lineLimit(1)
                         Text(position.map { "\($0.index + 1) of \($0.count)" } ?? videoCount(list.videos.count))
@@ -330,6 +331,20 @@ struct PlayingListSection: View {
                         queue.setShuffled(!list.isShuffled, current: current, inOrder: context.playable(list.playlistId).videos)
                     }
                     toggle("repeat", "Repeat", isOn: queue.repeatsList) { queue.repeatsList.toggle() }
+                    // This video plays on, by itself.
+                    Button {
+                        withAnimation(.soft) { queue.leaveList() }
+                        appState.announce("Left “\(list.name)”")
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 36, height: 36)
+                            .contentShape(Rectangle().inset(by: -4))
+                    }
+                    .buttonStyle(.bouncy)
+                    .accessibilityLabel("Leave Playlist")
+                    .help("Leave this playlist")
                 }
                 ScrollingVideoRows(count: list.videos.count, current: current, follow: "\(current)|\(list.isShuffled)") {
                     ForEach(Array(list.videos.enumerated()), id: \.element.id) { offset, video in

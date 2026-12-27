@@ -10,6 +10,9 @@ import Observation
 /// the playlist's order, the watch page shows the list and where you are in it, and changes made to
 /// the playlist meanwhile are followed. Anything queued with Play Next goes first, then the list
 /// carries on. Playing a video that isn't in the list leaves it.
+///
+/// Autoplay is for whichever is playing: with it off, a playlist stops at the end of the video too,
+/// unless the playlist itself was asked for (Play or Shuffle). What's queued always plays.
 @MainActor @Observable
 final class PlayQueue {
     static let shared = PlayQueue()
@@ -25,9 +28,14 @@ final class PlayQueue {
         var isShuffled = false
         /// Only some of it was chosen (Watch Later's dial): what else is in the playlist isn't added as it plays.
         var isPart = false
+        /// Asked for as a whole (Play, Shuffle, Siri), not come to by opening one of its videos: it plays on
+        /// with Autoplay off too, until the Autoplay button is pressed.
+        var isAsked = false
     }
 
-    private(set) var list: PlayingList?
+    private(set) var list: PlayingList? { didSet { listIds = Set(list?.videos.map(\.id) ?? []) } }
+    /// Looked in by every row of a page that says which playlist its video is in.
+    @ObservationIgnored private var listIds: Set<String> = []
     /// The last video of the list that played: where it picks up after something queued on top of it.
     private var listCursor: String?
     /// Where that video was in the list, for when it's removed from the playlist while it plays.
@@ -38,7 +46,7 @@ final class PlayQueue {
     /// Start the list again when its last video ends.
     var repeatsList = false
 
-    /// Play the first related video when a video ends and the queue is empty.
+    /// Play what's next when a video ends: the rest of the playlist being played, else the top of Up Next.
     var autoplay: Bool = UserDefaults.standard.object(forKey: "autoplay") as? Bool ?? true {
         didSet { UserDefaults.standard.set(autoplay, forKey: "autoplay") }
     }
@@ -53,9 +61,19 @@ final class PlayQueue {
     /// Whether the next video plays by itself now: Autoplay is on, and no Focus is holding it off.
     var autoplays: Bool { autoplay && !heldByFocus }
 
+    /// Whether something plays by itself after this video, as the Autoplay button shows it: Autoplay is
+    /// on, or the playlist being played was asked for.
+    var playsOn: Bool { autoplays || list?.isAsked == true }
+
     /// The Autoplay button. Pressed while a Focus holds Autoplay off, it lets go for the rest of that Focus.
     func toggleAutoplay() {
-        if autoplay, heldByFocus { heldByFocus = false } else { autoplay.toggle() }
+        if playsOn {
+            if autoplays { autoplay = false }
+            if list?.isAsked == true { list?.isAsked = false }
+        } else {
+            if !autoplay { autoplay = true }
+            if heldByFocus { heldByFocus = false }
+        }
     }
 
     /// Bumped on every change so views can animate and give feedback.
@@ -122,7 +140,7 @@ final class PlayQueue {
         var order = shuffled ? videos.shuffled() : videos
         // Shuffled from a chosen video: that one first, the rest in the shuffle.
         if shuffled, let first, let index = order.firstIndex(where: { $0.id == first }) { order.insert(order.remove(at: index), at: 0) }
-        list = PlayingList(playlistId: playlistId, name: name, videos: order, isShuffled: shuffled, isPart: isPart)
+        list = PlayingList(playlistId: playlistId, name: name, videos: order, isShuffled: shuffled, isPart: isPart, isAsked: true)
         listCursor = nil
         listCursorIndex = 0
         revision += 1
@@ -245,7 +263,13 @@ final class PlayQueue {
     }
 
     /// One of the list being played's own videos.
-    func isInList(_ id: String) -> Bool { list?.videos.contains { $0.id == id } == true }
+    func isInList(_ id: String) -> Bool { list != nil && listIds.contains(id) }
+
+    /// The playlist that carries on when `id` is opened, wherever from, and its place in it ("Music · 30 of 46").
+    func listNote(for id: String) -> String? {
+        guard let list, isInList(id), let place = position(of: id) else { return nil }
+        return "\(list.name) · \(place.index + 1) of \(place.count)"
+    }
 
     /// The video before `current` in the list being played.
     func previous(before current: String) -> VideoSummary? {
@@ -283,14 +307,21 @@ final class PlayQueue {
         return (items + videos.dropFirst(from)).filter { seen.insert($0.id).inserted }
     }
 
-    /// The video to play when `current` ends: anything queued first, then the rest of the playlist
-    /// being played, then (with Autoplay) Up Next.
+    /// The video after `current`, for Next: anything queued first, then the rest of the playlist being
+    /// played, then (with Autoplay) Up Next. What starts by itself is `follows`.
     /// `choose` picks from Up Next (asked only when it comes to that); without it, the first.
     func next(after current: String, related: [VideoSummary], choose: (([VideoSummary]) -> VideoSummary?)? = nil) -> VideoSummary? {
         if let queued = items.first(where: { $0.id != current }) { return queued }
         if let listed = nextInList(after: current), listed.id != current || repeatsList { return listed }
         guard autoplays else { return nil }
         return choose?(related) ?? related.first { $0.id != current }
+    }
+
+    /// What starts by itself when `current` ends: what's next, but with Autoplay off only what was asked
+    /// for (something queued, or a playlist played as a whole).
+    func follows(after current: String, related: [VideoSummary], choose: (([VideoSummary]) -> VideoSummary?)? = nil) -> VideoSummary? {
+        guard let next = next(after: current, related: related, choose: choose), playsOn || contains(next.id) else { return nil }
+        return next
     }
 
     /// A video is being opened (before its stream is fetched, while the page it was opened from is

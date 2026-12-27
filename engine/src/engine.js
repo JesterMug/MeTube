@@ -776,18 +776,43 @@ async function replies({ token }) {
   return { comments: threadComments(page.replies), next: page.has_continuation ? stashReplies({ page }) : null };
 }
 
+// What a channel says of itself, whole. YouTube sends it twice: in full with the channel's own details, and cut
+// short ("...") for link previews. The library's `ch.metadata` puts the short one over the full one.
+function channelDescription(ch) {
+  let own = null;
+  try { own = ch.page?.metadata?.item?.()?.description; } catch {}
+  const short = ch.metadata?.description;
+  return [own, short].filter((d) => typeof d === 'string' && d).sort((a, b) => b.length - a.length)[0] ?? null;
+}
+
+// A channel's subscribers and videos. YouTube writes them out ("795K subscribers", "510 videos") or
+// gives the numbers alone, in one text with a video's icon between them ("795K" icon "510").
+function channelCounts(metadata, rows) {
+  const found = { subscribers: rows.find((r) => /subscriber/i.test(r)) ?? null, videos: rows.find((r) => /video/i.test(r)) ?? null };
+  if (found.subscribers || found.videos) return found;
+  const count = (value, one, many) => (/^[\d.,]+\s?[KMB]?$/i.test(value) ? `${value} ${value === '1' ? one : many}` : null);
+  for (const part of (metadata?.metadata_rows || []).flatMap((r) => r.metadata_parts || [])) {
+    const whole = text(part.text) ?? '';
+    const icon = (part.text?.runs || []).map((r) => r.attachment).find((a) => a && JSON.stringify(a.element ?? null).includes('_VIDEO'));
+    if (!icon || !(icon.startIndex >= 0)) continue;
+    return { subscribers: count(whole.slice(0, icon.startIndex).trim(), 'subscriber', 'subscribers'), videos: count(whole.slice(icon.startIndex).trim(), 'video', 'videos') };
+  }
+  return found;
+}
+
 async function channel({ id }) {
   const ch = await (await yt()).getChannel(id);
   const h = ch.header?.content ?? ch.header ?? {};
   const rows = (h.metadata?.metadata_rows || []).flatMap((r) => (r.metadata_parts || []).map((p) => text(p.text)).filter(Boolean));
+  const counts = channelCounts(h.metadata, rows);
   const tab = await ch.getVideos();
   return {
     id: ch.metadata?.external_id ?? id,
     name: ch.metadata?.title ?? text(h.title) ?? '',
     handle: rows.find((r) => r.startsWith('@')) ?? null,
-    subscriberCount: rows.find((r) => /subscriber/i.test(r)) ?? null,
-    videoCount: rows.find((r) => /video/i.test(r)) ?? null,
-    description: ch.metadata?.description ?? null,
+    subscriberCount: counts.subscribers,
+    videoCount: counts.videos,
+    description: channelDescription(ch),
     avatar: thumb(h.image?.avatar?.image) ?? thumb(ch.metadata?.avatar),
     banner: thumb(h.banner?.image),
     videos: videos(tab.videos),

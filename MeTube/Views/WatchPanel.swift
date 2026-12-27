@@ -17,12 +17,12 @@ struct WatchTabBar: View {
     }
 }
 
-/// Whether the next video plays by itself: filled with the app's colour while it does.
+/// Whether what's next plays by itself, in the playlist being played or from Up Next: filled with the app's colour while it does.
 struct AutoplayButton: View {
     private let queue = PlayQueue.shared
 
     var body: some View {
-        let isOn = queue.autoplays
+        let isOn = queue.playsOn
         Button { withAnimation(.press) { queue.toggleAutoplay() } } label: {
             HStack(spacing: 6) {
                 Image(systemName: isOn ? "play.circle.fill" : "play.circle").contentTransition(.symbolEffect(.replace)).symbolEffect(.bounce, value: isOn)
@@ -39,10 +39,10 @@ struct AutoplayButton: View {
         .buttonStyle(.plain)
         .fixedSize()
         .feels(.tick, trigger: isOn)
-        .help(isOn ? "Autoplay is on: the next video plays when this one ends" : "Autoplay is off")
+        .help(!isOn ? "Autoplay is off" : queue.list.map { "Autoplay is on: “\($0.name)” carries on when this video ends" } ?? "Autoplay is on: the next video plays when this one ends")
         .accessibilityLabel("Autoplay")
         .accessibilityAddTraits(isOn ? .isSelected : [])
-        .accessibilityHint("Plays the next video when this one ends")
+        .accessibilityHint(queue.list.map { "Carries on with \($0.name) when this video ends" } ?? "Plays the next video when this one ends")
     }
 }
 

@@ -2,6 +2,14 @@
 
 What each version of KoTube brought, as told in the app's What's New. Fixes and smaller changes are in the commit history.
 
+## 0.46.8
+
+- **Autoplay is for playlists too.** Turn it off while a playlist plays, and playing stops when the video ends. Next still works. Pressing Play or Shuffle plays the whole playlist.
+- **A way out of a playlist.** Press the X on its card under Up Next, or hold down a video and choose Play Just This. On Apple TV, it's in the Autoplay menu.
+- **See which playlist a video plays in.** While a playlist plays, its videos say so in Continue Watching, Continue Listening and History.
+- **Songs leave Continue Listening when you remove them.**
+- **Channel pages in full.** The whole description shows, and the subscriber and video counts are back.
+
 ## 0.46.7
 
 - **Songs start from the beginning.** However you open one, and in YouTube's player too. A mix you paused, a link with a time in it and a song from another device still carry on from their place, and so does a long recording you open yourself.

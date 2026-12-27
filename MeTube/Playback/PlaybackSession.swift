@@ -2379,14 +2379,29 @@ final class PlaybackSession {
         items.append(UIMenu(title: "Sleep Timer", image: UIImage(systemName: "moon.zzz"),
                             options: .singleSelection, children: sleepActions))
         // On: the next video is offered near the end and plays after a countdown. Off: it stops at the end.
-        let autoplay = PlayQueue.shared.autoplay
-        items.append(UIAction(title: "Autoplay", subtitle: autoplay ? "Plays the next video after this one" : "Stops at the end of this video",
-                              image: UIImage(systemName: autoplay ? "play.square.stack.fill" : "play.square.stack"),
-                              state: autoplay ? .on : .off) { [weak self] _ in
-            PlayQueue.shared.autoplay.toggle()
-            self?.refreshTVControls()
-            self?.autoplayChanged?()
-        })
+        let queue = PlayQueue.shared, autoplay = queue.playsOn, symbol = UIImage(systemName: autoplay ? "play.square.stack.fill" : "play.square.stack")
+        func toggle(_ on: String) -> UIAction {
+            UIAction(title: "Autoplay", subtitle: autoplay ? on : "Stops at the end of this video", image: symbol, state: autoplay ? .on : .off) { [weak self] _ in
+                self?.chose()
+                PlayQueue.shared.toggleAutoplay()
+                self?.refreshTVControls()
+                self?.autoplayChanged?()
+            }
+        }
+        if let list = queue.list {
+            // (One button for both: the bar has room for ten, and the last of them are the system's own.)
+            items.append(UIMenu(title: "Autoplay", image: symbol, children: [
+                toggle("Carries on with the playlist"),
+                UIAction(title: "Leave Playlist", subtitle: list.name, image: UIImage(systemName: "text.badge.xmark")) { [weak self] _ in
+                    self?.chose()
+                    PlayQueue.shared.leaveList()
+                    self?.refreshTVControls()
+                    self?.autoplayChanged?()
+                },
+            ]))
+        } else {
+            items.append(toggle("Plays the next video after this one"))
+        }
         if TasteProfile.isEnabled {
             items.append(UIMenu(title: "More or Less Like This", image: UIImage(systemName: "plus.forwardslash.minus"), children: [
                 UIAction(title: "More Like This", image: UIImage(systemName: "plus.circle")) { [weak self] _ in self?.answerTaste(more: true) },

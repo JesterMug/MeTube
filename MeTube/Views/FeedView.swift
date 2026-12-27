@@ -101,15 +101,15 @@ struct FeedView: View {
     }
 
     /// The music played most recently, finished or not: a song is picked up again more often than
-    /// it's resumed.
+    /// it's resumed. Not what's been taken out of the row.
     private var listening: [WatchRecord] {
         _ = ShortVideos.Changes.shared.serial
         #if os(tvOS)
-        return Array(records.lazy.filter { musicIds.contains($0.videoId) && !$0.isShort }.prefix(12))
+        return Array(records.lazy.filter { musicIds.contains($0.videoId) && !$0.isShort && !$0.isTakenOut }.prefix(12))
         #else
         let offline = !Connection.shared.isConnected
         return Array(records.lazy.filter {
-            musicIds.contains($0.videoId) && !$0.isShort && (!offline || DownloadManager.shared.isDownloaded($0.videoId))
+            musicIds.contains($0.videoId) && !$0.isShort && !$0.isTakenOut && (!offline || DownloadManager.shared.isDownloaded($0.videoId))
         }.prefix(12))
         #endif
     }
@@ -337,7 +337,8 @@ struct FeedView: View {
         if !started.isEmpty {
             rows.append(.init(id: "started", title: "Continue Watching", content: .cards(started.map { record in
                 let left = record.lengthSeconds.map { "\(max(1, Int((Double($0) - record.position) / 60))) min left" }
-                return .init(video: record.summary, line: left ?? "Continue Watching", record: record)
+                let line = [left ?? "Continue Watching", PlayQueue.shared.listNote(for: record.videoId)].compactMap { $0 }.joined(separator: " · ")
+                return .init(video: record.summary, line: line, record: record)
             })))
         }
         if videos.isEmpty {
@@ -646,6 +647,8 @@ struct FeedView: View {
 /// hand, or put back to its start.
 struct ContinueMenuItems: View {
     let record: WatchRecord
+    /// In Continue Listening: said as it is for music.
+    var isMusic = false
     /// After either, for the row or pager it was in.
     var after: () -> Void = {}
     @Environment(\.modelContext) private var context
@@ -653,7 +656,7 @@ struct ContinueMenuItems: View {
 
     var body: some View {
         // To its end: in History as watched, counted in what you watch and what you like.
-        Button("Mark as Watched", systemImage: "checkmark.circle") {
+        Button(isMusic ? "Mark as Played" : "Mark as Watched", systemImage: "checkmark.circle") {
             // (Gone since the menu opened, folded into another device's copy say: nothing to change.)
             guard isLive else { after(); return }
             let profile = record.profileId
@@ -661,11 +664,11 @@ struct ContinueMenuItems: View {
                 WatchLog.markWatched(record, in: context)
                 after()
             }
-            appState.announce("Marked as Watched")
+            appState.announce(isMusic ? "Marked as Played" : "Marked as Watched")
             if TasteProfile.isEnabled { Task { await GetToKnow.shared.rebuild(profile) } }
         }
         // Back to the start: it stays in History, and no longer counts as started.
-        Button("Remove from Continue Watching", systemImage: "minus.circle") {
+        Button("Remove from \(row)", systemImage: "minus.circle") {
             guard isLive else { after(); return }
             withAnimation(.soft) {
                 WatchLog.leave([record.videoId])
@@ -673,9 +676,11 @@ struct ContinueMenuItems: View {
                 context.saveOrLog()
                 after()
             }
-            appState.announce("Removed from Continue Watching")
+            appState.announce("Removed from \(row)")
         }
     }
+
+    private var row: String { isMusic ? "Continue Listening" : "Continue Watching" }
 
     private var isLive: Bool { !record.isDeleted && record.modelContext != nil }
 }
@@ -707,7 +712,7 @@ struct ContinueListeningRow: View {
                         NavigationLink(value: Route.video(record.summary)) { cover(record) }
                             .buttonStyle(.plain)
                             .videoMenu(record.summary) {
-                                ContinueMenuItems(record: record)
+                                ContinueMenuItems(record: record, isMusic: true)
                                 Divider()
                             }
                     }
@@ -730,6 +735,16 @@ struct ContinueListeningRow: View {
                 Rectangle().fill(.quaternary)
             }
             .frame(width: side, height: side)
+            .overlay(alignment: .bottomLeading) {
+                // (On the cover, so every cover's words stay in line.)
+                PlayingListNote(videoId: record.videoId, isShort: true)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 7).padding(.vertical, 3)
+                    .background(.black.opacity(0.6), in: .capsule)
+                    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                    .padding(6)
+            }
             .clipShape(.rect(cornerRadius: Corner.picture, style: .continuous))
             Text(WatchKind.songTitle(record.title, artist: artist)).font(.subheadline.weight(.semibold)).lineLimit(typeSize.isAccessibilitySize ? 2 : 1, reservesSpace: true)
             Text(artist.isEmpty ? (record.author ?? "") : artist).font(.footnote).foregroundStyle(.muted).lineLimit(1)

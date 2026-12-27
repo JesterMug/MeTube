@@ -280,6 +280,26 @@ struct ProgressLine: View {
     }
 }
 
+/// The playlist a video carries on with when it's opened, and its place in it: said wherever a video is listed
+/// away from its playlist, while that playlist is the one being played.
+struct PlayingListNote: View {
+    let videoId: String
+    /// Only the playlist's name, where there isn't room for the place in it.
+    var isShort = false
+    private let queue = PlayQueue.shared
+
+    var body: some View {
+        if let note = queue.listNote(for: videoId) {
+            HStack(spacing: 5) {
+                Image(systemName: "list.and.film").imageScale(.small)
+                Text(isShort ? queue.list?.name ?? note : note).lineLimit(1).monospacedDigit()
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Plays in \(note)")
+        }
+    }
+}
+
 struct VideoThumbnail: View {
     let video: VideoSummary
     var progress: Double? = nil
@@ -540,8 +560,9 @@ struct VideoContextMenu: View {
 
     var body: some View {
         let _ = SpeedLog.count("video menus built")
-        // In a playlist or mix, opening a video plays the list from it: this plays it by itself.
-        if PlayQueue.shared.opensWithList(video.id) {
+        // In a playlist or mix (its page on screen, or being played), opening a video plays the list from it: this
+        // plays it by itself.
+        if PlayQueue.shared.opensWithList(video.id) || PlayQueue.shared.isInList(video.id) {
             Button("Play Just This", systemImage: "play") {
                 PlayQueue.shared.openAlone(video.id, playing: NowPlaying.shared.model?.summary.id)
                 DeepLinkRouter.shared.open(.video(id: video.id, title: video.title))

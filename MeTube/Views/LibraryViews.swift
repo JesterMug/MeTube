@@ -884,6 +884,7 @@ private struct HistoryRow: View {
     @ScaledMetric(relativeTo: .caption) private var timeColumn: CGFloat = 62
 
     private var video: VideoSummary { record.summary }
+    private var placeShown: Double? { entry.placeShown }
 
     var body: some View {
         if isSelecting {
@@ -922,7 +923,7 @@ private struct HistoryRow: View {
                     // One width for every row, so the pictures line up whatever's under the time.
                     .frame(width: timeColumn, alignment: .leading)
                 }
-                VideoThumbnail(video: video, progress: entry.isLatest ? record.progress : nil, cornerRadius: Corner.picture, maxPixels: 400)
+                VideoThumbnail(video: video, progress: placeShown, cornerRadius: Corner.picture, maxPixels: 400)
                     .frame(width: typeSize.isAccessibilitySize ? 110 : 124)
                     #if os(iOS)
                     .zoomSource(id: video.id, in: NowPlaying.shared.model?.summary.id == video.id || !entry.isLatest ? nil : transition)  // (one place to open from: its latest day)
@@ -936,6 +937,7 @@ private struct HistoryRow: View {
                     if !status.isEmpty {
                         Text(status).font(.caption).foregroundStyle(.muted).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                     }
+                    PlayingListNote(videoId: record.videoId).font(.caption.weight(.medium)).foregroundStyle(.muted)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -952,7 +954,7 @@ private struct HistoryRow: View {
         if entry.isLatest {
             if Watched.isFinished(progress: record.progress, length: record.lengthSeconds) {
                 parts.append("Watched")
-            } else if let length = record.lengthSeconds, length > 0, record.position > 0 {
+            } else if placeShown != nil, let length = record.lengthSeconds, length > 0, record.position > 0 {
                 parts.append("\(max(1, Int((Double(length) - record.position) / 60))) min left")
             }
         }
@@ -1004,6 +1006,7 @@ private struct HistoryUnfinishedShelf: View {
                                     .hoverLift()
                                 Text(record.summary.displayTitle).font(.callout.weight(.semibold)).lineLimit(2)
                                 if let left = remaining(record) { Text(left).font(.caption).foregroundStyle(.muted) }
+                                PlayingListNote(videoId: record.videoId).font(.caption.weight(.medium)).foregroundStyle(.muted)
                             }
                             .frame(width: 190, alignment: .leading)
                             .contentShape(.rect)
@@ -1043,11 +1046,12 @@ private struct HistoryCard: View {
     #endif
 
     private var video: VideoSummary { record.summary }
+    private var placeShown: Double? { entry.placeShown }
 
     var body: some View {
         #if os(tvOS)
         VStack(alignment: .leading, spacing: 14) {
-            NavigationLink(value: Route.video(video)) { VideoThumbnail(video: video, progress: entry.isLatest ? record.progress : nil) }
+            NavigationLink(value: Route.video(video)) { VideoThumbnail(video: video, progress: placeShown) }
                 .buttonStyle(.card)
                 .accessibilityLabel(video.spokenName)
                 .speaksMarks(of: video)
@@ -1115,7 +1119,7 @@ private struct HistoryCard: View {
     }
 
     private var thumbnail: some View {
-        VideoThumbnail(video: video, progress: entry.isLatest ? record.progress : nil)
+        VideoThumbnail(video: video, progress: placeShown)
             #if os(iOS)
             .zoomSource(id: video.id, in: NowPlaying.shared.model?.summary.id == video.id || !entry.isLatest ? nil : transition)  // (one place to open from: its latest day)
             #endif
@@ -1180,6 +1184,7 @@ private struct HistoryCard: View {
             detailText(metadata).lineLimit(2, reservesSpace: true)
             #else
             detailText(metadata).lineLimit(2)
+            PlayingListNote(videoId: record.videoId).font(.caption.weight(.medium)).foregroundStyle(.muted)
             #endif
         }
         .asksForViewCount(record.videoId)
@@ -1205,20 +1210,36 @@ private struct HistoryCard: View {
         let watched: String
         if let spent = entry.watchedText {
             // That day's watching; on the latest day, how far it's got too.
-            let far = entry.isLatest && record.isInProgress ? record.progress.map { ", \(Int(($0 * 100).rounded()))%" } ?? "" : ""
+            let far = placeShown != nil && record.isInProgress ? record.progress.map { ", \(Int(($0 * 100).rounded()))%" } ?? "" : ""
             watched = "\(spent)\(far) · \(time)"
         } else if !entry.isLatest {
             watched = time
         } else if record.isFinished {
             watched = "Watched \(time)"
-        } else if record.isInProgress, let progress = record.progress {
+        } else if record.isInProgress, let progress = placeShown {
             watched = "Unfinished, \(Int((progress * 100).rounded()))% · \(time)"
         } else if record.position > 0 {
             watched = "Started · \(time)"
         } else {
             watched = time
         }
-        return [ViewCountStore.shared.text(for: record.videoId), watched].compactMap { $0 }.joined(separator: " · ")
+        #if os(tvOS)
+        // (In the two lines there's always room for: every card on a shelf is one height.)
+        let list = PlayQueue.shared.listNote(for: record.videoId)
+        #else
+        let list: String? = nil
+        #endif
+        return [ViewCountStore.shared.text(for: record.videoId), watched, list].compactMap { $0 }.joined(separator: " · ")
+    }
+}
+
+private extension HistoryEntry {
+    /// How far it got, for the line on its picture: only on its latest day, and not for a song, which starts over
+    /// however it's opened.
+    @MainActor var placeShown: Double? {
+        guard isLatest else { return nil }
+        let isSong = PlaybackSession.isSong(id: videoId, title: title, channelId: channelId, author: author, length: lengthSeconds)
+        return isSong && (lengthSeconds ?? 0) <= WatchKind.longestSong && !isFinished ? nil : progress
     }
 }
 

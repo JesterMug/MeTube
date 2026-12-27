@@ -213,6 +213,12 @@ final class WatchModel {
         return PlayQueue.shared.next(after: summary.id, related: list) { $0.first }
     }
 
+    /// What starts by itself when this ends (see `PlayQueue.follows`). `upNext` is what Next goes to.
+    var follows: VideoSummary? {
+        let list = upNextList
+        return PlayQueue.shared.follows(after: summary.id, related: list) { $0.first }
+    }
+
     /// Moving on to `video` from Up Next while Autoplay runs it (nothing queued, no playlist
     /// playing): the rest of Up Next comes along as that video's Up Next.
     func carryUpNext(to video: VideoSummary) {
@@ -291,7 +297,7 @@ final class WatchModel {
         playback = PlaybackSession(source: source, details: details, context: context, autoplay: autoplay && isWanted,
                                    audioOnly: carriesAudioOnly && failedRoutes.isEmpty && !details.isLive && isForListening)
         playback?.onStreamFailed = { [weak self] trouble in self?.streamFailed(trouble) }
-        playback?.onNearEnd = { [weak self] in if let next = self?.upNext {
+        playback?.onNearEnd = { [weak self] in if let next = self?.follows {
             NextVideo.shared.want(next.id)
             // What it is decides whether it's sound alone too.
             if AudioOnlyCarry.shared.current != nil { Task { _ = try? await YouTubeEngine.shared.watchExtras(next.id) } }
@@ -934,7 +940,7 @@ struct WatchView: View {
         .onChange(of: model.playback?.finishedCount) { _, count in
             // A video too short to be offered anything ahead of its end goes straight on (Autoplay or the
             // queue), unless Cancel was chosen; the one that ended is where Back goes.
-            guard (count ?? 0) > 0, model.playback?.declinedUpNext != true, let next = model.upNext else { return }
+            guard (count ?? 0) > 0, model.playback?.declinedUpNext != true, let next = model.follows else { return }
             playNext(next)
         }
         // Back and Forward in the player's bar, for the video playing and as the lists change.
@@ -956,14 +962,14 @@ struct WatchView: View {
     @State private var autoplayRevision = 0
 
     private var upNextKey: String {
-        "\(model.playback.map { ObjectIdentifier($0).hashValue } ?? 0)|\(model.upNext?.id ?? "")|\(model.upNextList.map(\.id).hashValue)|\(PlayQueue.shared.revision)|\(autoplayRevision)"
+        "\(model.playback.map { ObjectIdentifier($0).hashValue } ?? 0)|\(model.upNext?.id ?? "")|\(model.follows != nil)|\(model.upNextList.map(\.id).hashValue)|\(PlayQueue.shared.revision)|\(autoplayRevision)"
     }
 
     private func offerUpNext() {
         guard let session = model.playback else { return }
         session.autoplayChanged = { autoplayRevision += 1 }
-        // Autoplay off and nothing queued: Up Next's first video is still suggested, at the end.
-        let autoplays = model.upNext != nil
+        // Autoplay off and nothing queued: what's next is still suggested, at the end.
+        let autoplays = model.follows != nil
         session.saved = model.shareSummary
         // (What's queued and the rest of the playlist come before what Autoplay would find.)
         let coming = PlayQueue.shared.lined(after: model.summary.id) + model.upNextList
@@ -1226,15 +1232,15 @@ struct WatchView: View {
         .houseLights(.video(model.summary.id), isDown: model.playback?.isPlaying ?? model.embedded?.isPlaying ?? false)
         .task(id: "\(model.summary.id)#\(reloads)") { await model.load(context: context, autoplay: true) }
         .onChange(of: model.playback?.finishedCount) { _, count in
-            guard (count ?? 0) > 0, model.upNext != nil, NowPlaying.shared.model === model, !NowPlaying.shared.goesStraightOn else { return }
+            guard (count ?? 0) > 0, model.follows != nil, NowPlaying.shared.model === model, !NowPlaying.shared.goesStraightOn else { return }
             withAnimation(.soft) { showUpNext = true }
         }
         .onChange(of: model.embedded?.endedCount) { _, count in
-            guard (count ?? 0) > 0, model.upNext != nil, NowPlaying.shared.model === model, !NowPlaying.shared.goesStraightOn else { return }
+            guard (count ?? 0) > 0, model.follows != nil, NowPlaying.shared.model === model, !NowPlaying.shared.goesStraightOn else { return }
             withAnimation(.soft) { showUpNext = true }
         }
         // The card goes when there's nothing to go to, or when you start watching again.
-        .onChange(of: model.upNext?.id) { _, next in if next == nil { showUpNext = false } }
+        .onChange(of: model.follows?.id) { _, next in if next == nil { showUpNext = false } }
         // The lock screen's or mini player's Next changed the video while this page is showing: follow it.
         .onChange(of: NowPlaying.shared.changedOutsidePages) {
             guard counted, let playing = NowPlaying.shared.model, playing !== model else { return }
@@ -1973,7 +1979,7 @@ struct WatchView: View {
     }
 
     @ViewBuilder private var upNextOverlay: some View {
-        if showUpNext, let next = model.upNext {
+        if showUpNext, let next = model.follows {
             UpNextOverlay(video: next, compact: isCompact, onPlay: { play(next) },
                           onCancel: { withAnimation(.soft) { showUpNext = false } })
         }

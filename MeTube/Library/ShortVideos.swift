@@ -54,6 +54,9 @@ extension WatchRecord {
     var isShort: Bool { ShortVideos.contains(videoId) }
     /// Started, not finished, and not a Short: what Continue Watching and Siri offer to carry on with.
     var isResumable: Bool { isInProgress && !isShort }
+    /// Played here, then put back to its start: taken out of the row it was in by hand. (One brought in from
+    /// YouTube's history has no place either, but its length isn't known.)
+    var isTakenOut: Bool { position == 0 && lengthSeconds != nil }
 }
 
 extension WatchSession {

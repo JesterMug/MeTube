@@ -182,6 +182,7 @@ await check('replies + continuation', async () => {
 await check('channel + continuation', async () => {
   const ch = await engine.channel({ id: channelId });
   assert(ch.name && ch.videos.length > 5, 'channel missing name/videos');
+  assert(ch.subscriberCount && ch.videoCount, `channel missing its counts: ${ch.subscriberCount}, ${ch.videoCount}`);
   const more = ch.next ? await engine.channelVideos({ token: ch.next }) : { videos: [] };
   return `${ch.name}, ${ch.subscriberCount}, ${ch.videos.length} + ${more.videos.length} videos`;
 });

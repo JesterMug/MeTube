@@ -57,6 +57,63 @@ extension EngineCheck {
         return checks
     }
 
+    /// Autoplay with a playlist playing, the way out of one, and a song taken out of Continue Listening.
+    @MainActor
+    private static func playlistsAndAutoplay() -> [(name: String, found: String, wanted: String)] {
+        var checks: [(name: String, found: String, wanted: String)] = []
+        func expect<Value>(_ name: String, _ found: [Value], _ wanted: [Value]) { checks.append((name, "\(found)", "\(wanted)")) }
+        func video(_ id: String) -> VideoSummary { VideoSummary(id: id, title: id, author: nil, channelId: nil, duration: nil, thumbnail: nil, views: nil, published: nil) }
+        let queue = PlayQueue.shared, videos = ["a", "b", "c"].map(video), related = [video("r")]
+        let (wasOn, wasHeld) = (queue.autoplay, queue.heldByFocus)
+        defer { queue.reset(); (queue.autoplay, queue.heldByFocus) = (wasOn, wasHeld) }
+        func follows(_ id: String) -> String { queue.follows(after: id, related: related)?.id ?? "-" }
+        func next(_ id: String) -> String { queue.next(after: id, related: related)?.id ?? "-" }
+        queue.reset()
+        (queue.autoplay, queue.heldByFocus) = (false, false)
+
+        queue.browse(playlistId: "p", name: "Mix", videos: videos)
+        queue.opening("a")
+        let off = [follows("a"), next("a"), "\(queue.playsOn)"]
+        queue.toggleAutoplay()
+        let on = follows("a")
+        queue.opening("c")
+        expect("autoplay: off, a playlist come to by one of its videos stops after it, and Next still goes on",
+               off + [on, follows("c"), "\(queue.autoplay)"], ["-", "b", "false", "b", "r", "true"])
+        queue.autoplay = false
+        queue.playNext(video("x"))
+        expect("autoplay: off, what's queued still plays", [follows("a")], ["x"])
+        queue.clear()
+
+        queue.play(list: "p", name: "Mix", videos: videos)
+        queue.opening("a")
+        let first = follows("a")
+        queue.opening("c")
+        let asked = [first, follows("c"), "\(queue.playsOn)", "\(queue.autoplay)"]
+        queue.opening("a")
+        queue.toggleAutoplay()
+        expect("autoplay: off, a playlist asked for plays to its end, until the button is pressed",
+               asked + [follows("a"), "\(queue.playsOn)", "\(queue.autoplay)"], ["b", "-", "true", "false", "-", "false", "false"])
+        queue.play(list: "p", name: "Mix", videos: videos)
+        (queue.autoplay, queue.heldByFocus) = (true, true)
+        queue.toggleAutoplay()
+        let held = ["\(queue.playsOn)", "\(queue.autoplay)"]
+        queue.toggleAutoplay()
+        expect("autoplay: held off by a Focus, the button stops the playlist, then lets go of the Focus, and the setting stays on",
+               held + ["\(queue.playsOn)", "\(queue.autoplay)", "\(queue.heldByFocus)"], ["false", "true", "true", "true", "false"])
+
+        queue.opening("b")
+        let noted = [queue.listNote(for: "b") ?? "-", queue.listNote(for: "c") ?? "-", queue.listNote(for: "z") ?? "-"]
+        queue.leaveList()
+        expect("playlist: said of its own videos, with their places, until it's left", noted + [queue.listNote(for: "b") ?? "-", follows("b")], ["Mix · 2 of 3", "Mix · 3 of 3", "-", "-", "r"])
+
+        func record(_ length: Int?, _ position: Double) -> WatchRecord {
+            WatchRecord(videoId: "listencheck", title: "Song", author: nil, channelId: nil, lengthSeconds: length, position: position)
+        }
+        expect("continue listening: a song put back to its start is out of the row, one from YouTube's history isn't",
+               [record(211, 0).isTakenOut, record(211, 90).isTakenOut, record(211, 211).isTakenOut, record(nil, 0).isTakenOut], [true, false, false, false])
+        return checks
+    }
+
     /// History's names for its days, what a download is judged to be, and how far a zip is unzipped.
     @MainActor
     private static func namesKindsAndZips(in root: URL) async throws -> [(name: String, found: String, wanted: String)] {
@@ -2059,6 +2116,7 @@ extension EngineCheck {
                         "\(picture(bars: 0, barShade: 0).flatMap(ImageCache.inside) == nil)"], ["true", "true", "true"])
 
                 for each in startingPlaces(in: context) { expect(each.name, each.found, each.wanted) }
+                for each in await MainActor.run(body: { playlistsAndAutoplay() }) { expect(each.name, each.found, each.wanted) }
                 // A song starts over however it's come to. A talk doesn't.
                 @MainActor func over(_ id: String, _ title: String, _ author: String) -> Bool { PlaybackSession.startsOver(id: id, title: title, channelId: nil, author: author, length: 215) }
                 let before = over("turncheck01", "Hotel California", "Eagles - Topic")

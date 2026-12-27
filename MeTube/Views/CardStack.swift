@@ -325,6 +325,7 @@ private struct StackTitle: View {
                         .lineLimit(1)
                 }
             }
+            PlayingListNote(videoId: record.videoId).font(.subheadline.weight(.medium)).foregroundStyle(.muted)
         }
         .accessibilityElement(children: .combine)
     }

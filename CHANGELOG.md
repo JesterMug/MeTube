@@ -2,6 +2,13 @@
 
 What each version of KoTube brought, as told in the app's What's New. Fixes and smaller changes are in the commit history.
 
+## 0.46.5
+
+- **Playlists, close at hand.** On iPhone, your playlists are in a list. When you have a lot of them, Library shows the ones you added to last. Press Playlists to see them all by name, or to search them. iPad does the same with covers.
+- **A clear search field.** On iPhone and iPad, a page's name no longer shows through the field while you search History or Downloads.
+- **Safer imports on the Mac.** A Takeout file that unzips to far more than it should is stopped, and nothing of it is left behind.
+- **Less work in long lists.** Downloads and History no longer work out the same things again each time they're drawn.
+
 ## 0.46.4
 
 - **A new page for watching.** Everything you can do with a video is in one row, with Autoplay beside Up Next. On iPhone the top comment opens the rest. On Mac and iPad the comments are under the video and Up Next is beside it. On the Mac the sidebar folds away, and the video travels between its page and the small player.

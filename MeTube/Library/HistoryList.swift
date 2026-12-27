@@ -130,6 +130,34 @@ struct HistoryList: Equatable, Sendable {
     }
 }
 
+/// "Today", "Yesterday", "Friday 27 November". Each is written once and kept until the day or the language changes:
+/// a long History has hundreds, and named every one again each time the page was drawn.
+@MainActor
+enum DayNames {
+    private static var names: [Date: String] = [:]
+    private static var today = Date.distantPast
+    private static var language = ""
+
+    static func name(of day: Date, now: Date = .now) -> String {
+        let calendar = Calendar.current, start = calendar.startOfDay(for: now), locale = Locale.current.identifier
+        if start != today || locale != language { (names, today, language) = ([:], start, locale) }
+        if let name = names[day] { return name }
+        let name = written(day, today: start, calendar: calendar)
+        names[day] = name
+        return name
+    }
+
+    private static func written(_ day: Date, today: Date, calendar: Calendar) -> String {
+        if calendar.isDate(day, inSameDayAs: today) { return "Today" }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: today), calendar.isDate(day, inSameDayAs: yesterday) { return "Yesterday" }
+        // With the year once it isn't this one: "Friday 27 November" comes round every few years.
+        if calendar.component(.year, from: day) != calendar.component(.year, from: today) {
+            return day.formatted(.dateTime.weekday(.wide).day().month(.wide).year())
+        }
+        return day.formatted(.dateTime.weekday(.wide).day().month(.wide))
+    }
+}
+
 extension LibraryMaintenance {
     /// All of a profile's History. (Thousands of records: on this worker, never the main thread.)
     func historyList(profile: String) -> HistoryList {

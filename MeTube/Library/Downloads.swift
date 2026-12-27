@@ -92,13 +92,26 @@ final class DownloadManager: NSObject {
         /// "1080p", or "Audio".
         var qualityLabel: String { isAudio ? "Audio" : "\(height)p" }
         /// A song: only its sound was kept, YouTube files it under Music, or its title and channel say so.
-        var isMusic: Bool {
+        @MainActor var isMusic: Bool {
             if isAudio { return true }
             if let category = extras?.category { return category == "Music" }
-            let length = details?.lengthSeconds ?? summary.duration.flatMap(parseDuration)
-            return WatchKind.looksLikeSong(WatchKind.Viewing(videoId: id, title: summary.title, channelId: summary.channelId,
-                                                              channelName: summary.author ?? details?.author, length: length, tagged: nil))
+            let signs = SongSigns(title: summary.title, channel: summary.author ?? details?.author, length: details?.lengthSeconds, duration: summary.duration)
+            if let known = SongSigns.judged[id], known.signs == signs { return known.isSong }
+            let isSong = WatchKind.looksLikeSong(WatchKind.Viewing(videoId: id, title: signs.title, channelId: summary.channelId, channelName: signs.channel,
+                                                                   length: signs.length ?? signs.duration.flatMap(parseDuration), tagged: nil))
+            SongSigns.judged[id] = (signs, isSong)
+            return isSong
         }
+    }
+
+    /// What a download is judged a song by. The Downloads page asks this of every one each time it's drawn, several times
+    /// a second during a download, so each is judged once and again only when one of these changes.
+    private struct SongSigns: Equatable {
+        let title: String
+        let channel: String?
+        let length: Int?
+        let duration: String?
+        @MainActor static var judged: [String: (signs: SongSigns, isSong: Bool)] = [:]
     }
 
     /// The choices offered when downloading, best first.

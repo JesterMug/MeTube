@@ -89,6 +89,10 @@ final class SharedPlaylists {
 
     /// Every one this iCloud account has. Pages show `shown`.
     private(set) var lists: [SharedPlaylist] = []
+    #if DEBUG
+    /// `--demo-playlists`: in memory only.
+    func showDemo(_ shown: [SharedPlaylist]) { lists = shown }
+    #endif
     /// The ones for the profile showing: its own, and any kept for everyone.
     var shown: [SharedPlaylist] { Self.shown(lists, belonging: belonging, to: Profiles.currentId) }
     /// Which profile each belongs to, by its zone's name; none for one every profile sees (as all did

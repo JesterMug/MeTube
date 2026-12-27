@@ -432,8 +432,9 @@ struct PlaylistStats: Sendable, Equatable {
     /// Videos whose length isn't known yet (imported ones, until `PlaylistLengths` has asked): the
     /// total is then "at least" that long.
     var unknownLengths = 0
-    /// The newest addition (the playlist's artwork).
+    /// The newest addition (the playlist's artwork), and when.
     var newest: VideoSummary?
+    var newestAt: Date?
     /// The newest four, for a cover of four pictures.
     var covers: [VideoSummary] = []
 }
@@ -448,7 +449,7 @@ extension LibraryMaintenance {
         let lengthless = PlaylistLengths.withoutLength()
         for item in items {
             var entry = stats[item.playlistId] ?? PlaylistStats()
-            if entry.newest == nil { entry.newest = item.summary }
+            if entry.newest == nil { entry.newest = item.summary; entry.newestAt = item.addedAt }
             if entry.covers.count < 4 { entry.covers.append(item.summary) }
             entry.count += 1
             entry.seconds += Incoming.length(item.lengthSeconds) ?? 0

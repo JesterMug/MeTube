@@ -327,7 +327,10 @@ struct WelcomeView: View {
                     detail: "Pick one of KoTube's pictures for a playlist.", since: "0.46.4"),
         ]
         #endif
-        #if os(macOS)
+        #if os(iOS)
+        new.insert(Feature(symbol: "list.bullet.rectangle.fill", color: .orange, title: "Playlists, close at hand",
+                           detail: "Library shows the ones you added to last. Press Playlists to see them all, or to search them.", since: "0.46.5"), at: 0)
+        #elseif os(macOS)
         new.append(Feature(symbol: "magnifyingglass", color: .blue, title: "Search from any page",
                            detail: "Go to a page, find something in your library or search YouTube. Press ⌘F, or ⌘K to look everywhere.", since: "0.46.4"))
         #endif
@@ -802,7 +805,7 @@ extension View {
 enum WhatsNew {
     static let seenKey = "whatsNew.seenVersion"
     /// The last version with something to tell (the newest `since` in the list).
-    static let introducedIn = "0.46.4"
+    static let introducedIn = "0.46.5"
     static var current: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? introducedIn }
 
     /// Not seen yet: an earlier version's (or no) record of it.

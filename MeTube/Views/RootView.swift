@@ -18,6 +18,8 @@ enum Route: Hashable {
     case playlist(String)
     /// A playlist kept together with other people (see `SharedPlaylists`).
     case sharedPlaylist(String)
+    /// Every playlist, from Library's few.
+    case playlists
     case history
     case settings
     case search(String)
@@ -1208,13 +1210,7 @@ struct ChannelListView: View {
             shown = shown.filter { ids.contains($0.channelId) }
         }
         #endif
-        let grouped = Dictionary(grouping: shown) { sub -> String in
-            guard let first = sub.name.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).first,
-                  first.isLetter, first.isASCII else { return "#" }
-            return String(first).uppercased()
-        }
-        return grouped.keys.sorted { a, b in a == "#" ? false : b == "#" ? true : a < b }
-            .map { ($0, grouped[$0] ?? []) }
+        return Letters.sections(shown, by: \.name).map { ($0.letter, $0.items) }
     }
     #endif
 }

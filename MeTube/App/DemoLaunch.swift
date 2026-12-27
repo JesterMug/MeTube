@@ -20,6 +20,8 @@ import SwiftData
 ///   --demo-offline         act as if there were no connection (saved comments shown at once)
 ///   --demo-playlist <id>   open a playlist's page (music-mix: the mix)
 ///   --demo-play            play that playlist from its start, instead of opening its page
+///   --demo-playlists       several more playlists (a long name, one video, none, a chosen cover) and one shared
+///   --demo-many-playlists <n> …and that many besides
 ///   --demo-about <text>    the seeded playlist's description (with --demo-playlist id,id,…)
 ///   --demo-edit-about      the seeded playlist's description editor, open
 ///   --demo-mix             a sample music mix, kept as it is (its description written as on any device)
@@ -352,6 +354,39 @@ enum DemoLaunch {
         context.saveOrLog()
     }
 
+    /// `--demo-playlists`: enough of them to see how the Library lists playlists, of every kind it draws differently.
+    @MainActor
+    static func seedPlaylists(_ context: ModelContext) {
+        guard CommandLine.arguments.contains("--demo-playlists") else { return }
+        let isNew = ((try? context.fetch(FetchDescriptor<Playlist>())) ?? []).allSatisfy { $0.name != "Cinematography" }
+        let films = ["aqz-KE-bpKQ", "eRsGyueVLvQ", "WxfZkMm3wcg", "R6MlUcmOul8", "mN0zPOpADL4"]
+        func video(_ place: Int) -> VideoSummary {
+            VideoSummary(id: films[place], title: "Open film \(place + 1)", author: "Blender", channelId: nil, duration: "12:00", thumbnail: thumbnailURL(for: films[place]), views: nil, published: nil)
+        }
+        let samples: [(name: String, videos: [Int], cover: CoverArt?)] = [
+            ("Calm Weekend Evenings by the Sea with Friends", [0, 1, 2, 3, 4], nil), ("Cinematography", [1], nil), ("Cooking", [2, 0], .pottery), ("Drives", [], nil), ("Films to See Again", [3, 4, 1, 0], nil)]
+        let words = ["Morning", "Night", "Travel", "Études", "Garden", "Jazz", "Piano", "Lectures", "Quiet", "Running", "Science", "Trains", "Under the Sea", "Woodwork", "Ideas", "Baking", "Kites", "Zoo", "2026", "Harbour"]
+        let more = (0..<(isNew ? value("--demo-many-playlists").flatMap(Int.init) ?? 0 : 0)).map { index in
+            let list = Playlist(name: "\(words[index % words.count]) \(index / words.count + 1)", createdAt: .now.addingTimeInterval(-Double(index + 1) * 86_400))
+            context.insert(list)
+            context.insert(PlaylistItem(playlistId: list.playlistId, video: video(index % 5), lengthSeconds: 720, addedAt: list.createdAt))
+            return list
+        }
+        if !more.isEmpty { print("seeded \(more.count) playlists") }
+        for sample in samples where isNew {
+            let list = Playlist(name: sample.name)
+            list.cover = sample.cover?.file.flatMap { try? Data(contentsOf: $0) }
+            context.insert(list)
+            for place in sample.videos { context.insert(PlaylistItem(playlistId: list.playlistId, video: video(place), lengthSeconds: 720 * (place + 1), addedAt: .now.addingTimeInterval(-Double(place)))) }
+        }
+        context.saveOrLog()
+        var shared = SharedPlaylist(zoneName: "demo", ownerName: "demo", name: "Film Club", isOwner: true, canEdit: true)
+        shared.items = [0, 1, 2, 3].map { SharedPlaylist.Item(videoId: films[$0], title: "", author: nil, channelId: nil, lengthSeconds: 720, addedAt: .now) }
+        shared.people = ["Alex", "Sam"]
+        // (After it has looked for the real ones, and found none.)
+        Task { try? await Task.sleep(for: .seconds(2)); SharedPlaylists.shared.showDemo([shared]) }
+    }
+
     /// `--demo-recap-seed`: a year of sample viewings (real video IDs, so thumbnails load) spread across
     /// months, weekdays and hours, so every recap card has something to show. Only when the log is empty.
     @MainActor
@@ -535,6 +570,7 @@ enum DemoLaunch {
         seedContinue(context)
         seedWatchLater(context)
         seedPlaylist(context)
+        seedPlaylists(context)
         seedWatchLog(context)
         seedStarted(context)
         guard wantsSeed, ((try? context.fetchCount(FetchDescriptor<Subscription>())) ?? 0) == 0 else { return }

@@ -259,7 +259,7 @@ struct DownloadsView: View {
                 }
             }
         }
-        .namesItself(!pageItems.isEmpty && query.isEmpty)
+        .namesItself(!pageItems.isEmpty, searching: !query.isEmpty)
     }
 
     // MARK: The head of the page
@@ -368,6 +368,8 @@ struct DownloadsView: View {
             Section {
                 ForEach(items) { item in
                     row(item)
+                        // (In line with the heading.)
+                        .listRowInsets(.horizontal, Layout.pagePadding)
                         // (Clear, or a tapped row would stay grey behind the player: see History.)
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)

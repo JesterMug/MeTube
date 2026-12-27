@@ -317,7 +317,7 @@ struct HistoryView: View {
         .searchPresentationToolbarBehavior(.avoidHidingContent)
         #endif
         .toolbar { toolbarContent }
-        .namesItself(showsWeek && history.list.days.contains(where: Self.counts))
+        .namesItself((showsWeek || !query.isEmpty) && history.list.days.contains(where: Self.counts), searching: !query.isEmpty)
         .safeAreaInset(edge: .bottom) {
             if isSelecting { selectionBar.transition(.move(edge: .bottom).combined(with: .opacity)) }
         }
@@ -634,16 +634,7 @@ struct HistoryView: View {
 
     private var visibleRecords: [HistoryEntry] { shown.days.flatMap(\.entries) }
 
-    private func dayTitle(_ day: Date) -> String {
-        let calendar = Calendar.current
-        if calendar.isDateInToday(day) { return "Today" }
-        if calendar.isDateInYesterday(day) { return "Yesterday" }
-        // With the year once it isn't this one: "Friday 27 November" comes round every few years.
-        if calendar.component(.year, from: day) != calendar.component(.year, from: .now) {
-            return day.formatted(.dateTime.weekday(.wide).day().month(.wide).year())
-        }
-        return day.formatted(.dateTime.weekday(.wide).day().month(.wide))
-    }
+    private func dayTitle(_ day: Date) -> String { DayNames.name(of: day) }
 
     // MARK: Removing
 

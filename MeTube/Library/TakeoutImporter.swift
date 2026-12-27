@@ -91,9 +91,13 @@ enum TakeoutImporter {
     }
 
     enum ImportError: LocalizedError {
-        case nothingFound
+        case nothingFound, tooLarge, noRoom
         var errorDescription: String? {
-            "No YouTube data was found there. Choose the unzipped Takeout folder (or the YouTube folder inside it)."
+            switch self {
+            case .nothingFound: "No YouTube data was found there. Choose the unzipped Takeout folder (or the YouTube folder inside it)."
+            case .tooLarge: "This file unzips to far more than a YouTube export should, so it was stopped. If you trust it, unzip it yourself and choose the folder."
+            case .noRoom: "There isn't enough free space on this Mac to unzip it."
+            }
         }
     }
 
@@ -196,19 +200,49 @@ enum TakeoutImporter {
     #if os(macOS)
     /// Takeout downloads arrive zipped; unzips into a new temporary folder (macOS's `ditto`), which
     /// the caller removes when done. Nil when `url` isn't a zip.
-    static func unzipIfNeeded(_ url: URL) throws -> URL? {
+    ///
+    /// A small file can unzip to more than the disk holds, and what a zip says of its own size can be wrong:
+    /// what's written is measured as it goes, and stopped past `limit` or when the disk is nearly full.
+    static func unzipIfNeeded(_ url: URL, limit: Int64? = nil) async throws -> URL? {
         guard url.pathExtension.lowercased() == "zip" else { return nil }
+        let zipped = Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        // (Lists and history shrink a lot but are small. Only your own videos make an export large, and those hardly shrink.)
+        let limit = limit ?? max(4_000_000_000, zipped * 3)
         let destination = URL.temporaryDirectory.appending(path: "KoTube-Takeout-\(UUID().uuidString)", directoryHint: .isDirectory)
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
         process.arguments = ["-x", "-k", url.path, destination.path]
-        try process.run()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else {
+        do {
+            try process.run()
+            while process.isRunning {
+                try await Task.sleep(for: .milliseconds(100))
+                try checkRoom(for: destination, limit: limit)
+            }
+            // (It can be done before it was first measured.)
+            try checkRoom(for: destination, limit: limit)
+            guard process.terminationStatus == 0 else { throw CocoaError(.fileReadCorruptFile) }
+            return destination
+        } catch {
+            if process.isRunning { process.terminate(); process.waitUntilExit() }
             try? FileManager.default.removeItem(at: destination)
-            throw CocoaError(.fileReadCorruptFile)
+            throw error
         }
-        return destination
+    }
+
+    /// Left free on the disk by a large export. (One without your videos in it takes next to nothing, and is let through.)
+    private static let spare: Int64 = 2_000_000_000
+
+    private static func checkRoom(for folder: URL, limit: Int64) throws {
+        var written: Int64 = 0
+        let files = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.fileSizeKey])
+        while let file = files?.nextObject() as? URL {
+            written += Int64((try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+            if written > limit { throw ImportError.tooLarge }
+        }
+        guard written > 200_000_000 else { return }
+        // (With what macOS would clear away to make room.)
+        let free = try? URL.temporaryDirectory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage
+        if let free, free < spare { throw ImportError.noRoom }
     }
     #endif
 

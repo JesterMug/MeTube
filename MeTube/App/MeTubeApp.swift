@@ -364,7 +364,7 @@ final class AppState {
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             do {
                 #if os(macOS)
-                let unzipped = try await Task.detached { try TakeoutImporter.unzipIfNeeded(url) }.value
+                let unzipped = try await Task.detached { try await TakeoutImporter.unzipIfNeeded(url) }.value
                 defer { if let unzipped { try? FileManager.default.removeItem(at: unzipped) } }
                 let folder = unzipped ?? url
                 #else

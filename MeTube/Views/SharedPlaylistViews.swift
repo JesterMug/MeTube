@@ -462,12 +462,7 @@ struct SharedPlaylistRows: View {
                 .padding(.top, 22)
                 #else
                 // As your own playlists are listed above.
-                LazyVGrid(columns: PlaylistTile.columns, alignment: .leading, spacing: 20) {
-                    ForEach(store.shown) { list in
-                        NavigationLink(value: Route.sharedPlaylist(list.id)) { tile(list).onScreenItem(playlist: list.id) }
-                            .buttonStyle(.pressable)
-                    }
-                }
+                PlaylistWall(lists: store.shown, id: \.id, route: { .sharedPlaylist($0.id) }, tile: tile)
                 #endif
             }
         }
@@ -475,7 +470,7 @@ struct SharedPlaylistRows: View {
 
     #if !os(tvOS)
     /// The same tile as one of your own playlists, saying who it's shared with.
-    private func tile(_ list: SharedPlaylist) -> some View {
+    private func tile(_ list: SharedPlaylist) -> PlaylistTile {
         PlaylistTile(name: list.name, videos: Array(list.videos.prefix(4)), cover: list.cover, detail: videoCount(list.items.count), sharing: list.sharingLine)
     }
     #endif

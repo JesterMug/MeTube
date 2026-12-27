@@ -1058,14 +1058,122 @@ struct PlaylistView: View {
     }
 }
 
+/// Counts, lengths and artwork per playlist, worked out on the background worker (a library can hold
+/// thousands of saved videos, and a page would otherwise re-read them all after every save).
+@MainActor @Observable
+final class PlaylistFacts {
+    static let shared = PlaylistFacts()
+
+    private(set) var stats: [String: PlaylistStats] = [:]
+    private(set) var isRead = false
+    @ObservationIgnored private var profile = ""
+
+    func read() async {
+        let now = Profiles.currentId
+        if profile != now { (profile, stats, isRead) = (now, [:], false) }
+        let new = await LibraryMaintenance.background().playlistStats(profile: now)
+        guard !Task.isCancelled, profile == now else { return }
+        if new != stats { stats = new }
+        if !isRead { isRead = true }
+    }
+
+    /// The ones added to last (or made last, with nothing in them yet), newest first.
+    static func latest(_ count: Int, of lists: [Playlist], stats: [String: PlaylistStats]) -> [Playlist] {
+        let dated = lists.map { ($0, max($0.createdAt, stats[$0.playlistId]?.newestAt ?? .distantPast)) }
+        return dated.sorted { $0.1 > $1.1 }.prefix(count).map(\.0)
+    }
+
+    #if !os(tvOS)
+    /// A playlist's cover, its name, how many videos and how long.
+    func tile(_ list: Playlist) -> PlaylistTile {
+        let stats = stats[list.playlistId] ?? PlaylistStats(), total = stats.seconds
+        // ("+" while some lengths are still being looked up: the total so far, not the whole.)
+        return PlaylistTile(name: list.name, videos: stats.covers, cover: list.cover,
+                            detail: videoCount(stats.count) + (total > 0 ? " · " + playlistLength(total, more: stats.unknownLengths > 0) : ""))
+    }
+    #endif
+}
+
+#if !os(tvOS)
+/// Every playlist by name, from Library's heading: under their letters on iPhone once there are many.
+struct AllPlaylistsView: View {
+    @Environment(AppState.self) private var appState
+    @Query(filter: Playlist.inProfile, sort: \Playlist.name) private var playlists: [Playlist]
+    private let facts = PlaylistFacts.shared
+    @State private var query = ""
+    @State private var refresh: Task<Void, Never>?
+    private static let top = "top"
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    private var isTable: Bool { sizeClass == .compact }
+    #else
+    private let isTable = false
+    #endif
+
+    var body: some View {
+        let all = playlists.filter { !$0.isBuiltIn }
+        let shown = query.isEmpty ? all : all.filter { ListSearch.matches(query, title: $0.name, author: nil) }
+        let sections = isTable && query.isEmpty && all.count > 20 ? Letters.sections(shown, by: \.name) : [("", shown)]
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 22) {
+                    if query.isEmpty {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("Playlists").font(.largeTitle.weight(.bold)).tracking(-0.8).accessibilityAddTraits(.isHeader)
+                            Text(all.count == 1 ? "1 playlist" : "\(all.count.formatted()) playlists").font(.subheadline.monospacedDigit()).foregroundStyle(.muted)
+                        }
+                        .id(Self.top)
+                    }
+                    ForEach(sections, id: \.0) { letter, lists in
+                        VStack(alignment: .leading, spacing: 10) {
+                            if !letter.isEmpty { Text(letter).font(.headline).foregroundStyle(.muted).padding(.leading, 12).accessibilityAddTraits(.isHeader) }
+                            PlaylistWall(lists: lists, id: \.playlistId, route: { .playlist($0.playlistId) }, tile: facts.tile)
+                        }
+                        .id(letter)
+                    }
+                }
+                // (What a search finds is seen from its first, wherever the page was.)
+                .onChange(of: query) { proxy.scrollTo(query.isEmpty ? Self.top : "", anchor: .top) }
+                .padding(.leading, Layout.sidePadding).padding(.trailing, sections.count > 4 ? 32 : Layout.sidePadding)
+                .padding(.top, 4).padding(.bottom, Layout.pagePadding)
+            }
+            #if os(iOS)
+            .overlay(alignment: .trailing) {
+                if sections.count > 4 { LetterSlider(letters: sections.map(\.0)) { proxy.scrollTo($0, anchor: .top) }.padding(.trailing, 1) }
+            }
+            #endif
+        }
+        .overlay {
+            if shown.isEmpty {
+                if query.isEmpty { EmptyPage("No Playlists", symbol: "list.and.film", "Use Add to Playlist on any video, or start one here.") } else { ContentUnavailableView.search(text: query) }
+            }
+        }
+        .navigationTitle("Playlists")
+        .houseLights()
+        .listSearch($query, in: "Playlists")
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button("New Playlist", systemImage: "plus") { appState.requestNewPlaylist(adding: nil) }.help("New Playlist")
+            }
+        }
+        .namesItself(searching: !query.isEmpty)
+        .task { await facts.read() }
+        .onReceive(NotificationCenter.libraryShapeChanged) {
+            // (Saves come in bursts: read once after each.)
+            refresh?.cancel()
+            refresh = Task { try? await Task.sleep(for: .milliseconds(500)); if !Task.isCancelled { await facts.read() } }
+        }
+    }
+}
+#endif
+
 /// iPhone and iPad: Recap, then Watch Later, Liked, History and Downloads in one list, then playlists
-/// as covers. The Mac and Apple TV list those in the sidebar, and this page is the playlists.
+/// (as covers, or a table on iPhone), the few added to last once there are many. The Mac and Apple TV list those in the sidebar, and this page is the playlists.
 struct LibraryView: View {
     @Environment(AppState.self) private var appState
     @Query(filter: Playlist.inProfile, sort: \Playlist.name) private var playlists: [Playlist]
-    /// Counts, lengths and artwork per playlist, worked out on the background worker (a library can hold
-    /// thousands of saved videos, and the page would otherwise re-read them all after every save).
-    @State private var stats: [String: PlaylistStats] = [:]
+    private let facts = PlaylistFacts.shared
+    private var stats: [String: PlaylistStats] { facts.stats }
     #if !os(tvOS)
     /// The last few watched, and when: from the same list as History's page, so the two never disagree. (Nil: not read yet.)
     @State private var recent: (videos: [VideoSummary], at: Date?)?
@@ -1094,8 +1202,22 @@ struct LibraryView: View {
                 tvPlaylists
                 #else
                 VStack(alignment: .leading, spacing: 14) {
+                    let all = playlists.filter { !$0.isBuiltIn }, few = few(of: all)
                     HStack {
-                        Text("Playlists").sectionTitle()
+                        if few.count < all.count {
+                            NavigationLink(value: Route.playlists) {
+                                HStack(spacing: 4) {
+                                    Text("Playlists").sectionTitle()
+                                    Image(systemName: "chevron.forward").font(.title3.weight(.semibold)).foregroundStyle(.muted)
+                                }
+                                .contentShape(.rect)
+                            }
+                            .buttonStyle(.pressable)
+                            .accessibilityLabel("All \(all.count.formatted()) Playlists")
+                            .accessibilityAddTraits(.isHeader)
+                        } else {
+                            Text("Playlists").sectionTitle()
+                        }
                         if appState.importingPlaylist { ProgressView().padding(.leading, 6) }
                         Spacer()
                         Button("New Playlist", systemImage: "plus") { appState.requestNewPlaylist(adding: nil) }
@@ -1103,18 +1225,16 @@ struct LibraryView: View {
                             .font(.subheadline.weight(.semibold))
                             .actionButtonStyle()
                     }
-                    if !playlists.contains(where: { !$0.isBuiltIn }) {
+                    if all.isEmpty {
                         Text("No playlists yet. Use Add to Playlist on any video, or New Playlist to start one or paste a YouTube playlist link.")
                             .foregroundStyle(.muted)
                             .padding(.vertical, 8)
                     }
-                    // As covers: two across on iPhone, more where there's room.
-                    LazyVGrid(columns: PlaylistTile.columns, alignment: .leading, spacing: 20) {
-                        ForEach(playlists.filter { !$0.isBuiltIn }) { list in
-                            NavigationLink(value: Route.playlist(list.playlistId)) { playlistTile(list).onScreenItem(playlist: list.playlistId) }
-                                .buttonStyle(.pressable)
-                        }
-                    }
+                    PlaylistWall(lists: few, id: \.playlistId, route: { .playlist($0.playlistId) }, tile: facts.tile,
+                                 all: few.count < all.count ? all.count : nil)
+                        // (Which few isn't known until they've been read.)
+                        .opacity(few.count == all.count || facts.isRead ? 1 : 0)
+                        .animation(.soft, value: facts.isRead)
                 }
                 #endif
                 SharedPlaylistRows()
@@ -1154,14 +1274,12 @@ struct LibraryView: View {
     private func count(_ id: String) -> Int { stats[id]?.count ?? 0 }
 
     private func refreshStats() async {
-        let worker = await LibraryMaintenance.background()
         let profile = Profiles.currentId
-        let newStats = await worker.playlistStats(profile: profile)
+        await facts.read()
         #if !os(tvOS)
-        let watched = await worker.historyStart(profile: profile, limit: 24).days.flatMap(\.entries).filter(\.isLatest)
+        let watched = await LibraryMaintenance.background().historyStart(profile: profile, limit: 24).days.flatMap(\.entries).filter(\.isLatest)
         #endif
         guard !Task.isCancelled else { return }
-        if newStats != stats { stats = newStats }
         #if !os(tvOS)
         let videos = watched.lazy.filter { !ShortVideos.contains($0.videoId) }.prefix(3).map(\.summary), at = watched.first?.at
         if recent == nil || recent?.videos != Array(videos) || recent?.at != at { recent = (Array(videos), at) }
@@ -1179,13 +1297,15 @@ struct LibraryView: View {
     }
 
     #if !os(tvOS)
-    /// A playlist as its cover, with its name, how many videos and how long.
-    private func playlistTile(_ list: Playlist) -> some View {
-        let listStats = stats[list.playlistId] ?? PlaylistStats()
-        let total = listStats.seconds
-        // ("+" while some lengths are still being looked up: the total so far, not the whole.)
-        return PlaylistTile(name: list.name, videos: listStats.covers, cover: list.cover,
-                            detail: videoCount(listStats.count) + (total > 0 ? " · " + playlistLength(total, more: listStats.unknownLengths > 0) : ""))
+    /// The ones added to last, newest first: hundreds of them would leave the end of the page out of reach.
+    private func few(of all: [Playlist]) -> [Playlist] {
+        #if os(iOS)
+        let most = isPad ? 12 : 6
+        guard all.count > most else { return all }
+        return PlaylistFacts.latest(most, of: all, stats: stats)
+        #else
+        return all
+        #endif
     }
     #endif
 
@@ -1444,6 +1564,8 @@ struct PlaylistCover: View {
     var corner = Corner.card
     /// Which wave an empty one is: always the same for the same playlist.
     var seed = ""
+    /// How large each of the four pictures is read.
+    var quarter = 480
 
     var body: some View {
         Color.clear
@@ -1453,8 +1575,8 @@ struct PlaylistCover: View {
                     chosen.resizable().scaledToFill()
                 } else if videos.count >= 4 {
                     Grid(horizontalSpacing: 0, verticalSpacing: 0) {
-                        GridRow { picture(videos[0]); picture(videos[1]) }
-                        GridRow { picture(videos[2]); picture(videos[3]) }
+                        GridRow { picture(videos[0], quarter); picture(videos[1], quarter) }
+                        GridRow { picture(videos[2], quarter); picture(videos[3], quarter) }
                     }
                 } else if let first = videos.first {
                     picture(first)
@@ -1466,10 +1588,10 @@ struct PlaylistCover: View {
             .accessibilityHidden(true)
     }
 
-    private func picture(_ video: VideoSummary) -> some View {
+    private func picture(_ video: VideoSummary, _ pixels: Int = 480) -> some View {
         Color.clear
             .overlay {
-                RemoteImage(url: URL(string: thumbnailURL(for: video.id)), maxPixels: 480, trimsBars: true) { Rectangle().fill(.quaternary) }
+                RemoteImage(url: URL(string: thumbnailURL(for: video.id)), maxPixels: pixels, trimsBars: true) { Rectangle().fill(.quaternary) }
                     .scaledToFill()
             }
             .clipped()

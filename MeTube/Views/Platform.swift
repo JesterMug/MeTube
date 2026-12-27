@@ -45,6 +45,12 @@ extension View {
                 case .playlist(MusicMix.otherId): MusicMixPage(mixId: MusicMix.otherId)
                 case .playlist(let id): PlaylistView(playlistId: id)
                 case .sharedPlaylist(let id): SharedPlaylistView(id: id)
+                case .playlists:
+                    #if os(tvOS)
+                    LibraryView()
+                    #else
+                    AllPlaylistsView()
+                    #endif
                 case .history: HistoryView()
                 case .settings: SettingsView()
                 case .search(let query): SearchView(initialQuery: query).id(query)
@@ -1059,6 +1065,18 @@ enum ListSearch {
     static func matches(_ query: String, title: String, author: String?) -> Bool {
         let text = query.trimmingCharacters(in: .whitespaces)
         return text.isEmpty || title.localizedStandardContains(text) || (author ?? "").localizedStandardContains(text)
+    }
+}
+
+/// A list under its first letters, "#" last for the rest.
+enum Letters {
+    static func sections<Item>(_ items: [Item], by name: (Item) -> String) -> [(letter: String, items: [Item])] {
+        let grouped = Dictionary(grouping: items) { item -> String in
+            guard let first = name(item).folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).first,
+                  first.isLetter, first.isASCII else { return "#" }
+            return String(first).uppercased()
+        }
+        return grouped.keys.sorted { a, b in a == "#" ? false : b == "#" ? true : a < b }.map { ($0, grouped[$0] ?? []) }
     }
 }
 

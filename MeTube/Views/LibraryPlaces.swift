@@ -32,6 +32,97 @@ struct PlaylistTile: View {
     }
 }
 
+/// Playlists: as covers, or on iPhone as a table, a row for each in one panel.
+struct PlaylistWall<List: Identifiable>: View {
+    let lists: [List]
+    let id: (List) -> String
+    let route: (List) -> Route
+    let tile: (List) -> PlaylistTile
+    /// How many there are, when these are only some: a last row opens them all.
+    var all: Int?
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    private var isTable: Bool { sizeClass == .compact }
+    #else
+    private let isTable = false
+    #endif
+
+    var body: some View {
+        if isTable {
+            LazyVStack(spacing: 0) {
+                ForEach(lists) { list in
+                    NavigationLink(value: route(list)) { PlaylistLine(tile: tile(list)).onScreenItem(playlist: id(list)) }
+                        .buttonStyle(PanelRowStyle())
+                        // (From the words on, as in any table.)
+                        .overlay(alignment: .bottom) {
+                            if all != nil || list.id != lists.last?.id { Rectangle().fill(.primary.opacity(0.1)).frame(height: 0.5).padding(.leading, PlaylistLine.words) }
+                        }
+                }
+                if let all {
+                    NavigationLink(value: Route.playlists) {
+                        HStack {
+                            Text("All \(all.formatted()) Playlists").font(.subheadline.weight(.semibold)).monospacedDigit()
+                            Spacer(minLength: 8)
+                            Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                        }
+                        .padding(.leading, PlaylistLine.words).padding(.trailing, 16).frame(minHeight: 52)
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(PanelRowStyle())
+                }
+            }
+            .background(.primary.opacity(0.08))
+            .clipShape(.rect(cornerRadius: Corner.panel, style: .continuous))
+        } else {
+            LazyVGrid(columns: PlaylistTile.columns, alignment: .leading, spacing: 20) {
+                ForEach(lists) { list in
+                    NavigationLink(value: route(list)) { tile(list).onScreenItem(playlist: id(list)) }
+                        .buttonStyle(.pressable)
+                }
+            }
+        }
+    }
+}
+
+/// A playlist as a row: its cover, then its name and what's in it.
+private struct PlaylistLine: View {
+    let tile: PlaylistTile
+    private static let cover: CGFloat = 76, inset: CGFloat = 12, gap: CGFloat = 14
+    /// Where the words begin.
+    static let words = inset + cover + gap
+
+    var body: some View {
+        HStack(spacing: Self.gap) {
+            PlaylistCover(videos: tile.videos, image: tile.cover, corner: Corner.picture, seed: tile.name, quarter: 240)
+                .frame(width: Self.cover)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(tile.name).font(.headline).lineLimit(2)
+                Text(tile.detail).font(.subheadline.monospacedDigit()).foregroundStyle(.muted).lineLimit(2).contentTransition(.numericText())
+                if let sharing = tile.sharing {
+                    HStack(alignment: .firstTextBaseline, spacing: 5) { Image(systemName: "person.2.fill").imageScale(.small); Text(sharing).lineLimit(2) }
+                        .font(.footnote).foregroundStyle(.muted)
+                }
+            }
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary).accessibilityHidden(true)
+        }
+        .padding(.leading, Self.inset).padding(.trailing, 16).padding(.vertical, 10)
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A row of a panel: it lights up while it's pressed, and what's in it gives a little.
+private struct PanelRowStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.98 : 1)
+            .background(.primary.opacity(configuration.isPressed ? 0.08 : 0))
+            .animation(.pop, value: configuration.isPressed)
+    }
+}
+
 /// The five places a library has. Each is made the same way (its symbol, its name, a line about it) with the last few
 /// pictures in it fanned out in the corner.
 struct LibraryPlaces: View {

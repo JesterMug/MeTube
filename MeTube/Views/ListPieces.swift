@@ -472,8 +472,11 @@ extension View {
     /// The page's own heading says what it is, so the bar over it doesn't as well. (The Mac's search stays at the end
     /// of the bar without the title that kept it there, and so do the page's own buttons where this comes after them:
     /// a bar has an outer view's items before an inner one's.)
-    @ViewBuilder func namesItself(_ isOn: Bool = true) -> some View {
+    /// `searching`: the heading is away meanwhile. The Mac's bar says the name then. On iPhone and iPad the search
+    /// field has its place, and the name would show through the glass.
+    @ViewBuilder func namesItself(_ isOn: Bool = true, searching: Bool = false) -> some View {
         #if os(macOS)
+        let isOn = isOn && !searching
         toolbar(removing: isOn ? .title : nil)
             .toolbar { if isOn { ToolbarSpacer(.flexible, placement: .navigation) } }
         #else

@@ -25,6 +25,65 @@ extension EngineCheck {
         while true { RunLoop.main.run(until: .now + 0.1) }
     }
 
+    /// History's names for its days, what a download is judged to be, and how far a zip is unzipped.
+    @MainActor
+    private static func namesKindsAndZips(in root: URL) async throws -> [(name: String, found: String, wanted: String)] {
+        var checks: [(name: String, found: String, wanted: String)] = []
+        func expect<Value>(_ name: String, _ found: [Value], _ wanted: [Value]) { checks.append((name, "\(found)", "\(wanted)")) }
+        // Its days' names, kept, and written again once the day changes.
+        let midday = Calendar.current.date(from: DateComponents(year: 2026, month: 3, day: 10, hour: 12)) ?? .now
+        func daysFrom(_ count: Int) -> Date { Calendar.current.startOfDay(for: Calendar.current.date(byAdding: .day, value: count, to: midday) ?? midday) }
+        let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: midday) ?? midday
+        func longName(_ day: Date, year: Bool) -> String {
+            let style = Date.FormatStyle.dateTime.weekday(.wide).day().month(.wide)
+            return day.formatted(year ? style.year() : style)
+        }
+        expect("history: days are named, and named again the day after",
+               [0, 0, -1, -2, -100].map { DayNames.name(of: daysFrom($0), now: midday) } + [0, -1].map { DayNames.name(of: daysFrom($0), now: tomorrow) },
+               ["Today", "Today", "Yesterday", longName(daysFrom(-2), year: false), longName(daysFrom(-100), year: true), "Yesterday", longName(daysFrom(-1), year: false)])
+        // Library's few playlists: the ones added to last, or just made. All of them go under their letters.
+        func made(_ name: String, _ age: Double) -> Playlist { Playlist(playlistId: name, name: name, createdAt: midday.addingTimeInterval(-age * 86_400)) }
+        func added(_ age: Double) -> PlaylistStats { var stats = PlaylistStats(); stats.newestAt = midday.addingTimeInterval(-age * 86_400); return stats }
+        let lists = [made("Alps", 90), made("Élan", 80), made("2026", 70), made("echo", 1), made("Boats", 60)]
+        expect("playlists: the few added to last", PlaylistFacts.latest(3, of: lists, stats: ["Alps": added(50), "Boats": added(0), "2026": added(5)]).map(\.name), ["Boats", "echo", "2026"])
+        expect("playlists: under their letters", Letters.sections(lists, by: \.name).map { "\($0.letter): \($0.items.map(\.name).joined(separator: " "))" }, ["A: Alps", "B: Boats", "E: Élan echo", "#: 2026"])
+        // A download is judged again once more is known of it.
+        func download(_ title: String, by channel: String, _ duration: String?) -> DownloadManager.Item {
+            DownloadManager.Item(summary: VideoSummary(id: "judged", title: title, author: channel, channelId: nil, duration: duration, thumbnail: nil, views: nil, published: nil),
+                                 height: 720, state: .finished)
+        }
+        expect("downloads: a song or a video, kept until what it's judged by changes",
+               [download("Queen - Under Pressure", by: "Queen Official", nil), download("Queen - Under Pressure", by: "Queen Official", "4:00"),
+                download("Queen - Under Pressure", by: "Queen Official", "4:00"), download("Queen - Under Pressure", by: "Queen Official", "40:00"),
+                download("How it was made", by: "Queen Official", "4:00")].map(\.isMusic),
+               [false, true, true, false, false])
+        #if os(macOS)
+        // A zip that unzips to more than it should is stopped, and leaves nothing behind.
+        let zips = root.appending(path: "zips"), inside = zips.appending(path: "Takeout"), packed = zips.appending(path: "takeout.zip")
+        try FileManager.default.createDirectory(at: inside, withIntermediateDirectories: true)
+        try Data(count: 40_000_000).write(to: inside.appending(path: "subscriptions.csv"))
+        let packing = Process()
+        packing.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        packing.arguments = ["-c", "-k", "--keepParent", inside.path, packed.path]
+        try packing.run()
+        packing.waitUntilExit()
+        try Data("not a zip".utf8).write(to: zips.appending(path: "broken.zip"))
+        func unzipped(_ name: String, limit: Int64?) async -> String {
+            do {
+                guard let folder = try await TakeoutImporter.unzipIfNeeded(zips.appending(path: name), limit: limit) else { return "not a zip" }
+                defer { try? FileManager.default.removeItem(at: folder) }
+                return FileManager.default.fileExists(atPath: folder.appending(path: "Takeout/subscriptions.csv").path) ? "unzipped" : "empty"
+            } catch TakeoutImporter.ImportError.tooLarge { return "too large" } catch { return "broken" }
+        }
+        func leftBehind() -> Int { ((try? FileManager.default.contentsOfDirectory(atPath: URL.temporaryDirectory.path)) ?? []).count { $0.hasPrefix("KoTube-Takeout-") } }
+        let leftBefore = leftBehind()
+        expect("takeout: a zip is unzipped up to a limit",
+               [await unzipped("takeout.zip", limit: nil), await unzipped("takeout.zip", limit: 5_000_000), await unzipped("broken.zip", limit: nil), await unzipped("folder", limit: nil), "\(leftBehind() - leftBefore)"],
+               ["unzipped", "too large", "broken", "not a zip", "0"])
+        #endif
+        return checks
+    }
+
     /// The same checks, for the tests (`Tests/`): what failed, in words.
     @MainActor
     static func libraryCheck(in root: URL) async -> [String] {
@@ -1551,6 +1610,7 @@ extension EngineCheck {
                 expect("history: a week's days, their time, and the week before up to the same hour",
                        [sample.days.map(\.count), [Int(sample.seconds), Int(sample.secondsBefore)], sample.days.map { Int($0.seconds) }],
                        [[2, 0, 1, 0, 0, 0, 0], [2_700, 300], [1_800, 0, 900, 0, 0, 0, 0]])
+                for each in try await namesKindsAndZips(in: root) { expect(each.name, each.found, each.wanted) }
                 expect("covers: every picture is in the app, once in the chooser",
                        [CoverArt.allCases.filter { $0.file == nil }.map(\.rawValue), CoverArt.groups.flatMap(\.art).map(\.rawValue).sorted()],
                        [[], CoverArt.allCases.map(\.rawValue).sorted()])

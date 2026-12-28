@@ -57,6 +57,42 @@ extension EngineCheck {
         return checks
     }
 
+    /// The picture the sharing sheet and an invitation show for a shared playlist.
+    private static func sharingPicture() async -> [(name: String, found: String, wanted: String)] {
+        /// One plain colour, twice as wide as it's high.
+        func plain(_ red: CGFloat, _ green: CGFloat, _ blue: CGFloat) -> CGImage? {
+            let context = CGContext(data: nil, width: 200, height: 100, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                    bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+            context?.setFillColor(red: red, green: green, blue: blue, alpha: 1)
+            context?.fill(CGRect(x: 0, y: 0, width: 200, height: 100))
+            return context?.makeImage()
+        }
+        /// The colour in the middle of each quarter, in reading order, as letters.
+        func quarters(_ data: Data?) -> String {
+            guard let data, let source = CGImageSourceCreateWithData(data as CFData, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return "none" }
+            var bytes = [UInt8](repeating: 0, count: 16)
+            bytes.withUnsafeMutableBytes { buffer in
+                let context = CGContext(data: buffer.baseAddress, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 8, space: CGColorSpaceCreateDeviceRGB(),
+                                        bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+                context?.draw(image, in: CGRect(x: 0, y: 0, width: 2, height: 2))
+            }
+            let letters = (0..<4).map { place in
+                let on = bytes[(place * 4)..<(place * 4 + 3)].map { $0 > 128 }
+                return on == [true, false, false] ? "R" : on == [false, true, false] ? "G" : on == [false, false, true] ? "B" : on == [true, true, true] ? "W" : "?"
+            }
+            return "\(image.width)x\(image.height) " + letters.joined()
+        }
+        let four = [plain(1, 0, 0), plain(0, 1, 0), plain(0, 0, 1), plain(1, 1, 1)].compactMap { $0 }
+        var list = SharedPlaylist(zoneName: "check", ownerName: "check", name: "Check", isOwner: true, canEdit: true)
+        let empty = await SharingPicture.data(for: list)
+        list.cover = SharingPicture.jpeg([four[1]])
+        let chosen = await SharingPicture.data(for: list)
+        return [("sharing picture: four videos' pictures in reading order", quarters(SharingPicture.jpeg(four)), "320x320 RGBW"),
+                ("sharing picture: one picture fills it", quarters(SharingPicture.jpeg([four[2]])), "320x320 BBBB"),
+                ("sharing picture: a chosen cover is the one shown", quarters(chosen), "320x320 GGGG"),
+                ("sharing picture: an empty playlist has one too, and a small one", "\((1_000...200_000).contains(empty?.count ?? 0))", "true")]
+    }
+
     /// Autoplay with a playlist playing, the way out of one, and a song taken out of Continue Listening.
     @MainActor
     private static func playlistsAndAutoplay() -> [(name: String, found: String, wanted: String)] {
@@ -2117,6 +2153,7 @@ extension EngineCheck {
 
                 for each in startingPlaces(in: context) { expect(each.name, each.found, each.wanted) }
                 for each in await MainActor.run(body: { playlistsAndAutoplay() }) { expect(each.name, each.found, each.wanted) }
+                for each in await sharingPicture() { expect(each.name, each.found, each.wanted) }
                 // A song starts over however it's come to. A talk doesn't.
                 @MainActor func over(_ id: String, _ title: String, _ author: String) -> Bool { PlaybackSession.startsOver(id: id, title: title, channelId: nil, author: author, length: 215) }
                 let before = over("turncheck01", "Hotel California", "Eagles - Topic")

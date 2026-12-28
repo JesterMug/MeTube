@@ -2,6 +2,10 @@
 
 What each version of KoTube brought, as told in the app's What's New. Fixes and smaller changes are in the commit history.
 
+## 0.46.9
+
+- **Shared playlists show their cover when you share them.** The sharing sheet has the playlist's own picture instead of a document, and so do new invitations.
+
 ## 0.46.8
 
 - **Autoplay is for playlists too.** Turn it off while a playlist plays, and playing stops when the video ends. Next still works. Pressing Play or Shuffle plays the whole playlist.

@@ -57,16 +57,95 @@ final class InvitationAppDelegate: NSObject, NSApplicationDelegate {
 
 // MARK: - The sharing sheet
 
+/// A shared playlist's cover as one small picture, for the system's sharing sheet and the invitation:
+/// they show a document unless they're given something of the playlist's own.
+enum SharingPicture {
+    /// Sharp where the sheet draws it, and a small file: it's kept with the share, and sent to whoever's invited.
+    private static let side = 320
+
+    /// The chosen cover, else the one made from its videos' pictures (see `PlaylistCover`), as a JPEG. Pictures
+    /// still on their way after two seconds are left out, so the sheet never waits long for them.
+    static func data(for list: SharedPlaylist) async -> Data? {
+        if let cover = list.cover, let picture = decoded(cover) { return jpeg([picture]) }
+        let videos = list.videos.count >= 4 ? Array(list.videos.prefix(4)) : Array(list.videos.prefix(1))
+        let pictures = await pictures(of: videos)
+        if !videos.isEmpty, pictures.count == videos.count { return jpeg(pictures) }
+        if let first = pictures.first { return jpeg([first]) }
+        return CoverArt.wave(for: list.name).data.flatMap(decoded).flatMap { jpeg([$0]) }
+    }
+
+    private static func pictures(of videos: [VideoSummary]) async -> [CGImage] {
+        guard !videos.isEmpty else { return [] }
+        let (arrivals, arrive) = AsyncStream.makeStream(of: (place: Int, image: CGImage?).self)
+        for (place, video) in videos.enumerated() {
+            Task {
+                guard let url = URL(string: thumbnailURL(for: video.id)) else { return _ = arrive.yield((place, nil)) }
+                // (Read at the size the playlist's page shows them, so they're usually here already.)
+                let image = await ImageCache.shared.image(for: url, maxPixels: 480)
+                arrive.yield((place, image.map(ImageCache.shared.trimmed)))
+            }
+        }
+        let limit = Task { try? await Task.sleep(for: .seconds(2)); arrive.finish() }
+        defer { limit.cancel() }
+        var found: [Int: CGImage] = [:], answers = 0
+        for await arrival in arrivals {
+            found[arrival.place] = arrival.image
+            answers += 1
+            if answers == videos.count { break }
+        }
+        return found.sorted { $0.key < $1.key }.map(\.value)
+    }
+
+    nonisolated private static func decoded(_ data: Data) -> CGImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+                                                               kCGImageSourceThumbnailMaxPixelSize: side * 2] as CFDictionary)
+    }
+
+    /// One picture filling the square, or four in its quarters, in reading order.
+    nonisolated static func jpeg(_ pictures: [CGImage]) -> Data? {
+        guard pictures.count == 1 || pictures.count == 4,
+              let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        context.interpolationQuality = .high
+        let part = CGFloat(pictures.count == 1 ? side : side / 2)
+        for (place, picture) in pictures.enumerated() where picture.width > 0 && picture.height > 0 {
+            // (Drawn from the bottom up: the first row is the upper one.)
+            let square = CGRect(x: CGFloat(place % 2) * part, y: pictures.count == 1 || place > 1 ? 0 : part, width: part, height: part)
+            let width = CGFloat(picture.width), height = CGFloat(picture.height), scale = max(part / width, part / height)
+            context.saveGState()
+            context.clip(to: square)
+            context.draw(picture, in: CGRect(x: square.midX - width * scale / 2, y: square.midY - height * scale / 2, width: width * scale, height: height * scale))
+            context.restoreGState()
+        }
+        guard let made = context.makeImage() else { return nil }
+        let output = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(output, "public.jpeg" as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, made, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
+        return CGImageDestinationFinalize(destination) ? output as Data : nil
+    }
+}
+
 /// The system's own sheet for a shared item: invite people, choose who can make changes, see who's
 /// on it, stop sharing or leave. The same one Notes and Reminders show. It's presented the way
 /// UIKit and AppKit expect (from the window, not wrapped in a SwiftUI sheet, which leaves an empty
 /// sheet behind when the system closes its own).
 @MainActor
 enum CloudSharing {
+    /// The name and picture the playlist has now, on its share: the sheet saves them with whatever is changed
+    /// in it, and an invitation shows them. (Only its owner can change a share.)
+    private static func dress(_ share: CKShare, title: String, picture: Data?) {
+        guard share.currentUserParticipant?.role == .owner else { return }
+        share[CKShare.SystemFieldKey.title] = title
+        if let picture { share[CKShare.SystemFieldKey.thumbnailImageData] = picture }
+    }
+
     #if os(iOS)
     private final class Delegate: NSObject, UICloudSharingControllerDelegate {
         var title = ""
+        var picture: Data?
         func itemTitle(for csc: UICloudSharingController) -> String? { title }
+        func itemThumbnailData(for csc: UICloudSharingController) -> Data? { picture }
         func cloudSharingController(_ csc: UICloudSharingController, failedToSaveShareWithError error: Error) {
             Log.library.error("shared playlists: the sharing sheet couldn't save: \(error.logged, privacy: .public)")
         }
@@ -75,12 +154,14 @@ enum CloudSharing {
     }
     private static let delegate = Delegate()
 
-    static func present(_ share: CKShare, title: String) {
+    static func present(_ share: CKShare, title: String, picture: Data?) {
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive }
         guard var top = scene?.keyWindow?.rootViewController else { return }
         while let presented = top.presentedViewController { top = presented }
+        dress(share, title: title, picture: picture)
         let controller = UICloudSharingController(share: share, container: SharedPlaylists.shared.cloudContainer)
         delegate.title = title
+        delegate.picture = picture
         controller.delegate = delegate
         controller.availablePermissions = [.allowPrivate, .allowPublic, .allowReadOnly, .allowReadWrite]
         // iPad: anchored to the middle of the window if the system shows it as a popover.
@@ -105,7 +186,8 @@ enum CloudSharing {
     /// Kept while its sheet is up.
     private static var service: NSSharingService?
 
-    static func present(_ share: CKShare, title: String) {
+    static func present(_ share: CKShare, title: String, picture: Data?) {
+        dress(share, title: title, picture: picture)
         let provider = NSItemProvider()
         provider.registerCloudKitShare(share, container: SharedPlaylists.shared.cloudContainer)
         guard let service = NSSharingService(named: .cloudSharing), service.canPerform(withItems: [provider]) else { return }
@@ -114,7 +196,7 @@ enum CloudSharing {
         service.perform(withItems: [provider])
     }
     #else
-    static func present(_ share: CKShare, title: String) {}
+    static func present(_ share: CKShare, title: String, picture: Data?) {}
     #endif
 }
 
@@ -402,7 +484,14 @@ struct SharedPlaylistView: View {
         guard let list else { return }
         Task {
             do {
-                CloudSharing.present(try await store.share(for: id), title: list.name)
+                async let picture = SharingPicture.data(for: list)
+                #if DEBUG
+                // (The sample playlist isn't in iCloud: a share made on the spot, to see the sheet.)
+                let share = list.zoneName == "demo" ? CKShare(recordZoneID: CKRecordZone.ID(zoneName: "demo")) : try await store.share(for: id)
+                #else
+                let share = try await store.share(for: id)
+                #endif
+                CloudSharing.present(share, title: list.name, picture: await picture)
             } catch {
                 sharingFailed = true
             }

@@ -91,7 +91,9 @@ final class SharedPlaylists {
     private(set) var lists: [SharedPlaylist] = []
     #if DEBUG
     /// `--demo-playlists`: in memory only.
-    func showDemo(_ shown: [SharedPlaylist]) { lists = shown }
+    func showDemo(_ shown: [SharedPlaylist]) { (lists, isDemo) = (shown, true) }
+    /// The samples stay: iCloud isn't asked for the real ones.
+    @ObservationIgnored private var isDemo = false
     #endif
     /// The ones for the profile showing: its own, and any kept for everyone.
     var shown: [SharedPlaylist] { Self.shown(lists, belonging: belonging, to: Profiles.currentId) }
@@ -196,6 +198,9 @@ final class SharedPlaylists {
     /// then reads again (for something that has only just happened, like joining a playlist).
     func refresh(fresh: Bool = false) async {
         guard isAvailable else { return }
+        #if DEBUG
+        if isDemo { return }
+        #endif
         if let refreshing {
             await refreshing.value
             if !fresh { return }
@@ -432,7 +437,7 @@ final class SharedPlaylists {
         return record
     }
 
-    private static func newShare(for zoneID: CKRecordZone.ID, title: String) -> CKShare {
+    nonisolated private static func newShare(for zoneID: CKRecordZone.ID, title: String) -> CKShare {
         let share = CKShare(recordZoneID: zoneID)
         share[CKShare.SystemFieldKey.title] = title
         // Invited people only, until the owner chooses otherwise in the sharing sheet.
@@ -594,7 +599,10 @@ final class SharedPlaylists {
         root["cover"] = cover
         let item = record(for: SharedPlaylist.Item(videoId: "schemacheck", title: "Schema", author: "Schema", channelId: "UCschema",
                                                    lengthSeconds: 60, addedAt: .now), in: zoneID)
-        let result = try await database.modifyRecords(saving: [root, item], deleting: [], savePolicy: .allKeys, atomically: true)
+        // The share's own name and picture too (see `CloudSharing.dress`).
+        let share = newShare(for: zoneID, title: "Schema")
+        share[CKShare.SystemFieldKey.thumbnailImageData] = Data([0xFF, 0xD8, 0xFF, 0xD9])
+        let result = try await database.modifyRecords(saving: [root, item, share], deleting: [], savePolicy: .allKeys, atomically: true)
         for case .failure(let error) in result.saveResults.values { throw error }
         _ = try await database.modifyRecordZones(saving: [], deleting: [zoneID])
     }

@@ -42,6 +42,7 @@ extension EngineCheck {
             // The quick notes between devices live outside the library (see `NowWatching`).
             print("WatchingPlace (zone \"watching\"): videoId, profile, title, author, channelId, position (encrypted); length, watchedAt, removed")
             print("SharedPlaylist (shared zones): name, about, cover (file); SharedPlaylistItem: title, author, channelId, lengthSeconds, addedAt")
+            print("cloudkit.share: title, thumbnailImageData")
             if !dryRun {
                 let done = DispatchSemaphore(value: 0)
                 nonisolated(unsafe) var failure: Error?

@@ -1024,7 +1024,7 @@ struct RootView: View {
         }
         if let id = DemoLaunch.value("--demo-channel") { show(.channel(id: id, name: nil)) }
         if let id = DemoLaunch.value("--demo-playlist") {
-            show(CommandLine.arguments.contains("--demo-play") ? .playAll(playlistId: id, shuffled: false) : .playlist(id))
+            show(CommandLine.arguments.contains("--demo-play") ? .playAll(playlistId: id, shuffled: false) : id.hasPrefix(SharedPlaylist.idPrefix) ? .sharedPlaylist(id) : .playlist(id))
         }
         // `--demo-sleep <minutes>`: the sleep timer already set (its ring in the player's controls).
         if let minutes = DemoLaunch.value("--demo-sleep").flatMap(Int.init) { SleepTimer.shared.set(.minutes(minutes)) }

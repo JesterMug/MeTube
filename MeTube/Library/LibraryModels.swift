@@ -95,6 +95,13 @@ final class SealedWatchRecord: LibraryCopy {
                      duration: lengthSeconds.map(formatDuration), thumbnail: thumbnailURL(for: videoId),
                      views: nil, published: nil, publishedDate: nil)
     }
+
+    /// To open it from where it's listed as played before (see `VideoSummary.asPlayed`).
+    var asPlayed: VideoSummary {
+        var video = summary
+        video.asPlayed = true
+        return video
+    }
 }
 
 /// Per-channel playback preferences (currently the speed you last chose for that channel).

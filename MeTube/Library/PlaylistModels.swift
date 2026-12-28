@@ -305,8 +305,12 @@ extension ModelContext {
             let shared = SharedPlaylists.shared.list(playlistId)
             return (shared?.name ?? "Shared Playlist", shared?.videos ?? [])
         }
-        let name = playlist(playlistId)?.name ?? (playlistId == Playlist.watchLaterId ? "Watch Later" : playlistId == Playlist.likedId ? "Liked Videos" : "Playlist")
-        return (name, items(in: playlistId).map(\.summary))
+        return (playlistName(playlistId), items(in: playlistId).map(\.summary))
+    }
+
+    /// The name of one of the library's own playlists.
+    func playlistName(_ playlistId: String) -> String {
+        playlist(playlistId)?.name ?? (playlistId == Playlist.watchLaterId ? "Watch Later" : playlistId == Playlist.likedId ? "Liked Videos" : "Playlist")
     }
 
     func items(in playlistId: String, limit: Int? = nil) -> [PlaylistItem] {

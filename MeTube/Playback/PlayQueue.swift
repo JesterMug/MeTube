@@ -15,7 +15,12 @@ import Observation
 /// unless the playlist itself was asked for (Play or Shuffle). What's queued always plays.
 @MainActor @Observable
 final class PlayQueue {
-    static let shared = PlayQueue()
+    static let shared = PlayQueue(played: .shared)
+
+    /// What each video was last played in. (Its own, in memory, for a queue of the checks.)
+    let played: PlayedLists
+
+    init(played: PlayedLists? = nil) { self.played = played ?? PlayedLists() }
 
     private(set) var items: [VideoSummary] = []
 
@@ -84,6 +89,8 @@ final class PlayQueue {
     func contains(_ id: String) -> Bool { items.contains { $0.id == id } }
 
     func playNext(_ video: VideoSummary) {
+        var video = video
+        video.asPlayed = nil
         items.removeAll { $0.id == video.id }
         items.insert(video, at: 0)
         revision += 1
@@ -91,6 +98,8 @@ final class PlayQueue {
 
     func add(_ video: VideoSummary) {
         guard !contains(video.id) else { return }
+        var video = video
+        video.asPlayed = nil
         items.append(video)
         revision += 1
     }
@@ -183,10 +192,16 @@ final class PlayQueue {
     private var opensAlone: String?
     /// `playing`: the video playing now. Chosen for that one, it plays on, and the playlist stops here.
     func openAlone(_ id: String, playing: String? = nil) {
-        if id == playing { leaveList() } else { opensAlone = id }
+        if id == playing { leaveList(playing: id) } else { opensAlone = id }
     }
 
-    func leaveList() {
+    /// The video about to open plays as it did last (see `VideoSummary.asPlayed`), where only its ID is passed on.
+    private var opensAsPlayed: String?
+    func openAsPlayed(_ id: String) { opensAsPlayed = id }
+
+    /// `playing`: the video that plays on, by itself from here. The others stay as they were played.
+    func leaveList(playing: String? = nil) {
+        if let playing { played.forget([playing]) }
         guard list != nil else { return }
         list = nil
         listCursor = nil
@@ -265,9 +280,11 @@ final class PlayQueue {
     /// One of the list being played's own videos.
     func isInList(_ id: String) -> Bool { list != nil && listIds.contains(id) }
 
-    /// The playlist that carries on when `id` is opened, wherever from, and its place in it ("Music · 30 of 46").
+    /// The playlist `id` was last played in, which is the one it plays in when it's opened from Home or
+    /// History: "Music · 30 of 46" while that playlist is playing, else "Music".
     func listNote(for id: String) -> String? {
-        guard let list, isInList(id), let place = position(of: id) else { return nil }
+        guard let kept = played.list(for: id) else { return nil }
+        guard let list, list.playlistId == kept.playlistId, isInList(id), let place = position(of: id) else { return kept.name }
         return "\(list.name) · \(place.index + 1) of \(place.count)"
     }
 
@@ -329,11 +346,33 @@ final class PlayQueue {
     /// carries on from there afterwards. Part of the playlist being played: the list moves to it.
     /// Opened from a playlist's page: that playlist plays on from here. Anything else means the list
     /// is no longer what's playing.
-    func opening(_ id: String) {
+    ///
+    /// `asPlayed`: opened from where it's listed as played before. It plays in the playlist it was last
+    /// played in (`playable` gives that as it is now), or by itself, whatever is playing: as it's said to there.
+    func opening(_ id: String, asPlayed: Bool = false, playable: ((String) -> (name: String, videos: [VideoSummary]))? = nil) {
+        defer {
+            if let list, isInList(id) { played.played(id, in: list) } else { played.forget([id]) }
+        }
         let before = (list, listCursor)
         // (Only for the next video opened: another one opened instead forgets it.)
-        let alone = opensAlone == id
+        let alone = opensAlone == id, asPlayed = asPlayed || opensAsPlayed == id
         opensAlone = nil
+        opensAsPlayed = nil
+        if !alone, asPlayed, !(contains(id) && list != nil) {
+            let kept = played.list(for: id)
+            if let kept, list?.playlistId == kept.playlistId, isInList(id) {
+                // Playing already: the list moves to it, in the order it's in.
+            } else if let kept {
+                let videos = Self.distinct(kept.videos ?? playable?(kept.playlistId).videos ?? [])
+                list = videos.contains { $0.id == id } ? PlayingList(playlistId: kept.playlistId, name: kept.name, videos: videos) : nil
+            } else {
+                list = nil
+            }
+            listCursor = list == nil ? nil : id
+            listCursorIndex = list?.videos.firstIndex { $0.id == id } ?? 0
+            if before.0 != list || before.1 != listCursor { revision += 1 }
+            return
+        }
         if alone {
             list = nil
             listCursor = nil

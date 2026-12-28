@@ -112,6 +112,9 @@ struct RootView: View {
             // the playlist deleted), whether or not its page is open.
             PlayQueue.shared.followLibrary { context.playable($0) }
         }
+        // What each video was last played in follows too, once the changes have settled.
+        .onReceive(NotificationCenter.libraryShapeChanged.debounce(for: .milliseconds(400), scheduler: RunLoop.main)) { PlayedLists.shared.follow(context) }
+        .task(id: ProfileState.shared.currentId) { PlayedLists.shared.follow(context) }
         // (And the widgets' lists, and on Apple TV the Top Shelf's.)
         .task { await WatchProgress.shared.open() }
         // What the profile likes, once a day, when the launch has settled.

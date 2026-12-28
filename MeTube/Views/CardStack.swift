@@ -123,7 +123,7 @@ private struct StackCard: View {
     var body: some View {
         Group {
             if isFront {
-                NavigationLink(value: Route.video(record.summary)) { picture }
+                NavigationLink(value: Route.video(record.asPlayed)) { picture }
                     .buttonStyle(.pressable)
                     .accessibilityLabel("Resume \(record.summary.displayTitle)")
             } else {
@@ -135,7 +135,7 @@ private struct StackCard: View {
         .contextMenu {
             ContinueMenuItems(record: record)
             Divider()
-            VideoContextMenu(video: record.summary)
+            VideoContextMenu(video: record.asPlayed)
         }
         .task(id: "\(record.videoId)|\(showsStill)|\(loadsStill)") {
             guard showsStill, loadsStill else { return }
@@ -268,7 +268,7 @@ private struct StackWords: View {
     }
 
     private var resume: some View {
-        NavigationLink(value: Route.video(record.summary)) {
+        NavigationLink(value: Route.video(record.asPlayed)) {
             Label("Resume", systemImage: "play.fill").lineLimit(1).fixedSize().frame(maxWidth: isWide ? nil : .infinity)
         }
         .simultaneousGesture(TapGesture().onEnded { SiriLearning.continuedWatching() })

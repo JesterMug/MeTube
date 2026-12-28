@@ -16,6 +16,9 @@ struct VideoSummary: Codable, Identifiable, Hashable {
     var publishedDate: Date? = nil
     /// A Short (vertical, under a minute). Only ever present when Shorts are turned on in Settings.
     var isShort: Bool? = nil
+    /// Opened from where it's listed as played before (Home's started rows, History): it plays as it did last,
+    /// in its playlist or by itself (see `PlayedLists`).
+    var asPlayed: Bool? = nil
 
     /// Built from parts: whatever the ID holds (it can come from an import or a link), this is a valid address.
     var watchURL: URL {

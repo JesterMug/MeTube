@@ -169,6 +169,7 @@ final class ProfileState {
         Task { @MainActor in LibraryIndex.rebuild() }
         #endif
         // The whole window cross-fades to the other library rather than snapping.
+        PlayedLists.shared.open(profile: id)
         withAnimation(.smooth(duration: 0.35)) { currentId = id }
     }
 
@@ -293,6 +294,7 @@ extension ModelContext {
         if profile != nil { Task { @MainActor in SharedPlaylists.shared.profileDeleted(id) } }
         TasteSync.forgetMade(id)
         TasteProfile.erase(id)
+        Task { @MainActor in PlayedLists.erase(id) }
         #if !os(tvOS)
         TakeoutImporter.Snapshot.forget(profile: id)
         #endif

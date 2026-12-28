@@ -323,7 +323,7 @@ private struct NowPlayingMenu: View {
         }
         if let list = PlayQueue.shared.list {
             Button("Leave “\(list.name)”", systemImage: "list.and.film") {
-                PlayQueue.shared.leaveList()
+                PlayQueue.shared.leaveList(playing: model.summary.id)
                 appState.announce("Left “\(list.name)”")
             }
         }

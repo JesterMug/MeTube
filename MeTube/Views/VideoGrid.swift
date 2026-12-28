@@ -39,12 +39,67 @@ struct VideoCard: View {
     #endif
     #if os(tvOS)
     @FocusState private var focused: Bool
-    #elseif os(macOS)
-    @Environment(\.isLeadCard) private var isLead
+    #else
+    @Environment(\.cardPlace) private var place
+    private var isLead: Bool { place == .lead }
+    #endif
+    #if os(macOS)
     @State private var isOver = false
     #endif
 
     var body: some View {
+        #if os(tvOS)
+        card
+        #else
+        if place == .beside { row } else { card }
+        #endif
+    }
+
+    #if !os(tvOS)
+    /// Beside the big card: as tall as it's given, its picture filling that, its words next to it.
+    private var row: some View {
+        HStack(spacing: 14) {
+            NavigationLink(value: Route.video(video)) {
+                VideoThumbnail(video: video, progress: progress, cornerRadius: Corner.picture, maxPixels: 640)
+                    #if os(iOS)
+                    .zoomSource(id: video.id, in: NowPlaying.shared.model?.summary.id == video.id ? nil : transition)
+                    #endif
+                    .cardShadow(cornerRadius: Corner.picture)
+                    .hoverLift()
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            #if os(macOS)
+            .overlay(alignment: .topTrailing) {
+                if isOver { WatchLaterButton(video: video).buttonStyle(QuickButtonStyle()).padding(7).transition(.opacity) }
+            }
+            .animation(.press, value: isOver)
+            .onHover { isOver = $0 }
+            #endif
+            .layoutPriority(1)
+            // (The words beside it open the same video, and say which it is.)
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 6) {
+                NavigationLink(value: Route.video(video)) {
+                    title.lineLimit(2).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .speaksMarks(of: video)
+                HStack(spacing: 8) {
+                    if hasChannel { ChannelAvatarLink(video: video, size: 28) }
+                    facts
+                }
+            }
+            .frame(minWidth: 120, maxWidth: .infinity, alignment: .leading)
+            #if os(iOS)
+            more
+            #endif
+        }
+        .videoMenu(video)
+    }
+    #endif
+
+    @ViewBuilder private var card: some View {
         #if os(tvOS)
         // tvOS: only the artwork is the focusable card; the text below rides along (system pattern).
         VStack(alignment: .leading, spacing: 14) {
@@ -80,21 +135,7 @@ struct VideoCard: View {
                 }
                 .buttonStyle(.plain)
                 .speaksMarks(of: video)
-                Menu {
-                    VideoContextMenu(video: video)
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .rotationEffect(.degrees(90))
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 28, height: 28)
-                        // (Drawn small at the card's corner, pressed anywhere in 44.)
-                        .contentShape(Rectangle().inset(by: -8))
-                }
-                .menuStyle(.button)
-                .buttonStyle(.plain)
-                .menuIndicator(.hidden)
-                .accessibilityLabel("More actions")
+                more
             }
         }
         #else
@@ -131,6 +172,26 @@ struct VideoCard: View {
         #endif
     }
 
+    #if os(iOS)
+    private var more: some View {
+        Menu {
+            VideoContextMenu(video: video)
+        } label: {
+            Image(systemName: "ellipsis")
+                .rotationEffect(.degrees(90))
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 28, height: 28)
+                // (Drawn small at the card's corner, pressed anywhere in 44.)
+                .contentShape(Rectangle().inset(by: -8))
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .accessibilityLabel("More actions")
+    }
+    #endif
+
     #if !os(tvOS)
     /// The channel's picture (a card on the channel's own page doesn't show one).
     @ViewBuilder private var channelAvatar: some View {
@@ -150,32 +211,41 @@ struct VideoCard: View {
             // focused card's title slides along to show the rest.
             TVCardTitle(text: video.displayTitle, isFocused: focused)
             #else
-            Text(video.displayTitle)
-                #if os(iOS)
-                .font(.system(size: 15.5 * wordScale, weight: .semibold))
-                .lineSpacing(2.5)
-                #elseif os(macOS)
-                .font(isLead ? .title2.weight(.semibold) : .headline)
-                #endif
-                .lineLimit(3)
-                .multilineTextAlignment(.leading)
-                .fixedSize(horizontal: false, vertical: true)
+            title.lineLimit(3)
             #endif
-            // Channel, then views and age: each on one line, never broken mid-phrase.
-            VStack(alignment: .leading, spacing: 1) {
-                if showsChannel, let author = video.author { Text(author).lineLimit(1) }
-                let stats = [video.views, video.age].compactMap { $0 }.joined(separator: " · ")
-                if !stats.isEmpty { Text(stats).lineLimit(1) }
-            }
-            #if os(iOS)
-            .font(.system(size: 13 * wordScale))
-            #elseif os(tvOS)
-            .font(.caption)
-            #else
-            .font(.subheadline)
-            #endif
-            .foregroundStyle(.muted)
+            facts
         }
+    }
+
+    #if !os(tvOS)
+    private var title: some View {
+        Text(video.displayTitle)
+            #if os(iOS)
+            .font(.system(size: 15.5 * wordScale, weight: .semibold))
+            .lineSpacing(2.5)
+            #elseif os(macOS)
+            .font(isLead ? .title2.weight(.semibold) : .headline)
+            #endif
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+    #endif
+
+    /// Channel, then views and age: each on one line, never broken mid-phrase.
+    private var facts: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            if showsChannel, let author = video.author { Text(author).lineLimit(1) }
+            let stats = [video.views, video.age].compactMap { $0 }.joined(separator: " · ")
+            if !stats.isEmpty { Text(stats).lineLimit(1) }
+        }
+        #if os(iOS)
+        .font(.system(size: 13 * wordScale))
+        #elseif os(tvOS)
+        .font(.caption)
+        #else
+        .font(.subheadline)
+        #endif
+        .foregroundStyle(.muted)
     }
 }
 
@@ -280,8 +350,8 @@ struct ProgressLine: View {
     }
 }
 
-/// The playlist a video carries on with when it's opened, and its place in it: said wherever a video is listed
-/// away from its playlist, while that playlist is the one being played.
+/// The playlist a video was last played in, and plays in again when it's opened: said wherever a video is listed
+/// as played before, with its place while that playlist is playing (see `PlayedLists`).
 struct PlayingListNote: View {
     let videoId: String
     /// Only the playlist's name, where there isn't room for the place in it.
@@ -292,7 +362,7 @@ struct PlayingListNote: View {
         if let note = queue.listNote(for: videoId) {
             HStack(spacing: 5) {
                 Image(systemName: "list.and.film").imageScale(.small)
-                Text(isShort ? queue.list?.name ?? note : note).lineLimit(1).monospacedDigit()
+                Text(isShort ? queue.played.names[videoId] ?? note : note).lineLimit(1).monospacedDigit()
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Plays in \(note)")
@@ -562,7 +632,7 @@ struct VideoContextMenu: View {
         let _ = SpeedLog.count("video menus built")
         // In a playlist or mix (its page on screen, or being played), opening a video plays the list from it: this
         // plays it by itself.
-        if PlayQueue.shared.opensWithList(video.id) || PlayQueue.shared.isInList(video.id) {
+        if PlayQueue.shared.opensWithList(video.id) || PlayQueue.shared.isInList(video.id) || (video.asPlayed == true && PlayQueue.shared.listNote(for: video.id) != nil) {
             Button("Play Just This", systemImage: "play") {
                 PlayQueue.shared.openAlone(video.id, playing: NowPlaying.shared.model?.summary.id)
                 DeepLinkRouter.shared.open(.video(id: video.id, title: video.title))

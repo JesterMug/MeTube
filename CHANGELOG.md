@@ -2,6 +2,11 @@
 
 What each version of KoTube brought, as told in the app's What's New. Fixes and smaller changes are in the commit history.
 
+## 0.46.10
+
+- **Every video remembers its playlist.** Home and History say which playlist you last played a video in, whatever you play next. Open it there and it plays in that playlist again. A video you last played by itself plays by itself.
+- **No more gap beside the big video.** On the Mac's Home, and on channel pages on Mac and iPad, the next videos sit in rows beside the big one and end level with it.
+
 ## 0.46.9
 
 - **Shared playlists show their cover when you share them.** The sharing sheet has the playlist's own picture instead of a document, and so do new invitations.

@@ -333,7 +333,7 @@ struct PlayingListSection: View {
                     toggle("repeat", "Repeat", isOn: queue.repeatsList) { queue.repeatsList.toggle() }
                     // This video plays on, by itself.
                     Button {
-                        withAnimation(.soft) { queue.leaveList() }
+                        withAnimation(.soft) { queue.leaveList(playing: current) }
                         appState.announce("Left “\(list.name)”")
                     } label: {
                         Image(systemName: "xmark")

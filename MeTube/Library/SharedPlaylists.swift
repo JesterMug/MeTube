@@ -754,6 +754,7 @@ final class SharedPlaylists {
         lists = new
         try? FileManager.default.createDirectory(at: Self.file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? JSONEncoder().encode(new).write(to: Self.file, options: .atomic)
+        PlayedLists.shared.followShared(new)
         // The playlist being played follows its changes (someone added a video while it plays).
         if let playing = PlayQueue.shared.list, playing.playlistId.hasPrefix(SharedPlaylist.idPrefix) {
             let now = list(playing.playlistId)

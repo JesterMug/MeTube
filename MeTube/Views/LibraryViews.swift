@@ -167,45 +167,35 @@ extension VideoSections where Between == EmptyView {
 }
 
 #if !os(tvOS)
-/// A grid whose first item is four times the size of the rest, with the next few beside it. (A plain grid where
-/// there's no room for that, or too few to fill it.)
+/// A grid whose first item is big, with the next few in rows beside it, ending where it ends. (A plain grid
+/// where there's no room for that, or too few to fill it.)
 struct LeadGrid<Item: Identifiable, Card: View>: View {
     let items: [Item]
     var minimum = Layout.gridMinimum
     /// Called when the last card appears, to load another page.
     var onReachEnd: (() -> Void)?
     @ViewBuilder var card: (Item) -> Card
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     /// The grid's width, and what it was last time: right from the first frame.
     @State private var width = LeadGridWidth.last
     private static var rowSpacing: CGFloat { Layout.gridSpacing * 1.4 }
 
-    private var across: Int { max(1, Int((width + Layout.gridSpacing) / (minimum + Layout.gridSpacing))) }
-    private var beside: Int {
-        guard across >= 3 else { return 0 }
-        return items.count > (across - 2) * 2 ? (across - 2) * 2 : 0
-    }
-
     var body: some View {
-        let beside = beside
+        let beside = LeadLayout.Beside(width: width, minimum: minimum, spacing: Layout.gridSpacing, others: typeSize.isAccessibilitySize ? 0 : items.count - 1)
         VStack(alignment: .leading, spacing: Self.rowSpacing) {
-            if beside > 0 {
-                HStack(alignment: .top, spacing: Layout.gridSpacing) {
-                    card(items[0]).environment(\.isLeadCard, true)
-                        .frame(width: (width - CGFloat(across - 1) * Layout.gridSpacing) / CGFloat(across) * 2 + Layout.gridSpacing)
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Layout.gridSpacing, alignment: .top), count: across - 2),
-                              alignment: .leading, spacing: Self.rowSpacing) {
-                        ForEach(items[1...beside]) { card($0) }
+            if let beside {
+                LeadLayout(beside: beside, spacing: Layout.gridSpacing) {
+                    ForEach(items.prefix(beside.count + 1)) { item in
+                        last(item).environment(\.cardPlace, item.id == items.first?.id ? .lead : .beside)
                     }
                 }
             }
-            let rest = items.dropFirst(beside > 0 ? beside + 1 : 0)
+            let rest = items.dropFirst(beside.map { $0.count + 1 } ?? 0)
             if !rest.isEmpty {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: minimum), spacing: Layout.gridSpacing, alignment: .top)],
                           alignment: .leading, spacing: Self.rowSpacing) {
-                    ForEach(rest) { item in
-                        card(item).onAppear { if item.id == items.last?.id { onReachEnd?() } }
-                    }
+                    ForEach(rest) { last($0) }
                 }
             }
         }
@@ -213,6 +203,75 @@ struct LeadGrid<Item: Identifiable, Card: View>: View {
             width = $0
             LeadGridWidth.last = $0
         }
+    }
+
+    private func last(_ item: Item) -> some View {
+        card(item).onAppear { if item.id == items.last?.id { onReachEnd?() } }
+    }
+}
+
+/// The big card, and the rows beside it sharing out its height.
+struct LeadLayout: SwiftUI.Layout {
+    /// How the room beside the big one is used.
+    struct Beside: Equatable {
+        /// The big one's width.
+        let lead: CGFloat
+        let columns: Int
+        let rows: Int
+        var count: Int { columns * rows }
+
+        /// Nil where there's no room for it, or fewer than `others` would fill.
+        init?(width: CGFloat, minimum: CGFloat, spacing: CGFloat, others: Int) {
+            let across = Int((width + spacing) / (minimum + spacing))
+            guard across >= 3 else { return nil }
+            // Two of the grid's columns, in line with the ones under it. Of three, half: a row needs more than one.
+            lead = across == 3 ? (width - spacing) / 2 : (width - CGFloat(across - 1) * spacing) / CGFloat(across) * 2 + spacing
+            // (Its picture, and two lines or so of words.)
+            let height = lead * 9 / 16 + 72
+            rows = max(2, Int(((height + LeadLayout.gap) / (Self.rowHeight + LeadLayout.gap)).rounded()))
+            let room = max(1, Int((width - lead) / (Self.rowWidth + spacing)))
+            guard others >= rows else { return nil }
+            columns = min(room, others / rows)
+        }
+
+        private static let rowHeight: CGFloat = 96
+        private static let rowWidth: CGFloat = 330
+    }
+
+    let beside: Beside
+    let spacing: CGFloat
+    /// Between one row and the next.
+    static let gap: CGFloat = 16
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? 1000
+        return CGSize(width: width, height: heights(width, subviews).whole)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let lead = subviews.first else { return }
+        let row = heights(bounds.width, subviews).row, column = columnWidth(bounds.width)
+        lead.place(at: bounds.origin, proposal: ProposedViewSize(width: beside.lead, height: nil))
+        for (index, view) in subviews.dropFirst().enumerated() {
+            // (Read across, then down, as the grid under it is.)
+            view.place(at: CGPoint(x: bounds.minX + beside.lead + spacing + CGFloat(index % beside.columns) * (column + spacing),
+                                   y: bounds.minY + CGFloat(index / beside.columns) * (row + Self.gap)),
+                       proposal: ProposedViewSize(width: column, height: row))
+        }
+    }
+
+    private func columnWidth(_ width: CGFloat) -> CGFloat {
+        max(0, (width - beside.lead - CGFloat(beside.columns) * spacing) / CGFloat(beside.columns))
+    }
+
+    /// Each row its share of the big one's height, or what its words need where that's more (larger text).
+    private func heights(_ width: CGFloat, _ subviews: Subviews) -> (whole: CGFloat, row: CGFloat) {
+        guard let lead = subviews.first else { return (0, 0) }
+        let height = lead.sizeThatFits(ProposedViewSize(width: beside.lead, height: nil)).height
+        let gaps = CGFloat(beside.rows - 1) * Self.gap, share = (height - gaps) / CGFloat(beside.rows)
+        let column = columnWidth(width)
+        let row = subviews.dropFirst().reduce(share) { max($0, $1.sizeThatFits(ProposedViewSize(width: column, height: share)).height) }
+        return (max(height, row * CGFloat(beside.rows) + gaps), row)
     }
 }
 
@@ -589,13 +648,14 @@ struct HistoryView: View {
                 if chosen.count == 1, let record = chosen.first {
                     Button("Remove from History", systemImage: "minus.circle", role: .destructive) { removeOne(record) }
                     Divider()
-                    VideoContextMenu(video: record.summary)
+                    VideoContextMenu(video: record.asPlayed)
                 } else if !chosen.isEmpty {
                     Button("Remove \(chosen.count) from History", systemImage: "minus.circle", role: .destructive) { askToRemove(chosen) }
                 }
             } primaryAction: { ids in
                 // Double-click or Return: the video (the first, when several are picked).
                 guard let record = visibleRecords.first(where: { ids.contains($0.id) }) else { return }
+                PlayQueue.shared.openAsPlayed(record.videoId)
                 DeepLinkRouter.shared.open(.video(id: record.videoId, title: record.title))
             }
     }
@@ -686,7 +746,10 @@ struct HistoryView: View {
                 // Its quick note to the other devices goes too, and a late one can't put it back.
                 if left.isEmpty || gone.contains(where: \.isLatest) { notesGone.append(id) }
             }
-            if !leaving.isEmpty { WatchLog.leave(leaving) }
+            if !leaving.isEmpty {
+                WatchLog.leave(leaving)
+                PlayedLists.shared.forget(leaving)
+            }
             // (A few hundred names at a time: the library asks for them all in one question.)
             for start in stride(from: 0, to: unlogged.count, by: 400) {
                 WatchLog.forget(videoIds: Array(unlogged[start..<min(start + 400, unlogged.count)]), in: context)
@@ -715,6 +778,7 @@ struct HistoryView: View {
         withAnimation(.soft) {
             WatchLog.leave(history.list.days.lazy.flatMap(\.entries).filter(\.isLatest).prefix(200).map(\.videoId))
             NowWatching.shared.removedAll(profile: Profiles.currentId)
+            PlayedLists.shared.forgetAll()
             do {
                 try context.delete(model: WatchRecord.self, where: WatchRecord.inProfile)
                 NotificationCenter.default.post(name: NotificationCenter.historyEmptied, object: nil)
@@ -883,7 +947,7 @@ private struct HistoryRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .caption) private var timeColumn: CGFloat = 62
 
-    private var video: VideoSummary { record.summary }
+    private var video: VideoSummary { record.asPlayed }
     private var placeShown: Double? { entry.placeShown }
 
     var body: some View {
@@ -977,7 +1041,10 @@ private struct OpensVideo<Content: View>: View {
 
     var body: some View {
         #if os(macOS)
-        Button { DeepLinkRouter.shared.open(.video(id: video.id, title: video.title)) } label: { content }.buttonStyle(.plain)
+        Button {
+            if video.asPlayed == true { PlayQueue.shared.openAsPlayed(video.id) }
+            DeepLinkRouter.shared.open(.video(id: video.id, title: video.title))
+        } label: { content }.buttonStyle(.plain)
         #else
         NavigationLink(value: Route.video(video)) { content }.buttonStyle(.plain)
         #endif
@@ -999,7 +1066,7 @@ private struct HistoryUnfinishedShelf: View {
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: 18) {
                     ForEach(records) { record in
-                        OpensVideo(video: record.summary) {
+                        OpensVideo(video: record.asPlayed) {
                             VStack(alignment: .leading, spacing: 8) {
                                 VideoThumbnail(video: record.summary, cornerRadius: Corner.picture, showsDuration: false, maxPixels: 440)
                                     .overlay(alignment: .bottom) { ProgressLine(progress: record.progress ?? 0).frame(height: 4).padding(9) }
@@ -1011,7 +1078,7 @@ private struct HistoryUnfinishedShelf: View {
                             .frame(width: 190, alignment: .leading)
                             .contentShape(.rect)
                         }
-                        .videoMenu(record.summary)
+                        .videoMenu(record.asPlayed)
                         .help("Resume")
                     }
                 }
@@ -1045,7 +1112,7 @@ private struct HistoryCard: View {
     private var wordScale: CGFloat { min(textScale, 1.45) }
     #endif
 
-    private var video: VideoSummary { record.summary }
+    private var video: VideoSummary { record.asPlayed }
     private var placeShown: Double? { entry.placeShown }
 
     var body: some View {

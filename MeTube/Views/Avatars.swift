@@ -1,13 +1,22 @@
 import SwiftUI
 
+enum CardPlace {
+    /// Among others its size.
+    case grid
+    /// The big first one.
+    case lead
+    /// Beside the big one: its words beside its picture.
+    case beside
+}
+
 extension EnvironmentValues {
     /// Subscribed channels' avatar URLs by channel ID, so cards can show the channel's picture.
     @Entry var channelAvatars: [String: String] = [:]
     /// Off on a channel's own page: its cards leave out the channel's picture and name (they're all
     /// that channel's, and only some of them say so).
     @Entry var showsVideoChannel = true
-    /// The big first video of Home's timeline (the Mac).
-    @Entry var isLeadCard = false
+    /// Where in a grid a video's card is (see `LeadGrid`).
+    @Entry var cardPlace = CardPlace.grid
     /// How far through each watched video you are (0...1), from one history query at the root, so
     /// grids don't each fetch the whole history.
     @Entry var watchProgress: [String: Double] = [:]

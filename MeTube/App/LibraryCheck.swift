@@ -93,6 +93,125 @@ extension EngineCheck {
                 ("sharing picture: an empty playlist has one too, and a small one", "\((1_000...200_000).contains(empty?.count ?? 0))", "true")]
     }
 
+    /// What each video was last played in: said of it, kept, and played in again, whatever else plays.
+    @MainActor
+    private static func playedLists(in root: URL) async -> [(name: String, found: String, wanted: String)] {
+        var checks: [(name: String, found: String, wanted: String)] = []
+        func expect(_ name: String, _ found: [String], _ wanted: [String]) { checks.append(("played in: " + name, "\(found)", "\(wanted)")) }
+        func video(_ id: String) -> VideoSummary { VideoSummary(id: id, title: id, author: nil, channelId: nil, duration: nil, thumbnail: nil, views: nil, published: nil) }
+        let mix = ["a", "b", "c"].map(video), other = ["x", "y", "a"].map(video)
+        func playable(_ id: String) -> (name: String, videos: [VideoSummary]) { id == "m" ? ("Mix", mix) : id == "o" ? ("Other", other) : ("Playlist", []) }
+        func said(_ queue: PlayQueue, _ ids: String...) -> [String] { ids.map { queue.listNote(for: $0) ?? "-" } }
+        func resume(_ id: String, in queue: PlayQueue) { queue.opening(id, asPlayed: true, playable: playable) }
+        func playing(_ queue: PlayQueue) -> String { queue.list.map { "\($0.playlistId):\($0.videos.map(\.id).joined())" } ?? "-" }
+        /// "a" and then "b" played in the mix.
+        func started() -> PlayQueue {
+            let queue = PlayQueue()
+            queue.browse(playlistId: "m", name: "Mix", videos: mix)
+            queue.opening("a"); queue.opening("b")
+            // (Well away from its page, which counts as open for a second after.)
+            queue.browse(playlistId: "", name: "", videos: [])
+            return queue
+        }
+
+        var queue = started()
+        expect("only the ones played in it say so, with their places while it plays", said(queue, "a", "b", "c", "z"), ["Mix · 1 of 3", "Mix · 2 of 3", "-", "-"])
+        queue.opening("z")
+        expect("something else played by itself changes nothing for them", said(queue, "a", "b", "z") + [playing(queue)], ["Mix", "Mix", "-", "-"])
+        queue.opening("b")
+        expect("one of them played by itself: only that one stops saying so", said(queue, "a", "b"), ["Mix", "-"])
+        resume("a", in: queue)
+        expect("opened where it says so, it plays in its playlist again", [playing(queue), queue.next(after: "a", related: [])?.id ?? "-"] + said(queue, "a", "b"), ["m:abc", "b", "Mix · 1 of 3", "-"])
+        resume("b", in: queue)
+        expect("opened where nothing's said, it plays by itself, and the others keep theirs", [playing(queue)] + said(queue, "a", "b"), ["-", "Mix", "-"])
+
+        queue = started()
+        queue.browse(playlistId: "o", name: "Other", videos: other)
+        queue.opening("x")
+        queue.browse(playlistId: "", name: "", videos: [])
+        expect("two playlists: each video says its own", said(queue, "a", "b", "x"), ["Mix", "Mix", "Other · 1 of 3"])
+        resume("b", in: queue)
+        expect("two playlists: opening one goes to its own", [playing(queue)] + said(queue, "b", "x"), ["m:abc", "Mix · 2 of 3", "Other"])
+        // "a" is in both: it says, and plays in, the one it was played in last.
+        queue.play(list: "o", name: "Other", videos: other)
+        queue.opening("a")
+        queue.leaveList()
+        resume("a", in: queue)
+        expect("in two playlists: the last one it was played in", [playing(queue)], ["o:xya"])
+
+        queue = started()
+        queue.leaveList(playing: "b")
+        expect("left: the one that plays on is by itself, the others aren't", [playing(queue)] + said(queue, "a", "b"), ["-", "Mix", "-"])
+        queue = started()
+        queue.openAlone("a", playing: "b")
+        queue.opening("a", asPlayed: true, playable: playable)
+        expect("play just this: by itself, from where it says a playlist too", [playing(queue)] + said(queue, "a", "b"), ["-", "-", "Mix"])
+
+        queue = started()
+        queue.playNext(video("q"))
+        queue.opening("q"); queue.started("q")
+        expect("queued on top: the playlist goes on, and the one queued says nothing", [playing(queue)] + said(queue, "b", "q"), ["m:abc", "Mix · 2 of 3", "-"])
+        queue.play(list: "m", name: "Mix", videos: Array(mix.reversed()))
+        queue.opening("c")
+        queue.opening("a")
+        resume("c", in: queue)
+        expect("playing already: it moves there, in the order it's in", [playing(queue), "\(queue.list?.isAsked == true)"], ["m:cba", "true"])
+        queue = started()
+        queue.opening("z")
+        queue.openAsPlayed("b")
+        queue.opening("b", playable: playable)
+        expect("opened by its name alone (the Mac's History)", [playing(queue)], ["m:abc"])
+
+        // The library changes.
+        queue = started()
+        queue.opening("z")
+        queue.played.follow(holding: ["m|a"]) { _ in "Renamed" }
+        let renamed = said(queue, "a", "b")
+        resume("b", in: queue)
+        expect("renamed, it says the new name, and one taken out says nothing and plays by itself", renamed + [playing(queue)], ["Renamed", "-", "-"])
+        queue.played.follow(holding: []) { _ in "Playlist" }
+        let emptied = said(queue, "a")
+        queue.played.follow(holding: ["m|a"]) { _ in "Mix" }
+        expect("a playlist gone says nothing, and back again (iCloud still filling the library) it does", emptied + said(queue, "a"), ["-", "Mix"])
+
+        // A mix is another one the next day: the one it was played in is kept.
+        queue = PlayQueue()
+        queue.play(list: MusicMix.id, name: "Your Evening", videos: mix)
+        queue.opening("a")
+        queue.play(list: MusicMix.id, name: "Your Morning", videos: other.filter { $0.id != "a" })
+        queue.opening("x")
+        expect("a made mix: yesterday's and today's", said(queue, "a", "x"), ["Your Evening", "Your Morning · 1 of 2"])
+        resume("a", in: queue)
+        expect("a made mix: yesterday's plays as it was", [playing(queue)], ["\(MusicMix.id):abc"])
+
+        // Kept when the app closes, for each profile.
+        let folder = root.appending(path: "played-lists")
+        let kept = PlayQueue(played: PlayedLists(folder: folder, profile: "one"))
+        kept.play(list: "m", name: "Mix", videos: mix)
+        kept.opening("a"); kept.opening("b"); kept.opening("z")
+        await kept.played.written()
+        let again = PlayQueue(played: PlayedLists(folder: folder, profile: "one"))
+        let atLaunch = said(again, "a", "b", "z")
+        resume("a", in: again)
+        let resumed = playing(again)
+        again.played.open(profile: "two")
+        let another = said(again, "a")
+        again.played.open(profile: "one")
+        expect("still said after the app closes, and played in, and each profile has its own", atLaunch + [resumed] + another + said(again, "a"), ["Mix", "Mix", "-", "m:abc", "-", "Mix · 1 of 3"])
+        await again.played.written()
+        kept.played.forget(["a"])
+        let one = said(kept, "a", "b")
+        kept.played.forgetAll()
+        await kept.played.written()
+        expect("taken out of History, and all of it cleared", one + said(kept, "b") + said(PlayQueue(played: PlayedLists(folder: folder, profile: "one")), "b"), ["-", "Mix", "-", "-"])
+        let many = (0..<(PlayedLists.most + 5)).map { video("n\($0)") }
+        queue = PlayQueue()
+        queue.play(list: "m", name: "Mix", videos: many)
+        for each in many { queue.opening(each.id) }
+        expect("only so many are kept, the latest", ["\(queue.played.names.count)", "\(queue.listNote(for: "n0") == nil)", "\(queue.listNote(for: "n5") != nil)"], ["\(PlayedLists.most)", "true", "true"])
+        return checks
+    }
+
     /// Autoplay with a playlist playing, the way out of one, and a song taken out of Continue Listening.
     @MainActor
     private static func playlistsAndAutoplay() -> [(name: String, found: String, wanted: String)] {
@@ -136,11 +255,6 @@ extension EngineCheck {
         queue.toggleAutoplay()
         expect("autoplay: held off by a Focus, the button stops the playlist, then lets go of the Focus, and the setting stays on",
                held + ["\(queue.playsOn)", "\(queue.autoplay)", "\(queue.heldByFocus)"], ["false", "true", "true", "true", "false"])
-
-        queue.opening("b")
-        let noted = [queue.listNote(for: "b") ?? "-", queue.listNote(for: "c") ?? "-", queue.listNote(for: "z") ?? "-"]
-        queue.leaveList()
-        expect("playlist: said of its own videos, with their places, until it's left", noted + [queue.listNote(for: "b") ?? "-", follows("b")], ["Mix · 2 of 3", "Mix · 3 of 3", "-", "-", "r"])
 
         func record(_ length: Int?, _ position: Double) -> WatchRecord {
             WatchRecord(videoId: "listencheck", title: "Song", author: nil, channelId: nil, lengthSeconds: length, position: position)
@@ -1736,6 +1850,7 @@ extension EngineCheck {
                        [sample.days.map(\.count), [Int(sample.seconds), Int(sample.secondsBefore)], sample.days.map { Int($0.seconds) }],
                        [[2, 0, 1, 0, 0, 0, 0], [2_700, 300], [1_800, 0, 900, 0, 0, 0, 0]])
                 for each in try await namesKindsAndZips(in: root) { expect(each.name, each.found, each.wanted) }
+                for each in await playedLists(in: root) { expect(each.name, each.found, each.wanted) }
                 expect("covers: every picture is in the app, once in the chooser",
                        [CoverArt.allCases.filter { $0.file == nil }.map(\.rawValue), CoverArt.groups.flatMap(\.art).map(\.rawValue).sorted()],
                        [[], CoverArt.allCases.map(\.rawValue).sorted()])
@@ -2464,6 +2579,12 @@ extension EngineCheck {
                 let partBack = partQueue.list?.videos.map(\.id).joined() ?? "-"
                 partQueue.followLibrary { _ in ("Later", [wholeList[0], wholeList[1]]) }
                 expect("part of a playlist: only what was chosen plays, less what's taken out", [partKept, partShuffled, partBack, partQueue.list?.videos.map(\.id).joined() ?? "-"], ["AC", "2", "AC", "A"])
+                // Home's big first video: how much goes beside it, at each width.
+                func beside(_ width: CGFloat, _ others: Int) -> String {
+                    LeadLayout.Beside(width: width, minimum: 230, spacing: 22, others: others).map { "\(Int($0.lead)) \($0.columns)x\($0.rows)" } ?? "-"
+                }
+                expect("home's big video: rows beside it that fill its height, or a plain grid", [beside(600, 20), beside(760, 20), beside(1045, 20), beside(1300, 20), beside(1300, 4), beside(1045, 2)],
+                       ["-", "369 1x3", "511 1x3", "506 2x3", "506 1x3", "-"])
                 // Watch Later's strip: it ends where the page does, with nothing in it too thin to see.
                 let strip = LaterStrip.widths([600, 300, 3, 2], room: 400, least: 24), crowded = LaterStrip.widths([1, 1, 1], room: 40, least: 24)
                 expect("strip: as wide as the page, none too thin, in proportion", [strip.map { "\(Int($0.rounded()))" }.joined(separator: " "), "\(Int(strip.reduce(0, +).rounded()))", "\(crowded.count { $0 >= 24 })"], ["235 117 24 24", "400", "3"])

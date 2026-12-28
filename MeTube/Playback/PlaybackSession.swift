@@ -2394,7 +2394,7 @@ final class PlaybackSession {
                 toggle("Carries on with the playlist"),
                 UIAction(title: "Leave Playlist", subtitle: list.name, image: UIImage(systemName: "text.badge.xmark")) { [weak self] _ in
                     self?.chose()
-                    PlayQueue.shared.leaveList()
+                    PlayQueue.shared.leaveList(playing: self?.videoId)
                     self?.refreshTVControls()
                     self?.autoplayChanged?()
                 },

@@ -338,7 +338,7 @@ struct FeedView: View {
             rows.append(.init(id: "started", title: "Continue Watching", content: .cards(started.map { record in
                 let left = record.lengthSeconds.map { "\(max(1, Int((Double($0) - record.position) / 60))) min left" }
                 let line = [left ?? "Continue Watching", PlayQueue.shared.listNote(for: record.videoId)].compactMap { $0 }.joined(separator: " · ")
-                return .init(video: record.summary, line: line, record: record)
+                return .init(video: record.asPlayed, line: line, record: record)
             })))
         }
         if videos.isEmpty {
@@ -709,9 +709,9 @@ struct ContinueListeningRow: View {
                 LazyHStack(alignment: .top, spacing: 14) {
                     ForEach(mixes, id: \.playlistId) { mix in MixTile(mix: mix, side: side) }
                     ForEach(records) { record in
-                        NavigationLink(value: Route.video(record.summary)) { cover(record) }
+                        NavigationLink(value: Route.video(record.asPlayed)) { cover(record) }
                             .buttonStyle(.plain)
-                            .videoMenu(record.summary) {
+                            .videoMenu(record.asPlayed) {
                                 ContinueMenuItems(record: record, isMusic: true)
                                 Divider()
                             }

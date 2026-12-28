@@ -43,6 +43,13 @@ struct HistoryEntry: Identifiable, Equatable, Sendable {
                      views: nil, published: nil, publishedDate: nil)
     }
 
+    /// To open it from where it's listed as played before (see `VideoSummary.asPlayed`).
+    var asPlayed: VideoSummary {
+        var video = summary
+        video.asPlayed = true
+        return video
+    }
+
     /// 0...1, or nil when the length is unknown.
     var progress: Double? {
         guard let length = lengthSeconds, length > 0 else { return nil }

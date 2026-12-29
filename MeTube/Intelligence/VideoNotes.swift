@@ -313,9 +313,9 @@ enum VideoNotes {
 
     /// What's been heard here and still waits to be read, for the other devices (at most a hundred,
     /// the same hundred on every device that has the same).
-    nonisolated static func waitingHeard() -> [String: VideoInside.Said] {
+    nonisolated static func waitingHeard(among ids: Set<String>) -> [String: VideoInside.Said] {
         store.withLock { known in
-            let waiting = (known.heard ?? [:]).filter { known.notes[$0.key]?.outline == nil }
+            let waiting = (known.heard ?? [:]).filter { ids.contains($0.key) && known.notes[$0.key]?.outline == nil }
             return Dictionary(uniqueKeysWithValues: waiting.sorted { $0.key < $1.key }.prefix(100).map { ($0.key, $0.value) })
         }
     }

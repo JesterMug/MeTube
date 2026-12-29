@@ -194,11 +194,13 @@ enum SiriLearning {
             if told.insert("liked").inserted { Task { _ = try? await IntentDonationManager.shared.donate(intent: PlayLikedIntent()) } }
             return
         }
-        guard !id.hasPrefix(SharedPlaylist.idPrefix), told.insert("playlist:\(id)").inserted else { return }
+        // (A mix or Downloads played as a list is none that can be asked for by name.)
+        guard !id.hasPrefix(SharedPlaylist.idPrefix), !MusicMix.isMix(id), !id.hasPrefix(PlayQueue.downloadsPrefix) else { return }
+        SiriRelevance.playing(playlist: PlaylistEntity(id: id, name: name, count: count))
+        guard told.insert("playlist:\(id)").inserted else { return }
         let intent = PlayPlaylistIntent()
         intent.playlist = PlaylistEntity(id: id, name: name, count: count)
         Task { _ = try? await IntentDonationManager.shared.donate(intent: intent) }
-        SiriRelevance.playing(playlist: PlaylistEntity(id: id, name: name, count: count))
     }
 
     /// The video most recently watched, taken up again.

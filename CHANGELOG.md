@@ -2,6 +2,15 @@
 
 What each version of KoTube brought, as told in the app's What's New. Fixes and smaller changes are in the commit history.
 
+## 0.46.11
+
+- **YouTube is asked for much less.** Opening a video takes fewer requests, and the lengths of many videos are asked for together. That gives YouTube fewer reasons to turn KoTube away.
+- **A smaller note on YouTube's player.** When a video plays in YouTube's own player, a small label says so. Press it to read why.
+- **Playlists keep going.** One carries on past a video that can't play, and after a video you queued yourself.
+- **Downloads recover.** One that was interrupted says so and lets the next one start, and KoTube tells you when there isn't enough storage.
+- **Links on Apple TV.** A link opened while a video plays now shows what it's for.
+- **Tidier everywhere.** Menus, counts, messages and large text are cleaned up on every device, with many smaller fixes.
+
 ## 0.46.10
 
 - **Every video remembers its playlist.** Home and History say which playlist you last played a video in, whatever you play next. Open it there and it plays in that playlist again. A video you last played by itself plays by itself.

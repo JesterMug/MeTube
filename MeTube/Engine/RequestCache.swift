@@ -54,6 +54,11 @@ final class RequestCache: Sendable {
         }
     }
 
+    /// Whether asking for this now would cost nothing: it's here, or on its way.
+    func has(_ key: String) -> Bool {
+        state.withLockUnchecked { $0.running[key] != nil || $0.kept[key].map { $0.until > .now } ?? false }
+    }
+
     /// A refused stream, say: asked for afresh next time.
     func forget(_ key: String) {
         state.withLockUnchecked { state in

@@ -102,7 +102,6 @@ final class WatchModel {
         return false
     }
 
-    /// The video to follow this one: the queue, then (with Autoplay) the first of Up Next.
     @ObservationIgnored private var announcedOpening = false
     /// Opened after a song playing as sound alone (see `AudioOnlyCarry`).
     @ObservationIgnored private var carriesAudioOnly = false
@@ -206,6 +205,7 @@ final class WatchModel {
         return PlayQueue.shared.upNext(for: summary.id, lineup: lineup)
     }
 
+    /// The video to follow this one: the queue, then (with Autoplay) the first of Up Next.
     var upNext: VideoSummary? {
         // Autoplay plays Up Next from the top, asked for only when nothing is queued and no playlist
         // is playing.
@@ -238,7 +238,7 @@ final class WatchModel {
     var author: String { known?.author ?? summary.author ?? "" }
     var channelId: String? { known?.channelId ?? summary.channelId }
     var stats: String {
-        [known?.viewCount.map { "\($0.formatted()) views" }, extras?.published].compactMap { $0 }.joined(separator: " · ")
+        [known?.viewCount.map { counted($0, "view") }, extras?.published].compactMap { $0 }.joined(separator: " · ")
     }
 
     /// Under the channel name: "16.9M subscribers · 3.1M views · Nov 19, 2026".
@@ -296,7 +296,9 @@ final class WatchModel {
         #endif
         playback = PlaybackSession(source: source, details: details, context: context, autoplay: autoplay && isWanted,
                                    audioOnly: carriesAudioOnly && failedRoutes.isEmpty && !details.isLive && isForListening)
+        PlaybackSession.followInPictureInPicture(playback)
         playback?.onStreamFailed = { [weak self] trouble in self?.streamFailed(trouble) }
+        playback?.onNeedsReload = { [weak self] in self?.wantsReload += 1 }
         playback?.onNearEnd = { [weak self] in if let next = self?.follows {
             NextVideo.shared.want(next.id)
             // What it is decides whether it's sound alone too.
@@ -357,9 +359,12 @@ final class WatchModel {
             if let other = NowPlaying.shared.model, other !== self, other.playback?.isPlaying == true { other.wasPlayingWhenHidden = !other.isVisible }
             PlaybackSession.current?.pause()
         }
+        PlaybackSession.followInPictureInPicture(nil)
+        // (Come to by itself as the sleep timer stopped what was playing: it waits, as in KoTube's player.)
+        let isHeld = SleepTimer.shared.holdsPlayback && PlaybackSession.comesInTurnNow(summary.id)
         let player = EmbeddedPlayback(videoId: summary.id, title: known?.title ?? summary.title, author: known?.author ?? summary.author,
                                       channelId: known?.channelId ?? summary.channelId, lengthSeconds: known?.lengthSeconds,
-                                      context: context, autoplay: autoplay && isWanted)
+                                      context: context, autoplay: autoplay && isWanted && !isHeld)
         player.onFailed = { [weak self] code in self?.embeddedFailed(code: code) }
         embedded?.close()
         embedded = player
@@ -462,12 +467,35 @@ final class WatchModel {
         self.problem = problem
         failedAt = .now
         UnavailableVideos.shared.note(problem, for: summary.id)
+        PlaybackSession.followInPictureInPicture(nil)
+        // (Its turn in the queue is over all the same, or it would come round again after every video.)
+        PlayQueue.shared.started(summary.id)
         #if !os(tvOS)
         silenceOthers()
         #endif
+        // One that will never play, come to as the next of several: what's after it follows, once this has been read.
+        if problem.isLasting, PlaybackSession.comesInTurnNow(summary.id), !SleepTimer.shared.holdsPlayback {
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(4))
+                guard let self, self.problem == problem, self.follows != nil else { return }
+                // (A list on repeat with nothing in it that plays would go round for good.)
+                Self.passes = Self.passes.filter { $0.timeIntervalSinceNow > -120 }
+                guard Self.passes.count < 8 else { return }
+                Self.passes.append(.now)
+                self.passedOver += 1
+                NowPlaying.shared.passedOver(self)
+            }
+        }
         // (The lock screen says so too, rather than showing the one before it still playing.)
         if NowPlaying.shared.model === self { NowPlaying.shared.refreshInfo() }
     }
+
+    /// Bumped when it can't play and what follows it should.
+    private(set) var passedOver = 0
+    /// When the last few were.
+    private static var passes: [Date] = []
+    /// Bumped when Play was pressed on a player that was stopped for another video: it's loaded again.
+    private(set) var wantsReload = 0
 
     @ObservationIgnored private var failedAt = Date.distantPast
     /// It couldn't play for want of a connection, a moment ago: worth starting by itself once there is one.
@@ -714,12 +742,13 @@ final class WatchModel {
             fail(PlaybackProblem(error, afterStreamFailure: !failedRoutes.isEmpty))
             #endif
         }
-        let loaded = await extrasTask
+        var loaded = await extrasTask
+        loaded?.fill(description: details?.description, tag: await VideoKinds.known(summary.id, channelId: channelId))
         radioPending = loaded?.category == "Music" && !isOffline
         extras = loaded
         if radioPending { radioPending = wantsRadio }
         // What YouTube says this is (a song, a podcast episode, its category), for the watch log.
-        if let extras { VideoKinds.remember(extras.kind, for: summary.id) }
+        if let extras { remember(extras) }
         ChannelAvatars.shared.learned(channelId, avatar: extras?.channelAvatar)
         #if !os(tvOS)
         // Offline: what was saved with the download. Online, the saved copy is kept up to date.
@@ -727,9 +756,7 @@ final class WatchModel {
         #endif
         if let extras {
             AudioOnlyCarry.shared.offers(extras.related, after: summary.id, songs: false)
-            if carriesAudioOnly, failedRoutes.isEmpty, details?.isLive == false, extras.category != nil, AudioOnlyCarry.shared.current == summary.id {
-                playback?.carryAudioOnly(isMusic: isForListening)
-            }
+            carryOnAsBefore()
             playback?.setInfo(description: extras.description)
             #if os(tvOS)
             Task { [id = summary.id] in if let votes = await ReturnYouTubeDislike.votes(for: id) { playback?.setVotes(votes) } }
@@ -741,9 +768,39 @@ final class WatchModel {
         if let channelId, let saved = context.subscription(for: channelId) { fallbackAvatar = saved.avatarURL }
         // Last, and on its own: nothing on the page waits for it.
         Task {
+            // (A song by its title and channel has its radio first. For anything else, what YouTube calls it may show
+            // it to be one after all.)
+            let isSongAlready = isMusic && !carriesAudioOnly
+            if !isSongAlready { await askCategory() }
             await loadRadio()
             await findOnAppleMusic()
+            if isSongAlready { await askCategory() }
         }
+    }
+
+    private func remember(_ extras: WatchExtras) {
+        VideoKinds.remember(extras.kind, for: summary.id)
+        if let details, let kind = extras.kind(of: details) { YouTubeEngine.shared.keep(kind, of: summary.id) }
+    }
+
+    /// What YouTube files the video under, asked when nothing else says, and only of one that's stayed with: at once
+    /// if it could be a song, else a little into it.
+    private func askCategory() async {
+        guard let details, !details.isLive, !isOffline, let extras, extras.category == nil, !extras.isPodcast else { return }
+        let words = Set((details.tags ?? []).flatMap { $0.lowercased().split(separator: " ") })
+        let maySing = (details.lengthSeconds ?? 0) < 12 * 60 && !words.isDisjoint(with: ["music", "song", "songs", "lyrics", "cover", "remix", "ost", "soundtrack", "karaoke"])
+        // (Whether it goes on as sound alone waits on this.)
+        if !maySing, !carriesAudioOnly { try? await Task.sleep(for: .seconds(20)) }
+        guard isVisible || NowPlaying.shared.model === self, let category = await YouTubeEngine.shared.category(of: summary.id) else { return }
+        self.extras?.category = category
+        if let extras = self.extras { remember(extras) }
+        carryOnAsBefore()
+    }
+
+    /// Come to from a song playing as sound alone: another song goes on as sound too, and anything else has its picture.
+    private func carryOnAsBefore() {
+        guard carriesAudioOnly, failedRoutes.isEmpty, details?.isLive == false, extras?.category != nil || isMusic, AudioOnlyCarry.shared.current == summary.id else { return }
+        playback?.carryAudioOnly(isMusic: isForListening)
     }
 
     /// The summary with the loaded title filled in (deep links and SharePlay joins start without one).
@@ -758,7 +815,7 @@ final class WatchModel {
 
 #if os(tvOS)
 
-/// A video's artwork behind the Apple TV player and detail page: the same picture, at the same size, as
+/// A video's artwork behind the Apple TV player: the same picture, at the same size, as
 /// its card, so it's already loaded and draws in the very first frame (never a black screen first).
 private struct TVArtwork: View {
     let videoId: String
@@ -787,10 +844,9 @@ private struct TVArtwork: View {
     }
 }
 
-/// tvOS (HIG: Playing video): start playback immediately in full screen; when the viewer exits,
-/// show a detail page for this video with an option to resume.
+/// tvOS (HIG: Playing video): playback starts at once, in full screen. The system's player has everything about the
+/// video in its own panels, and leaving it goes back to where the video was started from.
 struct WatchView: View {
-    @Environment(\.dynamicTypeSize) private var typeSize
     let summary: VideoSummary
 
     @Environment(\.modelContext) private var context
@@ -798,12 +854,7 @@ struct WatchView: View {
     @State private var model: WatchModel
     /// The player has drawn its first frame (see the artwork behind it).
     @State private var firstFrameShown = false
-    #if DEBUG
-    /// `--demo-detail` opens the detail page without the player (for checking the page itself).
-    @State private var showPlayer = !CommandLine.arguments.contains("--demo-detail")
-    #else
     @State private var showPlayer = true
-    #endif
 
     /// Bumped to load the same video again.
     @State private var reloads = 0
@@ -820,68 +871,11 @@ struct WatchView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 38) {
-                Spacer(minLength: 170)
-                VStack(alignment: .leading, spacing: 20) {
-                    Text(model.title).tvFont(74, weight: .bold, like: .title2, most: 1.3).tracking(-2).lineLimit(3).minimumScaleFactor(0.7)
-                        .frame(maxWidth: 1140, alignment: .leading)
-                        .accessibilityAddTraits(.isHeader)
-                    HStack(spacing: 18) {
-                        if !model.author.isEmpty { AvatarView(url: model.channelAvatar, name: model.author, size: 54) }
-                        Text([model.author, model.stats].filter { !$0.isEmpty }.joined(separator: " · ")).font(.body).foregroundStyle(.muted)
-                    }
-                }
-                // One row at TV sizes: Resume and Subscribe say what they do; the rest are round
-                // symbol buttons (their names are still read out).
-                TVButtonRow(spacing: 22) {
-                    Button { play(fromStart: false) } label: { Label(resumeTitle, systemImage: "play.fill") }
-                        .actionButtonStyle(prominent: .metubeRed)
-                    Group {
-                        Button { play(fromStart: true) } label: { Label("Play from Beginning", systemImage: "backward.end.fill") }
-                        WatchLaterButton(video: model.shareSummary)
-                        // (With how many like it, so not a round one.)
-                        LikeButton(video: model.shareSummary, style: .tv).buttonStyle(TVActionButtonStyle())
-                        SharePlayButton(video: model.shareSummary)
-                        TVTasteButtons(video: model.shareSummary)
-                    }
-                    .buttonStyle(TVActionButtonStyle(round: true))
-                    .tint(.white)
-                    if let channelId = model.channelId {
-                        SubscribeButton(channelId: channelId, name: model.author, avatarURL: model.channelAvatar, isPlain: true)
-                    }
-                }
-                .lineLimit(1)
-                if let description = model.extras?.description, !description.isEmpty {
-                    DescriptionText(text: RichText.tidied(description)).frame(maxWidth: 1200, alignment: .leading)
-                }
-                let related = model.upNextList
-                if !related.isEmpty {
-                    VStack(alignment: .leading, spacing: 20) {
-                        Text("Up Next").subsectionTitle()
-                        ScrollView(.horizontal) {
-                            LazyHStack(alignment: .top, spacing: 48) {
-                                ForEach(related) { VideoCard(video: $0).frame(width: typeSize.isAccessibilitySize ? 560 : 400) }
-                            }
-                            .padding(.vertical, 30)
-                        }
-                        .shelfScrolling()
-                    }
-                }
-                if model.details?.isLive != true {
-                    TVCommentsShelf(videoId: model.summary.id).id(model.summary.id)
-                }
-            }
-            .padding(.horizontal, Layout.pagePadding)
-            .padding(.bottom, 60)
-            // Hidden while the player covers the page: its comments showed through at the screen's edge.
-            .opacity(showPlayer ? 0 : 1)
-        }
+        // (Nothing here but the video's artwork: the player covers it, and leaving that leaves this.)
+        Color.clear
         .background {
             TVArtwork(videoId: model.summary.id)
                 .overlay { LinearGradient(stops: [.init(color: .black.opacity(0.1), location: 0.2), .init(color: .black.opacity(0.9), location: 1)], startPoint: .top, endPoint: .bottom) }
-                // Darker behind the words, so artwork with its own lettering never competes.
-                .overlay { LinearGradient(stops: [.init(color: .black.opacity(0.88), location: 0), .init(color: .black.opacity(0.7), location: 0.4), .init(color: .black.opacity(0.12), location: 0.9)], startPoint: .leading, endPoint: .trailing) }
                 .ignoresSafeArea()
         }
         // Leaving the player (Back, or the system closing it) leaves this page too: Back returns to where
@@ -894,9 +888,6 @@ struct WatchView: View {
             } else {
                 model.playback?.pause()
             }
-            #if DEBUG
-            if CommandLine.arguments.contains("--demo-detail") { return }
-            #endif
             withTransaction(Self.instant) { dismiss() }
         }) {
             ZStack {
@@ -943,6 +934,13 @@ struct WatchView: View {
             guard (count ?? 0) > 0, model.playback?.declinedUpNext != true, let next = model.follows else { return }
             playNext(next)
         }
+        // It can't play, and was the next of several: on to the one after it.
+        .onChange(of: model.passedOver) { _, count in if count > 0, let next = model.follows { playNext(next) } }
+        // Something else was asked for from outside the app (the Top Shelf, Siri).
+        .onChange(of: showPlayer, initial: true) { _, up in NowPlaying.shared.isPlayerUp = up }
+        .onChange(of: NowPlaying.shared.closeRequests) { withTransaction(Self.instant) { showPlayer = false } }
+        // The video showing is what "this" means to Siri.
+        .onScreenVideo(id: model.summary.id, title: model.title)
         // Back and Forward in the player's bar, for the video playing and as the lists change.
         .onChange(of: stepsKey, initial: true) { attachSteps() }
         // Presenting the player covers this page (which fires onDisappear): only leave for real.
@@ -1015,17 +1013,6 @@ struct WatchView: View {
         var transaction = Transaction()
         transaction.disablesAnimations = true
         return transaction
-    }
-
-    private var resumeTitle: String {
-        guard let playback = model.playback, playback.currentPosition > 5 else { return "Play" }
-        guard let length = playback.duration, length > playback.currentPosition else { return "Resume from \(formatDuration(Int(playback.currentPosition)))" }
-        return "Resume, \(max(1, Int((length - playback.currentPosition) / 60))) min left"
-    }
-
-    private func play(fromStart: Bool) {
-        if fromStart { model.playback?.restart() } else { model.playback?.resume() }
-        showPlayer = true
     }
 }
 
@@ -1154,11 +1141,7 @@ struct WatchView: View {
         }
         // The video showing is what "this" means to Siri while the page is up, and (iPhone, iPad and
         // Mac) what Handoff offers your other devices.
-        #if os(tvOS)
-        .onScreenVideo(id: summary.id, title: model.title)
-        #else
         .background { WatchingActivity(model: model) }
-        #endif
         // A time written in the description or a comment jumps there.
         .environment(\.seekInVideo, SeekInVideo(videoId: model.summary.id) { [model] seconds in model.seek(to: seconds) })
         #if os(iOS)
@@ -1225,6 +1208,12 @@ struct WatchView: View {
         .onChange(of: model.summary.id, initial: true) { _, id in playedHere.insert(id) }
         #endif
         #if os(iOS)
+        // Something else asked for from outside (a notification, a widget, Siri): out of full screen, or it opens behind it.
+        .onChange(of: DeepLinkRouter.shared.serial) {
+            guard phoneFullScreen else { return }
+            if case .video(let id, _, _)? = DeepLinkRouter.shared.latest, id == model.summary.id { return }
+            setPhoneFullScreen(false)
+        }
         // Told to the video layer, which can't be pulled closed while it's so (see RootView).
         .onChange(of: isLoadingVideo, initial: true) { _, loading in NowPlaying.shared.pageLoading = loading }
         .onDisappear { NowPlaying.shared.pageLoading = false }
@@ -1245,12 +1234,15 @@ struct WatchView: View {
         .onChange(of: NowPlaying.shared.changedOutsidePages) {
             guard counted, let playing = NowPlaying.shared.model, playing !== model else { return }
             showUpNext = false
-            #if !os(tvOS)
             model.embedded?.pause()
-            #endif
             withAnimation(.soft) { model = playing }
         }
         .onChange(of: model.playback?.isPlaying ?? model.embedded?.isPlaying) { _, playing in if playing == true { showUpNext = false } }
+        .onChange(of: model.passedOver) { _, count in
+            guard count > 0, counted, NowPlaying.shared.model !== model, let next = model.follows else { return }
+            play(next)
+        }
+        .onChange(of: model.wantsReload) { _, count in if count > 0, model.show() { reloads += 1 } }
         #if os(iOS)
         .fullScreenCover(isPresented: $phoneFullScreen) {
             GeometryReader { geo in
@@ -1421,12 +1413,7 @@ struct WatchView: View {
     /// Tries the video again in KoTube's own player: after it couldn't play, or when it's playing in
     /// YouTube's (Retry on that note, or ⌘R). Nothing for one already playing here.
     private func retryIfNotPlayingHere() {
-        #if os(tvOS)
-        let elsewhere = false
-        #else
-        let elsewhere = model.embedded != nil
-        #endif
-        guard model.problem != nil || elsewhere else { return }
+        guard model.problem != nil || model.embedded != nil else { return }
         model.prepareRetry()
         reloads += 1
     }
@@ -1434,6 +1421,8 @@ struct WatchView: View {
     /// Plays `video` on this same page (queue, autoplay, Play Now): no pile of pages. The video it
     /// replaces is where Back goes (unless this is Back or Forward itself, which keep their own lists).
     private func play(_ video: VideoSummary, stepping: Bool = false) {
+        // (The same one again, as a playlist of one on repeat has it: loaded afresh, not by its ID alone.)
+        if video.id == model.summary.id { reloads += 1 }
         if !stepping {
             NowPlaying.shared.played(from: model.shareSummary, to: video)
             model.carryUpNext(to: video)
@@ -1441,10 +1430,8 @@ struct WatchView: View {
         showUpNext = false
         model.retire()
         let next = WatchModel(summary: video)
-        #if !os(tvOS)
         // (Picked where one couldn't play: what that silenced carries on once this is left, if this can't either.)
         next.silenced = model.silenced
-        #endif
         withAnimation(.soft) { model = next }
     }
 
@@ -1658,13 +1645,11 @@ struct WatchView: View {
                     wideChannelRow
                 }
                 if isCompact { actions(fills: true) } else { QuietDescription(stats: model.stats, text: description).id(model.summary.id) }
-                #if !os(tvOS)
                 // Under the description: it arrives a moment after the page, and what's being read
                 // above it mustn't move.
                 if let song = model.appleMusicSong, appleMusic {
                     AppleMusicRow(song: song).transition(.opacity)
                 }
-                #endif
                 // (A live stream has a chat instead, and a private or removed video has none.)
                 if model.details?.isLive != true, !isGone {
                     if isCompact {
@@ -1681,54 +1666,17 @@ struct WatchView: View {
 
     private var description: String? { model.extras?.description ?? model.details?.description }
 
-    /// Says why this video is in YouTube's player rather than KoTube's, and what that leaves out.
-    /// Try Again asks YouTube afresh: often it was a passing refusal (the bot check), and the video
-    /// plays in KoTube's player; one only YouTube's player may show (made for children) comes back here.
+    /// That this video is in YouTube's player rather than KoTube's: a few words, with the rest in a pop-up.
     private var embeddedNotice: some View {
-        Label {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(model.isRefusedForNow
-                     ? "Playing in YouTube's player for now. YouTube has had a lot of requests from your connection, so it only plays videos in its own player. This usually passes by itself. Until then, skipping sponsors and choosing the quality aren't available."
-                     : "Playing in YouTube's player. YouTube only lets its own player show this video in full, so skipping sponsors and choosing the quality aren't available for it.")
-                    // (All of it, however short the window is.)
-                    .fixedSize(horizontal: false, vertical: true)
-                if SharePlayModel.shared.isWatching(model.summary.id) {
-                    Text("SharePlay can't keep this video in step. Press play at the same time as everyone else.")
-                        .foregroundStyle(.primary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Button { retryIfNotPlayingHere() } label: {
-                    Label("Try Again in KoTube's Player", systemImage: "arrow.clockwise")
-                        .font(.footnote.weight(.semibold))
-                }
-                .buttonStyle(.borderless)
-                .foregroundStyle(.accentWords)
-                #if os(macOS)
-                .help("Ask YouTube again for this video's streams (⌘R)")
-                #endif
-            }
-        } icon: {
-            Image(systemName: "info.circle.fill").foregroundStyle(.secondary)
-        }
-        .font(.footnote)
-        .foregroundStyle(.muted)
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .quietCard()
-        .transition(.opacity)
+        EmbeddedNotice(isRefusedForNow: model.isRefusedForNow, isShared: SharePlayModel.shared.isWatching(model.summary.id), onRetry: retryIfNotPlayingHere)
+            .transition(.opacity)
     }
 
     /// Nothing playing yet in either player, and nothing gone wrong: the video is still on its way.
     private var isLoadingVideo: Bool { model.playback == nil && model.embedded == nil && model.problem == nil }
 
     /// The video's details haven't arrived yet (and haven't failed).
-    private var isLoadingDetails: Bool {
-        #if os(tvOS)
-        model.details == nil && model.problem == nil
-        #else
-        model.details == nil && model.problem == nil && model.embedded == nil
-        #endif
-    }
+    private var isLoadingDetails: Bool { model.details == nil && model.problem == nil && model.embedded == nil }
 
     /// The channel row's shape while the page doesn't know the channel yet.
     private var channelPlaceholder: some View {
@@ -2147,6 +2095,70 @@ struct WatchView: View {
     }
 }
 
+/// "In YouTube's player", over the title. Pressed, it says why, what that leaves out, and has Try Again: often it was a
+/// passing refusal (the bot check), and the video plays in KoTube's player; one only YouTube's player may show (made
+/// for children) comes back to it.
+private struct EmbeddedNotice: View {
+    let isRefusedForNow: Bool
+    /// Watched with others in SharePlay, which YouTube's player can't be kept in step with.
+    let isShared: Bool
+    let onRetry: () -> Void
+    @State private var isOpen = false
+
+    var body: some View {
+        Button { isOpen = true } label: {
+            HStack(spacing: 5) {
+                Text(isShared ? "Not in step with SharePlay" : "In YouTube's player")
+                Image(systemName: isShared ? "exclamationmark.circle" : "info.circle").imageScale(.small)
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.muted)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(.fill.quaternary, in: .capsule)
+            .contentShape(Rectangle().inset(by: -10))
+        }
+        .buttonStyle(.bouncy)
+        .accessibilityHint("Says why, and lets you try KoTube's player again")
+        .popover(isPresented: $isOpen, arrowEdge: .top) {
+            details.presentationCompactAdaptation(.popover)
+        }
+    }
+
+    private var details: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Playing in YouTube's Player").font(.headline)
+                Group {
+                    Text(isRefusedForNow
+                         ? "YouTube has had a lot of requests from your connection, so for now it only plays videos in its own player. This usually passes by itself."
+                         : "YouTube only lets its own player show this video in full.")
+                    Text("You can't skip sponsors or choose the quality here.")
+                    if isShared { Text("SharePlay can't keep it in step. Press play at the same time as everyone else.") }
+                }
+                .font(.subheadline)
+                .foregroundStyle(.muted)
+                Button {
+                    isOpen = false
+                    onRetry()
+                } label: {
+                    Label("Try KoTube's Player", systemImage: "arrow.clockwise").font(.subheadline.weight(.semibold)).frame(minHeight: 44).contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.accentWords)
+                #if os(macOS)
+                .help("Ask YouTube again for this video's streams (⌘R)")
+                #endif
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(18)
+            .frame(width: 300, alignment: .leading)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(width: 300)
+    }
+}
+
 struct DescriptionBox: View {
     let stats: String
     let text: String?
@@ -2228,6 +2240,15 @@ struct UpNextArrangement {
     var move: (Int) -> Void
     /// Another Up Next video (its ID) dropped here takes this place.
     var drop: (String) -> Void
+}
+
+/// A playlist's row on iPhone, with how far its video has been watched. (It follows that by itself: a video playing moves
+/// on every half minute, and the page isn't drawn again for it.)
+struct WatchedRow: View {
+    let video: VideoSummary
+    var pictureWidth: CGFloat = 132
+
+    var body: some View { RelatedRow(video: video, pictureWidth: pictureWidth, progress: WatchProgress.shared.byVideo[video.id]) }
 }
 
 struct RelatedRow: View {

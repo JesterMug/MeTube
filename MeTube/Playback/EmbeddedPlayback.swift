@@ -105,6 +105,7 @@ final class EmbeddedPlayback {
                                               length: lengthSeconds, left: record.position, in: context)
         position = start
         time = start
+        speed = min(max(channelId.flatMap { context.channelSettings(for: $0)?.speed } ?? PlaybackPreferences.defaultSpeed, 0.25), 2)
         let messages = MessageProxy()
         webView = Self.makeWebView(messages: messages)
         messages.playback = self
@@ -132,6 +133,7 @@ final class EmbeddedPlayback {
             #if os(iOS)
             if !heard, playingWhenLeft, UIApplication.shared.applicationState == .background { carryOnInBackground() }
             #endif
+            if !heard { ready() }
             heard = true
             let state = message["state"] as? Int ?? -1
             let playing = state == 1
@@ -153,6 +155,7 @@ final class EmbeddedPlayback {
             let buffering = state == 3
             if buffering != isBuffering { isBuffering = buffering }
             if playing, hasEnded { hasEnded = false }
+            if playing { hasSettled = true }
             if playing != isPlaying {
                 #if DEBUG
                 NSLog("[embed] %@ at %.1f", playing ? "playing" : "stopped", position)
@@ -209,6 +212,29 @@ final class EmbeddedPlayback {
         }
     }
 
+    /// YouTube's player is there to be told things. What was asked of it before is asked now.
+    private func ready() {
+        if speed != 1 { run("player.setPlaybackRate(\(speed))") }
+        if pausedEarly { run("player.pauseVideo()") } else if autoplay { startForSure() }
+        pausedEarly = false
+    }
+
+    /// Asked to begin part way in, YouTube's player now and then stays there without starting: it's sent to the place
+    /// again, and told to play.
+    private func startForSure() {
+        Task { [weak self] in
+            for wait in [2.5, 4, 6] {
+                try? await Task.sleep(for: .seconds(wait))
+                guard let self, !self.isClosed, !self.hasSettled else { return }
+                self.run("if(player.getPlayerState()!==1){player.seekTo(\(self.position > 0 ? self.position : self.start),true);player.playVideo()}")
+            }
+        }
+    }
+    /// It has played, or been paused or moved since: nothing is done for it now.
+    @ObservationIgnored private var hasSettled = false
+    /// Paused before its player was there to hear it, which would have started all the same.
+    @ObservationIgnored private var pausedEarly = false
+
     /// A seek on its way: the time shown stays there until the player reports it.
     @ObservationIgnored private var seekTarget: Double?
 
@@ -226,6 +252,7 @@ final class EmbeddedPlayback {
         guard !isClosed else { return }
         // One video at a time, whichever player it's in.
         PlaybackSession.current?.pause()
+        pausedEarly = false
         if hasEnded {
             hasEnded = false
             time = 0
@@ -240,6 +267,11 @@ final class EmbeddedPlayback {
     /// The page was left or covered, or the pause button: stopped, and where it was saved.
     func pause() {
         run("player.pauseVideo()")
+        if !heard { pausedEarly = true }
+        hasSettled = true
+        #if os(iOS)
+        playingWhenLeft = false
+        #endif
         isPlaying = false
         StayAwake.shared.set(false, for: self)
         save(force: true)
@@ -269,22 +301,27 @@ final class EmbeddedPlayback {
         seek(to: time + delta)
     }
 
-    /// As last asked for (YouTube's player goes up to 2×).
+    /// The channel's own, or your usual one, as in KoTube's player. (YouTube's player goes up to 2×.)
     private(set) var speed = 1.0
 
     func setSpeed(_ speed: Double) {
         self.speed = min(max(speed, 0.25), 2)
         run("player.setPlaybackRate(\(self.speed))")
+        if let channelId { context.setSpeed(self.speed, forChannel: channelId) }
         onStateChange?()
     }
 
     @ObservationIgnored private var soundChanged = Date.distantPast
 
     func toggleMute() {
+        // (Turned all the way down is as silent as muted.)
+        if isSilent, volume < 0.02 { return setVolume(0.5) }
         soundChanged = .now
         isMuted.toggle()
         run(isMuted ? "player.mute()" : "player.unMute()")
     }
+
+    var isSilent: Bool { isMuted || volume < 0.02 }
 
     func setVolume(_ value: Float) {
         soundChanged = .now
@@ -394,13 +431,11 @@ final class EmbeddedPlayback {
         }
         lastSaved = position
         // History can be cleared (or iCloud can merge this record away) while it plays.
-        if record.isDeleted || record.modelContext == nil {
-            record = context.watchRecord(for: videoId) ?? {
-                let new = WatchRecord(videoId: videoId, title: title, author: author, channelId: channelId, lengthSeconds: lengthSeconds)
-                context.insert(new)
-                return new
-            }()
-        }
+        record = context.stillStored(record) ?? {
+            let new = WatchRecord(videoId: videoId, title: title, author: author, channelId: channelId, lengthSeconds: lengthSeconds)
+            context.insert(new)
+            return new
+        }()
         record.position = position
         record.lastWatched = .now
         watchTime.write(into: context, now: force)

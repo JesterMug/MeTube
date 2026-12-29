@@ -21,7 +21,7 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
         case noPlayableStreams, badIndex
         var errorDescription: String? {
             switch self {
-            case .noPlayableStreams: "No streams this Mac can play were found for this video."
+            case .noPlayableStreams: "No streams this device can play were found for this video."
             case .badIndex: "Could not read the stream's segment index."
             }
         }
@@ -263,6 +263,8 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
             return Data((lines.joined(separator: "\n") + "\n").utf8)
         }
         let master = Self.preferOriginalAudio(try await Self.manifest(at: manifestURL))
+        // (The pictures there are to go back to, for the quality menu.)
+        await tell(Self.qualityOptions(in: master))
         guard let audioOnly = Self.audioOnlyMaster(from: master, relativeTo: manifestURL) else { throw SourceError.noPlayableStreams }
         return Data(audioOnly.utf8)
     }
@@ -748,11 +750,6 @@ final class HLSSource: NSObject, AVAssetResourceLoaderDelegate {
         let playlist = Data((lines.joined(separator: "\n") + "\n").utf8)
         queue.sync { playlistCache[format.itag] = playlist }
         return playlist
-    }
-
-    /// The media playlist text for one format (used by `--engine-check`).
-    func debugMediaPlaylist(for format: StreamFormat) async throws -> String {
-        String(decoding: try await mediaPlaylist(for: format), as: UTF8.self)
     }
 
     // MARK: AVAssetResourceLoaderDelegate

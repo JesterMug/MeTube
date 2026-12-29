@@ -124,11 +124,12 @@ function mapShortsLockup(s) {
   };
 }
 
-function mapVideo(v) {
-  if (v?.type === 'LockupView') return mapLockup(v);
-  if (v?.type === 'ShortsLockupView') return includeShorts ? mapShortsLockup(v) : null;
+// `withShorts`: Shorts too (as chosen in Settings, unless told).
+function mapVideo(v, withShorts = includeShorts) {
+  if (v?.type === 'LockupView') return mapLockup(v, withShorts);
+  if (v?.type === 'ShortsLockupView') return withShorts ? mapShortsLockup(v) : null;
   const short = /Shorts|Reel/.test(v?.type || '') || isShortsEndpoint(v?.endpoint);
-  if (short && !includeShorts) return null;
+  if (short && !withShorts) return null;
   const id = v.video_id || v.id;
   if (!id) return null;
   return {
@@ -145,10 +146,10 @@ function mapVideo(v) {
 }
 
 // YouTube's newer "lockup" card, used for related videos and channel video tabs.
-function mapLockup(l) {
+function mapLockup(l, withShorts = includeShorts) {
   if (l.content_type && l.content_type !== 'VIDEO') return null;
   const short = isShortsEndpoint(l.renderer_context?.command_context?.on_tap);
-  if (short && !includeShorts) return null;
+  if (short && !withShorts) return null;
   const id = l.content_id;
   if (!id) return null;
   const rows = (l.metadata?.metadata?.metadata_rows || []).map((r) => (r.metadata_parts || []).map((p) => {
@@ -197,7 +198,7 @@ function mapLockup(l) {
   };
 }
 
-const videos = (list) => (list || []).map(mapVideo).filter(Boolean);
+const videos = (list, withShorts) => (list || []).map((v) => mapVideo(v, withShorts)).filter(Boolean);
 
 function mapFormat(f) {
   return {
@@ -497,6 +498,7 @@ async function video({ id, avoid = [], route: only, embeds = false }) {
     lengthSeconds: b.duration ?? null,
     viewCount: b.view_count ?? null,
     isLive: !!b.is_live,
+    tags: tagsOf(info),
     hlsManifestUrl: sd.hls_manifest_url ?? null,
     storyboard: storyboardOf(info),
     captions: (info.captions?.caption_tracks ?? []).filter((t) => t.base_url).map((t) => ({
@@ -509,11 +511,12 @@ async function video({ id, avoid = [], route: only, embeds = false }) {
   };
 }
 
-// Just the length (and view count), for feed cards and History (the RSS feed has no durations, and
-// History keeps no counts). One lightweight player request.
-async function duration({ id }) {
-  const info = await (await yt()).getBasicInfo(id, { client: 'IOS' });
-  return { seconds: info.basic_info?.duration ?? null, views: info.basic_info?.view_count ?? null };
+// Kept for later, but not for ever: each of these holds a whole page as YouTube sent it, and an app left open
+// for weeks asks for thousands. The oldest goes when there are more than `most`.
+function keepNewest(map, key, value, most) {
+  map.delete(key);
+  map.set(key, value);
+  if (map.size > most) map.delete(map.keys().next().value);
 }
 
 // Continuations (more results, more comments, more channel videos) are kept here between calls.
@@ -522,7 +525,7 @@ let nextToken = 1;
 function stash(feed) {
   if (!feed?.has_continuation) return null;
   const token = String(nextToken++);
-  continuations.set(token, feed);
+  keepNewest(continuations, token, feed, 60);
   return token;
 }
 async function more(token) {
@@ -540,6 +543,8 @@ function storyboardOf(info) {
   if (!boards.length) return null;
   const fit = boards.filter((b) => b.thumbnail_width >= 140 && b.thumbnail_width <= 360).sort((a, b) => a.thumbnail_width - b.thumbnail_width);
   const b = fit[0] || boards[boards.length - 1];
+  // (A sheet with no columns or rows can't be cut into frames.)
+  if (!(b.columns > 0 && b.rows > 0)) return null;
   return { url: b.template_url, width: b.thumbnail_width, height: b.thumbnail_height, count: b.thumbnail_count,
            columns: b.columns, rows: b.rows, interval: b.interval, sheets: b.storyboard_count };
 }
@@ -564,12 +569,25 @@ async function relatedTube() {
   }
 }
 
+// The watch page alone. `getInfo` asks for the video itself too, as the website does, and that is the question
+// YouTube answers with "confirm you're not a bot" first: it was asked beside the app's own for every video opened,
+// and again and again while YouTube was refusing. Nothing on the page needs it but the category (see `category`).
+async function pageOnly(tube, id) {
+  const lib = library();
+  const endpoint = new lib.YTNodes.NavigationEndpoint({ watchNextEndpoint: { videoId: id, racyCheckOk: true, contentCheckOk: true } });
+  return new lib.YT.VideoInfo([{ data: {} }, await endpoint.call(tube.actions)], tube.actions, '');
+}
+
+// The channel is a musician's own ("Topic" channels are YouTube's, for a musician's songs): its videos are music.
+const isMusician = (author) => !!author?.is_verified_artist || / - Topic$/.test(author?.name ?? '');
+
 async function watchExtras({ id }) {
-  const info = await (await relatedTube()).getInfo(id);
+  const info = await pageOnly(await relatedTube(), id);
   const owner = info.secondary_info?.owner;
+  const { tags, ...kind } = kindOf(info);  // (The page has no tags: they come with the video's details.)
   return {
-    // As written (full addresses), not as YouTube displays it (links cut down to a few words).
-    description: info.basic_info?.short_description || text(info.secondary_info?.description),
+    // (As YouTube displays it, with long links cut short: the app has it as written with the video's details.)
+    description: text(info.secondary_info?.description),
     published: text(info.primary_info?.published),
     relativeDate: text(info.primary_info?.relative_date),
     channelAvatar: thumb(owner?.author?.thumbnails),
@@ -577,8 +595,17 @@ async function watchExtras({ id }) {
     related: videos(info.watch_next_feed),
     chapters: chapters(info),
     song: songOf(info),
-    ...kindOf(info),
+    replayed: mostReplayed(info),
+    ...kind,
+    category: isMusician(owner?.author) ? 'Music' : null,
   };
+}
+
+// What YouTube files a video under, and its uploader's tags: only the website's own question has them. Asked for a
+// video whose kind isn't known yet, once.
+async function category({ id }) {
+  const info = await (await yt()).getBasicInfo(id);
+  return { category: info.basic_info?.category ?? null, tags: tagsOf(info) };
 }
 
 // The song YouTube names in a music video's description ("Song · Artist · Album"). Only when it
@@ -636,21 +663,29 @@ function kindOf(info) {
   };
   try { walk(info.page?.[1]?.engagement_panels, 0); } catch { /* the shelf is a bonus */ }
   // YouTube's own words for it: the uploader's tags, and the line above the title (a place, hashtags, a game).
-  const tags = (info.basic_info?.keywords ?? []).filter((k) => typeof k === 'string' && k.length <= 40).slice(0, 14);
   const above = text(info.primary_info?.super_title_link) || null;
-  return { category: info.basic_info?.category ?? null, isPodcast, tags: tags.length ? tags : null, above };
+  return { category: info.basic_info?.category ?? null, isPodcast, tags: tagsOf(info), above };
+}
+
+function tagsOf(info) {
+  const tags = (info.basic_info?.keywords ?? []).filter((k) => typeof k === 'string' && k.length <= 40).slice(0, 14);
+  return tags.length ? tags : null;
 }
 
 // Just that, for a video watched before the app asked (see VideoKinds in the app).
 // Also its length, which an import doesn't carry (Recap estimates imported time from it).
-async function videoKind({ id }) {
-  const info = await (await yt()).getInfo(id);
-  const owner = info.secondary_info?.owner?.author;
-  return { ...kindOf(info), isShort: isShortVideo(info), lengthSeconds: info.basic_info?.duration ?? null, title: info.basic_info?.title ?? null,
-           author: owner?.name ?? info.basic_info?.author ?? null, channelId: owner?.id ?? info.basic_info?.channel_id ?? null,
+// `web`: the website's own question about the video may be asked, the only one with its category and its length.
+// Refused, or not to be asked, what the page says of it is what there is.
+async function videoKind({ id, web = true }) {
+  const tube = await yt();
+  const [info, page] = await Promise.all([web ? tube.getBasicInfo(id).catch(() => null) : null, pageOnly(tube, id)]);
+  const owner = page.secondary_info?.owner?.author, basic = info?.basic_info;
+  return { ...kindOf(page), isWholeAnswer: basic?.duration != null, category: basic?.category ?? (isMusician(owner) ? 'Music' : null), tags: info ? tagsOf(info) : null,
+           isShort: info ? isShortVideo(info) : null, lengthSeconds: basic?.duration ?? null, title: basic?.title ?? text(page.primary_info?.title),
+           author: owner?.name ?? basic?.author ?? null, channelId: owner?.id ?? basic?.channel_id ?? null,
            channelAvatar: thumb(owner?.thumbnails),
-           description: (info.basic_info?.short_description || text(info.secondary_info?.description) || '').slice(0, 1200),
-           chapters: chapters(info).slice(0, 16).map((c) => c.title), song: songOf(info), replayed: mostReplayed(info) };
+           description: (basic?.short_description || text(page.secondary_info?.description) || '').slice(0, 1200),
+           chapters: chapters(page).slice(0, 16).map((c) => c.title), song: songOf(page), replayed: mostReplayed(page) };
 }
 
 // A Short: upright and three minutes or less (the app's ShortVideos has the same rule). Null when
@@ -740,7 +775,7 @@ const replySources = new Map();
 let nextReplyToken = 1;
 function stashReplies(source) {
   const token = `r${nextReplyToken++}`;
-  replySources.set(token, source);
+  keepNewest(replySources, token, source, 600);
   return token;
 }
 
@@ -836,7 +871,7 @@ async function channelTab({ id, tab, sort }) {
   let entry = channelCache.get(id);
   if (!entry || Date.now() - entry.at > 5 * 60 * 1000) {
     entry = { at: Date.now(), ch: await (await yt()).getChannel(id) };
-    channelCache.set(id, entry);
+    keepNewest(channelCache, id, entry, 8);
   }
   let list = tab === 'shorts' ? await entry.ch.getShorts() : await entry.ch.getVideos();
   if (sort && sort !== 'Latest' && (list.filters || []).includes(sort)) list = await list.applyFilter(sort);
@@ -847,7 +882,7 @@ async function channelTab({ id, tab, sort }) {
 
 // A YouTube playlist: its title, who made it, its description and its videos (up to `limit`: all of them, up to 2,000,
 // to import it; the first page or two to show it).
-async function playlist({ id, limit = 2000 }) {
+async function playlist({ id, limit = 2000, withShorts }) {
   let page = await (await yt()).getPlaylist(id);
   const title = text(page.info?.title) || 'Playlist';
   const author = page.info?.author?.name ?? null;
@@ -855,13 +890,54 @@ async function playlist({ id, limit = 2000 }) {
   const description = text(page.info?.description)?.trim() || null;
   const all = [];
   const seen = new Set();
+  let empty = 0;
   for (;;) {
-    for (const v of videos(page.videos)) if (!seen.has(v.id)) { seen.add(v.id); all.push(v); }
-    if (!page.has_continuation || all.length >= limit) break;
+    const before = all.length;
+    for (const v of videos(page.videos, withShorts)) if (!seen.has(v.id)) { seen.add(v.id); all.push(v); }
+    // (A page with nothing new on it twice over would be asked about for ever.)
+    empty = all.length === before ? empty + 1 : 0;
+    if (!page.has_continuation || all.length >= limit || empty > 1) break;
     page = await page.getContinuation();
   }
   const count = text(page.info?.total_items);
   return { title, author, videos: all, ...(count ? { videoCount: count } : {}), ...(description ? { description } : {}) };
+}
+
+// Up to fifty videos in one question: their lengths, titles, channels and views. YouTube makes a passing playlist of
+// any videos it's given, and says of each what it says of any playlist's. (Asked one by one, that was a question
+// apiece, of the kind YouTube refuses first.) `gone`: the ones it wouldn't have in a list, private or removed.
+async function several({ ids }) {
+  const found = [], gone = [];
+  let parts = [[...new Set(ids)].filter((id) => /^[\w-]{11}$/.test(id)).slice(0, 50)].filter((part) => part.length);
+  // One it won't have leaves the others without a list: then each half is asked for, down to the one. (So many
+  // times, and no more: what's left is asked for another day.)
+  for (let tries = 0; parts.length && tries < 14; tries++) {
+    const part = parts.shift();
+    const list = await passingList(part);
+    if (list) {
+      const asked = new Set(part);
+      found.push(...(await playlist({ id: list, limit: part.length + 1, withShorts: true })).videos.filter((v) => asked.has(v.id)));
+    } else if (part.length === 1) {
+      gone.push(part[0]);
+    } else {
+      const half = Math.ceil(part.length / 2);
+      parts = [part.slice(0, half), part.slice(half), ...parts];
+    }
+  }
+  return { videos: found, gone };
+}
+
+// The passing playlist's ID, from where YouTube sends a request for these videos (the page there isn't fetched).
+async function passingList(ids) {
+  // (One alone gets no list. With YouTube's first video beside it, which won't be going anywhere, it does.)
+  const together = ids.length === 1 ? [...ids, 'jNQXAC9IVRw'] : ids;
+  const response = await nativeFetch(`https://www.youtube.com/watch_videos?video_ids=${together.join(',')}`, {
+    method: 'HEAD', headers: { 'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15', cookie: 'SOCS=CAI' },
+  });
+  const place = response.headers.get('location');
+  // (Sent anywhere but to a video, a page to prove who you are say, it's a refusal, and tells nothing of these videos.)
+  if (!place || !/^(https?:\/\/(www\.|m\.)?youtube\.com)?\/watch\?/.test(place)) throw new Error(`Request for several videos failed with status code ${place ? 429 : response.status}`);
+  return /[?&]list=([\w-]+)/.exec(place)?.[1] ?? null;
 }
 
 async function channelVideos({ token }) {
@@ -886,7 +962,7 @@ async function findInInfo({ id, phrase, client }) {
   return { hits };
 }
 
-const engine = { configure, channelForHandle, channelTab, playlist, findInInfo, info, search, suggestions, video, duration, musicRadio, watchExtras, videoKind, captionTracks, comments, replies, channel, channelVideos };
+const engine = { configure, channelForHandle, channelTab, playlist, several, findInInfo, info, search, suggestions, video, musicRadio, watchExtras, category, videoKind, captionTracks, comments, replies, channel, channelVideos };
 globalThis.engine = engine;
 
 globalThis.__engineCall = (callId, fn, jsonArgs) => {

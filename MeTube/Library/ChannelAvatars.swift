@@ -33,10 +33,13 @@ final class ChannelAvatars {
     /// picture. One small request for each that's missing something.
     func fill(_ records: [WatchRecord], followed: [String: String], in context: ModelContext) async {
         for record in records.prefix(8) {
+            // (Taken out of History, here or on another device, while the one before was asked about.)
+            guard !Task.isCancelled else { return }
+            guard !record.isDeleted, record.modelContext != nil else { continue }
             let pictured = record.channelId.map { followed[$0] != nil || known[$0] != nil } ?? false
             let complete = record.author?.isEmpty == false && !record.title.isEmpty && record.lengthSeconds != nil && pictured
             guard !complete, asked.insert(record.videoId).inserted else { continue }
-            guard let found = try? await YouTubeEngine.shared.quietly({ try await $0.videoKind(record.videoId) }) else {
+            guard let found = try? await YouTubeEngine.shared.quietly(onScreen: true, { try await $0.videoKind(record.videoId) }) else {
                 // (Not answered for now: asked about again another time.)
                 if EngineRest.shared.isOn() || !Connection.isUp { asked.remove(record.videoId) }
                 continue

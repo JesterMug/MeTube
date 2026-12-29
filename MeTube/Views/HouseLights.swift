@@ -272,7 +272,9 @@ private struct Room: View {
         #if os(macOS)
         // Past the window's edges, as the page slides along when the sidebar opens and closes.
         .padding(.horizontal, -Self.beyond)
-        .padding(.vertical, -Self.beyondHeight)
+        .padding(.top, -Self.beyondHeight)
+        // (And down behind the mini player, whose room is taken off the page.)
+        .padding(.bottom, -Self.beyondHeight - 120)
         #elseif os(iOS)
         // Under the tab bar as well.
         .padding(.bottom, -200)

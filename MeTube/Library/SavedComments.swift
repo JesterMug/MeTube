@@ -17,11 +17,11 @@ struct SavedComments: Codable, Sendable {
     /// One page of comments and the replies to the first few with any: at most six requests, once, when
     /// a download finishes.
     static func fetch(_ videoId: String) async -> SavedComments? {
-        guard let page = try? await YouTubeEngine.shared.quietly({ try await $0.comments(videoId) }), page.turnedOff != true else { return nil }
+        guard let page = try? await YouTubeEngine.shared.quietly(onScreen: true, { try await $0.comments(videoId) }), page.turnedOff != true else { return nil }
         var replies: [String: [Comment]] = [:]
         for comment in page.comments.filter({ $0.repliesToken != nil }).prefix(threads) {
             guard !Task.isCancelled, let token = comment.repliesToken,
-                  let answer = try? await YouTubeEngine.shared.quietly({ try await $0.replies(continuation: token) }) else { continue }
+                  let answer = try? await YouTubeEngine.shared.quietly(onScreen: true, { try await $0.replies(continuation: token) }) else { continue }
             replies[comment.id] = answer.comments
         }
         return SavedComments(comments: page.comments, count: page.count, replies: replies, savedAt: .now)

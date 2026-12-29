@@ -27,6 +27,7 @@ struct EmbeddedControls: View {
     @State private var echo: (forward: Bool, id: UUID)?
     /// The languages are open: the controls stay for them.
     @State private var choosingCaptions = false
+    @State private var choosingSettings = false
     /// YouTube's own title, logo and links have gone from the picture.
     @State private var isClear = false
 
@@ -34,7 +35,7 @@ struct EmbeddedControls: View {
     @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
 
     /// (Always there for VoiceOver and Switch Control, which can't reach controls that have gone.)
-    private var showControls: Bool { visible || choosingCaptions || voiceOver || switchControl || !playback.isPlaying || dragTime != nil }
+    private var showControls: Bool { visible || choosingCaptions || choosingSettings || voiceOver || switchControl || !playback.isPlaying || dragTime != nil }
 
     var body: some View {
         ZStack {
@@ -83,6 +84,9 @@ struct EmbeddedControls: View {
         .animation(.easeOut(duration: 0.2), value: showControls)
         .onAppear { hideSoon() }
         .onChange(of: playback.isPlaying) { _, playing in if playing { hideSoon() } }
+        .sheet(isPresented: $choosingSettings, onDismiss: { revealControls() }) {
+            EmbeddedSettingsPanel(playback: playback, channelName: playback.author ?? "").panelSheet()
+        }
         // (In the small player there's nothing for its captions to stand clear of.)
         .onDisappear { hideTask?.cancel(); if !isFullScreen { playback.liftCaptions(false) } }
     }
@@ -117,6 +121,15 @@ struct EmbeddedControls: View {
                         }
                         Spacer(minLength: 8)
                         if !playback.captions.isEmpty { captionsButton }
+                        Button { choosingSettings = true } label: {
+                            Image(systemName: "gearshape.fill")
+                                .font(.system(size: 15, weight: .semibold))
+                                .frame(width: 40, height: 40)
+                                .contentShape(Rectangle().inset(by: -2))
+                        }
+                        .buttonStyle(.bouncy)
+                        .glassEffect(.overVideo.interactive(), in: .circle)
+                        .accessibilityLabel("Speed and Sleep Timer")
                         if playback.canPictureInPicture {
                             Button { playback.togglePictureInPicture(); revealControls() } label: {
                                 Image(systemName: playback.isInPictureInPicture ? "pip.exit" : "pip.enter")
@@ -399,8 +412,10 @@ struct EmbeddedMacControls: View {
                 button(playback.caption == nil ? "captions.bubble" : "captions.bubble.fill", "Captions") { playback.toggleCaptions() }
                     .foregroundStyle(playback.caption == nil ? Color.white : Color.metubeRed)
             }
-            button("slider.horizontal.3", "Speed and Captions") { choosingSettings.toggle() }
-                .popover(isPresented: $choosingSettings, arrowEdge: .bottom) { settings }
+            button("slider.horizontal.3", "Speed, Sleep Timer and Captions") { choosingSettings.toggle() }
+                .popover(isPresented: $choosingSettings, arrowEdge: .bottom) {
+                    EmbeddedSettingsPanel(playback: playback, channelName: channelName).frame(width: 320)
+                }
             if isFullScreen {
                 if playback.canPictureInPicture { button("pip.enter", "Picture in Picture") { playback.togglePictureInPicture() } }
                 button("arrow.down.right.and.arrow.up.left", "Exit Full Screen", action: onToggleFullScreen)
@@ -444,22 +459,6 @@ struct EmbeddedMacControls: View {
         }
         .buttonStyle(.pressable)
         .accessibilityAddTraits(isOn ? .isSelected : [])
-    }
-
-    private var settings: some View {
-        Form {
-            Picker("Speed", selection: Binding(get: { playback.speed }, set: { playback.setSpeed($0) })) {
-                ForEach(EmbeddedPlayback.speeds, id: \.self) { Text($0 == 1 ? "Normal" : "\($0.formatted())×").tag($0) }
-            }
-            if !playback.captions.isEmpty {
-                Picker("Captions", selection: Binding(get: { playback.caption }, set: { playback.showCaption($0) })) {
-                    Text("Off").tag(String?.none)
-                    ForEach(playback.captions) { Text($0.name).tag(Optional($0.id)) }
-                }
-            }
-        }
-        .padding(16)
-        .frame(width: 280)
     }
 
     private var sideSkips: some View {
@@ -644,22 +643,29 @@ struct EmbeddedScrubber: View {
     }
 }
 
-/// The mini player's picture for a video in YouTube's player: its web view while it's here, and
-/// the video's artwork while a page over it has it.
+/// The mini player's picture for a video in YouTube's player: its web view while it's here and playing, and
+/// the video's artwork while a page over it has it, or it's paused (YouTube puts its own title and buttons over a
+/// paused one, which are no use this small).
 struct EmbeddedTileVideo: View {
     let playback: EmbeddedPlayback
 
     var body: some View {
         ZStack {
             Color.black
-            RemoteImage(url: URL(string: thumbnailURL(for: playback.videoId)), maxPixels: 320, trimsBars: true) { Color.black }
-                .scaledToFill()
+            artwork
             // Just the picture: the tile's own taps and drags go to the tile.
             EmbeddedPlayerView(playback: playback, rank: .mini)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
+            if !playback.isPlaying, !playback.isBuffering { artwork.transition(.opacity) }
         }
+        .animation(.soft, value: playback.isPlaying)
         .clipped()
+    }
+
+    private var artwork: some View {
+        RemoteImage(url: URL(string: thumbnailURL(for: playback.videoId)), maxPixels: 320, trimsBars: true) { Color.black }
+            .scaledToFill()
     }
 }
 

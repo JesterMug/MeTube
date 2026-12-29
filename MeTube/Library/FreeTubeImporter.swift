@@ -17,11 +17,11 @@ enum FreeTubeImporter {
         var historyOnly = false
         var summary: String {
             if historyOnly {
-                return "Added \(historyAdded) history entries" + (historyUpdated > 0 ? " and updated \(historyUpdated) you'd watched since." : ".")
+                return "Added \(counted(historyAdded, "history entry", "history entries"))" + (historyUpdated > 0 ? " and updated \(historyUpdated) you'd watched since." : ".")
             }
-            var text = "Added \(subscriptionsAdded) subscriptions and \(historyAdded) history entries"
+            var text = "Added \(counted(subscriptionsAdded, "subscription")) and \(counted(historyAdded, "history entry", "history entries"))"
                 + (historyUpdated > 0 ? " (updated \(historyUpdated) existing)" : "")
-            text += ", plus \(playlistVideosAdded) videos in \(playlistsAdded) new playlists."
+            text += ", plus \(videoCount(playlistVideosAdded)) in \(counted(playlistsAdded, "new playlist"))."
             return text
         }
     }

@@ -58,7 +58,11 @@ final class EngineRest: Sendable {
     static let shared = EngineRest(defaults: .standard, key: "engine.rest")
     /// For channels' lists of videos, which YouTube goes on answering while it refuses videos. They rest only
     /// when one of them is refused.
-    static let lists = EngineRest(defaults: .standard, key: "engine.rest.lists")
+    static let lists = EngineRest(defaults: .standard, key: "engine.rest.lists", allowance: listAllowance)
+    /// For what's asked about a video beside the way it's played: the website's own question, which has its category, and
+    /// the iPhone app's, which has its captions. YouTube asks those two to prove they're no bot while it answers the
+    /// others, so being refused them says nothing of the rest.
+    static let asides = EngineRest(defaults: .standard, key: "engine.rest.asides")
     /// For the videos you open. On only when a video's own streams are what was refused (a search or a list refused says
     /// nothing about them), and over as soon as one plays.
     static let videos = EngineRest(defaults: .standard, key: "engine.rest.videos")
@@ -85,7 +89,9 @@ final class EngineRest: Sendable {
 
         func isOver(_ now: Date) -> Bool { now.timeIntervalSince(began) >= 3600 || now < began }
     }
-    static let hourlyAllowance = 60
+    static let hourlyAllowance = 80
+    /// The same for channels' lists (one has the lengths of a whole channel's cards).
+    static let listAllowance = 240
     /// How long that many questions take, at an hour's allowance an hour.
     static func minutes(toAsk questions: Int) -> Double { Double(questions) / Double(hourlyAllowance) * 60 }
 
@@ -95,8 +101,11 @@ final class EngineRest: Sendable {
     private let hour: OSAllocatedUnfairLock<Hour?>
     private nonisolated(unsafe) let defaults: UserDefaults
 
-    init(defaults: UserDefaults, key: String) {
+    private let allowance: Int
+
+    init(defaults: UserDefaults, key: String, allowance: Int = hourlyAllowance) {
         self.defaults = defaults
+        self.allowance = allowance
         self.key = key
         func kept(_ key: String) -> (Date, Double)? {
             guard let pair = defaults.array(forKey: key) as? [Double], pair.count == 2 else { return nil }
@@ -115,7 +124,7 @@ final class EngineRest: Sendable {
 
     /// Nothing is asked in the background: YouTube refused, or this hour's allowance is used up.
     func isOn(now: Date = .now) -> Bool {
-        isRefused(now: now) || hour.withLock { $0 }.map { !$0.isOver(now) && $0.asked >= Self.hourlyAllowance } ?? false
+        isRefused(now: now) || hour.withLock { $0 }.map { !$0.isOver(now) && $0.asked >= allowance } ?? false
     }
 
     /// YouTube refused a short while ago. (A clock put back doesn't leave it resting for days.)
@@ -123,15 +132,15 @@ final class EngineRest: Sendable {
         spell.withLock { $0 }.map { $0.until > now && $0.until.timeIntervalSince(now) <= Self.longest } ?? false
     }
 
-    /// One more question in the background, if there may be one.
-    func mayAsk(now: Date = .now) -> Bool {
+    /// One more question in the background, if there may be one. `requests`: how many it takes.
+    func mayAsk(_ requests: Int = 1, now: Date = .now) -> Bool {
         guard !isRefused(now: now) else { return false }
         let (hour, isLast) = hour.withLock { hour -> (Hour?, Bool) in
             var next = hour.flatMap { $0.isOver(now) ? nil : $0 } ?? Hour(began: now, asked: 0)
-            guard next.asked < Self.hourlyAllowance else { return (nil, false) }
-            next.asked += 1
+            guard next.asked < allowance else { return (nil, false) }
+            next.asked += requests
             hour = next
-            return (next, next.asked == Self.hourlyAllowance)
+            return (next, next.asked >= allowance)
         }
         guard let hour else { return false }
         defaults.set([hour.began.timeIntervalSince1970, Double(hour.asked)], forKey: hourKey)
@@ -168,5 +177,18 @@ final class EngineRest: Sendable {
         // (Only what it says of playing this video, near the top: the same words elsewhere mean nothing.)
         guard path.hasSuffix("/player"), let start = body.range(of: Data("playabilityStatus".utf8))?.lowerBound else { return false }
         return EngineTrouble.isRefusal(String(decoding: body[start..<min(start + 1500, body.endIndex)], as: UTF8.self))
+    }
+
+    /// Whether a request for a passing playlist was sent off somewhere that isn't a video: to prove it's no bot, say.
+    static func isTurnedAway(_ answer: HTTPURLResponse?, asked url: URL) -> Bool {
+        guard url.path() == "/watch_videos", let answer, (300..<400).contains(answer.statusCode) else { return false }
+        guard let place = answer.value(forHTTPHeaderField: "Location"), let target = URL(string: place, relativeTo: url)?.absoluteURL else { return false }
+        return target.path() != "/watch" || target.host()?.hasSuffix("youtube.com") != true
+    }
+
+    /// Whether a request about a video is one of `asides` (the others are how it's played).
+    static func isAside(path: String, request: Data?) -> Bool {
+        guard path.hasSuffix("/player"), let request else { return false }
+        return [#""clientName":"WEB""#, #""clientName":"iOS""#].contains { request.range(of: Data($0.utf8)) != nil }
     }
 }

@@ -287,7 +287,7 @@ final class GetToKnow {
                 pace.append(Date.now.timeIntervalSince(began) + 0.2)
                 if pace.count > 30 { pace.removeFirst() }
                 // (At the model's pace, or at the pace YouTube may be asked, about two questions a video.)
-                let left = max(pace.reduce(0, +) / Double(pace.count) * Double(videos.count - index) / 60, EngineRest.minutes(toAsk: 2 * (videos.count - index)))
+                let left = max(pace.reduce(0, +) / Double(pace.count) * Double(videos.count - index) / 60, EngineRest.minutes(toAsk: 3 * (videos.count - index)))
                 progress = Progress(done: index, total: videos.count, minutesLeft: pace.count >= 5 ? max(1, Int(left.rounded(.up))) : nil)
                 if index % 60 == 0 { await rebuild(profile) }
                 #if os(iOS)
@@ -508,10 +508,13 @@ final class GetToKnow {
 
     /// Everything learned about a profile goes, here and on its other devices.
     func erase(_ profile: String) async {
-        stop()
         erased += 1
-        // (A run under way finishes its last step first, so nothing it still held is written after.)
-        await task?.value
+        // (Another profile's reading goes on.)
+        if profile == Profiles.currentId {
+            stop()
+            // (A run under way finishes its last step first, so nothing it still held is written after.)
+            await task?.value
+        }
         TasteProfile.erase(profile)
         TasteSync.forgetMade(profile)
         let library = await LibraryMaintenance.background()

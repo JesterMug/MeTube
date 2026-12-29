@@ -3,7 +3,7 @@ import Observation
 
 /// View counts for videos in History, which keeps none (its records sync through iCloud without
 /// them). Learnt for free when a video's page loads; otherwise looked up as a History row comes to
-/// rest on screen, two at a time, with the same light request feed cards use for lengths. Kept on
+/// rest on screen, many at a time, in the same question as the lengths (see `VideoLookup`). Kept on
 /// this device, and asked again after a week (counts keep growing, but not by much in a week).
 @MainActor @Observable
 final class ViewCountStore {
@@ -21,9 +21,6 @@ final class ViewCountStore {
 
     @ObservationIgnored private var entries: [String: Entry] = [:]
     @ObservationIgnored private var saved: [String: Saved] = [:]
-    @ObservationIgnored private var queue: [String] = []
-    @ObservationIgnored private var inFlight: Set<String> = []
-    @ObservationIgnored private var running = 0
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private let file = URL.cachesDirectory.appending(path: "MeTube/view-counts.json")
     private static let freshFor: TimeInterval = 7 * 86_400
@@ -57,31 +54,11 @@ final class ViewCountStore {
     /// Looked up soon, unless known and fresh.
     func request(_ videoId: String) {
         if let known = saved[videoId], Date.now.timeIntervalSince(known.at) < Self.freshFor { return }
-        guard !inFlight.contains(videoId), !queue.contains(videoId) else { return }
-        queue.append(videoId)
-        pump()
+        VideoLookup.shared.want(videoId)
     }
 
     /// Rows that scrolled away before their turn don't need a lookup any more.
-    func cancel(_ videoId: String) {
-        queue.removeAll { $0 == videoId }
-    }
-
-    private func pump() {
-        while running < 2, !queue.isEmpty {
-            let id = queue.removeLast()  // the latest to come on screen first
-            inFlight.insert(id)
-            running += 1
-            Task {
-                let answer = try? await YouTubeEngine.shared.quietly({ try await $0.lengthAndViews(id) })
-                inFlight.remove(id)
-                running -= 1
-                if let views = answer?.views { learned(id, views: views) }
-                if let seconds = answer?.seconds, seconds > 0 { DurationStore.shared.learned(id, seconds: seconds) }
-                pump()
-            }
-        }
-    }
+    func cancel(_ videoId: String) { VideoLookup.shared.drop(videoId) }
 
     private func scheduleSave() {
         saveTask?.cancel()

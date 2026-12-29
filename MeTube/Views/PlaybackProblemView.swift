@@ -9,11 +9,26 @@ struct PlaybackProblemView: View {
     let retry: () -> Void
 
     var body: some View {
+        // (As much of it as the player's box has room for, at any text size: the way out of it comes before the picture.)
+        ViewThatFits(in: .vertical) {
+            words(withSymbol: true)
+            words(withSymbol: false)
+            ScrollView { words(withSymbol: false) }
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 32)
+        .frame(maxWidth: 520)
+        .accessibilityElement(children: .contain)
+    }
+
+    private func words(withSymbol: Bool) -> some View {
         VStack(spacing: 6) {
-            Image(systemName: problem.symbol)
-                .font(.title2.weight(.semibold))
-                .symbolRenderingMode(.hierarchical)
-                .accessibilityHidden(true)
+            if withSymbol {
+                Image(systemName: problem.symbol)
+                    .font(.title2.weight(.semibold))
+                    .symbolRenderingMode(.hierarchical)
+                    .accessibilityHidden(true)
+            }
             Text(problem.title)
                 .font(.headline)
             Text(problem.message)
@@ -34,10 +49,6 @@ struct PlaybackProblemView: View {
                 .padding(.top, 4)
             }
         }
-        .foregroundStyle(.white)
-        .padding(.horizontal, 32)
-        .frame(maxWidth: 520)
-        .accessibilityElement(children: .contain)
     }
 
     @ViewBuilder private var problemButtons: some View {

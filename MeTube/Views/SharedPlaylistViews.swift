@@ -14,6 +14,8 @@ enum ShareInvitations {
     static func accept(_ metadata: CKShare.Metadata) {
         guard joining != metadata.share.recordID else { return }
         joining = metadata.share.recordID
+        // (It can take a while: iCloud is asked for the playlist and all its videos.)
+        AppState.front?.announce("Joining the Playlist…", symbol: "person.2.fill")
         Task {
             defer { joining = nil }
             guard let id = await SharedPlaylists.shared.accept(metadata) else {
@@ -190,7 +192,10 @@ enum CloudSharing {
         dress(share, title: title, picture: picture)
         let provider = NSItemProvider()
         provider.registerCloudKitShare(share, container: SharedPlaylists.shared.cloudContainer)
-        guard let service = NSSharingService(named: .cloudSharing), service.canPerform(withItems: [provider]) else { return }
+        guard let service = NSSharingService(named: .cloudSharing), service.canPerform(withItems: [provider]) else {
+            AppState.front?.announce("Sharing Isn't Available", symbol: "exclamationmark.triangle.fill")
+            return
+        }
         service.delegate = delegate
         self.service = service
         service.perform(withItems: [provider])
@@ -215,6 +220,7 @@ struct SharedPlaylistView: View {
     private let store = SharedPlaylists.shared
     @State private var query = ""
     @State private var sharingFailed = false
+    @State private var isOpeningSharing = false
     @Environment(\.scenePhase) private var scenePhase
     @State private var renaming = false
     /// In front, not under another page.
@@ -357,7 +363,7 @@ struct SharedPlaylistView: View {
 
     private func heading(_ list: SharedPlaylist) -> some View {
         ListHeading(title: list.name, summary: "Shared playlist · \(summary(list))", about: list.about, isCentred: isCompact) {
-            CoverButton(videos: Array(list.videos.prefix(4)), image: list.cover, size: isCompact ? PlaylistView.phoneCover : 240, change: list.canEdit ? { pickingCover = true } : nil)
+            CoverButton(videos: Array(list.videos.prefix(4)), image: list.cover, size: isCompact ? PlaylistView.phoneCover : 240, name: list.name, change: list.canEdit ? { pickingCover = true } : nil)
         } line: {
             sharingLine(list).multilineTextAlignment(isCompact ? .center : .leading)
         } buttons: {
@@ -401,7 +407,7 @@ struct SharedPlaylistView: View {
         #if os(iOS)
         if sizeClass == .compact {
             LazyVStack(alignment: .leading, spacing: 14) {
-                ForEach(shown) { item in RelatedRow(video: item.summary, pictureWidth: 168) }
+                ForEach(shown) { item in WatchedRow(video: item.summary, pictureWidth: 168) }
             }
         } else {
             VideoGrid(videos: shown.map(\.summary))
@@ -413,13 +419,11 @@ struct SharedPlaylistView: View {
     #endif
 
     private func summary(_ list: SharedPlaylist) -> String {
-        let total = list.items.compactMap(\.lengthSeconds).totalLength
+        let lengths = list.items.compactMap(\.lengthSeconds)
         let count = videoCount(list.items.count)
-        guard total > 0 else { return count }
-        return count + " · " + Self.length(total)
+        guard lengths.totalLength > 0 else { return count }
+        return count + " · " + playlistLength(lengths.totalLength, more: lengths.count < list.items.count)
     }
-
-    static func length(_ seconds: Int) -> String { playlistLength(seconds, more: false) }
 
     #if !os(tvOS)
     @ToolbarContentBuilder private func toolbar(_ list: SharedPlaylist) -> some ToolbarContent {
@@ -447,6 +451,7 @@ struct SharedPlaylistView: View {
             } label: {
                 Label("More", systemImage: "ellipsis")
             }
+            .menuIndicator(.hidden)
             .confirmationDialog("Remove the cover image?", isPresented: $confirmingRemoveCover, titleVisibility: .visible) {
                 Button("Remove Cover Image", role: .destructive) { setCover(nil) }
             } message: {
@@ -481,8 +486,11 @@ struct SharedPlaylistView: View {
     }
 
     private func showSharing() {
-        guard let list else { return }
+        guard let list, !isOpeningSharing else { return }
+        isOpeningSharing = true
+        appState.announce("Opening Sharing…", symbol: "person.2.fill")
         Task {
+            defer { isOpeningSharing = false }
             do {
                 async let picture = SharingPicture.data(for: list)
                 #if DEBUG

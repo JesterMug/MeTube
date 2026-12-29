@@ -22,7 +22,7 @@ enum VideoInside {
     /// and those of what's being watched first.
     static func said(_ id: String, title: String, length: Int?, replayed: Double?) async -> Said? {
         if let heard = VideoNotes.heard(id) { return heard }
-        guard CaptionReading.mayRead(.catchingUp) else { return nil }
+        guard !EngineRest.asides.isRefused(), CaptionReading.mayRead(.catchingUp) else { return nil }
         guard let tracks = try? await YouTubeEngine.shared.quietly({ try await $0.captionTracks(id) }), let track = track(among: tracks, title: title),
               let data = try? await HLSSource.captionData(for: track), !Task.isCancelled else { return nil }
         let cues = HLSSource.cues(fromJSON3: data).map { (at: Double($0.start) / 1000, text: $0.text) }

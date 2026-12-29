@@ -263,10 +263,16 @@ struct BrowsePage: View {
                     if fromChannels.isEmpty && fromYouTube.isEmpty {
                         if youTubeFailed {
                             EmptyPage("Couldn't Load Videos", symbol: "wifi.exclamationmark", "Check your connection and try again.") {
-                                Button("Try Again") { Task { await load(force: true) } }.actionButtonStyle(prominent: .metubeRed)
+                                Button("Try Again") { again() }.actionButtonStyle(prominent: .metubeRed)
                             }
                         } else {
                             EmptyPage("Nothing New Yet", symbol: "sparkles", "Check back once your channels have posted something new.")
+                        }
+                    } else if youTubeFailed {
+                        // (Said rather than left out: there's more to this page than your own channels.)
+                        HStack(spacing: 12) {
+                            Label("Couldn't load more from YouTube.", systemImage: "wifi.exclamationmark").font(.callout).foregroundStyle(.muted)
+                            Button("Try Again") { again() }.actionButtonStyle()
                         }
                     }
                 } else {
@@ -301,6 +307,13 @@ struct BrowsePage: View {
         case .topic(let interest):
             interest.isWritten ? "Picked by what you watch, with Apple Intelligence" : "Picked by what you watch"
         }
+    }
+
+    /// Afresh, with the page saying so meanwhile.
+    private func again() {
+        fromChannels = nil
+        youTubeFailed = false
+        Task { await load(force: true) }
     }
 
     /// Both sections appear together, so the page never flashes "Nothing New" while YouTube answers.

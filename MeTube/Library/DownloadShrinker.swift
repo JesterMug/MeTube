@@ -42,8 +42,6 @@ final class DownloadShrinker {
         await task?.value
     }
 
-    var hasWork: Bool { Self.isEnabled && next != nil }
-
     private var next: DownloadManager.Item? {
         DownloadManager.shared.items.last { $0.state == .finished && !$0.isAudio && $0.shrinkTried != true && PlaybackSession.current?.videoId != $0.id }
     }

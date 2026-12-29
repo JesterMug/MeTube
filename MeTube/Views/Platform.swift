@@ -373,13 +373,6 @@ extension ShapeStyle where Self == AccentWords {
     }
 }
 
-extension View {
-    /// Play, first and solid, beside Shuffle and the rest, which are quiet.
-    func leadsPlayRow() -> some View {
-        buttonStyle(.borderedProminent).tint(.accentFill).foregroundStyle(.white)
-    }
-}
-
 extension ButtonRole {
     /// A destructive button in a list row: red, except on Apple TV, where red words go pale pink on the
     /// focused row's white plate. (The question that follows still asks in red.)
@@ -444,11 +437,7 @@ enum Layout {
     #endif
     /// The quiet cards words and controls sit on, and the pictures in a list's rows.
     static let cardRadius = Corner.card
-    #if os(tvOS)
     static let rowPictureRadius = Corner.picture
-    #else
-    static let rowPictureRadius = Corner.picture
-    #endif
     /// Comfortable reading width for descriptions and comments.
     static let readableWidth: CGFloat = 820
 
@@ -1536,10 +1525,6 @@ extension AnyTransition {
 }
 
 #if os(macOS)
-/// See `shelfScrolling()`. The row's scroll view is widened leftwards by its distance from the window's
-/// edge and its content moved back by as much, so nothing shifts: only what counts as on screen grows.
-/// Measured on the row's own place (outside the widening), so it settles at once and changes only when
-/// the window or the sidebar does.
 /// The row's own rectangle, with room above and below for cards that lift or grow when pointed at,
 /// and on the right as far as the gap between the watch page's columns.
 private struct TallerThanRow: Shape {
@@ -1548,6 +1533,10 @@ private struct TallerThanRow: Shape {
     }
 }
 
+/// See `shelfScrolling()`. The row's scroll view is widened leftwards by its distance from the window's
+/// edge and its content moved back by as much, so nothing shifts: only what counts as on screen grows.
+/// Measured on the row's own place (outside the widening), so it settles at once and changes only when
+/// the window or the sidebar does.
 private struct ShelfReach: ViewModifier {
     @State private var reach: CGFloat = 0
 

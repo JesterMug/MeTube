@@ -1015,7 +1015,7 @@ extension TasteProfile {
         let wide = record.areas.filter { $0.evidence >= 3 }.count
         if wide >= 6 { found.append(Insight(title: "\(wide) Fields", detail: record.areas.filter { $0.evidence >= 3 }.prefix(4).map { name($0.name) }.joined(separator: ", ") + " and more", symbol: "square.grid.2x2")) }
         if let rising = record.current.first {
-            found.append(Insight(title: "More \(Topic.display(rising.name)) Lately", detail: "\(rising.evidence) videos, most in the last two weeks", symbol: "arrow.up.right"))
+            found.append(Insight(title: "More \(Topic.display(rising.name)) Lately", detail: "\(rising.evidence) videos, more often in the last two weeks", symbol: "arrow.up.right"))
         }
         let fresh = record.topics.filter { now.timeIntervalSince($0.first) < 21 * 86_400 && $0.evidence >= 3 && $0.parent == nil }
         if let new = fresh.first, new.name != record.current.first?.name {
@@ -1026,7 +1026,7 @@ extension TasteProfile {
         }
         let kinds = record.habits.finishes.filter { $0.part == .kind && $0.videos >= 5 }
         if let most = kinds.max(by: { $0.share < $1.share }), let least = kinds.min(by: { $0.share < $1.share }), most.share - least.share >= 0.3 {
-            found.append(Insight(title: "You Finish \(kindName(most.name))", detail: "\(percent(most.share)) seen through; \(kindName(least.name).lowercased()) \(percent(least.share))", symbol: "checkmark.circle"))
+            found.append(Insight(title: "You Finish \(kindName(most.name))", detail: "\(percent(most.share)) seen through, and \(percent(least.share)) of \(kindName(least.name).lowercased())", symbol: "checkmark.circle"))
         }
         if let length = record.lengths.max(by: { $0.value < $1.value }), length.value >= 0.55 {
             let words = ["short": "Under 8 Minutes", "medium": "8 to 30 Minutes", "long": "Over 30 Minutes"][length.key] ?? length.key
@@ -1050,6 +1050,16 @@ extension TasteProfile {
     }
 
     /// "filmAndTV" as "Film & TV".
+    /// A name of the record's as it's read: a field, kind or language by its own name, one with capitals of its own (a
+    /// channel's, an artist's) as it is, and anything else as a topic.
+    static func shownName(_ name: String) -> String {
+        // ("filmAndTV", "musicLive": the record's own words.)
+        if name.first?.isLowercase == true, name.contains(where: \.isUppercase), !name.contains(" ") { return areaName(name) == name ? kindName(name) : areaName(name) }
+        // (Two letters: with three, "cat" would be Catalan.)
+        if name.count == 2, let language = Locale.current.localizedString(forLanguageCode: name) { return language }
+        return name.contains(where: \.isUppercase) ? name : Topic.display(name)
+    }
+
     static func areaName(_ area: String) -> String {
         switch area {
         case "boardGames": "Board Games"

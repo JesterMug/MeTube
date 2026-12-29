@@ -10,11 +10,11 @@ struct WelcomeLibraryStep: View {
     @Environment(\.modelContext) private var context
     @Environment(AppState.self) private var appState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var found = WelcomeLibraryCard.LibraryCount()
+    @State private var found = LibraryCount()
     @State private var appeared = false
     #if !os(tvOS)
     @State private var picking = false
-    @State private var pickingBackup = false
+    @State private var picksBackup = false
     #endif
     #if os(tvOS)
     @FocusState private var startFocused: Bool
@@ -39,7 +39,7 @@ struct WelcomeLibraryStep: View {
         .task {
             // Counted every second: a count is a quick question, and the numbers rise as iCloud delivers.
             while !Task.isCancelled {
-                let counted = WelcomeLibraryCard.count(in: context)
+                let counted = LibraryCount(in: context)
                 if counted != found {
                     if reduceMotion { found = counted } else { withAnimation(.soft) { found = counted } }
                 }
@@ -209,12 +209,11 @@ struct WelcomeLibraryStep: View {
             #if os(macOS)
             option("Import from FreeTube", detail: "Subscriptions, playlists and history from FreeTube on this Mac.",
                    symbol: "tray.and.arrow.down.fill", color: .purple) {
-                finish()
-                appState.importFromFreeTube(into: context)
+                if appState.importFromFreeTube(into: context) { finish() }
             }
             #endif
             option("Restore a KoTube Backup", detail: "A backup file made in Settings, on this device or another.",
-                   symbol: "clock.arrow.circlepath", color: .blue) { pickingBackup = true }
+                   symbol: "clock.arrow.circlepath", color: .blue) { pick(backup: true) }
         }
     }
 
@@ -243,12 +242,17 @@ struct WelcomeLibraryStep: View {
     }
 
     private func importTakeout() {
+        // (Nothing chosen: still here, to choose something else.)
         #if os(macOS)
-        finish()
-        appState.chooseTakeout(into: context)
+        if appState.chooseTakeout(into: context) { finish() }
         #else
-        picking = true
+        pick(backup: false)
         #endif
+    }
+
+    private func pick(backup: Bool) {
+        picksBackup = backup
+        picking = true
     }
 
     private var standardBody: some View {
@@ -308,16 +312,10 @@ struct WelcomeLibraryStep: View {
         #if os(macOS)
         .frame(width: 860, height: 640)
         #endif
-        #if os(iOS)
-        .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { result in
+        // (One for both: of two on the same view, only one opens.)
+        .fileImporter(isPresented: $picking, allowedContentTypes: [picksBackup ? .json : .folder]) { result in
             guard case .success(let url) = result else { return }
-            appState.importFromTakeout(at: url, into: context)
-            finish()
-        }
-        #endif
-        .fileImporter(isPresented: $pickingBackup, allowedContentTypes: [.json]) { result in
-            guard case .success(let url) = result else { return }
-            appState.restoreBackup(from: url)
+            if picksBackup { appState.restoreBackup(from: url) } else { appState.importFromTakeout(at: url, into: context) }
             finish()
         }
     }
@@ -360,8 +358,10 @@ struct WelcomeLibraryStep: View {
     #if os(tvOS)
     private let badgeSize: CGFloat = 220
     #elseif os(macOS)
-    private let badgeSize: CGFloat = 80, titleSize: CGFloat = 28, buttonHeight: CGFloat = 32
+    private let badgeSize: CGFloat = 80
+    @ScaledMetric(relativeTo: .title) private var titleSize: CGFloat = 28
     #else
-    private let badgeSize: CGFloat = 84, titleSize: CGFloat = 30, buttonHeight: CGFloat = 50
+    private let badgeSize: CGFloat = 84
+    @ScaledMetric(relativeTo: .title) private var titleSize: CGFloat = 30
     #endif
 }

@@ -135,7 +135,12 @@ struct DownloadMenuItems: View {
                     AppState.front?.announce("Download Deleted")
                 }
             } else {
-                Button("Cancel Download", systemImage: "xmark") { downloads.remove(video.id) }
+                if item.state == .paused {
+                    Button("Resume Download", systemImage: "arrow.down") { downloads.resume(video.id) }
+                } else if item.state == .failed {
+                    Button("Try Download Again", systemImage: "arrow.clockwise") { downloads.resume(video.id) }
+                }
+                Button(item.state == .failed ? "Remove Download" : "Cancel Download", systemImage: "xmark") { downloads.remove(video.id) }
             }
         } else {
             Menu("Download", systemImage: "arrow.down.circle") {
@@ -205,8 +210,6 @@ struct DownloadsView: View {
     private let downloads = DownloadManager.shared
     @State private var confirmDeleteAll = false
     @State private var query = ""
-    @ScaledMetric(relativeTo: .headline) private var textScale: CGFloat = 1
-    private var iconScale: CGFloat { min(max(1, textScale), 1.6) }
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private var pageItems: [DownloadManager.Item] {
@@ -247,12 +250,15 @@ struct DownloadsView: View {
                 } label: {
                     Label("Download Options", systemImage: "ellipsis")
                 }
+                .menuIndicator(.hidden)
                 // On the button that asked, not the page.
                 .confirmationDialog(kind == true ? "Delete all downloaded music?" : kind == false ? "Delete all downloaded videos?" : "Delete all downloads?",
                                     isPresented: $confirmDeleteAll, titleVisibility: .visible) {
                     // (Only what this page lists: Music leaves the videos alone, and the reverse.)
-                    Button("Delete \(formatBytes(pageItems.reduce(0) { $0 + $1.bytes }))", role: .destructive) {
+                    let bytes = pageItems.reduce(0) { $0 + $1.bytes }
+                    Button(bytes > 0 ? "Delete \(formatBytes(bytes))" : "Delete All", role: .destructive) {
                         withAnimation(.soft) { downloads.remove(all: pageItems.map(\.id)) }
+                        AppState.front?.announce("Downloads Deleted")
                     }
                 } message: {
                     Text("They're removed from this device only.")
@@ -358,8 +364,14 @@ struct DownloadsView: View {
             Button("Try Again", systemImage: "arrow.clockwise") { downloads.resume(item.id) }
         }
         if item.state != .finished {
-            Button("Cancel Download", systemImage: "trash", role: .destructive) { downloads.remove(item.id) }
+            Button(item.state == .failed ? "Remove Download" : "Cancel Download", systemImage: "trash", role: .destructive) { remove(item) }
         }
+    }
+
+    private func remove(_ item: DownloadManager.Item) {
+        let wasFinished = item.state == .finished
+        withAnimation(.soft) { downloads.remove(item.id) }
+        if wasFinished { AppState.front?.announce("Download Deleted") }
     }
 
     /// Videos, or Music (songs, and anything kept as sound alone): left out when it has none.
@@ -373,10 +385,11 @@ struct DownloadsView: View {
                         // (Clear, or a tapped row would stay grey behind the player: see History.)
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
-                        .swipeActions {
+                        // (Not with one long swipe: it's gone from here for good.)
+                        .swipeActions(allowsFullSwipe: false) {
                             Button(item.state == .finished ? "Delete" : "Cancel",
                                    systemImage: item.state == .finished ? "trash" : "xmark") {
-                                downloads.remove(item.id)
+                                remove(item)
                             }
                             .tint(.red)
                         }
@@ -386,18 +399,7 @@ struct DownloadsView: View {
                                     .tint(.blue)
                             }
                         }
-                        .contextMenu {
-                            if item.state == .downloading { Button("Pause", systemImage: "pause") { downloads.pause(item.id) } }
-                            if item.state == .paused {
-                                Button("Resume", systemImage: "arrow.down") { downloads.resume(item.id) }
-                            } else if item.state == .failed {
-                                Button("Try Again", systemImage: "arrow.clockwise") { downloads.resume(item.id) }
-                            }
-                            Button(item.state == .finished ? "Delete Download" : "Cancel Download",
-                                   systemImage: "trash", role: .destructive) {
-                                downloads.remove(item.id)
-                            }
-                        }
+                        .contextMenu { menu(item) }
                 }
             } header: {
                 if !title.isEmpty { Text(title) }
@@ -412,9 +414,10 @@ struct DownloadsView: View {
     private var summaryLine: String {
         let songs = pageItems.filter(\.isMusic).count, videos = pageItems.count - songs
         var parts: [String] = []
-        if videos > 0 { parts.append("\(videos) video\(videos == 1 ? "" : "s")") }
-        if songs > 0 { parts.append("\(songs) song\(songs == 1 ? "" : "s")") }
-        parts.append(formatBytes(kind == nil ? downloads.totalBytes : pageItems.reduce(0) { $0 + $1.bytes }))
+        if videos > 0 { parts.append(videoCount(videos)) }
+        if songs > 0 { parts.append(songs == 1 ? "1 song" : "\(songs.formatted()) songs") }
+        let bytes = kind == nil ? downloads.totalBytes : pageItems.reduce(0) { $0 + $1.bytes }
+        if bytes > 0 { parts.append(formatBytes(bytes)) }
         if kind == nil, downloads.savedBytes > 0 { parts.append("\(formatBytes(downloads.savedBytes)) saved") }
         return parts.joined(separator: " · ")
     }

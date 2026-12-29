@@ -433,12 +433,12 @@ enum LibraryStore {
     /// A group without its marker (made, or last changed, before its channels had records of their own,
     /// or restored from a backup): its list becomes records. Once only; true when something was added.
     @discardableResult
-    static func moveMembers(of group: ChannelGroup, in context: ModelContext) -> Bool {
+    static func moveMembers(of group: ChannelGroup, listing list: Set<String>? = nil, in context: ModelContext) -> Bool {
         let records = context.memberRecords(of: group)
         guard !records.contains(where: \.isMarker) else { return false }
         context.insert(GroupMember(groupId: group.groupId, channelId: "", profileId: group.profileId))
         let present = Set(records.map(\.channelId))
-        for id in Set(group.channelIds).subtracting(present) where !id.isEmpty {
+        for id in (list ?? Set(group.channelIds)).subtracting(present) where !id.isEmpty {
             context.insert(GroupMember(groupId: group.groupId, channelId: id, profileId: group.profileId))
         }
         return true
@@ -497,7 +497,9 @@ enum LibraryStore {
         // Groups made or changed by a version from before their channels had records of their own: moved
         // into records first (a channel in either copy stays).
         if let groups = try? context.fetch(FetchDescriptor<ChannelGroup>()) {
-            for group in groups where moveMembers(of: group, in: context) { changed = true }
+            for copies in Dictionary(grouping: groups, by: { $0.profileId + "/" + $0.groupId }).values {
+                if moveMembers(of: copies[0], listing: Set(copies.flatMap(\.channelIds)), in: context) { changed = true }
+            }
         }
         fold(ChannelGroup.self, reading: [\.copyId, \.groupId], key: \.groupId)
         // A channel put in a group on two devices: one record of it.
@@ -670,6 +672,16 @@ extension ModelContext {
         return try? fetch(descriptor).first
     }
 
+    /// The History entry held by a player, as the library has it now: the one to write to, or nil once it's gone. An
+    /// entry deleted in one go with all the others (Clear History), or on another queue (copies merged), goes on saying
+    /// it's there, and what was written to it went nowhere.
+    func stillStored(_ record: WatchRecord) -> WatchRecord? {
+        guard !record.isDeleted, record.modelContext != nil else { return watchRecord(for: record.videoId) }
+        // (Another profile's, from before a change of profile: left as it is.)
+        guard record.profileId == Profiles.currentId else { return record }
+        return watchRecord(for: record.videoId)
+    }
+
     /// YouTube called it music, by a viewing in the log.
     func isLoggedAsMusic(_ videoId: String) -> Bool {
         let music: String? = WatchKind.music
@@ -779,5 +791,5 @@ func counted(_ count: Int, _ singular: String, _ plural: String? = nil) -> Strin
 
 /// "3.1M views", "289K views".
 func compactViews(_ count: Int) -> String {
-    "\(count.formatted(.number.notation(.compactName))) views"
+    "\(count.formatted(.number.notation(.compactName))) \(count == 1 ? "view" : "views")"
 }

@@ -126,8 +126,6 @@ private struct InterruptedDrag: ViewModifier {
     }
 }
 
-/// A small live view of the player: a second layer on the same AVPlayer, with its own Picture in
-/// Picture, so going home with a video minimised carries on in PiP, and expanding PiP comes back.
 /// The thin red line of how far the video has got, on its own so the player's four ticks a second
 /// redraw just the line, not the mini player around it.
 struct PlaybackLine: View {
@@ -179,6 +177,8 @@ struct MiniLoading: View {
     }
 }
 
+/// A small live view of the player: a second layer on the same AVPlayer, with its own Picture in
+/// Picture, so going home with a video minimised carries on in PiP, and expanding PiP comes back.
 struct MiniVideo: View {
     let session: PlaybackSession
     @State private var slot = PictureSlot(.mini)

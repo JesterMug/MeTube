@@ -308,6 +308,7 @@ private struct ScrollingVideoRows<Follow: Equatable, Rows: View>: View {
 /// The playlist being played, on the watch page: its name, where you are in it, shuffle and repeat, a way
 /// out of it, and its videos (the one playing marked), each a tap away.
 struct PlayingListSection: View {
+    @ScaledMetric(relativeTo: .headline) private var headingScale: CGFloat = 1
     let current: String
     let onPlay: (VideoSummary) -> Void
     @Environment(\.modelContext) private var context
@@ -320,7 +321,7 @@ struct PlayingListSection: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 6) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Label(list.name, systemImage: "list.and.film").font(.system(size: 17, weight: .semibold)).lineLimit(1)
+                        Label(list.name, systemImage: "list.and.film").font(.system(size: 17 * headingScale, weight: .semibold)).lineLimit(1)
                         Text(position.map { "\($0.index + 1) of \($0.count)" } ?? videoCount(list.videos.count))
                             .font(.callout.monospacedDigit()).foregroundStyle(.muted)
                     }
@@ -361,14 +362,7 @@ struct PlayingListSection: View {
                                 .font(.caption.monospacedDigit().weight(.semibold))
                                 .lineLimit(1).minimumScaleFactor(0.5)
                                 .frame(width: 22)
-                                VideoThumbnail(video: video, cornerRadius: Corner.picture, showsDuration: false, maxPixels: 320).frame(width: 96)
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(video.displayTitle).font(.system(size: 13.5, weight: .semibold)).lineLimit(3)
-                                    if let author = video.author {
-                                        Text(author).font(.system(size: 12)).foregroundStyle(.muted).lineLimit(2)
-                                    }
-                                }
-                                Spacer(minLength: 0)
+                                ListedVideo(video: video)
                             }
                             .padding(.vertical, 4)
                             .padding(.horizontal, 6)
@@ -414,8 +408,25 @@ struct PlayingListSection: View {
     }
 }
 
+/// A video in the playlist playing, or in the queue: its picture, title and channel.
+private struct ListedVideo: View {
+    let video: VideoSummary
+    /// (The words follow the text size.)
+    @ScaledMetric(relativeTo: .subheadline) private var scale: CGFloat = 1
+
+    var body: some View {
+        VideoThumbnail(video: video, cornerRadius: Corner.picture, showsDuration: false, maxPixels: 320).frame(width: 96)
+        VStack(alignment: .leading, spacing: 3) {
+            Text(video.displayTitle).font(.system(size: 13.5 * scale, weight: .semibold)).lineLimit(3)
+            if let author = video.author { Text(author).font(.system(size: 12 * scale)).foregroundStyle(.muted).lineLimit(2) }
+        }
+        Spacer(minLength: 0)
+    }
+}
+
 /// The queue above Up Next on the watch page: reorderable, removable, with Clear.
 struct QueueSection: View {
+    @ScaledMetric(relativeTo: .headline) private var headingScale: CGFloat = 1
     let onPlay: (VideoSummary) -> Void
     private let queue = PlayQueue.shared
 
@@ -423,7 +434,7 @@ struct QueueSection: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Label("Queue", systemImage: "list.bullet.rectangle.portrait")
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.system(size: 17 * headingScale, weight: .semibold))
                 Text("\(queue.items.count)").font(.callout.monospacedDigit()).foregroundStyle(.muted)
                 Spacer()
                 Button("Clear") { withAnimation(.soft) { queue.clear() } }
@@ -439,14 +450,7 @@ struct QueueSection: View {
                             .foregroundStyle(.muted).frame(width: 22)
                         Button { onPlay(video) } label: {
                             HStack(spacing: 12) {
-                                VideoThumbnail(video: video, cornerRadius: Corner.picture, showsDuration: false, maxPixels: 320).frame(width: 96)
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(video.displayTitle).font(.system(size: 13.5, weight: .semibold)).lineLimit(3)
-                                    if let author = video.author {
-                                        Text(author).font(.system(size: 12)).foregroundStyle(.muted).lineLimit(2)
-                                    }
-                                }
-                                Spacer(minLength: 0)
+                                ListedVideo(video: video)
                             }
                             .contentShape(Rectangle())
                         }

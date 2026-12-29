@@ -15,8 +15,8 @@ struct WelcomeView: View {
     /// When What's New opened (or was last asked to be read), and whether it's being asked now.
     @State private var openedAt = Date.now
     @State private var tooFast = false
-    /// What iCloud has brought back so far, on a new device (see `WelcomeLibraryCard`).
-    @State private var found = WelcomeLibraryCard.LibraryCount()
+    /// What iCloud has brought back so far, on a new device (see `LibraryCount`).
+    @State private var found = LibraryCount()
     /// The welcome's second step: your library (see `WelcomeLibraryStep`).
     @State private var onLibrary = false
     #if os(tvOS)
@@ -474,7 +474,7 @@ struct WelcomeView: View {
             // On a first launch: "Welcome Back" once iCloud has brought something back.
             guard kind == .welcome else { return }
             while !Task.isCancelled, !onLibrary {
-                let counted = WelcomeLibraryCard.count(in: context)
+                let counted = LibraryCount(in: context)
                 if counted != found { found = counted }
                 try? await Task.sleep(for: .seconds(1))
             }
@@ -680,16 +680,18 @@ struct WelcomeView: View {
         dismiss()
     }
 
-
     #if os(tvOS)
     private let iconSize: CGFloat = 180, titleSize: CGFloat = 64, symbolSize: CGFloat = 44
-    private let rowSpacing: CGFloat = 36, topPadding: CGFloat = 60, buttonHeight: CGFloat = 70
+    private let rowSpacing: CGFloat = 36, topPadding: CGFloat = 60
     #elseif os(macOS)
-    private let iconSize: CGFloat = 88, titleSize: CGFloat = 30, symbolSize: CGFloat = 26
-    private let rowSpacing: CGFloat = 22, topPadding: CGFloat = 40, buttonHeight: CGFloat = 32
+    /// (With the text size: the lines under it grow too.)
+    @ScaledMetric(relativeTo: .title) private var titleSize: CGFloat = 30
+    private let iconSize: CGFloat = 88, symbolSize: CGFloat = 26
+    private let rowSpacing: CGFloat = 22, topPadding: CGFloat = 40
     #else
-    private let iconSize: CGFloat = 84, titleSize: CGFloat = 32, symbolSize: CGFloat = 26
-    private let rowSpacing: CGFloat = 22, topPadding: CGFloat = 40, buttonHeight: CGFloat = 50
+    @ScaledMetric(relativeTo: .title) private var titleSize: CGFloat = 32
+    private let iconSize: CGFloat = 84, symbolSize: CGFloat = 26
+    private let rowSpacing: CGFloat = 22, topPadding: CGFloat = 40
     #endif
 }
 
@@ -819,7 +821,7 @@ private struct FirstLaunchWelcome: ViewModifier {
     @Query private var profiles: [Profile]
     @State private var showing: WelcomeView.Kind?
     /// Setting up the profile: after the welcome on a first launch, and once for anyone whose profile
-    /// nobody has set up on any device. It can't be skipped.
+    /// nobody has set up on any device.
     @State private var settingUp: ProfileEditor.Target?
 
     func body(content: Content) -> some View {
@@ -903,6 +905,8 @@ private struct FirstLaunchWelcome: ViewModifier {
             await CloudSync.shared.waitUntilQuiet(idle: empty ? 90 : 15)
             // Two devices each make the main profile: fold the copies together before deciding.
             await LibraryMaintenance.background().mergeDuplicates()
+            // (Not over a video: it can wait until that's been watched.)
+            while NowPlaying.shared.visiblePages > 0 || PlaybackSession.anythingPlaying { try? await Task.sleep(for: .seconds(5)) }
             guard Profiles.needsSetUp(currentProfile()), showing == nil, settingUp == nil else { return }
             Profiles.editingSetup = false
             settingUp = .setup(currentProfile())

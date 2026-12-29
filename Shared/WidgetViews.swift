@@ -212,6 +212,8 @@ struct ShelfWidgetBody: View {
                     Artwork(video: video, image: content.thumbnails[video.id], radius: 12, fillsHeight: true)
                         .frame(width: 150)
                 }
+                // (The title beside it opens the same video, and says which it is.)
+                .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(spacing: 4) {
                         ListBadge(list: content.list, onArtwork: false)

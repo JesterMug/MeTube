@@ -13,10 +13,6 @@ enum VideoLicense: Equatable, Sendable {
     /// The video's page couldn't be read (offline, or YouTube changed it).
     case unknown
 
-    var allowsDownload: Bool { if case .creativeCommons = self { true } else { false } }
-
-    static let helpURL = URL(string: "https://support.google.com/youtube/answer/2797468")!
-
     @MainActor private static var cache: [String: VideoLicense] = [:]
 
     @MainActor static func cached(_ id: String) -> VideoLicense? { cache[id] }
@@ -189,7 +185,9 @@ final class DownloadManager: NSObject {
             Task { @MainActor in
                 guard let self else { return }
                 for case let task as AVAssetDownloadTask in tasks.all {
-                    guard let id = task.taskDescription, self.index(id) != nil else { task.cancel(); continue }
+                    guard let id = task.taskDescription, let item = self.item(id) else { task.cancel(); continue }
+                    // (Over already, and only its ending still to be told, or told just now: not one to wait for.)
+                    guard item.state != .finished, task.state == .running || task.state == .suspended else { continue }
                     self.tasks[id] = task
                     self.update(id) { $0.state = task.state == .suspended ? .paused : .downloading }
                 }
@@ -270,7 +268,11 @@ final class DownloadManager: NSObject {
             var licenseLabel: String?
             if case .creativeCommons(let label) = await VideoLicense.fetch(video.id) { licenseLabel = label }
             guard let master = details.hlsManifestUrl.flatMap(URL.init(string:)) else { throw DownloadError.noStream }
-            let extras = await extrasTask
+            var filled = await extrasTask
+            filled?.fill(description: details.description, tag: await VideoKinds.known(video.id, channelId: details.channelId))
+            // (Whether it's a song decides where it's listed.)
+            if filled != nil, filled?.category == nil, filled?.isPodcast == false { filled?.category = await YouTubeEngine.shared.category(of: video.id) }
+            let extras = filled
             guard isCurrent else { return }  // cancelled or paused while preparing
 
             let configuration: AVAssetDownloadConfiguration
@@ -357,7 +359,11 @@ final class DownloadManager: NSObject {
     func refreshed(_ extras: WatchExtras, for id: String) {
         guard let saved = item(id)?.extras, item(id)?.state == .finished,
               saved.description != extras.description || saved.chapters != extras.chapters else { return }
-        update(id) { $0.extras = extras }
+        update(id) {
+            $0.extras = extras
+            // (Asked for on its own, so what was loaded now needn't have it.)
+            if extras.category == nil { $0.extras?.category = saved.category }
+        }
     }
 
     /// Cancels a download in progress, or deletes a finished one (and its files).
@@ -505,8 +511,18 @@ final class DownloadManager: NSObject {
 
     // MARK: Storage
 
+    /// No room left on the device. (It comes as it is, or wrapped in the download's own error.)
+    nonisolated static func isOutOfSpace(_ error: Error) -> Bool {
+        let error = error as NSError
+        if error.domain == NSPOSIXErrorDomain, error.code == Int(ENOSPC) { return true }
+        if error.domain == NSCocoaErrorDomain, error.code == NSFileWriteOutOfSpaceError { return true }
+        if error.domain == NSURLErrorDomain, error.code == NSURLErrorCannotWriteToFile { return true }
+        return (error.userInfo[NSUnderlyingErrorKey] as? Error).map(isOutOfSpace) ?? false
+    }
+
     /// What went wrong, as it can be said: YouTube refusing is said so, not as the system's code.
     nonisolated static func plainMessage(_ error: Error) -> String {
+        if isOutOfSpace(error) { return "There isn't enough storage. Make some room, then try again." }
         let error = error as NSError
         if error.domain == NSURLErrorDomain, [NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost, NSURLErrorTimedOut].contains(error.code) {
             return "Connection lost. Try again."
@@ -698,11 +714,19 @@ extension DownloadManager: AVAssetDownloadDelegate {
         // Stopped from the system's own download notice, on the Lock Screen: it waits as if paused.
         let stopped = (error as? CocoaError)?.code == .userCancelled
         let message = error.map(Self.plainMessage)
+        let isFull = error.map(Self.isOutOfSpace) ?? false
         MainActor.assumeIsolated {
             // (Only this task's own ending: one cancelled and started again has a new task under the same name.)
             guard let id, tasks[id] == nil || tasks[id] === task else { return }
             tasks[id] = nil
-            guard !cancelled else { return }  // removed by the user
+            if cancelled {
+                // Removed by hand, its item is gone already. Still here, the system stopped it (the app was closed from
+                // the app switcher): said so, and what's queued behind it goes on.
+                guard item(id)?.state == .downloading else { return }
+                update(id) { $0.state = .failed; $0.error = "The download was interrupted." }
+                if let group = item(id)?.group { groupMayHaveFinished(group) }
+                return startNextQueued()
+            }
             if stopped {
                 // (What it had can't be gone on with.)
                 startOver(id, as: .paused)
@@ -714,7 +738,7 @@ extension DownloadManager: AVAssetDownloadDelegate {
                 // a fresh one, a little later, usually works. What was fetched is let go (a new link is a new
                 // package), and it goes back in line where it was.
                 let tries = retried[id, default: 0]
-                if item(id) != nil, tries < Self.retries {
+                if item(id) != nil, tries < Self.retries, !isFull {
                     retried[id] = tries + 1
                     if let path = item(id)?.packagePath { try? FileManager.default.removeItem(at: Self.resolve(path)) }
                     update(id) { $0.state = .queued; $0.packagePath = nil; $0.progress = 0 }

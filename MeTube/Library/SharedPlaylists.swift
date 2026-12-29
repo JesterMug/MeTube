@@ -506,7 +506,7 @@ final class SharedPlaylists {
     func add(_ video: VideoSummary, length: Int?, to id: String) {
         guard var list = list(id), list.canEdit, !list.items.contains(where: { $0.videoId == video.id }) else { return }
         let item = SharedPlaylist.Item(videoId: video.id, title: video.title, author: video.author, channelId: video.channelId,
-                                       lengthSeconds: length, addedAt: .now)
+                                       lengthSeconds: length ?? video.duration.flatMap(parseDuration), addedAt: .now)
         list.items.insert(item, at: 0)
         replace(list)
         let record = Self.record(for: item, in: list.zoneID)
@@ -630,7 +630,7 @@ final class SharedPlaylists {
                 problem = nil
                 AppState.front?.announce(list.isOwner ? "Playlist Deleted" : "You Left the Playlist")
             } catch {
-                AppState.front?.announce(list.isOwner ? "Couldn't Delete the Playlist" : "Couldn't Leave the Playlist")
+                AppState.front?.announce(list.isOwner ? "Couldn't Delete the Playlist" : "Couldn't Leave the Playlist", symbol: "exclamationmark.triangle.fill")
                 Log.library.error("shared playlists: deleting failed: \(error.logged, privacy: .public)")
                 problem = Self.words(for: error)
                 // Still there after all: back in the list, and the truth read again.
@@ -645,7 +645,7 @@ final class SharedPlaylists {
 
     /// Runs a change against iCloud. If it fails, that one change is taken back from the playlist as
     /// it is now (not the whole playlist put back as it was: other changes may have followed), the
-    /// reason is kept for the page to show, and the truth is read again.
+    /// reason is said and kept for the page to show, and the truth is read again.
     private func change(_ list: SharedPlaylist, _ work: @escaping @Sendable (CKDatabase) async throws -> Void,
                         undo: @escaping @MainActor (inout SharedPlaylist) -> Void) {
         guard isAvailable else { return }
@@ -661,7 +661,8 @@ final class SharedPlaylists {
                 problem = nil
             } catch {
                 Log.library.error("shared playlists: change failed: \(error.logged, privacy: .public)")
-                problem = Self.words(for: error)
+                // (Wherever they are by now: it was made from a video's menu as often as on the playlist's page.)
+                AppState.front?.alert = .init(title: "“\(list.name)” Wasn't Changed", message: Self.words(for: error))
                 if var now = self.list(id) {
                     undo(&now)
                     edits += 1

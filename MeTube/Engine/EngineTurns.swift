@@ -16,6 +16,8 @@ final class EngineTurns: Sendable {
     }
 
     @TaskLocal static var current = Turn.front
+    /// Nobody asked, but it's for something on the screen (a card's length): before what nobody can see.
+    @TaskLocal static var isShown = false
 
     private struct State {
         var front = 0, quiet = 0
@@ -63,22 +65,43 @@ final class EngineTurns: Sendable {
     }
 }
 
-extension YouTubeEngine {
-    /// What's asked for in `body` gives way to anything someone is waiting for (see `EngineTurns`), and isn't
-    /// asked at all while YouTube is being left alone, or beyond the hour's allowance (see `EngineRest`).
-    func quietly<Value>(_ body: (YouTubeEngine) async throws -> Value) async throws -> Value {
-        guard EngineRest.shared.mayAsk() else { throw URLError(.resourceUnavailable) }
-        return try await EngineTurns.$current.withValue(.quiet) { try await body(self) }
-    }
+/// How far apart the questions nobody is waiting for are asked. Asked as fast as they were answered, a launch or a
+/// long page sent the whole hour's worth in its first minute. A few may go together, and the rest follow at a
+/// steady walk: what's on the screen a second apart, and what nobody can see ten.
+final class EnginePace: Sendable {
+    static let shared = EnginePace()
 
-    /// The lengths of a channel's newest videos (Shorts and past streams too), dozens for one question.
-    /// Asking after each video took one apiece, and those are the questions YouTube counts.
-    func lengths(ofChannel id: String) async throws -> [String: Int] {
-        guard id.hasPrefix("UC"), !EngineRest.lists.isRefused() else { throw URLError(.resourceUnavailable) }
-        // (Every channel's uploads are a playlist, under the channel's ID with another beginning.)
-        let list = try await EngineTurns.$current.withValue(.quiet) { try await playlist("UU" + id.dropFirst(2), limit: 1) }
-        return list.videos.prefix(40).reduce(into: [:]) { lengths, video in
-            if let seconds = video.duration.flatMap(parseDuration), seconds > 0 { lengths[video.id] = seconds }
+    struct Lane: Sendable {
+        let together: Int
+        let apart: TimeInterval
+    }
+    static let shown = Lane(together: 12, apart: 1), unseen = Lane(together: 6, apart: 10)
+
+    /// When each lane would be free again, if everything had been asked at its walk.
+    private let free = OSAllocatedUnfairLock(initialState: (shown: Date.distantPast, unseen: Date.distantPast))
+
+    /// How long the next question waits. Its place is taken from here on.
+    func wait(shown: Bool, now: Date = .now) -> TimeInterval {
+        let lane = shown ? Self.shown : Self.unseen
+        return free.withLock { free in
+            // (A clock put back doesn't leave it waiting for hours.)
+            let kept = shown ? free.shown : free.unseen, longest = Double(EngineRest.listAllowance) * lane.apart
+            let due = kept.timeIntervalSince(now) > longest ? now : max(kept, now)
+            if shown { free.shown = due + lane.apart } else { free.unseen = due + lane.apart }
+            return max(0, due.timeIntervalSince(now) - Double(lane.together - 1) * lane.apart)
+        }
+    }
+}
+
+extension YouTubeEngine {
+    /// What's asked for in `body` gives way to anything someone is waiting for (see `EngineTurns`), is spread out
+    /// (see `EnginePace`), and isn't asked at all while YouTube is being left alone, or beyond the hour's allowance
+    /// (see `EngineRest`).
+    /// `onScreen`: for something being looked at.
+    func quietly<Value>(onScreen: Bool = false, _ body: (YouTubeEngine) async throws -> Value) async throws -> Value {
+        guard !EngineRest.shared.isRefused() else { throw URLError(.resourceUnavailable) }
+        return try await EngineTurns.$isShown.withValue(onScreen) {
+            try await EngineTurns.$current.withValue(.quiet) { try await body(self) }
         }
     }
 }

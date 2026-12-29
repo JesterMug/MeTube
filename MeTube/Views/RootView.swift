@@ -59,14 +59,6 @@ struct RootView: View {
     /// Each tab's symbol bounces when the tab is picked.
     @State private var tabBounces: [AppTab: Int] = [:]
     @Namespace private var videoTransition
-    @State private var newPlaylistName = ""
-    private var newPlaylistPrompt: String {
-        #if os(tvOS)
-        "Name or playlist link"  // (All that fits its field there.)
-        #else
-        "Name or YouTube playlist link"
-        #endif
-    }
     @State private var feedPath: [Route] = []
     @State private var libraryPath: [Route] = []
     @State private var channelsPath: [Route] = []
@@ -87,8 +79,6 @@ struct RootView: View {
     /// zoom transition) and back into the mini player when closed, instead of a page in a tab's stack.
     @State private var coverOpen = false
     @State private var coverVideo: VideoSummary?
-    @State private var coverSwap: Task<Void, Never>?
-    @State private var coverPath: [Route] = []
     /// Where the page zooms from (the tapped thumbnail), then back to (the mini player, once its
     /// video is the one playing).
     @State private var coverSourceID = ""
@@ -114,7 +104,11 @@ struct RootView: View {
         }
         // What each video was last played in follows too, once the changes have settled.
         .onReceive(NotificationCenter.libraryShapeChanged.debounce(for: .milliseconds(400), scheduler: RunLoop.main)) { PlayedLists.shared.follow(context) }
-        .task(id: ProfileState.shared.currentId) { PlayedLists.shared.follow(context) }
+        .task(id: ProfileState.shared.currentId) {
+            PlayedLists.shared.follow(context)
+            // (The shared ones say so only when they change.)
+            PlayedLists.shared.followShared(SharedPlaylists.shared.lists)
+        }
         // (And the widgets' lists, and on Apple TV the Top Shelf's.)
         .task { await WatchProgress.shared.open() }
         // What the profile likes, once a day, when the launch has settled.
@@ -216,23 +210,11 @@ struct RootView: View {
             if let tab = appState.tabRequest?.tab { goTo(tab) }
         }
         #endif
-        .alert("New Playlist", isPresented: $appState.newPlaylistPrompt) {
-            TextField(newPlaylistPrompt, text: $newPlaylistName)
-                #if !os(macOS)
-                .textInputAutocapitalization(.words)
-                #endif
-            Button("Cancel", role: .cancel) { newPlaylistName = "" }
-            Button("Create") { createPlaylist() }
-        } message: {
-            if let video = appState.newPlaylistVideo {
-                Text("“\(video.title)” will be added to it.")
-            } else {
-                Text("Paste a YouTube playlist link to add it with all its videos.")
-            }
-        }
-        .alert(item: $appState.alert) { alert in
-            Alert(title: Text(alert.title), message: Text(alert.message))
-        }
+        #if os(iOS)
+        .modifier(AppQuestions(isInFront: !coverOpen, onCreate: createPlaylist))
+        #else
+        .modifier(AppQuestions(onCreate: createPlaylist))
+        #endif
         .sheet(item: $appState.whyThis) { WhyThisSheet(why: $0) }
         #if DEBUG
         // `--demo-why`: the sheet, for the first of Top Picks.
@@ -274,7 +256,6 @@ struct RootView: View {
         #endif
     }
 
-    /// Acts on a request from a widget, a link, Siri or Shortcuts.
     #if !os(tvOS)
     /// A video handed over from another device: its moment is written into history (as if watched
     /// here, which in a sense it was), and it's opened there (a song too).
@@ -318,8 +299,22 @@ struct RootView: View {
     /// Another window is in front: it answers instead.
     private var isBehind: Bool { AppState.front.map { $0 !== appState } ?? false }
 
+    /// Acts on a request from a widget, a link, Siri or Shortcuts.
     private func handleDeepLink() {
         guard !isBehind else { return }
+        #if os(tvOS)
+        // A video fills the screen: it's closed first, or what was asked for would open behind it. (Not for that same video.)
+        if NowPlaying.shared.isPlayerUp, let link = DeepLinkRouter.shared.pending {
+            if case .video(let id, _, _) = link, NowPlaying.shared.playing?.videoId == id {} else {
+                NowPlaying.shared.closePlayer()
+                Task {
+                    try? await Task.sleep(for: .milliseconds(700))
+                    handleDeepLink()
+                }
+                return
+            }
+        }
+        #endif
         guard let link = DeepLinkRouter.shared.take() else { return }
         switch link {
         case .video(let id, let title, let start):
@@ -386,6 +381,8 @@ struct RootView: View {
         case .home:
             revealPages()
             #if os(tvOS)
+            // (Its first page, whatever was open in it.)
+            feedPath = []
             selection = .feed
             #else
             goTo(.feed)
@@ -411,6 +408,7 @@ struct RootView: View {
             selection = .library
             libraryPath = []
             #else
+            libraryPath = []
             selection = .library
             #endif
         case .search(let query):
@@ -573,7 +571,6 @@ struct RootView: View {
         .fullScreenCover(isPresented: $coverOpen, onDismiss: {
             TitleBarFix.layOutAgain()
             NowPlaying.shared.playerCoverShown = false
-            coverPath = []
         }) {
             if let coverVideo {
                 NavigationStack(path: coverStack) {
@@ -582,6 +579,9 @@ struct RootView: View {
                         .withRoutes()
                 }
                 .environment(\.videoTransition, nil)
+                // (What's asked and said at the app's root would be under this.)
+                .modifier(AppQuestions(onCreate: createPlaylist))
+                .overlay(alignment: .bottom) { LibraryWorkPill(isOverVideo: true).padding(.bottom, 14) }
                 // Apple's zoom: out of the thumbnail or mini player, and a drag down zooms it back.
                 .navigationTransition(.zoom(sourceID: coverSourceID, in: videoTransition))
                 // While the video loads, the page closes with its minimise button rather than a pull:
@@ -790,7 +790,7 @@ struct RootView: View {
         Binding(get: { path.wrappedValue }, set: { new in
             if Self.zoomsWatchPage, new.count > path.wrappedValue.count, let last = new.last, last.isVideoPage {
                 path.wrappedValue = Array(new.dropLast())
-                present(last)  // after: opening from inside the layer also clears the layer's own stack
+                present(last)
             } else {
                 path.wrappedValue = new
             }
@@ -802,8 +802,8 @@ struct RootView: View {
     /// into the mini player and plays on. (Pushed inside the layer, a channel page sat above the tabs
     /// and the mini player, with no way back to either but closing it.)
     private var coverStack: Binding<[Route]> {
-        Binding(get: { coverPath }, set: { new in
-            guard new.count > coverPath.count, let last = new.last else { coverPath = new; return }
+        Binding(get: { [] }, set: { new in
+            guard let last = new.last else { return }
             if last.isVideoPage {
                 present(last)
             } else {
@@ -828,25 +828,10 @@ struct RootView: View {
             return false
         }
         if coverOpen {
-            // Already watching: the layer's page becomes the new video. From a page opened inside it
-            // (a channel), go back first and swap once that has settled: swapping mid-pop makes the
-            // old page briefly reappear and take playback back.
-            if coverPath.isEmpty {
-                coverSwap?.cancel()
-                coverVideo = video
-            } else {
-                coverPath = []
-                // (Only the last one chosen: an earlier wait mustn't land after a later choice.)
-                coverSwap?.cancel()
-                coverSwap = Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(450))
-                    guard !Task.isCancelled else { return }
-                    coverVideo = video
-                }
-            }
+            // Already watching: the layer's page becomes the new video.
+            coverVideo = video
             return true
         }
-        coverPath = []
         coverVideo = video
         coverSourceID = video.id
         NowPlaying.shared.playerCoverShown = true
@@ -873,10 +858,6 @@ struct RootView: View {
         #endif
     }
 
-    #if os(tvOS)
-    private func stack(_ path: Binding<[Route]>) -> Binding<[Route]> { path }
-    #endif
-
     #if !os(macOS)
     private func push(_ route: Route) {
         switch selection {
@@ -889,10 +870,7 @@ struct RootView: View {
     }
     #endif
 
-    private func createPlaylist() {
-        let name = newPlaylistName.trimmingCharacters(in: .whitespaces)
-        newPlaylistName = ""
-        guard !name.isEmpty else { return }
+    private func createPlaylist(_ name: String) {
         if let id = YouTubePlaylist.id(from: name) {
             importYouTubePlaylist(id, adding: appState.newPlaylistVideo)
             return
@@ -906,10 +884,8 @@ struct RootView: View {
     /// A pasted YouTube playlist link: fetch it, add it to the library, and open it.
     private func importYouTubePlaylist(_ id: String, adding video: VideoSummary?) {
         appState.importingPlaylist = true
-        #if os(macOS)
-        // (Elsewhere the Library page shows it.)
-        appState.announce("Adding Playlist…")
-        #endif
+        // (It can take a while, and only the Library page shows that it's under way.)
+        appState.announce("Adding Playlist…", symbol: "plus.circle.fill")
         Task {
             defer { appState.importingPlaylist = false }
             do {
@@ -1126,7 +1102,8 @@ struct ChannelListView: View {
     /// iPhone: the ones with something new, then everyone by first letter, with the letters down the side to slide along.
     private var phoneList: some View {
         let fresh = ChannelNews.fresh(in: feed.videos, progress: progress), sections = sections
-        let new = groupId.isEmpty && query.isEmpty ? subscriptions.filter { fresh.contains($0.channelId) } : []
+        // (A group deleted since counts as none, as in the chips.)
+        let new = !groups.contains(where: { $0.groupId == groupId }) && query.isEmpty ? subscriptions.filter { fresh.contains($0.channelId) } : []
         return ScrollViewReader { proxy in
             List {
                 if query.isEmpty {
@@ -1315,3 +1292,48 @@ private struct TabBarTapWatcher: UIViewRepresentable {
     }
 }
 #endif
+
+/// What the app asks and tells from anywhere in it: a new playlist's name, and what went wrong. At its root, and over
+/// the video page on iPhone, which covers the root and what it would show.
+private struct AppQuestions: ViewModifier {
+    /// Nothing covers this place: it's the one to ask.
+    var isInFront = true
+    let onCreate: (String) -> Void
+    @Environment(AppState.self) private var appState
+    @State private var name = ""
+
+    private var written: String { name.trimmingCharacters(in: .whitespaces) }
+
+    func body(content: Content) -> some View {
+        content
+            .alert("New Playlist", isPresented: Binding(get: { isInFront && appState.newPlaylistPrompt }, set: { if isInFront { appState.newPlaylistPrompt = $0 } })) {
+                TextField(prompt, text: $name)
+                    #if !os(macOS)
+                    .textInputAutocapitalization(.words)
+                    #endif
+                Button("Cancel", role: .cancel) { name = "" }
+                Button("Create") {
+                    onCreate(written)
+                    name = ""
+                }
+                .disabled(written.isEmpty)
+            } message: {
+                if let video = appState.newPlaylistVideo {
+                    Text("“\(video.title)” will be added to it.")
+                } else {
+                    Text("Paste a YouTube playlist link to add it with all its videos.")
+                }
+            }
+            .alert(item: Binding(get: { isInFront ? appState.alert : nil }, set: { if isInFront { appState.alert = $0 } })) { alert in
+                Alert(title: Text(alert.title), message: Text(alert.message))
+            }
+    }
+
+    private var prompt: String {
+        #if os(tvOS)
+        "Name or playlist link"  // (All that fits its field there.)
+        #else
+        "Name or YouTube playlist link"
+        #endif
+    }
+}

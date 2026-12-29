@@ -193,7 +193,7 @@ struct WatchActions: View {
                 .padding(.horizontal, fills ? ActionPlace.beside(isTight) : 0)
                 .modifier(counted)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(dislikes.map { "\(compactCount($0)) dislikes" } ?? "")
+                .accessibilityLabel(dislikes.map { compactCount($0, of: "dislike") } ?? "")
                 .accessibilityHidden(dislikes == nil)
                 .help("Dislikes, estimated by Return YouTube Dislike")
                 .transition(.opacity)

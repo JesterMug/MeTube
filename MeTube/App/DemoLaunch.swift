@@ -608,6 +608,8 @@ enum DemoSample {
                 "lengthSeconds": length, "viewCount": 1234, "isLive": false, "hlsManifestUrl": stream.absoluteString,
                 "captions": CommandLine.arguments.contains("--demo-captions") ? [["url": "https://example.invalid/captions", "language": "en", "name": "English", "isAuto": false] as [String: Any]] : [],
                 "formats": [], "route": "hls"] as [String: Any])
+        case "several":
+            return try JSONSerialization.data(withJSONObject: ["gone": [], "videos": (args["ids"] as? [String] ?? []).map { ["id": $0, "title": "", "duration": "9:36", "views": "38K views"] }] as [String: Any])
         case "watchExtras":
             return try JSONSerialization.data(withJSONObject: [
                 "description": CommandLine.arguments.contains("--demo-comments")

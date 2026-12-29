@@ -123,7 +123,8 @@ struct RecapLines: Sendable, Hashable {
         }
         let days = recap.totalSeconds / 86_400
         if days >= 1 {
-            return RecapLine("That's \(days.formatted(.number.precision(.fractionLength(0...1)))) whole days, end to end, across \(RecapFormat.count(recap.videoCount, "video")).",
+            let amount = days.formatted(.number.precision(.fractionLength(0...1)))
+            return RecapLine("That's \(amount) \(amount == "1" ? "day" : "days"), end to end, across \(RecapFormat.count(recap.videoCount, "video")).",
                              one(of: ["Time well spent, obviously.", "Not that anyone was counting. Well, one of us was.",
                                       "You could have walked somewhere far. You stayed in."], for: recap, card: 1))
         }

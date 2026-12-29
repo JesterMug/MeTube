@@ -70,8 +70,6 @@ final class CloudSync {
     /// fresh, has had none yet). Until one has, an empty library only means iCloud hasn't delivered.
     nonisolated static var importedOnce: Bool { UserDefaults.standard.bool(forKey: importedOnceKey) }
     nonisolated static let importedOnceKey = "cloudSync.importedOnce"
-    /// An import has worked since this launch began.
-    var importedThisLaunch: Bool { finishedAny }
 
     /// Takes in what `listen()` hears (once). Without iCloud nothing is heard.
     func start() {

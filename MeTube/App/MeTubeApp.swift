@@ -193,6 +193,21 @@ struct MeTubeApp: App {
         Task {
             try? await Task.sleep(for: .seconds(45))
             await LibraryGuard.backUpIfDue()
+            // And when the app is come back to: left open for weeks, as on a Mac, its launch is long ago. (Each asks
+            // itself whether a day has passed.)
+            #if os(macOS)
+            let returned = NSApplication.didBecomeActiveNotification
+            #else
+            let returned = UIApplication.didBecomeActiveNotification
+            #endif
+            for await _ in NotificationCenter.default.notifications(named: returned).map({ _ in true }) {
+                try? await Task.sleep(for: .seconds(10))
+                #if !os(tvOS)
+                await WidgetShelfWriter.updateRecap()
+                #endif
+                await LibraryGuard.backUpIfDue()
+                if LibraryStore.isSyncing { await LibraryGuard.checkIfDue() }
+            }
         }
         guard LibraryStore.isSyncing else { return }
         // Once more when iCloud's first imports have gone quiet: a new device's big first import can
@@ -250,13 +265,16 @@ final class AppState {
     /// Something just finished ("Profile Reset"): said at the bottom of the window for a few seconds,
     /// wherever you are, so it's seen even when the page that did it has closed.
     private(set) var notice: String?
+    @ObservationIgnored private(set) var noticeSymbol = "checkmark.circle.fill"
     /// Puts back what the notice says was done, while it's showing.
     @ObservationIgnored private(set) var noticeUndo: (@MainActor () -> Void)?
     @ObservationIgnored private var noticeEnds: Task<Void, Never>?
 
-    func announce(_ text: String, undo: (@MainActor () -> Void)? = nil) {
+    /// `symbol`: a tick for something done, or what suits something begun or that couldn't be done.
+    func announce(_ text: String, symbol: String = "checkmark.circle.fill", undo: (@MainActor () -> Void)? = nil) {
         noticeEnds?.cancel()
         noticeUndo = undo
+        noticeSymbol = symbol
         notice = text
         AccessibilityNotification.Announcement(text).post()
         noticeEnds = Task {
@@ -442,15 +460,18 @@ final class AppState {
 
     #if os(macOS)
     /// Library › Import from YouTube (Google Takeout)…
-    func chooseTakeout(into context: ModelContext) {
+    /// Whether one was chosen.
+    @discardableResult
+    func chooseTakeout(into context: ModelContext) -> Bool {
         let panel = NSOpenPanel()
         panel.title = "Choose your Google Takeout export"
         panel.message = "Choose the Takeout .zip or the unzipped Takeout folder."
         panel.canChooseDirectories = true
         panel.canChooseFiles = true
         panel.allowedContentTypes = [.zip, .folder]
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard panel.runModal() == .OK, let url = panel.url else { return false }
         importFromTakeout(at: url, into: context)
+        return true
     }
 
     /// Library › Back Up Library…
@@ -483,7 +504,9 @@ final class AppState {
 
     /// Library › Import from FreeTube…  The app is sandboxed, so FreeTube's folder can't simply be
     /// read: the panel opens on it, and choosing it is what gives KoTube the right to.
-    func importFromFreeTube(into context: ModelContext) {
+    /// Whether one was chosen.
+    @discardableResult
+    func importFromFreeTube(into context: ModelContext) -> Bool {
         let panel = NSOpenPanel()
         panel.title = "Import from FreeTube"
         panel.message = "Choose FreeTube's folder (the one with history.db in it)."
@@ -494,7 +517,7 @@ final class AppState {
         // The real home folder (inside the sandbox, the usual one is KoTube's own container).
         let home = getpwuid(getuid()).flatMap { $0.pointee.pw_dir }.map { URL(fileURLWithPath: String(cString: $0), isDirectory: true) }
         panel.directoryURL = home?.appending(path: "Library/Application Support/FreeTube", directoryHint: .isDirectory)
-        guard panel.runModal() == .OK, let folder = panel.url else { return }
+        guard panel.runModal() == .OK, let folder = panel.url else { return false }
         // History alone, or the lot: someone who already brought their subscriptions and playlists
         // in from YouTube wants only what they watched.
         let question = NSAlert()
@@ -504,7 +527,7 @@ final class AppState {
         question.addButton(withTitle: "Everything")
         question.addButton(withTitle: "Cancel")
         let answer = question.runModal()
-        guard answer != .alertThirdButtonReturn else { return }
+        guard answer != .alertThirdButtonReturn else { return false }
         let scoped = folder.startAccessingSecurityScopedResource()
         defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
         do {
@@ -514,6 +537,7 @@ final class AppState {
         } catch {
             alert = AlertMessage(title: "Import Failed", message: error.localizedDescription)
         }
+        return true
     }
     #endif
 }

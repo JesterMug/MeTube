@@ -617,6 +617,8 @@ extension Profile: Backupable {
     struct Backup: BackupRecord {
         var profileId: String, name: String, colorIndex: Int, createdAt: Date, photo: Data?
         enum CodingKeys: String, CodingKey, CaseIterable { case profileId, name, colorIndex, createdAt, photo }
+        // (Its ID is part of the names of this device's own files.)
+        func checked() -> Self? { Incoming.isProfileId(profileId) ? self : nil }
         typealias Fields = CodingKeys
     }
     static var backupName: String { "profiles" }

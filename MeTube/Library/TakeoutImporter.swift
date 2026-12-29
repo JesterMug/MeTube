@@ -36,6 +36,8 @@ enum TakeoutImporter {
         var historyUpdated = 0
         var historyRemoved = 0
         var historyWasHTML = false
+        /// There, and not to be read.
+        var historyWasDamaged = false
         /// The export is older than the one imported before: what it lacks may have been added on
         /// YouTube since, so nothing was removed.
         var olderThanLast = false
@@ -69,6 +71,9 @@ enum TakeoutImporter {
                 lines.append("Removed what you removed on YouTube: \(removed.formatted(.list(type: .and))).")
             } else if removalsStartNextTime, !olderThanLast {
                 lines.append("From your next import on, subscriptions, playlist videos and songs you remove on YouTube are removed here too.")
+            }
+            if historyWasDamaged {
+                lines.append("Watch history couldn't be read. The file may be cut short: export or unzip it again to bring it in.")
             }
             if historyWasHTML {
                 lines.append("Watch history was exported as HTML, which can't be read. Export again with JSON chosen for history to bring it in.")
@@ -175,6 +180,7 @@ enum TakeoutImporter {
         if historyFile != nil {
             found = true
             progress?("Watch history…", small / total)
+            result.historyWasDamaged = history == nil
             importHistory(history ?? [], into: context, profile: profile, result: &result) { fraction, count in
                 progress?("Watch history: \(count.formatted()) viewings…", (small + small * fraction) / total)
             }
@@ -781,15 +787,15 @@ extension LibraryMaintenance {
     }
 }
 
-/// After an import, fills in what Takeout leaves out: playlist video titles and channels (via YouTube's
-/// public oEmbed endpoint) and avatars for imported channels (via the engine). Runs quietly in the
-/// background, a few requests at a time, and only touches items still missing the information.
+/// After an import, fills in what Takeout leaves out: playlist videos' titles, channels and lengths, many in one
+/// question (see `YouTubeEngine.several`), and pictures for imported channels. Runs quietly in the background, and only
+/// touches items still missing the information.
 @MainActor
 enum TakeoutBackfill {
     private static let askedKey = "takeout.asked", askedAtKey = "takeout.askedAt"
 
-    /// Titles still missing from an import that was cut short (the app closed, the connection lost): a
-    /// hundred more, once a day, a while after launch. A video asked for twice with no answer is gone.
+    /// Titles still missing from an import that was cut short (the app closed, the connection lost): some hundreds
+    /// more, once a day, a while after launch. A video asked for twice with no answer is gone.
     static func resumeIfNeeded(in context: ModelContext) async {
         let defaults = UserDefaults.standard
         guard Connection.isUp, !DataSaver.isActive,
@@ -797,59 +803,18 @@ enum TakeoutBackfill {
         var descriptor = FetchDescriptor<PlaylistItem>(predicate: #Predicate { $0.title == "" })
         descriptor.fetchLimit = 2000
         var asked = defaults.dictionary(forKey: askedKey) as? [String: Int] ?? [:]
-        let untitled = ((try? context.fetch(descriptor)) ?? []).filter { asked[$0.videoId, default: 0] < 2 }.prefix(100)
+        let untitled = ((try? context.fetch(descriptor)) ?? []).filter { asked[$0.videoId, default: 0] < 2 }.prefix(500)
         guard !untitled.isEmpty else { return }
         defaults.set(Date.now.timeIntervalSince1970, forKey: askedAtKey)
-        // (Once for each video, however many playlists it's in.)
-        for (id, items) in Dictionary(grouping: untitled, by: \.videoId) {
-            guard Connection.isUp else { break }
-            if let info = await OEmbed.fetch(id) {
-                for item in items where !item.isDeleted && item.modelContext != nil {
-                    item.title = info.title
-                    item.author = info.author_name
-                }
-            } else if Connection.isUp {
-                asked[id, default: 0] += 1
-            }
-            try? await Task.sleep(for: .milliseconds(400))
-        }
+        await fill(Array(untitled), in: context, without: { gone in for id in gone { asked[id, default: 0] += 1 } })
         defaults.set(asked, forKey: askedKey)
-        context.saveOrLog()
     }
 
-    ///
-    /// Saved every few dozen titles, not after each handful: every save has the whole app look at the
-    /// library again, and a save every second or so for minutes on end is what made the app seize up
-    /// after an import. `progress` hears how many titles are in, of how many.
+    /// `progress` hears how many titles are in, of how many.
     static func run(in context: ModelContext, progress: @escaping @MainActor (Int, Int) -> Void = { _, _ in }) {
         Task {
             let untitled = (try? context.fetch(FetchDescriptor<PlaylistItem>(predicate: #Predicate { $0.title == "" }))) ?? []
-            var unsaved = 0, filled = 0
-            defer { progress(untitled.count, untitled.count) }
-            for batch in stride(from: 0, to: untitled.count, by: 6).map({ Array(untitled[$0..<min($0 + 6, untitled.count)]) }) {
-                progress(filled, untitled.count)
-                let resolved = await withTaskGroup(of: (String, OEmbed?).self) { group in
-                    // (Only their IDs go along: the library's own records are read here and nowhere else.)
-                    let ids = batch.filter { !$0.isDeleted && $0.modelContext != nil }.map(\.videoId)
-                    for id in ids { group.addTask { (id, await OEmbed.fetch(id)) } }
-                    var found: [String: OEmbed] = [:]
-                    for await (id, info) in group { if let info { found[id] = info } }
-                    return found
-                }
-                // (Removed while its title was being asked for: nothing to fill in.)
-                for item in batch where !item.isDeleted && item.modelContext != nil {
-                    guard let info = resolved[item.videoId] else { continue }
-                    item.title = info.title
-                    item.author = info.author_name
-                }
-                filled += batch.count
-                unsaved += batch.count
-                if unsaved >= 60 {
-                    context.saveOrLog()
-                    unsaved = 0
-                }
-            }
-            context.saveOrLog()
+            await fill(untitled, in: context, progress: progress)
             // The titles are in: said now, not after the channel pictures below (which can take minutes).
             progress(untitled.count, untitled.count)
 
@@ -867,17 +832,31 @@ enum TakeoutBackfill {
         }
     }
 
-    private struct OEmbed: Decodable, Sendable {
-        let title: String
-        let author_name: String?
-
-        static func fetch(_ videoId: String) async -> OEmbed? {
-            var components = URLComponents(string: "https://www.youtube.com/oembed")!
-            components.queryItems = [URLQueryItem(name: "url", value: "https://www.youtube.com/watch?v=\(videoId)"),
-                                     URLQueryItem(name: "format", value: "json")]
-            guard let url = components.url, let (data, response) = try? await PrivateNetwork.session.data(from: url),
-                  (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-            return try? JSONDecoder().decode(OEmbed.self, from: data)
+    /// Fifty videos to a question, saved after each: every save has the whole app look at the library again, and one
+    /// every second or so for minutes on end is what made the app seize up after an import. `without`: asked about, and
+    /// there's nothing to be had. Stops where YouTube doesn't answer: the rest are asked for another day.
+    private static func fill(_ items: [PlaylistItem], in context: ModelContext, progress: (Int, Int) -> Void = { _, _ in }, without: ([String]) -> Void = { _ in }) async {
+        // (Once for each video, however many playlists it's in.)
+        let copies = Dictionary(grouping: items.filter { !$0.isDeleted && $0.modelContext != nil }, by: \.videoId)
+        let ids = Array(copies.keys)
+        var filled = 0
+        for start in stride(from: 0, to: ids.count, by: VideoLookup.most) {
+            progress(filled, items.count)
+            let part = Array(ids[start..<min(start + VideoLookup.most, ids.count)])
+            guard !Task.isCancelled, let answer = try? await YouTubeEngine.shared.several(part) else { break }
+            VideoLookup.learn(answer, of: part)
+            for video in answer.videos where !video.title.isEmpty {
+                // (Removed while its title was being asked for: nothing to fill in.)
+                for item in copies[video.id] ?? [] where !item.isDeleted && item.modelContext != nil {
+                    item.title = video.title
+                    item.author = video.author ?? item.author
+                    item.channelId = item.channelId ?? video.channelId
+                    item.lengthSeconds = item.lengthSeconds ?? video.duration.flatMap(parseDuration)
+                }
+            }
+            without(answer.gone)
+            filled += part.reduce(0) { $0 + (copies[$1]?.count ?? 0) }
+            context.saveOrLog()
         }
     }
 }

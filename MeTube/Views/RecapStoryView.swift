@@ -155,7 +155,8 @@ struct RecapStoryView: View {
         pressing || windowHeld || pausedByUser || showingPersonality || opened != nil || scenePhase != .active || voiceOver || card == nil || card == .summary
     }
 
-    var body: some View {
+    /// The card showing, its background, the bar over it and the soundtrack's picture.
+    private var stage: some View {
         GeometryReader { geometry in
             ZStack {
                 // To the very edges of the display; each card's colours cross-fade into the next. It never
@@ -211,116 +212,120 @@ struct RecapStoryView: View {
             }
             #endif
         }
-        .foregroundStyle(.white)
-        .environment(\.colorScheme, .dark)
-        .background(.black)
-        #if os(iOS)
-        .statusBarHidden()
-        #endif
-        .task { await load() }
-        // The story has the stage: a KoTube video that was playing (on a page, in the mini player, in
-        // Picture in Picture) pauses while it's open.
-        .onAppear {
-            heldVideos = PlaybackSession.pauseEverything()
-            channelOpener.open = { channel in opened = .channel(channel) }
-        }
-        .environment(soundtrack)
-        .environment(\.recapChannelOpener, channelOpener)
-        #if os(tvOS)
-        .fullScreenCover(item: $opened, onDismiss: backToStory) { RecapOpenedPage(opened: $0) }
-        #else
-        .sheet(item: $opened, onDismiss: backToStory) { page in
-            RecapOpenedPage(opened: page).modifier(GrowsFromWindow(opened: page, namespace: windowSpace))
-        }
-        .onChange(of: opened?.id) { old, new in if new == nil, let old { backToWindow(old) } }
-        #endif
-        #if os(tvOS)
-        // The whole screen on Apple TV, like the story it comes from.
-        .fullScreenCover(isPresented: $showingPersonality) {
-            if let recap { RecapPersonalityDetails(recap: recap) }
-        }
-        #else
-        .sheet(isPresented: $showingPersonality) {
-            if let recap { RecapPersonalityDetails(recap: recap) }
-        }
-        #endif
-        .task(id: AdvanceKey(index: index, paused: paused, restarts: restarts)) { await autoAdvance() }
-        .onChange(of: paused) { _, nowPaused in
-            var current = timing.index == index ? timing : CardTiming(index: index, elapsed: 0, runStart: .now)
-            if nowPaused { current.elapsed += Date.now.timeIntervalSince(current.runStart) } else { current.runStart = .now }
-            timing = current
-        }
-        // Three fingers turn the cards, and the new card is what's read next.
-        .accessibilityScrollAction { edge in
-            switch edge {
-            case .leading, .top: previous()
-            case .trailing, .bottom: next()
+    }
+
+    var body: some View {
+        stage
+            .foregroundStyle(.white)
+            .environment(\.colorScheme, .dark)
+            .background(.black)
+            #if os(iOS)
+            .statusBarHidden()
+            #endif
+            .task { await load() }
+            // The story has the stage: a KoTube video that was playing (on a page, in the mini player, in
+            // Picture in Picture) pauses while it's open.
+            .onAppear {
+                heldVideos = PlaybackSession.pauseEverything()
+                channelOpener.open = { channel in opened = .channel(channel) }
             }
-        }
-        .onChange(of: index) {
-            if voiceOver {
-                Task {
-                    // (Once the card before has gone.)
-                    try? await Task.sleep(for: .milliseconds(600))
-                    AccessibilityNotification.ScreenChanged().post()
+            .environment(soundtrack)
+            .environment(\.recapChannelOpener, channelOpener)
+            #if os(tvOS)
+            .fullScreenCover(item: $opened, onDismiss: backToStory) { RecapOpenedPage(opened: $0) }
+            #else
+            .sheet(item: $opened, onDismiss: backToStory) { page in
+                RecapOpenedPage(opened: page).modifier(GrowsFromWindow(opened: page, namespace: windowSpace))
+            }
+            .onChange(of: opened?.id) { old, new in if new == nil, let old { backToWindow(old) } }
+            #endif
+            #if os(tvOS)
+            // The whole screen on Apple TV, like the story it comes from.
+            .fullScreenCover(isPresented: $showingPersonality) {
+                if let recap { RecapPersonalityDetails(recap: recap) }
+            }
+            #else
+            .sheet(isPresented: $showingPersonality) {
+                if let recap { RecapPersonalityDetails(recap: recap) }
+            }
+            #endif
+            .task(id: AdvanceKey(index: index, paused: paused, restarts: restarts)) { await autoAdvance() }
+            .onChange(of: paused) { _, nowPaused in
+                var current = timing.index == index ? timing : CardTiming(index: index, elapsed: 0, runStart: .now)
+                if nowPaused { current.elapsed += Date.now.timeIntervalSince(current.runStart) } else { current.runStart = .now }
+                timing = current
+            }
+            // Three fingers turn the cards, and the new card is what's read next.
+            .accessibilityScrollAction { edge in
+                switch edge {
+                case .leading, .top: previous()
+                case .trailing, .bottom: next()
                 }
             }
-            timing = CardTiming(index: index, elapsed: 0, runStart: .now)
-        }
-        .storyHaptics(index: index, held: held)
-        .task(id: pressing) { await noteHold() }
-        .onChange(of: pressing) { _, down in
-            if down { touchIndex = index; touchWasHold = false }
-        }
-        .onChange(of: held) { _, isHeld in if isHeld { touchWasHold = true } }
-        #if os(macOS) || os(tvOS)
-        // Back from the details: the keys (and the remote) are the story's again.
-        .onChange(of: showingPersonality || opened != nil) { _, showing in if !showing { focused = true } }
-        #endif
-        // The soundtrack rests while the story is held or out of sight, and ends with it.
-        .onChange(of: held || pausedByUser || opened != nil || scenePhase != .active) { _, resting in soundtrack.setPaused(resting) }
-        .onChange(of: soundtrackOn) { _, on in
-            if on { followSoundtrack() } else { soundtrack.stop() }
-        }
-        .onChange(of: index) { followSoundtrack() }
-        // The story plays by itself: the device stays awake for it, unless it's been paused.
-        .onChange(of: pausedByUser, initial: true) { _, resting in StayAwake.shared.set(!resting, for: soundtrack) }
-        .onDisappear {
-            StayAwake.shared.set(false, for: soundtrack)
-            let carryOn = heldVideos.filter { !$0.isOver }
-            heldVideos = []
-            if carryOn.isEmpty {
-                soundtrack.stop()
-            } else {
-                // Silent at once, not fading out under the video coming back.
-                soundtrack.stopNow()
-                carryOn.forEach { $0.resume() }
+            .onChange(of: index) {
+                if voiceOver {
+                    Task {
+                        // (Once the card before has gone.)
+                        try? await Task.sleep(for: .milliseconds(600))
+                        AccessibilityNotification.ScreenChanged().post()
+                    }
+                }
+                timing = CardTiming(index: index, elapsed: 0, runStart: .now)
             }
-        }
-        #if os(macOS)
-        .focusable()
-        .focused($focused)
-        .focusEffectDisabled()
-        .onKeyPress(.rightArrow) { next(); return .handled }
-        .onKeyPress(.leftArrow) { previous(); return .handled }
-        .onKeyPress(.space) { pausedByUser.toggle(); return .handled }
-        .onAppear { focused = true }
-        #elseif os(tvOS)
-        .focusable()
-        .focused($focused)
-        .focusEffectDisabled()
-        .onMoveCommand { direction in
-            switch direction {
-            case .left: previous()
-            case .right: next()
-            default: break
+            .storyHaptics(index: index, held: held)
+            .task(id: pressing) { await noteHold() }
+            .onChange(of: pressing) { _, down in
+                if down { touchIndex = index; touchWasHold = false }
             }
-        }
-        .onPlayPauseCommand { pausedByUser.toggle() }
-        .onExitCommand { close() }
-        .onTapGesture { select() }
-        .onAppear { focused = true }
-        #endif
+            .onChange(of: held) { _, isHeld in if isHeld { touchWasHold = true } }
+            #if os(macOS) || os(tvOS)
+            // Back from the details: the keys (and the remote) are the story's again.
+            .onChange(of: showingPersonality || opened != nil) { _, showing in if !showing { focused = true } }
+            #endif
+            // The soundtrack rests while the story is held or out of sight, and ends with it.
+            .onChange(of: held || pausedByUser || opened != nil || scenePhase != .active) { _, resting in soundtrack.setPaused(resting) }
+            .onChange(of: soundtrackOn) { _, on in
+                if on { followSoundtrack() } else { soundtrack.stop() }
+            }
+            .onChange(of: index) { followSoundtrack() }
+            // The story plays by itself: the device stays awake for it, unless it's been paused.
+            .onChange(of: pausedByUser, initial: true) { _, resting in StayAwake.shared.set(!resting, for: soundtrack) }
+            .onDisappear {
+                StayAwake.shared.set(false, for: soundtrack)
+                let carryOn = heldVideos.filter { !$0.isOver }
+                heldVideos = []
+                if carryOn.isEmpty {
+                    soundtrack.stop()
+                } else {
+                    // Silent at once, not fading out under the video coming back.
+                    soundtrack.stopNow()
+                    carryOn.forEach { $0.resume() }
+                }
+            }
+            #if os(macOS)
+            .focusable()
+            .focused($focused)
+            .focusEffectDisabled()
+            .onKeyPress(.rightArrow) { next(); return .handled }
+            .onKeyPress(.leftArrow) { previous(); return .handled }
+            .onKeyPress(.space) { pausedByUser.toggle(); return .handled }
+            .onAppear { focused = true }
+            #elseif os(tvOS)
+            .focusable()
+            .focused($focused)
+            .focusEffectDisabled()
+            .onMoveCommand { direction in
+                switch direction {
+                case .left: previous()
+                case .right: next()
+                default: break
+                }
+            }
+            .onPlayPauseCommand { pausedByUser.toggle() }
+            .onExitCommand { close() }
+            .onTapGesture { select() }
+            .onAppear { focused = true }
+            #endif
     }
 
     @ViewBuilder private var content: some View {

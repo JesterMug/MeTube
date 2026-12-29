@@ -182,7 +182,8 @@ struct MusicMixPage: View {
     #if !os(tvOS)
     private func page(_ mix: MusicMix) -> some View {
         GeometryReader { space in
-            if isCompact || space.size.width < 860 {
+            // (Two columns only where the songs' names have room beside the sleeve.)
+            if isCompact || space.size.width < 1000 {
                 ScrollView {
                     VStack(spacing: isCompact ? 24 : 36) {
                         VStack(spacing: 24) {

@@ -340,7 +340,7 @@ struct MusicMix: Codable, Sendable, Equatable {
     static func why(_ song: Song, _ choice: Choice, now: Date) -> String {
         let when = part(now).lowercased(), at = when == "night" ? "at night" : "in the \(when)"
         if song.isWanted { return "You asked for more like it" }
-        if choice.angle == "mood", song.fitsMood, let mood = choice.mood { return "It feels \(mood.rawValue)" }
+        if choice.angle == "mood", song.fitsMood, let mood = choice.mood { return "It feels \(MixBlurb.word(mood))" }
         if choice.angle == "rested", song.isRested { return "You haven't played it in a while" }
         if choice.angle == "seasonal", song.isSeasonal { return "You played it this time of year" }
         if song.timesToday >= 2 { return "You play it on \(now.formatted(.dateTime.weekday(.wide)))s \(at)" }
@@ -348,7 +348,7 @@ struct MusicMix: Codable, Sendable, Equatable {
         if song.isSeasonal { return "You played it this time of year" }
         if song.isLiked { return "You liked it" }
         if song.isPlayedHere, let place = choice.place { return "You play it \(placeName(place))" }
-        if song.fitsMood, let mood = choice.mood { return "It feels \(mood.rawValue)" }
+        if song.fitsMood, let mood = choice.mood { return "It feels \(MixBlurb.word(mood))" }
         if song.isLibraryArtist { return "Their music is in your library" }
         if song.isRested { return "You haven't played it in a while" }
         if song.times >= 3 { return "You play it often" }
@@ -371,9 +371,9 @@ struct MusicMix: Codable, Sendable, Equatable {
             add(when == "morning" ? "sunrise" : when == "afternoon" ? "sun.max" : when == "evening" ? "sunset" : "moon.stars", chosen.count { $0.timesNow > 0 }, "you play \(at)", "you play \(at)")
         }
         if choice.angle == "mood", let mood = choice.mood {
-            all.append(.init(symbol: "face.smiling", text: "A \(mood.rawValue) mood, for a change"))
+            all.append(.init(symbol: "face.smiling", text: "\(MixBlurb.aMood(mood)), for a change"))
         } else if let mood = choice.mood {
-            all.append(.init(symbol: "face.smiling", text: choice.followsMood ? "A \(mood.rawValue) mood, like what you've just played" : choice.followsWatching ? "A \(mood.rawValue) mood, like what you've just watched" : "A \(mood.rawValue) mood, like what you usually play \(at)"))
+            all.append(.init(symbol: "face.smiling", text: choice.followsMood ? "\(MixBlurb.aMood(mood)), like what you've just played" : choice.followsWatching ? "\(MixBlurb.aMood(mood)), like what you've just watched" : "\(MixBlurb.aMood(mood)), like what you usually play \(at)"))
         }
         if let genre = choice.genre { all.append(.init(symbol: "guitars", text: "\(genre.prefix(1).uppercased() + genre.dropFirst()), which you play most \(at)")) }
         add("calendar", chosen.count(where: \.isSeasonal), "you played this time of year", "you played this time of year")
@@ -544,7 +544,10 @@ final class MusicMixModel {
             show(Self.kept(current))
             other = mix == nil ? nil : Self.kept(current, other: true)
         }
-        guard TasteProfile.isEnabled else { return show(nil) }
+        guard TasteProfile.isEnabled else {
+            other = nil
+            return show(nil)
+        }
         // (Not changed while it's being played.)
         guard !working, !isOpen, !isPlaying else { return }
         working = true

@@ -394,8 +394,7 @@ struct GlassPlayer: View {
         .sheet(isPresented: $showingShortcuts) { ShortcutsSheet() }
         #if os(iOS)
         .sheet(isPresented: $showingSettings) {
-            PlaybackSettingsPanel(session: session, channelName: channelName)
-                .presentationDetents([.medium, .large])
+            PlaybackSettingsPanel(session: session, channelName: channelName).panelSheet()
         }
         #endif
         .accessibilityElement(children: .contain)
@@ -1342,8 +1341,6 @@ struct VolumeControl: View {
 
 // MARK: - Scrubber
 
-/// The progress bar: one segment per chapter, buffered range, SponsorBlock segments in green,
-/// and a hover/drag time preview.
 /// A fixed shape when there is one to keep, and none (fill what's offered) when there isn't.
 private struct PictureShape: ViewModifier {
     let ratio: CGFloat?
@@ -1383,6 +1380,8 @@ struct PlayerTimeLabel: View {
     }
 }
 
+/// The progress bar: one segment per chapter, buffered range, SponsorBlock segments in green,
+/// and a hover/drag time preview.
 struct PlayerScrubber: View {
     let session: PlaybackSession
     var compact = false
@@ -1591,163 +1590,6 @@ struct PlayerScrubber: View {
     }
 }
 
-// MARK: - Settings panel
-
-/// One choice of a row of them in the settings: filled when it's the one. All of it takes the press.
-private struct PanelChip: View {
-    let title: String
-    let selected: Bool
-    /// As wide as its share of the row.
-    var fills = false
-
-    var body: some View {
-        Text(title)
-            .font(.callout.weight(.semibold).monospacedDigit())
-            .lineLimit(1)
-            .minimumScaleFactor(fills ? 0.7 : 1)
-            .fixedSize(horizontal: !fills, vertical: false)
-            .padding(.horizontal, fills ? 4 : 14)
-            .frame(maxWidth: fills ? .infinity : nil, minHeight: 36)
-            .foregroundStyle(selected ? AnyShapeStyle(.background) : AnyShapeStyle(.primary))
-            .background(selected ? AnyShapeStyle(.primary) : AnyShapeStyle(.primary.opacity(0.1)), in: .capsule)
-            .contentShape(Rectangle().inset(by: -4))
-    }
-}
-
-/// Quality, speed, audio, captions and sponsor skipping: a popover on the Mac, a sheet on iPhone.
-struct PlaybackSettingsPanel: View {
-    let session: PlaybackSession
-    let channelName: String
-    @AppStorage(PlaybackPreferences.sponsorBlockKey) private var skipSponsors = true
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 6) {
-                header("Quality")
-                qualityRow("Auto", note: session.autoNote,
-                           selected: !session.isAudioOnly && session.qualityCap == 0) { session.setQualityCap(0) }
-                ForEach(session.qualityOptions) { option in
-                    qualityRow(option.label, note: option.height >= 1440 ? "VP9" : nil,
-                               selected: !session.isAudioOnly && session.pickedHeight == option.height) {
-                        session.setQualityCap(option.height)
-                    }
-                }
-                qualityRow("Audio Only", note: "No video, less data", selected: session.isAudioOnly) {
-                    session.setAudioOnly(true)
-                }
-                Divider().padding(.vertical, 6)
-
-                header(channelName.isEmpty ? "Speed" : "Speed · remembered for \(channelName)")
-                HStack(spacing: 6) {
-                    ForEach(PlaybackPreferences.speeds.filter { $0 >= 0.75 && $0 <= 2 }, id: \.self) { speed in
-                        let selected = abs(session.speed - speed) < 0.01
-                        Button { session.setSpeed(speed) } label: {
-                            PanelChip(title: speed == 1 ? "1×" : speed.formatted(.number.precision(.fractionLength(0...2))),
-                                      selected: selected, fills: true)
-                        }
-                        .buttonStyle(.bouncy)
-                        .accessibilityLabel(speed == 1 ? "Normal speed" : "\(speed.formatted()) times speed")
-                        .accessibilityAddTraits(selected ? .isSelected : [])
-                    }
-                }
-                .padding(.horizontal, 6)
-
-                sleepTimer
-
-                if !session.captionTracks.isEmpty {
-                    // Rows with a checkmark, like Quality: it's obvious whether captions are on, and which.
-                    Divider().padding(.vertical, 6)
-                    header(session.selectedCaption == nil ? "Captions · Off" : "Captions · On")
-                    qualityRow("Off", note: nil, selected: session.selectedCaption == nil) { session.selectCaption(nil) }
-                    ForEach(session.captionTracks, id: \.self) { track in
-                        qualityRow(track.name, note: DeviceCaptions.isDeviceTrack(track) ? "On this device" : track.isAuto ? "Auto-generated" : nil,
-                                   selected: session.selectedCaption == track) {
-                            session.noteCaptions()
-                            session.selectCaption(track)
-                        }
-                    }
-                }
-                if session.audioOptions.count > 1 {
-                    Divider().padding(.vertical, 6)
-                    header("Audio")
-                    ForEach(session.audioOptions, id: \.self) { option in
-                        qualityRow(option.displayName, note: nil, selected: session.selectedAudio == option) { session.selectAudio(option) }
-                    }
-                }
-                Divider().padding(.vertical, 6)
-                Toggle("Loop this video", isOn: Binding(get: { session.loops }, set: { session.loops = $0 }))
-                    .padding(.horizontal, 10)
-                Toggle("Skip sponsors", isOn: $skipSponsors)
-                    .padding(.horizontal, 10)
-                    .tint(.green)
-            }
-            .padding(12)
-        }
-        .scrollBounceBehavior(.basedOnSize)
-    }
-
-    /// Off, 15–90 minutes, or the end of this video; counts down while set.
-    private var sleepTimer: some View {
-        let timer = SleepTimer.shared
-        return VStack(alignment: .leading, spacing: 6) {
-            Divider().padding(.vertical, 6)
-            TimelineView(.periodic(from: .now, by: 30)) { context in
-                header(timer.remaining(at: context.date).map { "Sleep Timer · \($0)" } ?? "Sleep Timer")
-            }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    chip("Off", selected: timer.mode == .off) { timer.set(.off) }
-                    ForEach(SleepTimer.choices, id: \.self) { minutes in
-                        chip("\(minutes)m", selected: timer.mode == .minutes(minutes)) { timer.set(.minutes(minutes)) }
-                    }
-                    chip("End of Video", selected: timer.mode == .endOfVideo) { timer.set(.endOfVideo) }
-                }
-                .padding(.horizontal, 6)
-            }
-        }
-        .feels(.tick, trigger: timer.mode)
-    }
-
-    private func chip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) { PanelChip(title: title, selected: selected) }
-            .buttonStyle(.bouncy)
-            .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    private func header(_ text: String) -> some View {
-        Text(text.uppercased())
-            .font(.caption.weight(.bold))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 10)
-            .padding(.top, 4)
-    }
-
-    private static var rowHeight: CGFloat {
-        #if os(iOS)
-        44
-        #else
-        34
-        #endif
-    }
-
-    private func qualityRow(_ title: String, note: String?, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                Image(systemName: "checkmark").font(.footnote.weight(.bold)).opacity(selected ? 1 : 0)
-                Text(title).fontWeight(.semibold)
-                Spacer()
-                if let note { Text(note).font(.caption).foregroundStyle(.secondary) }
-            }
-            .padding(.horizontal, 10)
-            .frame(minHeight: Self.rowHeight)
-            .background(selected ? AnyShapeStyle(.primary.opacity(0.1)) : AnyShapeStyle(.clear), in: .rect(cornerRadius: Corner.picture, style: .continuous))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.bouncy)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-}
-
 #endif
 
 #if os(iOS)
@@ -1841,5 +1683,3 @@ struct VideoStepBar: View {
     }
 }
 #endif
-
-

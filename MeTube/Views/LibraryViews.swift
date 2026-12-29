@@ -1,5 +1,3 @@
-#if !os(tvOS)
-#endif
 import SwiftData
 import SwiftUI
 
@@ -450,7 +448,8 @@ struct HistoryView: View {
     #if !os(tvOS)
     /// "3 videos · 14 min"
     private func dayDetail(_ day: HistoryList.Day) -> String {
-        let seconds = day.entries.reduce(0) { $0 + $1.seconds }
+        // (Shorts are listed and not timed, as in the week's bars.)
+        let seconds = day.entries.reduce(0) { $0 + (ShortVideos.contains($1.videoId) ? 0 : $1.seconds) }
         return videoCount(day.entries.count) + (seconds < 60 ? "" : " · " + WatchedWeek.length(seconds))
     }
 
@@ -519,6 +518,9 @@ struct HistoryView: View {
                     .padding(.vertical, Layout.pagePadding)
                     #endif
                 }
+                #if os(iOS)
+                .refreshable { await NowWatching.shared.refresh() }
+                #endif
     }
 
     #if os(tvOS)
@@ -776,14 +778,15 @@ struct HistoryView: View {
 
     private func clearAll() {
         withAnimation(.soft) {
-            WatchLog.leave(history.list.days.lazy.flatMap(\.entries).filter(\.isLatest).prefix(200).map(\.videoId))
-            NowWatching.shared.removedAll(profile: Profiles.currentId)
-            PlayedLists.shared.forgetAll()
             do {
                 try context.delete(model: WatchRecord.self, where: WatchRecord.inProfile)
+                WatchLog.leave(history.list.days.lazy.flatMap(\.entries).filter(\.isLatest).prefix(200).map(\.videoId))
+                NowWatching.shared.removedAll(profile: Profiles.currentId)
+                PlayedLists.shared.forgetAll()
                 NotificationCenter.default.post(name: NotificationCenter.historyEmptied, object: nil)
             } catch {
                 Log.library.error("History not cleared: \(error.logged, privacy: .public)")
+                return appState.announce("Couldn't Clear History", symbol: "exclamationmark.triangle.fill")
             }
             WatchLog.forget(videoIds: nil, in: context)
             history.clear()
@@ -797,12 +800,13 @@ struct HistoryView: View {
                 TasteChanges.shared.changed()
             }
             context.saveOrLog()
+            #if !os(tvOS)
+            LibraryIndex.rebuild()  // nothing cleared stays findable in Spotlight
+            WidgetShelfWriter.historyCleared()
+            #endif
+            removals += 1
+            appState.announce("History Cleared")
         }
-        #if !os(tvOS)
-        LibraryIndex.rebuild()  // nothing cleared stays findable in Spotlight
-        #endif
-        removals += 1
-        appState.announce("History Cleared")
     }
 
     #if !os(tvOS)
@@ -1453,15 +1457,22 @@ struct ChannelView: View {
             if listKey == "false|Latest" {
                 withAnimation(.soft) { videos = fresh.videos }
                 next = fresh.next
-            } else if let result = try? await YouTubeEngine.shared.channelTab(channelId, shorts: showingShorts, sort: sort) {
-                loaded[listKey] = (result.videos, result.next)
+            } else {
+                // (Another tab or sort can be chosen before it answers: what comes is kept for the one it's of.)
+                let key = listKey, shown = shownList
+                guard let result = try? await YouTubeEngine.shared.channelTab(channelId, shorts: shown.shorts, sort: shown.sort) else { return sayNotUpdated() }
+                loaded["\(shown.shorts)|\(shown.sort.rawValue)"] = (result.videos, result.next)
+                guard listKey == key, shownList == shown else { return }
                 withAnimation(.soft) { videos = result.videos }
                 next = result.next
             }
         } catch {
-            if page == nil { errorMessage = error.localizedDescription }
+            if page == nil { errorMessage = error.localizedDescription } else { sayNotUpdated() }
         }
     }
+
+    /// What was here stays, and it's said that it's as it was.
+    private func sayNotUpdated() { AppState.front?.announce("Couldn't Update", symbol: "wifi.exclamationmark") }
 
     #if os(tvOS)
     private static let headGap: CGFloat = 36
@@ -1558,7 +1569,8 @@ struct ChannelView: View {
             ChannelCache.save(fresh)
             keepPicture(fresh.avatar)
         } catch {
-            if page == nil { errorMessage = error.localizedDescription }
+            guard !Task.isCancelled else { return }
+            if page == nil { errorMessage = error.localizedDescription } else { sayNotUpdated() }
         }
     }
 
@@ -1686,7 +1698,8 @@ struct ChannelView: View {
     }
 
     private func loadMore() async {
-        guard let token = next, !isLoadingMore else { return }
+        // (Not of the old list while another is on its way: what came would be added to that one.)
+        guard let token = next, !isLoadingMore, !isSwitching else { return }
         isLoadingMore = true
         defer { isLoadingMore = false }
         next = nil

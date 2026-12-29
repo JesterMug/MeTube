@@ -80,7 +80,7 @@ final class LaterFit {
     private func measure(_ progress: [String: Double]) {
         left = videos.map { video in
             let seen = progress[video.id] ?? 0
-            return Watched.isFinished(progress: seen, length: nil) ? nil : Int(Double(video.seconds) * (1 - seen))
+            return Watched.isFinished(progress: seen, length: nil) ? nil : Int((Double(video.seconds) * (1 - seen)).rounded())
         }
         table = TimeFit.Table(left, upTo: DialStep.most)
     }
@@ -118,16 +118,20 @@ final class LaterFit {
         if now != fitting { fitting = now }
     }
 
-    /// The shortest one, where not even that fits.
-    private var shortest: Video? { videos.min { $0.seconds < $1.seconds } }
+    /// The one with least left to watch, where not even that fits.
+    private var shortest: (id: String, left: Int)? {
+        zip(videos, left).compactMap { video, left in left.map { (video.id, $0) } }.min { $0.1 < $1.1 }
+    }
 
     /// Whether Play plays it: it fits, or it's the shortest where nothing does, or any length will do.
     func plays(_ id: String) -> Bool { fitting.map { $0.isEmpty ? id == shortest?.id : $0.contains(id) } ?? true }
 
     func line(whole: String) -> String {
         guard let fitting else { return whole }
-        guard !fitting.isEmpty else { return shortest.map { "The shortest is \(playlistLength($0.seconds, more: false))" } ?? whole }
-        let total = videos.reduce(0) { $0 + (fitting.contains($1.id) ? $1.seconds : 0) }
+        guard !fitting.isEmpty else { return shortest.map { "The shortest is \(playlistLength($0.left, more: false))" } ?? whole }
+        // (What's left of each, as they're chosen by.)
+        var total = 0
+        for (video, left) in zip(videos, left) where fitting.contains(video.id) { total += left ?? 0 }
         return "\(videoCount(fitting.count)) \(fitting.count == 1 ? "fits" : "fit"), \(playlistLength(total, more: false)) in all"
     }
 
@@ -491,6 +495,8 @@ struct CoverButton: View {
     let videos: [VideoSummary]
     let image: Data?
     var size: CGFloat = 196
+    /// Its name, which an empty one's picture is chosen by.
+    var name = ""
     /// Nil: only a picture.
     let change: (() -> Void)?
     @State private var isOver = false
@@ -522,7 +528,7 @@ struct CoverButton: View {
     }
 
     private var cover: some View {
-        PlaylistCover(videos: videos, image: image, corner: Corner.panel)
+        PlaylistCover(videos: videos, image: image, corner: Corner.panel, seed: name)
             .frame(width: size, height: size)
             .shadow(color: .black.opacity(0.34), radius: 24, y: 16)
     }

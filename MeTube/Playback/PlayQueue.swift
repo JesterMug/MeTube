@@ -128,6 +128,10 @@ final class PlayQueue {
         listCursorIndex = 0
         browsing = nil
         repeatsList = false
+        opensAlone = nil
+        opensAsPlayed = nil
+        (upNextOwner, upNextHead, upNextRemoved) = (nil, [], [])
+        forgetUndo()
         revision += 1
     }
 
@@ -300,9 +304,14 @@ final class PlayQueue {
     private func nextInList(after current: String) -> VideoSummary? {
         guard let list else { return nil }
         let videos = list.videos
-        func wrapped(_ index: Int) -> VideoSummary? {
+        func at(_ index: Int) -> VideoSummary? {
             if index < videos.count { return videos[index] }
             return repeatsList ? videos.first : nil
+        }
+        // (The one it would play is the one playing, queued on top of it: the list goes on from there.)
+        func wrapped(_ index: Int) -> VideoSummary? {
+            guard let next = at(index), next.id == current, let listCursor, listCursor != current else { return at(index) }
+            return at(index < videos.count ? index + 1 : 1)
         }
         if let index = videos.firstIndex(where: { $0.id == (listCursor ?? current) }) ?? (listCursor == nil ? nil : videos.firstIndex { $0.id == current }) {
             // Repeat with one video in the list plays it again.

@@ -28,7 +28,8 @@ public enum Vocabulary {
     /// Names with no other spelling aren't in the result.
     public static func spellings(_ counts: [String: Double]) -> [String: String] {
         var groups: [String: [String]] = [:]
-        for name in counts.keys { groups[compact(name), default: []].append(name) }
+        // ("C", "C++" and "C#" come down to one letter, and are three things.)
+        for name in counts.keys where compact(name).count >= 3 { groups[compact(name), default: []].append(name) }
         var merged: [String: String] = [:]
         for names in groups.values where names.count > 1 {
             // The most used, and on a tie the one with spaces (the more readable), then the first alphabetically.

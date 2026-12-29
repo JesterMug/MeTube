@@ -12,8 +12,16 @@ import UIKit
 @MainActor
 enum SyncedSettings {
     /// Followed between devices.
-    static let keys = ["watchLog.enabled", "personalisation.enabled", "content.showShorts", "content.showDislikes", "content.deArrow",
+    private static let shared = ["watchLog.enabled", "personalisation.enabled", "content.showShorts", "content.showDislikes", "content.deArrow",
                        "sponsorBlock.enabled", "playback.defaultSpeed", "autoplay", "notify.allChannels", "notify.urgent"]
+    #if os(tvOS)
+    static var keys: [String] { shared }
+    #else
+    /// (Notifications for every channel are each profile's own. Apple TV has none.)
+    static var keys: [String] { shared + [UploadNotifier.allChannelsKeyForProfile].filter { !shared.contains($0) } }
+    #endif
+    /// The ones last followed: another profile's come with switching to it.
+    private static var followed: [String] = []
     private static let prefix = "setting."
     private static let joinedKey = "syncedSettings.joined"
     /// Each key's value as last sent or taken from iCloud: only what has changed here since is sent,
@@ -41,6 +49,7 @@ enum SyncedSettings {
         })
         store.synchronize()
         pull(nil)
+        followed = keys
         if UserDefaults.standard.bool(forKey: joinedKey) {
             push()
         } else {
@@ -84,6 +93,10 @@ enum SyncedSettings {
     /// What was changed here since it was last sent or taken, sent to iCloud.
     private static func push() {
         guard !applying, UserDefaults.standard.bool(forKey: joinedKey) else { return }
+        // Another profile now: what iCloud has for it first, as it may have been changed elsewhere since it was last open here.
+        let new = keys.filter { !followed.contains($0) }
+        followed = keys
+        if !new.isEmpty { pull(new) }
         let store = NSUbiquitousKeyValueStore.default
         var seen = last
         var sent = false

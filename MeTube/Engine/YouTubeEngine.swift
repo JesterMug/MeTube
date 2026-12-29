@@ -105,6 +105,7 @@ final class YouTubeEngine: @unchecked Sendable {
         let argsJSON = String(decoding: try JSONSerialization.data(withJSONObject: args), as: UTF8.self)
         // (Only the app's own engine, not one being tried out.)
         let isApps = fallbackAllowed
+        if EngineTurns.current == .quiet { try await paced(function) }
         let json: String
         do {
             json = try await turns.take { try await answer(to: function, argsJSON) }
@@ -122,6 +123,19 @@ final class YouTubeEngine: @unchecked Sendable {
             if isApps { EngineHealth.shared.failed(function) }
             throw EngineError.badResult
         }
+    }
+
+    /// Waits for a quiet question's time to come (see `EnginePace`), and counts it. Thrown when there's to be none.
+    func paced(_ function: String) async throws {
+        #if DEBUG
+        if DemoSample.isOn { return }
+        #endif
+        guard fallbackAllowed else { return }
+        let wait = EnginePace.shared.wait(shown: EngineTurns.isShown)
+        if wait > 0 { try await Task.sleep(for: .seconds(wait)) }
+        // (Some questions take two requests: a video's page and its details, a channel and its videos.)
+        let rest = ["playlist", "several"].contains(function) ? EngineRest.lists : .shared
+        guard rest.mayAsk(["videoKind", "channel", "several"].contains(function) ? 2 : 1) else { throw URLError(.resourceUnavailable) }
     }
 
     private func answer(to function: String, _ argsJSON: String) async throws -> String {
@@ -331,15 +345,21 @@ final class YouTubeEngine: @unchecked Sendable {
         #if DEBUG
         if let kept = EngineReplay.answer(to: url) { return ["status": 200, "url": urlString, "headers": ["content-type": kept.type], "bytes": kept.body] }
         #endif
-        let (data, response) = try await PrivateNetwork.data(for: request, using: session)
+        // (Where a request for several videos is sent is the answer: the page there isn't wanted.)
+        let (data, response) = url.path() == "/watch_videos" ? try await session.data(for: request, delegate: StayPut.shared)
+            : try await PrivateNetwork.data(for: request, using: session)
         #if DEBUG
         EngineReplay.keep(data, (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type"), for: url)
         #endif
         let http = response as? HTTPURLResponse
-        if EngineRest.isRefusal(status: http?.statusCode ?? 200, path: url.path(), body: data) {
-            // (A list refused is about lists, and everything else is asked less too.)
-            if url.path().hasSuffix("/browse") { EngineRest.lists.refused() }
-            EngineRest.shared.refused()
+        if EngineRest.isRefusal(status: http?.statusCode ?? 200, path: url.path(), body: data) || EngineRest.isTurnedAway(http, asked: url) {
+            if http?.statusCode != 429, EngineRest.isAside(path: url.path(), request: request.httpBody) {
+                EngineRest.asides.refused()
+            } else {
+                // (A list refused is about lists, and everything else is asked less too.)
+                if url.path().hasSuffix("/browse") || url.path() == "/watch_videos" { EngineRest.lists.refused() }
+                EngineRest.shared.refused()
+            }
         }
         var headers: [String: String] = [:]
         for (key, value) in http?.allHeaderFields ?? [:] {
@@ -353,4 +373,11 @@ final class YouTubeEngine: @unchecked Sendable {
             "bytes": data,
         ]
     }
+}
+
+/// Doesn't follow redirects: where YouTube sends a request is the answer.
+final class StayPut: NSObject, URLSessionTaskDelegate, Sendable {
+    static let shared = StayPut()
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest) async -> URLRequest? { nil }
 }

@@ -350,8 +350,10 @@ struct Recap: Sendable {
 
     func share(hours: [Int], weekdays: [Int] = Array(1...7)) -> Double { Self.share(of: clock, hours: hours, weekdays: weekdays) }
 
-    /// Change from the period before, as a fraction (0.25 = a quarter more).
+    /// Change from the period before, as a fraction (0.25 = a quarter more). Only once it's over: a week of January isn't
+    /// less than the whole of December.
     var change: Double? {
+        guard period.interval().end <= .now else { return nil }
         guard let previousSeconds, previousSeconds >= 600, totalSeconds > 0 else { return nil }
         return totalSeconds / previousSeconds - 1
     }
@@ -742,7 +744,8 @@ extension LibraryMaintenance {
                 if let channelId = session.channelId, hasChannel {
                     add(session, key: channelId, name: session.channelName ?? "", seconds: seconds, weight: weight, day: day, to: &shows)
                 }
-                if seconds > (longestEpisode?.seconds ?? 0) { longestEpisode = session }
+                // (By what was measured: an imported viewing's time is only an estimate.)
+                if session.seconds > (longestEpisode?.seconds ?? 0) { longestEpisode = session }
             }
             var dayTotal = days[day] ?? (0, [])
             dayTotal.seconds += seconds
@@ -757,7 +760,7 @@ extension LibraryMaintenance {
                 if Recap.weekend.contains(weekday) { tally(channelId, counted, into: &moments["weekend", default: [:]]) }
                 if period.isYear, let month = parts.month { tally(channelId, counted, into: &months[month, default: [:]]) }
             }
-            if seconds > (longest?.seconds ?? 0) { longest = session }
+            if session.seconds > (longest?.seconds ?? 0) { longest = session }
         }
 
         let avatars = subscriptionAvatars(profile: profile)
@@ -1106,7 +1109,7 @@ extension LibraryMaintenance {
         let interval = period.interval()
         let start = interval.start, end = interval.end
         var descriptor = FetchDescriptor<WatchSession>(predicate: #Predicate { $0.startedAt >= start && $0.startedAt < end })
-        descriptor.propertiesToFetch = [\.sessionId, \.profileId, \.seconds, \.videoId, \.kind]
+        descriptor.propertiesToFetch = [\.sessionId, \.profileId, \.seconds, \.videoId, \.kind, \.lengthSeconds, \.source]
         let sessions = Self.counted((try? modelContext.fetch(descriptor)) ?? [])
         let totals = Dictionary(grouping: sessions, by: \.profileId).mapValues { $0.reduce(0) { $0 + $1.countedSeconds } }
         return totals.map { RecapHouseholdEntry(profileId: $0.key, seconds: $0.value) }.sorted { $0.seconds > $1.seconds }

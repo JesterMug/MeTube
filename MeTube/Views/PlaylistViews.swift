@@ -31,8 +31,9 @@ struct SaveMenuItems: View {
         Menu("Add to Playlist", systemImage: "text.badge.plus") {
             ForEach(playlists.filter { !$0.isBuiltIn }) { list in
                 Button(list.name) {
-                    context.add(video, to: list)
-                    appState.announce("Added to \(list.name)")
+                    let isThere = context.contains(video.id, in: list.playlistId)
+                    if !isThere { context.add(video, to: list) }
+                    appState.announce(isThere ? "Already in \(list.name)" : "Added to \(list.name)")
                 }
             }
             if playlists.contains(where: { !$0.isBuiltIn }) { Divider() }
@@ -172,6 +173,8 @@ struct PlaylistView: View {
     /// Without a copy, this one goes: the shared one takes its place.
     private func share(_ playlist: Playlist, keepingCopy: Bool) {
         isSharing = true
+        // (Every video goes up to iCloud first.)
+        appState.announce("Sharing “\(playlist.name)”…", symbol: "person.2.fill")
         Task {
             do {
                 let sharedId = try await SharedPlaylists.shared.share(playlist.name, about: playlist.about, cover: playlist.cover, items: items)
@@ -281,7 +284,7 @@ struct PlaylistView: View {
 
     /// Plays what's chosen from the top, or shuffled.
     private func play(shuffled: Bool) {
-        let name = context.playable(playlistId).name
+        let name = context.playlistName(playlistId)
         let chosen = chosenVideos
         guard let first = PlayQueue.shared.play(list: playlistId, name: name, videos: chosen, shuffled: shuffled, isPart: chosen.count < items.count) else { return }
         DeepLinkRouter.shared.open(.video(id: first.id, title: first.title))
@@ -294,7 +297,7 @@ struct PlaylistView: View {
             if isWatchLater {
                 if isCentred || headingRoom != .least { LaterFan(later: later, videos: readVideos, width: isTight ? 140 : 220) }
             } else if !isLiked {
-                CoverButton(videos: items.prefix(4).map(\.summary), image: playlist?.cover, size: isCentred ? Self.phoneCover : headingRoom == .full ? 240 : headingRoom == .tight ? 212 : 176) { pickingCover = true }
+                CoverButton(videos: items.prefix(4).map(\.summary), image: playlist?.cover, size: isCentred ? Self.phoneCover : headingRoom == .full ? 240 : headingRoom == .tight ? 212 : 176, name: pageTitle) { pickingCover = true }
             }
         } line: {
             if isWatchLater { LaterLine(later: later, whole: summaryLine).font(.subheadline.monospacedDigit()).foregroundStyle(.muted) }
@@ -437,7 +440,8 @@ struct PlaylistView: View {
         .listSearch($query, in: pageTitle)
         .toolbar {
             #if os(macOS)
-            ToolbarItem(placement: .primaryAction) {
+            // (Nothing to see either way in an empty one.)
+            if !items.isEmpty { ToolbarItem(placement: .primaryAction) {
                 Picker("View", selection: $tableSetting.value.animation(.press)) {
                     Label("As List", systemImage: "list.bullet").tag(true)
                     Label("As Pictures", systemImage: "square.grid.2x2").tag(false)
@@ -445,8 +449,7 @@ struct PlaylistView: View {
                 .pickerStyle(.segmented)
                 .labelStyle(.iconOnly)
                 .help("As a list, or as pictures")
-                .disabled(items.isEmpty)
-            }
+            } }
             #endif
             #if os(iOS)
             ToolbarItemGroup(placement: .primaryAction) {
@@ -501,15 +504,65 @@ struct PlaylistView: View {
         }
     }
 
+    private func remove(_ chosen: [PlaylistItem]) {
+        guard !chosen.isEmpty else { return }
+        // All at once, saved once (each on its own was a save, a redraw of everything and an upload apiece).
+        let ids = chosen.map(\.videoId)
+        withAnimation(.soft) {
+            for item in chosen where !item.isDeleted { context.delete(item) }
+            context.playlist(playlistId)?.updatedAt = .now
+            context.saveOrLog()
+        }
+        #if !os(tvOS)
+        // Kept nowhere else now: out of Spotlight too. (Looked up away from the screen: there can be thousands.)
+        Task {
+            let kept = await LibraryMaintenance.background().keptVideos(among: Set(ids))
+            LibraryIndex.forget(videos: ids.filter { !kept.contains($0) })
+        }
+        #endif
+        #if os(macOS)
+        tableSelection.subtract(ids)
+        #endif
+    }
+
+    private func removeWatched() {
+        let watched = items.filter { watchedIds.contains($0.videoId) }
+        remove(watched)
+        appState.announce(watched.isEmpty ? "Nothing Watched to Remove"
+                          : watched.count == 1 ? "1 Watched Video Removed" : "\(watched.count) Watched Videos Removed")
+    }
+
+    /// Only for a playlist of your own making.
+    @ViewBuilder private var ownListOptions: some View {
+        if !isWatchLater, !isLiked, let playlist {
+            #if !os(tvOS)
+            Button("Share Playlist…", systemImage: "person.crop.circle.badge.plus") { confirmShare = true }
+                .disabled(isSharing || !canShare)
+            #endif
+            Button("Rename…", systemImage: "pencil") { newName = playlist.name; renaming = true }
+            Button(playlist.about == nil ? "Add Description…" : "Edit Description…", systemImage: "text.alignleft") { editingAbout = true }
+            Button(playlist.cover == nil ? "Choose Cover Image…" : "Change Cover Image…", systemImage: "photo") { pickingCover = true }
+            if playlist.cover != nil {
+                Button("Remove Cover Image…", systemImage: "trash", role: .destructive) { confirmRemoveCover = true }
+            }
+            Button("Delete Playlist…", systemImage: "trash", role: .destructive) { confirmDelete = true }
+        }
+    }
+
     /// Rename, delete and the rest. In the bar above the page, except on Apple TV: focus can't get up to
     /// a bar from Play All, so there it's in the same row.
     private var optionsMenu: some View {
         Menu {
-            Button("Add All to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") {
-                for item in items { PlayQueue.shared.add(item.summary) }
-                appState.announce(items.count == 1 ? "1 Video Queued" : "\(items.count) Videos Queued")
+            // (As for one video: only while something is playing or paused.)
+            if NowPlaying.shared.model != nil {
+                Button("Add All to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") {
+                    let before = PlayQueue.shared.items.count
+                    for item in items { PlayQueue.shared.add(item.summary) }
+                    let added = PlayQueue.shared.items.count - before
+                    appState.announce(added == 0 ? "Already in the Queue" : added == 1 ? "1 Video Queued" : "\(added.formatted()) Videos Queued")
+                }
+                .disabled(items.isEmpty)
             }
-            .disabled(items.isEmpty)
             #if !os(tvOS)
             // (Left out rather than dimmed: a menu within a menu is drawn as if it were available.)
             if !items.isEmpty {
@@ -536,22 +589,11 @@ struct PlaylistView: View {
                 Button("Clear Watch Later…", systemImage: "trash", role: .destructive) { confirmClear = true }
                     .disabled(items.isEmpty)
             }
-            if !isWatchLater, !isLiked, let playlist {
-                #if !os(tvOS)
-                Button("Share Playlist…", systemImage: "person.crop.circle.badge.plus") { confirmShare = true }
-                    .disabled(isSharing || !canShare)
-                #endif
-                Button("Rename…", systemImage: "pencil") { newName = playlist.name; renaming = true }
-                Button(playlist.about == nil ? "Add Description…" : "Edit Description…", systemImage: "text.alignleft") { editingAbout = true }
-                Button(playlist.cover == nil ? "Choose Cover Image…" : "Change Cover Image…", systemImage: "photo") { pickingCover = true }
-                if playlist.cover != nil {
-                    Button("Remove Cover Image…", systemImage: "trash", role: .destructive) { confirmRemoveCover = true }
-                }
-                Button("Delete Playlist…", systemImage: "trash", role: .destructive) { confirmDelete = true }
-            }
+            ownListOptions
         } label: {
             Label("Playlist Options", systemImage: "ellipsis")
         }
+        .menuIndicator(.hidden)
         // Asked from the button that opened the menu, so each question appears beside it
         // rather than at the bottom of the page.
         .confirmationDialog("Remove the cover image?", isPresented: $confirmRemoveCover, titleVisibility: .visible) {
@@ -577,9 +619,8 @@ struct PlaylistView: View {
         }
         #endif
         .confirmationDialog("Clear Watch Later?", isPresented: $confirmClear, titleVisibility: .visible) {
-            Button("Remove All \(items.count) Videos", role: .destructive) {
-                withAnimation(.soft) { for item in items { context.delete(item) } }
-                context.saveOrLog()
+            Button(items.count == 1 ? "Remove the Video" : "Remove All \(items.count.formatted()) Videos", role: .destructive) {
+                remove(items)
                 appState.announce("Watch Later Cleared")
             }
         } message: {
@@ -587,11 +628,7 @@ struct PlaylistView: View {
         }
         .confirmationDialog("Remove videos you've finished?", isPresented: $confirmRemoveWatched, titleVisibility: .visible) {
             Button("Remove Watched Videos", role: .destructive) {
-                let watched = items.filter { watchedIds.contains($0.videoId) }
-                withAnimation(.soft) { for item in watched { context.delete(item) } }
-                context.saveOrLog()
-                appState.announce(watched.isEmpty ? "Nothing Watched to Remove"
-                                  : watched.count == 1 ? "1 Watched Video Removed" : "\(watched.count) Watched Videos Removed")
+                removeWatched()
             }
         }
     }
@@ -838,22 +875,6 @@ struct PlaylistView: View {
         appState.announce("\(videoCount(chosen.count)) Removed")
     }
 
-    private func remove(_ chosen: [PlaylistItem]) {
-        guard !chosen.isEmpty else { return }
-        // All at once, saved once (each on its own was a save, a redraw of everything and an upload apiece).
-        let ids = chosen.map(\.videoId)
-        withAnimation(.soft) {
-            for item in chosen where !item.isDeleted { context.delete(item) }
-            context.playlist(playlistId)?.updatedAt = .now
-            context.saveOrLog()
-        }
-        #if !os(tvOS)
-        // Kept nowhere else now: out of Spotlight too.
-        LibraryIndex.forget(videos: ids.filter { context.knownSummary(for: $0) == nil })
-        #endif
-        tableSelection.subtract(ids)
-    }
-
     /// To the top of the list (where Play All starts), in the order they were chosen.
     private func moveToTop(_ chosen: [PlaylistItem]) {
         let now = Date.now
@@ -895,7 +916,7 @@ struct PlaylistView: View {
                     .listRowBackground(Color.clear)
             } else {
                 ForEach(listed) { item in
-                    RelatedRow(video: item.summary, pictureWidth: 152)
+                    WatchedRow(video: item.summary, pictureWidth: 152)
                         .opacity(fitting?.contains(item.videoId) == false ? 0.4 : 1)
                         .listRowInsets(EdgeInsets(top: 7, leading: Layout.pagePadding, bottom: 7, trailing: Layout.pagePadding))
                         .listRowSeparator(.hidden)
@@ -988,7 +1009,7 @@ struct PlaylistView: View {
                 HStack(alignment: .top, spacing: 28) {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 18) {
-                            CoverButton(videos: items.prefix(4).map(\.summary), image: playlist?.cover, size: 320) { pickingCover = true }
+                            CoverButton(videos: items.prefix(4).map(\.summary), image: playlist?.cover, size: 320, name: pageTitle) { pickingCover = true }
                             sideHeading
                         }
                         .padding(.vertical, Layout.pagePadding)
@@ -1051,7 +1072,7 @@ struct PlaylistView: View {
 
     private var wholeLine: String {
         let total = items.compactMap(\.lengthSeconds).totalLength
-        let count = "\(items.count) video\(items.count == 1 ? "" : "s")"
+        let count = videoCount(items.count)
         guard total > 0 else { return count }
         let lengthless = PlaylistLengths.withoutLength()
         return count + " · " + playlistLength(total, more: items.contains { $0.lengthSeconds == nil && !lengthless.contains($0.videoId) })
@@ -1333,7 +1354,7 @@ struct LibraryView: View {
     #endif
 }
 
-/// A single toggle for the Apple TV detail page, where menus are less convenient.
+/// Watch Later as one button, on a card or a page (menus have `SaveMenuItems`).
 struct WatchLaterButton: View {
     let video: VideoSummary
     @Environment(\.modelContext) private var context
@@ -1440,11 +1461,9 @@ struct PlaylistDownloadButton: View {
                     }
                 }
                 // In the order they'll download: the one going first, then the rest.
-                Section("Downloading") {
+                Section("Cancel One") {
                     ForEach(pending.sorted { order($0) < order($1) }.prefix(15)) { item in
-                        Button(role: .destructive) { downloads.remove(item.id) } label: {
-                            Label(item.summary.displayTitle, systemImage: item.state == .queued ? "clock" : "xmark")
-                        }
+                        Button(item.summary.displayTitle, systemImage: "xmark", role: .destructive) { downloads.remove(item.id) }
                     }
                     if pending.count > 15 { Text("and \(pending.count - 15) more") }
                 }
@@ -1489,69 +1508,6 @@ struct PlaylistDownloadButton: View {
 
     private func start(_ videos: [VideoSummary], height: Int) {
         downloads.download(all: videos, height: height, group: playlistId)
-    }
-}
-#endif
-
-#if !os(tvOS)
-/// A playlist's newest picture with the next two peeking out above it, as a stack of cards, and
-/// how many videos are in it.
-struct PlaylistStack: View {
-    let videos: [VideoSummary]
-    let count: Int
-    var width: CGFloat = 112
-    /// A picture chosen for its cover: in front, square, with the videos behind it.
-    var cover: Data? = nil
-    /// The newest picture's own shape (width over height): a song's square cover makes a square stack.
-    @State private var shape: CGFloat = 16 / 9
-    private var height: CGFloat { width * 9 / 16 }
-    private var front: CGFloat { height * shape }
-
-    var body: some View {
-        ZStack(alignment: .bottom) {
-            layer(videos.count > 2 ? videos[2] : nil, width: front - 24).offset(y: -8).opacity(0.4)
-            layer(videos.count > 1 ? videos[1] : nil, width: front - 12).offset(y: -4).opacity(0.7)
-            layer(videos.first, width: front, cover: cover)
-                .overlay(alignment: .bottomTrailing) {
-                    if count > 0 {
-                        Text("\(count)")
-                            .font(.caption2.weight(.bold).monospacedDigit())
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(.black.opacity(0.6), in: .capsule)
-                            .padding(5)
-                    }
-                }
-        }
-        .padding(.top, 8)
-        // (In the width a wide one takes, centred, so the names beside the stacks stay in line.)
-        .frame(width: width)
-        .animation(.press, value: shape)
-        .task(id: "\(videos.first?.id ?? "")\(cover?.count ?? 0)") {
-            // A chosen cover is square, whatever the videos are.
-            if cover != nil { shape = 1; return }
-            guard let first = videos.first, let url = URL(string: thumbnailURL(for: first.id)),
-                  let found = await ImageCache.shared.shape(of: url, maxPixels: 480) else { return }
-            // Square-ish or wide: nothing in between is worth a stack of its own shape.
-            shape = found < 1.25 ? 1 : 16 / 9
-        }
-    }
-
-    private func layer(_ video: VideoSummary?, width: CGFloat, cover: Data? = nil) -> some View {
-        Color.clear
-            .frame(width: max(0, width), height: height)
-            .overlay {
-                if let chosen = cover.flatMap(ProfileAvatar.image(from:)) {
-                    chosen.resizable().scaledToFill()
-                } else if let video {
-                    RemoteImage(url: URL(string: thumbnailURL(for: video.id)), maxPixels: 480, trimsBars: true) { Rectangle().fill(.quaternary) }
-                        .scaledToFill()
-                } else {
-                    Rectangle().fill(.quaternary)
-                        .overlay { if videos.isEmpty { Image(systemName: "list.and.film").foregroundStyle(.muted) } }
-                }
-            }
-            .clipShape(.rect(cornerRadius: Corner.picture, style: .continuous))
     }
 }
 #endif

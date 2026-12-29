@@ -437,6 +437,6 @@ enum TitleWords {
         "a", "an", "of", "to", "in", "on", "is", "it", "at", "by", "or", "be", "was", "are", "did", "do",
         "that's", "there", "here", "have", "has", "had", "will", "can", "get", "got", "make", "made", "really",
         "recap", "highlight", "react", "reaction", "trailer", "live", "short", "game", "play", "playing",
-        "funny", "moments", "update", "news", "vlog",
+        "funny", "moment", "moments", "update", "news", "vlog",
     ]
 }

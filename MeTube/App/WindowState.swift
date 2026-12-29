@@ -79,11 +79,22 @@ struct SettingsWindow: View {
 
 /// The Library menu and New Playlist: they act on the window in front.
 struct LibraryCommands: Commands {
+    @Environment(\.openWindow) private var openWindow
     private var window: AppState? { AppState.front }
+
+    /// In the window in front, or a new one when there's none.
+    private func inWindow(_ act: @escaping @MainActor (AppState) -> Void) {
+        if let window { return act(window) }
+        openWindow(id: "main")
+        Task { @MainActor in
+            for _ in 0..<20 where AppState.front == nil { try? await Task.sleep(for: .milliseconds(100)) }
+            if let window = AppState.front { act(window) }
+        }
+    }
 
     var body: some Commands {
         CommandGroup(after: .newItem) {
-            Button("New Playlist…") { window?.requestNewPlaylist(adding: nil) }
+            Button("New Playlist…") { inWindow { $0.requestNewPlaylist(adding: nil) } }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
         }
         CommandGroup(after: .pasteboard) {
@@ -99,11 +110,15 @@ struct LibraryCommands: Commands {
             Button("Refresh") { window?.requestFeedRefresh() }
                 .keyboardShortcut("r")
             Divider()
-            Button("Import from FreeTube…") { window?.importFromFreeTube(into: LibraryStore.shared.mainContext) }
-            Button("Import from YouTube (Google Takeout)…") { window?.chooseTakeout(into: LibraryStore.shared.mainContext) }
-            Divider()
-            Button("Back Up Library…") { window?.chooseBackupDestination() }
-            Button("Restore from Backup…") { window?.chooseBackupToRestore() }
+            // (One at a time, as in Settings.)
+            Group {
+                Button("Import from FreeTube…") { inWindow { $0.importFromFreeTube(into: LibraryStore.shared.mainContext) } }
+                Button("Import from YouTube (Google Takeout)…") { inWindow { $0.chooseTakeout(into: LibraryStore.shared.mainContext) } }
+                Divider()
+                Button("Back Up Library…") { inWindow { $0.chooseBackupDestination() } }
+                Button("Restore from Backup…") { inWindow { $0.chooseBackupToRestore() } }
+            }
+            .disabled(LibraryActivity.shared.work != nil)
         }
     }
 

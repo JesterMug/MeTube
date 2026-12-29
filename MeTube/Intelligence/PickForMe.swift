@@ -463,6 +463,10 @@ struct PickForMeView: View {
     private static let thumbWidth: CGFloat = 120
     #endif
 
+    private static let thatsAll = "That's everything that fits. Here it is again."
+    /// What the picks showing were chosen for.
+    @State private var lastAsked = ""
+
     private func pick() async {
         // (Return pressed in the mood field while it's still choosing.)
         guard !working else { return }
@@ -476,23 +480,27 @@ struct PickForMeView: View {
         let candidates = items.map { PickForMe.Candidate(video: $0.summary, length: $0.lengthSeconds, addedAt: $0.addedAt) }
         let limit = minutes, seen = progress
         var ranked = await Task.detached(priority: .userInitiated) { PickForMe.ranked(candidates, minutes: limit, taste: taste, progress: seen) }.value
-        // A second press offers different ones.
-        // (Unless there are no others: then these again, rather than none.)
-        if let previous = picks {
+        let mood = mood.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A second press offers different ones. (For the same time and mood: asked for something else, those before may
+        // be just what fits. And unless there are no others: then these again, rather than none.)
+        let asked = "\(minutes ?? 0)|\(mood)", all = ranked, repeats = picks.map { !$0.isEmpty } == true && asked == lastAsked
+        lastAsked = asked
+        if repeats, let previous = picks {
             let others = ranked.filter { candidate in !previous.contains { $0.video.id == candidate.video.id } }
-            if !others.isEmpty { ranked = others } else if !ranked.isEmpty, !previous.isEmpty { message = "That's everything that fits. Here it is again." }
+            if !others.isEmpty { ranked = others } else if !ranked.isEmpty { message = Self.thatsAll }
         }
         guard !ranked.isEmpty else {
             picks = []
             message = minutes == nil ? "Nothing left to pick from Watch Later." : "Nothing in Watch Later fits in \(PickForMe.budgetLabel(minutes)). Try a longer time."
             return
         }
-        let mood = mood.trimmingCharacters(in: .whitespacesAndNewlines)
         #if !os(tvOS)
         if canUseMood, !mood.isEmpty {
             do {
                 let chosen = try await PickForMe.picks(from: ranked, mood: mood)
                 if !chosen.isEmpty { picks = chosen; return }
+                // (The others don't suit the mood: those that did, again.)
+                if repeats, ranked.count < all.count { message = Self.thatsAll; return }
                 // Said plainly, rather than passing off the usual picks as fitting the mood.
                 message = "Nothing saved looks like “\(mood)”\(minutes == nil ? "" : " in \(PickForMe.budgetLabel(minutes))"). Here's what fits your time instead."
             } catch {

@@ -57,7 +57,7 @@ enum TasteNearby {
         guard AppleIntelligence.isReady, record.isWorthUsing, await AppleIntelligence.mayWorkNow else { return [] }
         let watched = record.topics.filter { $0.parent == nil && $0.weight > 0.3 }.prefix(3)
         let already = record.topics.prefix(25).map(\.name).joined(separator: ", ")
-        var found: [Subject] = []
+        var found: [Subject] = [], isAnswered = false
         for topic in watched {
             // (A video started meanwhile: nothing half-done is kept, and it's asked again later.)
             guard await AppleIntelligence.mayWorkNow else { return [] }
@@ -65,11 +65,12 @@ enum TasteNearby {
             let prompt = "Subject: \(topic.name)\(field)\nThey already watch: \(already)"
             guard let answer = try? await LanguageModelSession(instructions: instructions)
                 .respond(to: prompt, generating: Near.self, options: GenerationOptions(temperature: 0)).content else { continue }
+            isAnswered = true
             // One from each, so they're spread across what's watched.
             if let first = accepted(answer.related, from: topic.name, record: record).first(where: { new in !found.contains { $0.name == new.name } }) { found.append(first) }
         }
-        // (Kept even when empty: asked again tomorrow, not on every look at Home.)
-        if let data = try? JSONEncoder().encode(Kept(day: Int(now.timeIntervalSince1970 / 86_400), subjects: found)) { UserDefaults.standard.set(data, forKey: key(profile)) }
+        // (Kept even when empty: asked again tomorrow, not on every look at Home. Not when nothing was answered at all.)
+        if isAnswered, let data = try? JSONEncoder().encode(Kept(day: Int(now.timeIntervalSince1970 / 86_400), subjects: found)) { UserDefaults.standard.set(data, forKey: key(profile)) }
         return found
     }
     #endif

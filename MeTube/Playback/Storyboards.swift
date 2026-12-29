@@ -26,8 +26,9 @@ final class StoryboardFrames {
             Task {
                 let found = await ImageCache.shared.image(for: url, maxPixels: pixels)
                 loaded += 1
+                // (Asked for again if it's let go of to make room for other pictures.)
+                guard found == nil else { requested.remove(sheet); return }
                 // Didn't come: asked for again if it's still wanted in a few seconds.
-                guard found == nil else { return }
                 try? await Task.sleep(for: .seconds(3))
                 requested.remove(sheet)
             }
@@ -36,6 +37,7 @@ final class StoryboardFrames {
     }
 
     private func crop(_ sheet: CGImage, index: Int) -> CGImage? {
+        guard storyboard.columns > 0, storyboard.rows > 0 else { return nil }
         // The sheet may be downscaled when cached; cut in proportion to its real size.
         let cellWidth = CGFloat(sheet.width) / CGFloat(storyboard.columns)
         let cellHeight = CGFloat(sheet.height) / CGFloat(storyboard.rows)

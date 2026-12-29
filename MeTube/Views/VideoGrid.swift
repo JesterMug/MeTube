@@ -115,9 +115,9 @@ struct VideoCard: View {
         #elseif os(iOS)
         VStack(alignment: .leading, spacing: 12) {
             NavigationLink(value: Route.video(video)) {
-                VideoThumbnail(video: video, progress: progress)
+                VideoThumbnail(video: video, progress: progress, cornerRadius: isLead ? Corner.panel : Corner.card, maxPixels: isLead ? 1280 : VideoThumbnail.fullWidth)
                     .zoomSource(id: video.id, in: NowPlaying.shared.model?.summary.id == video.id ? nil : transition)
-                    .cardShadow()
+                    .cardShadow(cornerRadius: isLead ? Corner.panel : Corner.card)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -331,12 +331,6 @@ struct QuickButtonStyle: ButtonStyle {
 }
 #endif
 
-extension VideoSummary {
-    var metadataLine: String {
-        [author, views, published].compactMap { $0 }.joined(separator: " · ")
-    }
-}
-
 /// How much of a video has been watched, on its picture.
 struct ProgressLine: View {
     let progress: Double
@@ -476,7 +470,7 @@ struct VideoThumbnail: View {
                 guard showsDuration, video.duration == nil else { return }
                 try? await Task.sleep(for: .milliseconds(350))
                 guard !Task.isCancelled else { return }
-                DurationStore.shared.request(video.id, channelId: video.channelId)
+                DurationStore.shared.request(video.id)
             }
             .onDisappear { if video.duration == nil { DurationStore.shared.cancel(video.id) } }
     }
@@ -598,30 +592,6 @@ enum TasteFeedback {
     }
 }
 
-#if os(tvOS)
-/// More and Less Like This, as round buttons beside the rest.
-struct TVTasteButtons: View {
-    let video: VideoSummary
-    @Environment(AppState.self) private var appState
-    @State private var said: Bool?
-
-    var body: some View {
-        if TasteProfile.isEnabled {
-            Group {
-                Button { say(true) } label: { Label("More Like This", systemImage: said == true ? "plus.circle.fill" : "plus.circle") }
-                Button { say(false) } label: { Label("Less Like This", systemImage: said == false ? "minus.circle.fill" : "minus.circle") }
-            }
-            .labelStyle(.iconOnly)
-            .task(id: video.id) { said = TasteFeedback.said(video.id) }
-        }
-    }
-
-    private func say(_ more: Bool) {
-        said = TasteFeedback.toggle(more: more, video, was: said, appState: appState)
-    }
-}
-#endif
-
 struct VideoContextMenu: View {
     let video: VideoSummary
     /// Why it was picked, for one that was.
@@ -690,9 +660,6 @@ func copyToPasteboard(_ string: String) {
 }
 #endif
 
-/// The one prominent action on channel and watch pages. Not subscribed: a red "Subscribe" (HIG: one
-/// primary action, tinted for focus). Subscribed: "🔔 Subscribed ⌄" in regular glass: the
-/// bell says whether new videos are announced, and the menu turns that on or off, or unsubscribes.
 /// Unsubscribe, in the menu of a channel wherever it's listed. (Also the only way to let go of one YouTube has taken down,
 /// whose page has nothing on it.)
 struct UnsubscribeButton: View {
@@ -758,6 +725,9 @@ struct LostChannelActions: View {
     }
 }
 
+/// The one prominent action on channel and watch pages. Not subscribed: a red "Subscribe" (HIG: one
+/// primary action, tinted for focus). Subscribed: "🔔 Subscribed ⌄" in regular glass: the
+/// bell says whether new videos are announced, and the menu turns that on or off, or unsubscribes.
 struct SubscribeButton: View {
     let channelId: String
     let name: String
@@ -875,13 +845,13 @@ struct SubscribeButton: View {
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .accessibilityLabel("Subscribed to \(name)")
-        .onAppear { urgent = UploadNotifier.isUrgent(channelId) }
+        .task(id: channelId) { urgent = UploadNotifier.isUrgent(channelId) }
         .accessibilityValue(notifies ? "Notifications on" : "Notifications off")
         .feels(.tick, trigger: notifies)
         .alert("Notifications Are Off", isPresented: $notificationsDenied) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text("Allow notifications for KoTube in System Settings to hear about new videos.")
+            Text("Allow notifications for KoTube in \(AppleIntelligence.settingsName) to hear about new videos.")
         }
     }
 

@@ -22,6 +22,8 @@ struct MacSplitView: View {
     @State private var freshChannels: Set<String> = []
     /// Each playlist's newest video, for the little cover beside its name.
     @State private var covers: [String: String] = [:]
+    /// When each playlist had last changed as its cover was looked up.
+    @State private var coversOf: [String: Date] = [:]
     @State private var channelsExpanded = Self.channelsExpandedSetting
     private static let channelsExpandedSetting = WatchedSetting("sidebar.channelsExpanded", default: true)
     @State private var recountQueued = false
@@ -66,6 +68,7 @@ struct MacSplitView: View {
         .onChange(of: feedPath) { closeFloatingSidebar() }
         .onChange(of: appState.hidesSidebar) { _, hide in if !hide { closeFloatingSidebar() } }
         .task { refreshCounts(); refreshFresh() }
+        .background { StartedWatcher(onChange: refreshFresh) }
         .task { await SharedPlaylists.shared.refresh() }
         .onChange(of: feed.contents) { refreshFresh() }
         .onChange(of: playlists.count) { refreshCounts() }
@@ -248,10 +251,14 @@ struct MacSplitView: View {
 
     private var userPlaylists: [Playlist] { playlists.filter { !$0.isBuiltIn } }
 
+    /// Said outright: the system makes the row picked bolder, and left one that was redrawn meanwhile (its picture came) so
+    /// after another was picked.
+    private func weight(_ tab: AppTab) -> Font.Weight { selection == tab ? .semibold : .regular }
+
     private func row(_ tab: AppTab, _ title: String, _ symbol: String, count: Int? = nil) -> some View {
         Label {
             HStack {
-                Text(title).lineLimit(1)
+                Text(title).lineLimit(1).fontWeight(weight(tab))
                 Spacer(minLength: 6)
                 if let count, count > 0 {
                     Text(count.formatted()).font(.caption).foregroundStyle(.muted).monospacedDigit()
@@ -269,7 +276,7 @@ struct MacSplitView: View {
     private func playlistRow(_ list: Playlist) -> some View {
         Label {
             HStack {
-                Text(list.name).lineLimit(1)
+                Text(list.name).lineLimit(1).fontWeight(weight(.playlist(list.playlistId)))
                 Spacer(minLength: 6)
                 if let count = itemCounts[list.playlistId], count > 0 {
                     Text(count.formatted()).font(.caption).foregroundStyle(.muted).monospacedDigit()
@@ -301,7 +308,7 @@ struct MacSplitView: View {
     private func channelRow(_ sub: Subscription) -> some View {
         Label {
             HStack {
-                Text(sub.name).lineLimit(1)
+                Text(sub.name).lineLimit(1).fontWeight(weight(.channel(sub.channelId)))
                 Spacer(minLength: 6)
                 if freshChannels.contains(sub.channelId) {
                     Circle().fill(Color.accentBlue).frame(width: 7, height: 7)
@@ -324,9 +331,12 @@ struct MacSplitView: View {
             let descriptor = FetchDescriptor<PlaylistItem>(predicate: #Predicate { $0.playlistId == id && $0.profileId == profile })
             counts[id] = (try? context.fetchCount(descriptor)) ?? 0
         }
-        guard counts != itemCounts || covers.isEmpty else { return }
-        itemCounts = counts
-        // The newest video of each playlist, only when the counts moved (not on every save).
+        // The newest video of each playlist, only when one has changed (not on every save). One swapped for another
+        // changes when it was, and not its count.
+        let changed = Dictionary(userPlaylists.map { ($0.playlistId, $0.updatedAt) }, uniquingKeysWith: max)
+        guard counts != itemCounts || changed != coversOf else { return }
+        coversOf = changed
+        if counts != itemCounts { itemCounts = counts }
         var newest: [String: String] = [:]
         for list in userPlaylists {
             let id = list.playlistId
@@ -340,12 +350,7 @@ struct MacSplitView: View {
 
     /// Channels with an unwatched upload in the last day (the blue dot): checks only those few videos.
     private func refreshFresh() {
-        let cutoff = Date.now.addingTimeInterval(-86_400)
-        let recent = feed.videos.filter { ($0.publishedDate ?? .distantPast) > cutoff }
-        let ids = recent.map(\.id)
-        let profile = Profiles.currentId
-        let watched = Set(((try? context.fetch(FetchDescriptor<WatchRecord>(predicate: #Predicate { ids.contains($0.videoId) && $0.profileId == profile }))) ?? []).map(\.videoId))
-        let fresh = Set(recent.filter { !watched.contains($0.id) }.compactMap(\.channelId))
+        let fresh = ChannelNews.fresh(in: feed.videos, progress: WatchProgress.shared.byVideo)
         if fresh != freshChannels { freshChannels = fresh }
     }
 
@@ -515,6 +520,8 @@ final class WindowHistory {
             let place = current()
             if self.places.indices.contains(self.index), self.places[self.index] == place { return }
             self.returningTo = nil
+            // (Opened straight onto a video, from a link: Back goes to the page it's over.)
+            if self.places.isEmpty, !place.path.isEmpty { self.places = [Place(selection: place.selection, path: [])]; self.index = 0 }
             self.places = Array(self.places.prefix(self.index + 1).suffix(99)) + [place]
             self.index = self.places.count - 1
         }
@@ -554,6 +561,9 @@ struct MacMiniPlayer: ViewModifier {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if isShown { MacMiniPlayerBar(onOpen: { history?.openNowPlaying() }) }
             }
+            // (No taller than the window, whatever's in it: a page with no list on it asked for the bar's height
+            // again each time, and the whole window's contents grew past its edges.)
+            .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
             .animation(.soft, value: NowPlaying.shared.showsMiniPlayer)
     }
 }
@@ -728,6 +738,15 @@ private struct SlideToRoom: ViewModifier, Animatable {
 
 extension View {
     func besideFloatingSidebar() -> some View { modifier(BesideFloatingSidebar()) }
+}
+
+/// Hears of a video being started. (On its own, so that the window isn't drawn again for every half minute watched.)
+private struct StartedWatcher: View {
+    let onChange: () -> Void
+
+    var body: some View {
+        Color.clear.onChange(of: WatchProgress.shared.byVideo.count) { onChange() }.accessibilityHidden(true)
+    }
 }
 
 /// A click on a sidebar row, alongside the list's own selection (which says nothing when the row

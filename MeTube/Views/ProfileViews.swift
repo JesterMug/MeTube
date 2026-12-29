@@ -156,7 +156,7 @@ struct ProfileMenu: View {
                 .accessibilityHint("Switches to this profile")
             }
             Section {
-                Button("View All", systemImage: "person.2") { showingAll = true }
+                Button("Profiles", systemImage: "person.2") { showingAll = true }
                 #if os(iOS)
                 // Settings as a page on Home's stack, as Library's gear opens it.
                 Button("Settings", systemImage: "gearshape") { appState.open(.settings) }
@@ -241,7 +241,11 @@ struct ProfilesSection: View {
             }
             Button("Add Profile…", systemImage: "person.badge.plus") { editing = .new(color: context.unusedProfileColor()) }
                 .onAppear { context.mainProfile() }
+                #if os(tvOS)
+                .fullScreenCover(item: $editing) { target in ProfileEditor(target: target) }
+                #else
                 .sheet(item: $editing) { target in ProfileEditor(target: target) }
+                #endif
             if let current = profiles.profile(state.currentId) {
                 ResetProfileButton(profile: current, title: "Reset This Profile…", systemImage: "trash")
             }
@@ -303,27 +307,37 @@ struct PickedPhoto: Identifiable {
 
 /// Adding or editing a profile: photo, name and colour together, and (editing) deleting it.
 struct ProfileEditor: View {
-    enum Target: Identifiable {
-        /// A new profile, starting with a colour no other profile uses.
-        case new(color: Int)
-        case existing(Profile)
-        /// Setting up the profile at first launch: the same editor, with a name required and no way
-        /// to skip.
-        case setup(Profile)
+    /// What's edited, as it was when the editor opened. (Never the profile itself: another device can delete it, or
+    /// iCloud fold it into a copy, while it's being edited.)
+    struct Target: Identifiable {
+        /// Nil: a new one.
+        var profileId: String?
+        var name = ""
+        var photo: Data?
+        var colorIndex: Int
+        /// Setting up the profile at first launch: the same editor, with a name asked for.
+        var isSetup = false
 
-        var id: String {
-            switch self {
-            case .new: "new"
-            // (Deleted while its editor was open, here or on another device: nothing of it is read.)
-            case .existing(let profile): profile.isDeleted || profile.modelContext == nil ? "gone" : profile.profileId
-            case .setup(let profile): profile.isDeleted || profile.modelContext == nil ? "gone" : "setup-" + profile.profileId
-            }
+        var id: String { (isSetup ? "setup-" : "") + (profileId ?? "new") }
+
+        /// A new profile, starting with a colour no other profile uses.
+        static func new(color: Int) -> Target { Target(colorIndex: color) }
+        @MainActor static func existing(_ profile: Profile) -> Target {
+            Target(profileId: profile.profileId, name: profile.name, photo: profile.photo, colorIndex: profile.colorIndex)
+        }
+        @MainActor static func setup(_ profile: Profile) -> Target {
+            var target = existing(profile)
+            // "Me" is only the placeholder every library starts with: the name is theirs to give.
+            if target.name == Profiles.mainDefaultName { target.name = "" }
+            target.isSetup = true
+            return target
         }
     }
 
     let target: Target
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
+    @Environment(AppState.self) private var appState
     @State private var name: String
     @State private var photo: Data?
     @State private var colorIndex: Int
@@ -343,42 +357,19 @@ struct ProfileEditor: View {
 
     init(target: Target) {
         self.target = target
-        switch target {
-        case .new(let color):
-            _name = State(initialValue: "")
-            _photo = State(initialValue: nil)
-            _colorIndex = State(initialValue: color)
-        case .existing(let profile):
-            _name = State(initialValue: profile.name)
-            _photo = State(initialValue: profile.photo)
-            _colorIndex = State(initialValue: profile.colorIndex)
-        case .setup(let profile):
-            // "Me" is only the placeholder every library starts with: the name is theirs to give.
-            _name = State(initialValue: profile.name == Profiles.mainDefaultName ? "" : profile.name)
-            _photo = State(initialValue: profile.photo)
-            _colorIndex = State(initialValue: profile.colorIndex)
-        }
+        _name = State(initialValue: target.name)
+        _photo = State(initialValue: target.photo)
+        _colorIndex = State(initialValue: target.colorIndex)
     }
 
     /// The profile being edited, looked up afresh: while the sheet is open iCloud can deliver another
     /// copy of it and the clean-up can fold the one the sheet was opened with into that (a deleted
     /// model mustn't be read or written).
     private var existing: Profile? {
-        guard let editedId else { return nil }
-        return context.profiles().profile(editedId)
+        target.profileId.flatMap { context.profiles().profile($0) }
     }
 
-    /// The ID of the profile being edited (nil: a new one), read once while the model is surely alive.
-    private var editedId: String? {
-        switch target {
-        case .existing(let profile), .setup(let profile): profile.isDeleted || profile.modelContext == nil ? Profiles.currentId : profile.profileId
-        case .new: nil
-        }
-    }
-
-    private var isSetup: Bool {
-        if case .setup = target { true } else { false }
-    }
+    private var isSetup: Bool { target.isSetup }
 
     /// Something has been typed, picked or chosen: the setup sheet is no longer closed from under the
     /// person if iCloud turns out to have the profile already.
@@ -427,7 +418,7 @@ struct ProfileEditor: View {
                             .frame(width: 760)
                     }
                     VStack(alignment: .leading, spacing: 18) {
-                        Text("Color").tvFont(28, weight: .semibold).foregroundStyle(.white.opacity(0.7))
+                        Text("Colour").tvFont(28, weight: .semibold).foregroundStyle(.white.opacity(0.7))
                         HStack(spacing: 26) {
                             ForEach(Profiles.palette.indices, id: \.self) { index in
                                 Button { colorIndex = index } label: {
@@ -465,7 +456,7 @@ struct ProfileEditor: View {
                                     .confirmationDialog("Delete “\(existing.name)”?", isPresented: $confirmingDelete, titleVisibility: .visible) {
                                         Button("Delete Profile and Its Library", role: .destructive) { delete() }
                                     } message: {
-                                        Text("Its subscriptions, history, Watch Later, likes and playlists are deleted on all your devices.")
+                                        Text("Its subscriptions, history, Watch Later, likes and playlists are deleted on all your devices. This can't be undone.")
                                     }
                             }
                         }
@@ -518,7 +509,7 @@ struct ProfileEditor: View {
                             if isSetup { nameFocused = false } else if !trimmedName.isEmpty { save() }
                         }
                 }
-                Section("Color") {
+                Section("Colour") {
                     colorPicker
                 }
                 if !isSetup, let existing {
@@ -532,7 +523,7 @@ struct ProfileEditor: View {
                             .confirmationDialog("Delete “\(existing.name)”?", isPresented: $confirmingDelete, titleVisibility: .visible) {
                                 Button("Delete Profile and Its Library", role: .destructive) { delete() }
                             } message: {
-                                Text("Its subscriptions, history, Watch Later, likes and playlists are deleted on all your devices.")
+                                Text("Its subscriptions, history, Watch Later, likes and playlists are deleted on all your devices. This can't be undone.")
                             }
                     }
                 }
@@ -645,7 +636,7 @@ struct ProfileEditor: View {
                                 Circle().strokeBorder(.primary, lineWidth: 2.5).padding(-4)
                             }
                         }
-                        .frame(maxWidth: .infinity)
+                        .frame(maxWidth: .infinity, minHeight: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -661,7 +652,12 @@ struct ProfileEditor: View {
         // Once: a second tap while the sheet is closing would add the profile again.
         guard !trimmedName.isEmpty, !saved else { return }
         saved = true
-        let profile = existing ?? context.addProfile(named: trimmedName, colorIndex: colorIndex)
+        // (Deleted on another device while it was edited here: it's gone, and nothing is written to any other.)
+        if target.profileId != nil, existing == nil, !isSetup {
+            appState.announce("That Profile Was Deleted", symbol: "person.crop.circle.badge.xmark")
+            return dismiss()
+        }
+        let profile = existing ?? (isSetup ? context.mainProfile() : context.addProfile(named: trimmedName, colorIndex: colorIndex))
         // Only what changed: an unchanged photo written again would be uploaded to iCloud again.
         if profile.name != trimmedName { profile.name = trimmedName }
         if profile.colorIndex != colorIndex { profile.colorIndex = colorIndex }
@@ -687,7 +683,11 @@ struct ProfileEditor: View {
         guard let existing else { return }
         let state = ProfileState.shared
         if existing.profileId == state.currentId { state.switchTo(Profiles.mainId) }
-        context.deleteProfile(existing)
+        if context.deleteProfile(existing) {
+            appState.announce("Profile Deleted")
+        } else {
+            appState.announce("Couldn't Delete the Profile", symbol: "exclamationmark.triangle.fill")
+        }
         dismiss()
     }
 }
@@ -782,7 +782,12 @@ struct ResetProfileButton: View {
             if wasReset {
                 Label("Profile Reset", systemImage: "checkmark.circle.fill")
             } else if let systemImage {
+                #if os(iOS)
+                // (A list gives a red row's symbol the app's own tint.)
+                Label { Text(title) } icon: { Image(systemName: systemImage).foregroundStyle(.red) }
+                #else
                 Label(title, systemImage: systemImage)
+                #endif
             } else {
                 Text(title)
             }
@@ -798,7 +803,9 @@ struct ResetProfileButton: View {
     }
 
     private func reset() {
-        context.resetProfileAndWhatFollows(profile)
+        guard context.resetProfileAndWhatFollows(profile) else {
+            return appState.announce("Couldn't Reset the Profile", symbol: "exclamationmark.triangle.fill")
+        }
         // Said twice on purpose: here on the button, and across the bottom of the window, because
         // emptying the library can close the page this button is on.
         appState.announce("Profile Reset")
@@ -811,16 +818,16 @@ struct ResetProfileButton: View {
 }
 
 extension ModelContext {
-    /// Empties a profile, and with it what the app was doing with its library.
+    /// Empties a profile, and with it what the app was doing with its library. Whether it could.
     @MainActor
-    func resetProfileAndWhatFollows(_ profile: Profile) {
+    func resetProfileAndWhatFollows(_ profile: Profile) -> Bool {
         let isCurrent = profile.profileId == Profiles.currentId
         if isCurrent {
             // Nothing of the old library carries on: what's playing, what's queued, what was searched.
             NowPlaying.shared.stop()
             PlayQueue.shared.reset()
         }
-        resetProfile(profile)
+        guard resetProfile(profile) else { return false }
         // What KoTube made of the watching goes from iCloud too, and the other devices are told to forget
         // theirs: without that, one of them sent it all back.
         let id = profile.profileId
@@ -845,6 +852,7 @@ extension ModelContext {
             LibraryIndex.rebuild()
             #endif
         }
+        return true
     }
 }
 

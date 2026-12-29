@@ -96,6 +96,12 @@ final class NowPlaying {
 
     /// The model a new watch page for `summary` should use: the playing one if it's this video.
     #if os(tvOS)
+    /// Apple TV: a video fills the screen, over the whole app.
+    @ObservationIgnored var isPlayerUp = false
+    /// Bumped to have it closed: something else was asked for, from outside the app.
+    private(set) var closeRequests = 0
+    func closePlayer() { closeRequests += 1 }
+
     /// Apple TV: the video playing in Picture in Picture (its page has gone), for full screen to reopen.
     private(set) var pictureInPictureModel: WatchModel?
 
@@ -333,6 +339,13 @@ final class NowPlaying {
         playNext()
     }
 
+    /// A video that can't play was next: on to the one after it. (A page showing one that never became the video
+    /// playing moves on by itself.)
+    func passedOver(_ failed: WatchModel) {
+        guard model === failed else { return }
+        playNext()
+    }
+
     private func attachCallbacks() {
         #if !os(tvOS)
         if let embedded = model?.embedded {
@@ -431,7 +444,10 @@ final class NowPlaying {
         artworkFor = id
         artwork = nil
         Task {
-            guard let image = await ImageCache.shared.image(for: url, maxPixels: 600), artworkFor == id else { return }
+            let found = await ImageCache.shared.image(for: url, maxPixels: 600)
+            guard artworkFor == id else { return }
+            // (Didn't come: asked for again with the next change of what's playing.)
+            guard let image = found else { artworkFor = nil; return }
             #if os(macOS)
             let platformImage = NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
             #else

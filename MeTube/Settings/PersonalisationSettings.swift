@@ -75,7 +75,7 @@ struct PersonalisationSection: View {
                     .alert("Apple Music Access Is Off", isPresented: $refused) {
                         Button("OK", role: .cancel) {}
                     } message: {
-                        Text("Allow KoTube to use Media & Apple Music in the Settings app.")
+                        Text("Allow KoTube to use Media & Apple Music in \(AppleIntelligence.settingsName).")
                     }
             }
             if PrivateCloud.isGranted {
@@ -241,7 +241,7 @@ struct TasteProfilePage: View {
                     if !takenOut.isEmpty || !notCounted.isEmpty {
                         Section("Taken Out") {
                             ForEach(takenOut, id: \.self) { name in
-                                LabeledContent(Topic.display(name)) {
+                                LabeledContent(TasteProfile.shownName(name)) {
                                     Button("Put Back") { putBack([name]) }.settingsButton()
                                 }
                             }
@@ -253,7 +253,7 @@ struct TasteProfilePage: View {
                         }
                     }
                     Section {
-                        LabeledContent("Built From", value: "\(record.viewings.formatted()) viewings")
+                        LabeledContent("Built From", value: counted(record.viewings, "viewing"))
                         LabeledContent("Updated", value: relativeDate(record.built))
                         Button("Erase…", role: .destructive) { confirmErase = true }
                             .confirmationDialog("Erase what KoTube knows?", isPresented: $confirmErase, titleVisibility: .visible) {
@@ -265,7 +265,7 @@ struct TasteProfilePage: View {
                                     withAnimation(.soft) { record = TasteProfile() }
                                 }
                             } message: {
-                                Text("Your history and library stay.")
+                                Text("Your history and library stay, and KoTube learns from them again. To stop that, turn Personalisation off.")
                             }
                     }
                 }

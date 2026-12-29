@@ -125,7 +125,9 @@ final class FeedModel {
 
     /// Refreshes if the feed is older than `maxAge` (or never loaded).
     func refreshIfStale(channels: [(id: String, name: String)], maxAge: TimeInterval = 15 * 60) async {
-        guard !channels.isEmpty, Connection.isUp else { return }
+        // (The last one was left: its videos go too.)
+        guard !channels.isEmpty else { drop(asked.union(videos.compactMap(\.channelId))); asked = []; return }
+        guard Connection.isUp else { return }
         if let lastRefresh, Date.now.timeIntervalSince(lastRefresh) < maxAge, !videos.isEmpty, withShorts == PlaybackPreferences.showShorts {
             return await follow(channels)
         }
@@ -228,8 +230,9 @@ final class FeedModel {
 
     /// The feed with what has just been fetched in it. A channel that couldn't be reached keeps the videos
     /// it had, rather than vanishing, and so does one that wasn't asked when only some were (`retrying`).
-    static func merged(fetched: [VideoSummary], old: [VideoSummary], asked: Set<String>, retrying: Bool) -> [VideoSummary] {
-        let reached = Set(fetched.compactMap(\.channelId))
+    /// `answered`: the channels that were reached, whether or not they had anything to show.
+    static func merged(fetched: [VideoSummary], old: [VideoSummary], asked: Set<String>, answered: Set<String> = [], retrying: Bool) -> [VideoSummary] {
+        let reached = answered.union(fetched.compactMap(\.channelId))
         let kept = old.filter { video in
             guard let channel = video.channelId else { return false }
             return !reached.contains(channel) && (retrying || asked.contains(channel))
@@ -265,12 +268,14 @@ final class FeedModel {
         let still = retrying ? self.failed.filter { !askedNow.contains($0.id) } : []
         self.failed = (failed + still).sorted { $0.name < $1.name }
         guard failed.count < channels.count || channels.isEmpty else { return }
-        var sorted = Self.merged(fetched: collected, old: videos, asked: Set(channels.map(\.id)), retrying: retrying)
+        var sorted = Self.merged(fetched: collected, old: videos, asked: Set(channels.map(\.id)), answered: Set(channels.map(\.id)).subtracting(failed.map(\.id)), retrying: retrying)
         #if DEBUG
         // (`--demo-feed-behind`: the first refresh is kept behind too; Refresh brings the new ones in.)
         if let behind = DemoLaunch.value("--demo-feed-behind").flatMap(Int.init), lastRefresh == nil { sorted = Array(sorted.dropFirst(behind)) }
         #endif
         if sorted != videos { videos = sorted }
+        // (Room left in a question about cards on the screen goes to the ones after them.)
+        VideoLookup.shared.likely = { [weak self] in self?.videos.prefix(150).map(\.id) ?? [] }
         if !retrying || lastRefresh == nil { lastRefresh = .now }
         save()
         #if !os(tvOS)

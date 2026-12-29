@@ -103,7 +103,10 @@ final class SharePlayModel {
         let activity = WatchTogether(video)
         switch await activity.prepareForActivation() {
         case .activationPreferred:
-            do { _ = try await activity.activate() } catch { Log.sharePlay.error("activate failed: \(error.logged, privacy: .public)") }
+            do { _ = try await activity.activate() } catch {
+                Log.sharePlay.error("activate failed: \(error.logged, privacy: .public)")
+                AppState.front?.announce("SharePlay Couldn't Start", symbol: "shareplay.slash")
+            }
         case .activationDisabled, .cancelled:
             break
         @unknown default:

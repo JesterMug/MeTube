@@ -293,6 +293,7 @@ private struct StackWords: View {
 }
 
 private struct StackTitle: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let record: WatchRecord
     let place: String?
     let isWide: Bool
@@ -322,7 +323,7 @@ private struct StackTitle: View {
                     Text([author, record.lengthSeconds.map(formatDuration)].compactMap { $0 }.joined(separator: " · "))
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(.muted)
-                        .lineLimit(1)
+                        .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                 }
             }
             PlayingListNote(videoId: record.videoId).font(.subheadline.weight(.medium)).foregroundStyle(.muted)

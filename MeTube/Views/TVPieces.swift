@@ -142,7 +142,7 @@ struct TVVideoRow: View {
         .task(id: video.id) {
             guard video.duration == nil else { return }
             try? await Task.sleep(for: .milliseconds(350))
-            if !Task.isCancelled { DurationStore.shared.request(video.id, channelId: video.channelId) }
+            if !Task.isCancelled { DurationStore.shared.request(video.id) }
         }
         .onDisappear { if video.duration == nil { DurationStore.shared.cancel(video.id) } }
     }

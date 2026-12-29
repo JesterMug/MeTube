@@ -94,12 +94,16 @@ extension View {
 /// What the library is busy with, wherever you are in the app: an import under way (with how far
 /// along it is), then the titles being fetched for what came in. Small, and never in the way of a tap.
 struct LibraryWorkPill: View {
+    /// Over the video's page on iPhone, which covers the app's own: only what's said of something done there.
+    var isOverVideo = false
     @Environment(AppState.self) private var appState
 
     var body: some View {
         ZStack {
             if let notice = appState.notice {
                 done(notice)
+            } else if isOverVideo {
+                EmptyView()
             } else if let work = appState.libraryWork {
                 pill(work, fraction: appState.libraryProgress)
             } else if let titles = appState.titlesWork {
@@ -109,7 +113,8 @@ struct LibraryWorkPill: View {
         }
         .animation(.soft, value: appState.libraryWork == nil && appState.titlesWork == nil)
         .animation(.soft, value: appState.notice)
-        .feels(.done, trigger: appState.notice) { _, now in now != nil }
+        // (Once, however many places say it. Nothing to celebrate in something that couldn't be done.)
+        .feels(.done, trigger: appState.notice) { _, now in now != nil && !isOverVideo && appState.noticeSymbol == "checkmark.circle.fill" }
         // (In the way of nothing, except while there's something to undo.)
         .allowsHitTesting(appState.notice != nil && appState.noticeUndo != nil)
     }
@@ -117,7 +122,7 @@ struct LibraryWorkPill: View {
     /// Something finished: a tick and what it was.
     private func done(_ label: String) -> some View {
         HStack(spacing: 12) {
-            Label(label, systemImage: "checkmark.circle.fill").lineLimit(1)
+            Label(label, systemImage: appState.noticeSymbol).lineLimit(1)
             if appState.noticeUndo != nil {
                 Button { withAnimation(.soft) { appState.undoNotice() } } label: {
                     Text("Undo").fontWeight(.bold).frame(minWidth: 44, minHeight: 44).contentShape(.rect)
@@ -197,7 +202,7 @@ struct DoneNotice: View {
     var body: some View {
         ZStack {
             if let notice = appState.notice {
-                Label(notice, systemImage: "checkmark.circle.fill")
+                Label(notice, systemImage: appState.noticeSymbol)
                     .font(.headline)
                     .padding(.horizontal, 32)
                     .padding(.vertical, 12)

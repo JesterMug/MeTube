@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 struct VideoSummary: Codable, Identifiable, Hashable {
     /// How long ago it came out, as of now: a feed kept since this morning doesn't still say "2 min ago".
@@ -120,12 +121,14 @@ struct VideoDetails: Codable {
     var captions: [CaptionTrack] = []
     /// Preview frames for scrubbing.
     var storyboard: Storyboard?
+    /// The uploader's own tags.
+    var tags: [String]?
 
     /// From a route whose streams play to the end. (The others stop about a minute in.)
     var playsInFull: Bool { route.map { $0 == "hls" || $0 == "pot" } ?? true }
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, author, channelId, description, lengthSeconds, viewCount, isLive, hlsManifestUrl, formats, captions, storyboard, route
+        case id, title, author, channelId, description, lengthSeconds, viewCount, isLive, hlsManifestUrl, formats, captions, storyboard, tags, route
         case skippedRoutes = "skipped"
     }
 
@@ -142,7 +145,8 @@ struct VideoDetails: Codable {
         hlsManifestUrl = try c.decodeIfPresent(String.self, forKey: .hlsManifestUrl)
         formats = try c.decode([StreamFormat].self, forKey: .formats)
         captions = try c.decodeIfPresent([CaptionTrack].self, forKey: .captions) ?? []
-        storyboard = try c.decodeIfPresent(Storyboard.self, forKey: .storyboard)
+        storyboard = try? c.decodeIfPresent(Storyboard.self, forKey: .storyboard)
+        tags = try? c.decodeIfPresent([String].self, forKey: .tags)
         route = try c.decodeIfPresent(String.self, forKey: .route)
         skippedRoutes = try c.decodeIfPresent([String].self, forKey: .skippedRoutes) ?? []
     }
@@ -157,7 +161,7 @@ struct CaptionTrack: Codable, Hashable {
 }
 
 struct WatchExtras: Codable {
-    let description: String?
+    var description: String?
     let published: String?
     let relativeDate: String?
     let channelAvatar: String?
@@ -170,10 +174,13 @@ struct WatchExtras: Codable {
     var isPodcast = false
     /// The song YouTube names in the description of a music video.
     var song: SongCredit?
+    /// The line above the title, and where it's played back most (see `VideoKind`).
+    var above: String?
+    var replayed: Double?
 
     var kind: VideoKind { VideoKind(category: category, isPodcast: isPodcast) }
 
-    private enum CodingKeys: String, CodingKey { case description, published, relativeDate, channelAvatar, subscriberCount, related, chapters, category, isPodcast, song }
+    private enum CodingKeys: String, CodingKey { case description, published, relativeDate, channelAvatar, subscriberCount, related, chapters, category, isPodcast, song, above, replayed }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         description = try c.decodeIfPresent(String.self, forKey: .description)
@@ -186,6 +193,24 @@ struct WatchExtras: Codable {
         category = try c.decodeIfPresent(String.self, forKey: .category)
         isPodcast = try c.decodeIfPresent(Bool.self, forKey: .isPodcast) ?? false
         song = try? c.decodeIfPresent(SongCredit.self, forKey: .song)
+        above = try? c.decodeIfPresent(String.self, forKey: .above)
+        replayed = try? c.decodeIfPresent(Double.self, forKey: .replayed)
+    }
+
+    /// Filled in with what's already known of the video: its description as written (the page has it with long links
+    /// cut short), and its kind from the watch log, so YouTube isn't asked about that again.
+    mutating func fill(description written: String?, tag: String?) {
+        if let written, !written.isEmpty { description = written }
+        if category == nil { category = WatchKind.category(ofTag: tag) }
+        if tag == WatchKind.podcast { isPodcast = true }
+    }
+
+    /// Everything `videoKind` would say, once the category is known: not asked for again to learn from the video.
+    func kind(of details: VideoDetails) -> VideoKind? {
+        guard category != nil || isPodcast else { return nil }
+        return VideoKind(category: category, isPodcast: isPodcast, lengthSeconds: details.lengthSeconds, title: details.title, author: details.author,
+                         channelId: details.channelId, channelAvatar: channelAvatar, description: description.map { String($0.prefix(1200)) },
+                         chapters: chapters.prefix(16).map(\.title), song: song, replayed: replayed, tags: details.tags, above: above)
     }
 }
 
@@ -224,6 +249,9 @@ struct VideoKind: Codable, Sendable, Hashable {
     /// The uploader's tags, and the line YouTube puts above the title (a place, hashtags).
     var tags: [String]?
     var above: String?
+    /// The website's own question about it was answered too (a refusal is an answer with no length): what's missing
+    /// here, YouTube doesn't say.
+    var isWholeAnswer: Bool?
 }
 
 /// YouTube's preview frames for scrubbing: sheets of small thumbnails, `columns` × `rows` per sheet,
@@ -490,7 +518,7 @@ extension YouTubeEngine {
         }
         // (One without streams is kept only for who asked so. One without the full streams isn't kept: it may
         // have them the next time it's opened.)
-        return try await cached(embeds ? "page|\(id)" : "video|\(id)", lasting: 180, keepIf: { !$0.isLive && $0.playsInFull }) { try await self.fetchVideo(id, avoid: [], route: nil, embeds: embeds) }
+        return try await cached(embeds ? "page|\(id)" : "video|\(id)", lasting: 180, asks: "video", keepIf: { !$0.isLive && $0.playsInFull }) { try await self.fetchVideo(id, avoid: [], route: nil, embeds: embeds) }
     }
 
     private func fetchVideo(_ id: String, avoid: [String], route: String?, embeds: Bool) async throws -> VideoDetails {
@@ -518,11 +546,11 @@ extension YouTubeEngine {
     }
 
     func watchExtras(_ id: String) async throws -> WatchExtras {
-        try await cached("extras|\(id)", lasting: 300) { try await self.call("watchExtras", ["id": id]) }
+        try await cached("extras|\(id)", lasting: 300, asks: "watchExtras") { try await self.call("watchExtras", ["id": id]) }
     }
 
     func musicRadio(_ id: String) async throws -> MusicRadio {
-        try await cached("radio|\(id)", lasting: 900) { try await self.call("musicRadio", ["id": id]) }
+        try await cached("radio|\(id)", lasting: 900, asks: "musicRadio") { try await self.call("musicRadio", ["id": id]) }
     }
 
     func captionTracks(_ id: String) async throws -> [CaptionTrack] {
@@ -532,17 +560,42 @@ extension YouTubeEngine {
     }
 
     func videoKind(_ id: String) async throws -> VideoKind {
-        try await cached("kind|\(id)", lasting: 900) { try await self.call("videoKind", ["id": id]) }
+        if isShared, let known = Self.learnt.withLock({ $0.kinds[id] }) { return known }
+        return try await cached("kind|\(id)", lasting: 900, asks: "videoKind") { try await self.call("videoKind", ["id": id, "web": !EngineRest.asides.isRefused()]) }
+    }
+
+    /// What was learnt of a video by watching it, so `videoKind` needn't ask: the last couple of hundred, for as long as
+    /// the app is open. (It's read for Personalisation at some later, quieter time.)
+    func keep(_ kind: VideoKind, of id: String) {
+        guard isShared else { return }
+        Self.learnt.withLock { learnt in
+            if learnt.kinds.updateValue(kind, forKey: id) == nil { learnt.order.append(id) }
+            if learnt.order.count > 200 { learnt.kinds[learnt.order.removeFirst()] = nil }
+        }
+    }
+    private static let learnt = OSAllocatedUnfairLock(initialState: (kinds: [String: VideoKind](), order: [String]()))
+
+    /// What YouTube files a video under. Asked on its own, and only when nothing else says (see `EngineRest.asides`):
+    /// nil while YouTube doesn't answer that.
+    func category(of id: String) async -> String? {
+        struct Answer: Decodable, Sendable { let category: String? }
+        guard !EngineRest.asides.isRefused() else { return nil }
+        let answer: Answer? = try? await quietly(onScreen: true) { engine in
+            try await engine.cached("category|\(id)", lasting: 3600, asks: "category", keepIf: { $0.category != nil }) { try await engine.call("category", ["id": id]) }
+        }
+        return answer?.category
     }
 
     /// The app's own engine's answers are shared and kept a little while; one being tried out
     /// (an update being tested) always asks.
-    private func cached<Value: Sendable>(_ key: String, lasting seconds: TimeInterval, keepIf: @escaping @Sendable (Value) -> Bool = { _ in true },
+    /// `asks`: the engine's function, for what waits its time to ask (see `paced`). Not for what's here already.
+    private func cached<Value: Sendable>(_ key: String, lasting seconds: TimeInterval, asks function: String, keepIf: @escaping @Sendable (Value) -> Bool = { _ in true },
                                          fetch: @escaping @Sendable () async throws -> Value) async throws -> Value {
         guard isShared else { return try await fetch() }
         // (Its turn is waited for before it's entered as being fetched: someone opening the same video meanwhile
         // asks for themselves, rather than joining one that's waiting for them.)
         guard EngineTurns.current == .quiet else { return try await RequestCache.shared.value(key, lasting: seconds, keepIf: keepIf, fetch: fetch) }
+        if !RequestCache.shared.has(key) { try await paced(function) }
         return try await turns.take { try await RequestCache.shared.value(key, lasting: seconds, keepIf: keepIf, fetch: fetch) }
     }
 
@@ -583,16 +636,5 @@ extension YouTubeEngine {
         struct Result: Decodable { let id: String? }
         let result: Result = try await call("channelForHandle", ["handle": handle])
         return result.id
-    }
-
-    func duration(_ id: String) async throws -> Int? {
-        try await lengthAndViews(id).seconds
-    }
-
-    /// A video's length and view count, in one light request (`views` is nil from engines before it).
-    func lengthAndViews(_ id: String) async throws -> (seconds: Int?, views: Int?) {
-        struct Result: Decodable { let seconds: Int?; let views: Int? }
-        let result: Result = try await call("duration", ["id": id])
-        return (result.seconds, result.views)
     }
 }

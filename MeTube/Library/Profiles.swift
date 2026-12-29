@@ -62,7 +62,7 @@ enum Profiles {
     static let wordsOnLight: [Color] = wordShades.map { $0.deepened(to: 7).color }
     static let wordsOnDark: [Color] = wordShades.map { $0.lightened(to: 7.4).color }
 
-    static let colorNames = ["Red", "Blue", "Green", "Orange", "Purple", "Teal", "Pink", "Gray"]
+    static let colorNames = ["Red", "Blue", "Green", "Orange", "Purple", "Teal", "Pink", "Grey"]
 
     static func color(_ index: Int) -> Color { palette[((index % palette.count) + palette.count) % palette.count] }
 
@@ -255,20 +255,20 @@ extension ModelContext {
         return profile
     }
 
-    /// Deletes a profile and everything in its library. (The main profile can't be deleted.)
-    func deleteProfile(_ profile: Profile) {
+    /// Deletes a profile and everything in its library. (The main profile can't be deleted.) Whether it could.
+    func deleteProfile(_ profile: Profile) -> Bool {
         let id = profile.profileId
-        guard id != Profiles.mainId else { return }
-        eraseLibrary(ofProfile: id, alsoDeleting: profile)
+        guard id != Profiles.mainId else { return false }
+        return eraseLibrary(ofProfile: id, alsoDeleting: profile)
     }
 
     /// Empties a profile: everything in its library goes, on all devices; its name, picture and
-    /// colour stay. (Any profile, the main one too.)
-    func resetProfile(_ profile: Profile) {
+    /// colour stay. (Any profile, the main one too.) Whether it could.
+    func resetProfile(_ profile: Profile) -> Bool {
         eraseLibrary(ofProfile: profile.profileId, alsoDeleting: nil)
     }
 
-    private func eraseLibrary(ofProfile id: String, alsoDeleting profile: Profile?) {
+    private func eraseLibrary(ofProfile id: String, alsoDeleting profile: Profile?) -> Bool {
         // (What's waiting to be saved goes first: undoing a refused erase mustn't take it too.)
         saveOrLog()
         Task { @MainActor in NowWatching.shared.removedAll(profile: id) }
@@ -288,7 +288,7 @@ extension ModelContext {
             // Not gone from the library: what this device keeps beside it stays too, so the two still agree.
             Log.library.error("profile not erased: \(error.logged, privacy: .public)")
             rollback()
-            return
+            return false
         }
         NotificationCenter.default.post(name: NotificationCenter.historyEmptied, object: nil)
         if profile != nil { Task { @MainActor in SharedPlaylists.shared.profileDeleted(id) } }
@@ -307,6 +307,7 @@ extension ModelContext {
             : ["feed-\(id)", "top-picks-\(id)", "top-picks-v2-\(id)", "top-picks-v3-\(id)", "top-picks-shown-\(id)", "top-picks-shown-v2-\(id)"] {
             try? FileManager.default.removeItem(at: URL.cachesDirectory.appending(path: "MeTube/\(file).json"))
         }
+        return true
     }
 }
 

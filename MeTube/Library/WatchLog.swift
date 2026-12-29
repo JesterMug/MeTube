@@ -239,8 +239,12 @@ final class WatchTimeTracker {
     /// as before.
     func write(into context: ModelContext, now: Bool) {
         guard WatchLog.isEnabled, watched >= WatchLog.minimumSeconds, profileId == Profiles.currentId else { return }
-        // History cleared (or the entry merged away by iCloud) mid-video: start a fresh one.
-        if let current = entry, current.isDeleted || current.modelContext == nil { entry = nil }
+        // History cleared (or the entry merged away by iCloud) mid-video: start a fresh one. (Asked of the library
+        // itself: see `stillStored`.)
+        if let current = entry {
+            let id = current.isDeleted || current.modelContext == nil ? "" : current.sessionId
+            if id.isEmpty || (try? context.fetchCount(FetchDescriptor<WatchSession>(predicate: #Predicate { $0.sessionId == id }))) == 0 { entry = nil }
+        }
         guard now || entry == nil || watched - written >= Self.writtenEvery else { return }
         written = watched
         let entry = entry ?? {

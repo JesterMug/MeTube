@@ -49,6 +49,14 @@ enum MixBlurb {
         .energetic: "upbeat", .focus: "steady",
     ]
 
+    /// How a mood is said of music: "calm", "feel-good".
+    static func word(_ mood: VideoMood) -> String { moodWords[mood] ?? mood.rawValue }
+    /// "A calm mood", "An upbeat mood".
+    static func aMood(_ mood: VideoMood) -> String {
+        let word = word(mood)
+        return "\("aeiou".contains(word.prefix(1)) ? "An" : "A") \(word) mood"
+    }
+
     /// "Calm songs from Ann, Bo and 9 others. Mostly J-Pop, with a little classical and jazz."
     static func plain(_ mix: MusicMix, note: (String) -> VideoNote? = VideoNotes.of) -> String {
         plain(facts(mix, note: note), angle: mix.angle)
@@ -70,7 +78,8 @@ enum MixBlurb {
         if facts.known >= 4, let top = facts.genres.first {
             let others = facts.genres.dropFirst().prefix(2).map(\.name)
             if Double(top.count) >= 0.65 * Double(facts.known) {
-                lines.append(others.isEmpty ? "All of it \(top.name)." : "Mostly \(top.name), with a little \(others.formatted(.list(type: .and))).")
+                // (All of it only when that's known of every song.)
+                lines.append(others.isEmpty ? (top.count == facts.songs.count ? "All of it \(top.name)." : "Mostly \(top.name).") : "Mostly \(top.name), with a little \(others.formatted(.list(type: .and))).")
             } else if !others.isEmpty {
                 lines.append("A bit of everything: \(([top.name] + others).formatted(.list(type: .and))).")
             }
@@ -145,7 +154,8 @@ enum MixBlurb {
             .trimmingCharacters(in: CharacterSet(charactersIn: "\"“”'‘’"))
             .replacingOccurrences(of: "; ", with: ". ")
             .replacingOccurrences(of: ";", with: ",")
-            .replacingOccurrences(of: "!", with: ".")
+            // (At the end of a word only: "P!nk" is a name.)
+            .replacingOccurrences(of: "!(?=\\s|$)", with: ".", options: .regularExpression)
         while line.contains("..") { line = line.replacingOccurrences(of: "..", with: ".") }
         // Names as they're written, not shouted ("MELT" back to "melt").
         for name in facts.artists + facts.songs.map(\.name) where name.count >= 2 && name.uppercased() != name {

@@ -38,19 +38,8 @@ struct VideoEntityQuery: EntityStringQuery {
     /// Titles and channels across history and every playlist.
     @MainActor
     func entities(matching string: String) async throws -> [VideoEntity] {
-        let context = LibraryStore.shared.mainContext
-        let profile = Profiles.currentId
-        var history = FetchDescriptor<WatchRecord>(
-            predicate: #Predicate { $0.profileId == profile && $0.title.localizedStandardContains(string) },
-            sortBy: [SortDescriptor(\.lastWatched, order: .reverse)])
-        history.fetchLimit = 30
-        var listed = FetchDescriptor<PlaylistItem>(
-            predicate: #Predicate { $0.profileId == profile && $0.title.localizedStandardContains(string) },
-            sortBy: [SortDescriptor(\.addedAt, order: .reverse)])
-        listed.fetchLimit = 30
-        let summaries = ((try? context.fetch(history)) ?? []).map(\.summary) + ((try? context.fetch(listed)) ?? []).map(\.summary)
         var seen = Set<String>()
-        return summaries.filter { seen.insert($0.id).inserted }.map(VideoEntity.init)
+        return await SiriSearch.library(matching: string).filter { seen.insert($0.id).inserted }.map(VideoEntity.init)
     }
 
     /// Offered before you type: what you're part-way through, then Watch Later.
@@ -206,8 +195,8 @@ struct SetSleepTimerIntent: AppIntent {
 
     @MainActor private var said: IntentDialog {
         // Set either way (a shortcut may set it and then start a playlist), and said as it is.
-        NowPlaying.shared.playing == nil ? "Nothing is playing yet. Whatever plays will stop \(minutes) minutes from now."
-            : "KoTube will stop playing in \(minutes) minutes."
+        NowPlaying.shared.playing == nil ? "Nothing is playing yet. Whatever plays will stop \(RecapFormat.count(minutes, "minute")) from now."
+            : "KoTube will stop playing in \(RecapFormat.count(minutes, "minute"))."
     }
 
     #if os(tvOS)

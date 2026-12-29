@@ -44,6 +44,9 @@ enum ReturnYouTubeDislike {
 /// "1.2M"
 func compactCount(_ value: Int) -> String { value.formatted(.number.notation(.compactName)) }
 
+/// "1 like", "1.2K likes".
+func compactCount(_ value: Int, of noun: String) -> String { "\(compactCount(value)) \(noun)\(value == 1 ? "" : "s")" }
+
 /// Like a video: it goes into Liked Videos (yours, synced through iCloud; YouTube isn't told), with the
 /// like and dislike counts beside it when Return YouTube Dislike is on.
 struct LikeButton: View {
@@ -95,7 +98,7 @@ struct LikeButton: View {
                 }
             }
             .accessibilityLabel(isLiked ? "Liked" : "Like")
-            .accessibilityValue(votes.map { "\(compactCount($0.likes)) likes" } ?? "")
+            .accessibilityValue(votes.map { compactCount($0.likes, of: "like") } ?? "")
             .help(isLiked ? "Remove from Liked Videos" : "Like (adds to Liked Videos)")
         case .tv:
             likeButton
@@ -125,6 +128,6 @@ struct LikeButton: View {
             .noSquish()
         }
         .accessibilityLabel(isLiked ? "Liked" : "Like")
-        .accessibilityValue(votes.map { "\(compactCount($0.likes)) likes, \(compactCount($0.dislikes)) dislikes" } ?? "")
+        .accessibilityValue(votes.map { "\(compactCount($0.likes, of: "like")), \(compactCount($0.dislikes, of: "dislike"))" } ?? "")
     }
 }

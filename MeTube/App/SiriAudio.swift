@@ -203,6 +203,10 @@ enum SiriAudioSearch {
         case .searchQuery(let words):
             let lists = try await playlistsNamed(words)
             let named = lists.exact + (lists.saidPlaylist ? lists.partial : [])
+            // ("Play some music": songs, never the lecture that was left part way.)
+            if named.isEmpty, SiriSearch.request(words, channels: SiriSearch.channels()) == .continuing {
+                return await recentSongs().map { .song(SiriSong($0)) }
+            }
             let found = await SiriSearch.videos(matching: words, online: online && named.isEmpty)
             let songs = await SiriSearch.songs(among: found)
             let videos = songs + found.filter { video in !songs.contains { $0.id == video.id } }

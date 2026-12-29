@@ -123,7 +123,9 @@ struct HistoryWeekHeader: View {
         if week.start == this { return "This Week" }
         if let last = calendar.date(byAdding: .day, value: -7, to: this), week.start == last { return "Last Week" }
         let end = calendar.date(byAdding: .day, value: 6, to: week.start) ?? week.start
-        return (week.start..<end).formatted(.interval.day().month(.abbreviated))
+        // (With its year when that isn't this one, as the days under it have.)
+        let format = Date.IntervalFormatStyle.interval.day().month(.abbreviated)
+        return (week.start..<end).formatted(calendar.isDate(week.start, equalTo: .now, toGranularity: .year) ? format : format.year())
     }
 
     private var arrows: some View {
@@ -159,9 +161,11 @@ private struct WeekBars: View {
                 Button { withAnimation(.click) { day = each.date } } label: {
                     VStack(spacing: 7) {
                         // (A day brought in from elsewhere has no times.)
-                        Text(isTimed && each.seconds >= 1 ? Self.short(each.seconds) : "\(each.count)")
+                        Text(isTimed && each.seconds >= 1 ? Self.short(each.seconds) : videoCount(each.count))
                             .font(.caption.weight(.semibold).monospacedDigit())
                             .fixedSize()
+                            // (It takes no room of its own: every bar has one, seen or not, and the seven stay even.)
+                            .frame(width: 0)
                             .opacity(isChosen && !isEmpty ? 1 : 0)
                             .scaleEffect(isChosen ? 1 : 0.7, anchor: .bottom)
                         RoundedRectangle(cornerRadius: min(bar * 0.28, height / 2), style: .continuous)

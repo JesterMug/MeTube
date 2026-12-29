@@ -665,12 +665,12 @@ private struct CategoryToggle: View {
     }
 }
 
-/// Which youtubei.js is running, when it was last checked, and a manual check.
 #if !os(tvOS)
 /// The one switch for every Apple Intelligence feature, with why it's unavailable when it is.
 private struct AppleIntelligenceSection: View {
     @AppStorage(AppleIntelligence.enabledKey) private var enabled = true
-    private let status = AppleIntelligence.status
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var status = AppleIntelligence.status
 
     /// What it gives you, said under the switch.
     private static let uses = "Better picks from what videos are about, Pick for Me by mood, and searching your library in your own words. It also writes your Recap and names your mixes."
@@ -690,11 +690,22 @@ private struct AppleIntelligenceSection: View {
                 Text(Self.uses)
             }
         }
+        // (Turned on in the system's settings and come back, or just downloaded.)
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            while !Task.isCancelled {
+                status = AppleIntelligence.freshStatus()
+                guard status != .ready else { return }
+                try? await Task.sleep(for: .seconds(5))
+            }
+        }
+        .onChange(of: enabled) { _, isOn in if !isOn { GetToKnow.shared.stop() } }
         PersonalisationSection()
     }
 }
 #endif
 
+/// Which youtubei.js is running, when it was last checked, and a manual check.
 private struct EngineSection: View {
     @State private var updater = EngineUpdater.shared
     @State private var dns = EncryptedDNS.shared
@@ -889,7 +900,7 @@ private struct NotificationsSection: View {
                 .alert("Notifications Are Off", isPresented: $deniedAlert) {
                     Button("OK", role: .cancel) {}
                 } message: {
-                    Text("Allow notifications for KoTube in System Settings to hear about new videos.")
+                    Text("Allow notifications for KoTube in \(AppleIntelligence.settingsName) to hear about new videos.")
                 }
             if !allChannels {
                 LabeledContent("Channels with the Bell", value: belled.isEmpty ? "None" : "\(belled.count)")

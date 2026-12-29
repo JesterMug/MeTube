@@ -331,7 +331,7 @@ private struct CommentRow: View {
                     Label(likes, systemImage: "hand.thumbsup")
                         .font(.caption)
                         .foregroundStyle(.muted)
-                        .accessibilityLabel("\(likes) likes")
+                        .accessibilityLabel(likes == "1" ? "1 like" : "\(likes) likes")
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -738,7 +738,7 @@ private struct TVCommentCard: View {
             Spacer(minLength: 0)
             HStack(spacing: 28) {
                 if let likes = comment.likes {
-                    Label(likes, systemImage: "hand.thumbsup").accessibilityLabel("\(likes) likes")
+                    Label(likes, systemImage: "hand.thumbsup").accessibilityLabel(likes == "1" ? "1 like" : "\(likes) likes")
                 }
                 if let replies = comment.repliesLabel {
                     Label(replies, systemImage: "bubble.left.and.bubble.right")
@@ -816,7 +816,7 @@ private struct TVCommentBody: View {
                     Label(likes, systemImage: "hand.thumbsup")
                         .font(.caption)
                         .foregroundStyle(.muted)
-                        .accessibilityLabel("\(likes) likes")
+                        .accessibilityLabel(likes == "1" ? "1 like" : "\(likes) likes")
                 }
             }
         }

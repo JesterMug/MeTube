@@ -35,7 +35,8 @@ enum ForYou {
         guard !videos.isEmpty else { return [] }
         let profile = Profiles.currentId
         let taste = await LibraryMaintenance.background().taste(profile: profile)
-        let interests = await Interests.current(for: taste, profile: profile)
+        // (The topics known so far: finding them afresh can take Apple Intelligence a minute, and someone is waiting.)
+        let interests = Interests.quick(for: taste, profile: profile)
         // Another profile by now: its picks are for whoever asks next.
         guard profile == Profiles.currentId else { return [] }
         return await Task.detached(priority: .userInitiated) { rank(videos, taste: taste, interests: interests, limit: limit) }.value.filter { !Watched.isFinished(progress: progress[$0.id], length: nil) }

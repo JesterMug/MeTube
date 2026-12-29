@@ -61,6 +61,8 @@ struct Mosaic: SwiftUI.Layout {
 struct BrowseGrid: View {
     private let model = BrowseModel.shared
     @State private var width: CGFloat = 0
+    /// With the text size, or a topic's name would be cut off.
+    @ScaledMetric(relativeTo: .headline) private var textScale: CGFloat = 1
 
     /// The sizes the topics take in turn, so no two rows are alike.
     private static let wide: [(Int, Int)] = [(1, 1), (1, 1), (2, 1), (1, 2), (1, 1), (1, 1), (1, 1), (2, 1), (1, 1), (1, 1)]
@@ -68,7 +70,7 @@ struct BrowseGrid: View {
 
     var body: some View {
         let isWide = width >= 640
-        Mosaic(columns: isWide ? (width >= 840 ? 4 : 3) : 2, rowHeight: isWide ? 160 : 50, spacing: isWide ? 18 : 12) {
+        Mosaic(columns: isWide ? (width >= 840 ? 4 : 3) : 2, rowHeight: (isWide ? 160 : 50) * min(max(1, textScale), 1.9), spacing: isWide ? 18 : 12) {
             ForEach(model.tiles.enumerated(), id: \.element.id) { place, tile in
                 let isFirst = tile.destination == .forYou
                 let shapes = isWide ? Self.wide : Self.narrow

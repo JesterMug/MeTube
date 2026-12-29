@@ -381,12 +381,9 @@ struct TopPicksRow: View {
     /// Two and a bit to a screen on iPhone: a row to glance along, not the page's main event.
     static let cardWidth: CGFloat = UIDevice.current.userInterfaceIdiom == .pad ? 260 : 220
     static let spacing: CGFloat = 14
-    /// Room for two lines of title and the channel, so the row keeps one height as cards scroll in.
-    static let captionHeight: CGFloat = 70
     #else
     static let cardWidth: CGFloat = 240
     static let spacing: CGFloat = 18
-    static let captionHeight: CGFloat = 62
     #endif
 }
 
@@ -423,7 +420,6 @@ private struct TopPickCard: View {
                         .shadow(color: .black.opacity(0.3), radius: 14, y: 8)
                         .hoverLift()  // as the feed's cards do
                     captions
-                        .frame(height: TopPicksRow.captionHeight, alignment: .top)
                 }
                 .contentShape(Rectangle())
             }
@@ -431,15 +427,14 @@ private struct TopPickCard: View {
             .videoMenu(pick.video, note: pick.reason)
         }
         .accessibilityElement(children: .combine)
-        .accessibilityHint(pick.reason)
     }
 
     private var captions: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(pick.video.displayTitle).font(.headline).lineLimit(2).multilineTextAlignment(.leading)
-            if let author = pick.video.author {
-                Text(author).font(.subheadline).foregroundStyle(.muted).lineLimit(1)
-            }
+            // (Room for two lines of title and the channel whatever there is of them, at any text size: the row keeps one
+            // height as cards scroll in.)
+            Text(pick.video.displayTitle).font(.headline).lineLimit(2, reservesSpace: true).multilineTextAlignment(.leading)
+            Text(pick.video.author ?? " ").font(.subheadline).foregroundStyle(.muted).lineLimit(1)
         }
     }
 }

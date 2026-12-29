@@ -212,6 +212,9 @@ struct SearchView: View {
         guard query.isEmpty else { return false }
         #if os(iOS)
         return submitted.isEmpty || searchActive
+        #elseif os(tvOS)
+        // (The field emptied: Browse again. There's no other way back to it.)
+        return true
         #else
         return submitted.isEmpty
         #endif
@@ -220,7 +223,7 @@ struct SearchView: View {
     @ViewBuilder private var content: some View {
         if showsStartPage {
             startPage
-        } else if isLoading && !hasResults {
+        } else if (isLoading || isLoadingMore) && !hasResults {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let errorMessage {
             EmptyPage("Search Failed", symbol: "exclamationmark.triangle", errorMessage) {
@@ -234,7 +237,8 @@ struct SearchView: View {
                         .padding(.horizontal, Layout.sidePadding)
                         .padding(.top, 12)
                 }
-                ContentUnavailableView.search(text: submitted)
+                // (The first page can have nothing to show, and the next not come.)
+                if moreFailed { MoreFailedNote { loadMore() } } else { ContentUnavailableView.search(text: submitted) }
             }
             .roomForChips(chipsHeight)
         } else {
@@ -610,34 +614,46 @@ struct SearchView: View {
                 show(SearchResults(videos: []), kind: filters.kind)
             }
             if mine == generation { isLoading = false }
+            if mine == generation, !hasResults, next != nil { loadMore() }
         }
     }
 
+    /// The next page, or the next few when there's nothing new on them. (YouTube sends some, all Shorts, say. With no new
+    /// card to scroll to, nothing would ask for the one after.)
     private func loadMore() {
-        guard let token = next, !isLoadingMore, !isLoading else { return }
+        guard next != nil, !isLoadingMore, !isLoading else { return }
         let mine = generation
         isLoadingMore = true
         moreFailed = false
-        next = nil
         Task {
             defer { if mine == generation { isLoadingMore = false } }
-            guard let page = try? await YouTubeEngine.shared.searchMore(token) else {
-                if mine == generation { next = token; moreFailed = true }  // the next scroll, or the button, tries again
-                return
+            for _ in 0..<4 {
+                guard let token = next else { return }
+                let page = try? await YouTubeEngine.shared.searchMore(token)
+                guard mine == generation else { return }
+                // (The next scroll, or the button, tries again.)
+                guard let page else { return moreFailed = true }
+                next = page.next
+                if add(page) { return }
             }
-            guard mine == generation else { return }
-            switch shownKind {
-            case .videos:
-                let known = Set(results.map(\.id))
-                results += page.videos.filter { !known.contains($0.id) }
-            case .channels:
-                let known = Set(channelResults.map(\.id))
-                channelResults += (page.channels ?? []).filter { !known.contains($0.id) }
-            case .playlists:
-                let known = Set(playlistResults.map(\.id))
-                playlistResults += (page.playlists ?? []).filter { !known.contains($0.id) }
-            }
-            next = page.next
+        }
+    }
+
+    /// Whether there was anything new on it.
+    private func add(_ page: SearchResults) -> Bool {
+        switch shownKind {
+        case .videos:
+            let known = Set(results.map(\.id)), new = page.videos.filter { !known.contains($0.id) }
+            results += new
+            return !new.isEmpty
+        case .channels:
+            let known = Set(channelResults.map(\.id)), new = (page.channels ?? []).filter { !known.contains($0.id) }
+            channelResults += new
+            return !new.isEmpty
+        case .playlists:
+            let known = Set(playlistResults.map(\.id)), new = (page.playlists ?? []).filter { !known.contains($0.id) }
+            playlistResults += new
+            return !new.isEmpty
         }
     }
 

@@ -36,6 +36,12 @@ enum AppleIntelligence {
         }
     }
 
+    /// Asked of the system now.
+    static func freshStatus() -> Status {
+        statusCache.withLock { $0 = nil }
+        return status
+    }
+
     private static let statusCache = OSAllocatedUnfairLock<(status: Status, checked: ContinuousClock.Instant)?>(initialState: nil)
 
     private static func checkStatus() -> Status {
@@ -57,12 +63,21 @@ enum AppleIntelligence {
     /// Ready, and not switched off in KoTube's Settings.
     static var isReady: Bool { isEnabled && status == .ready }
 
+    /// What the system calls its own settings.
+    nonisolated static var settingsName: String {
+        #if os(macOS)
+        "System Settings"
+        #else
+        "Settings"
+        #endif
+    }
+
     /// The line under the Settings switch.
     static var statusDescription: String {
         switch status {
         case .ready: "Ready to use."
         case .notSupported: "This device doesn't support Apple Intelligence. Recaps use their standard captions."
-        case .turnedOff: "Turn on Apple Intelligence in System Settings to use it in KoTube."
+        case .turnedOff: "Turn on Apple Intelligence in \(settingsName) to use it in KoTube."
         case .preparing: "Apple Intelligence is still getting ready on this device. Try again soon."
         case .unsupportedLanguage: "Apple Intelligence doesn't support this device's language yet."
         }

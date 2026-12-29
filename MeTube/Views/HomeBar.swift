@@ -7,7 +7,6 @@ import SwiftUI
 struct HomeBar: View {
     let subscriptions: [Subscription]
     let videos: [VideoSummary]
-    let watched: Set<String>
     let onEditGroups: () -> Void
 
     var body: some View {
@@ -27,7 +26,7 @@ struct HomeBar: View {
         #endif
     }
 
-    private var bubbles: some View { ChannelBubbles(subscriptions: subscriptions, videos: videos, watched: watched) }
+    private var bubbles: some View { ChannelBubbles(subscriptions: subscriptions, videos: videos) }
 }
 
 /// All, Unwatched, each group, and a way to change the groups.
@@ -74,7 +73,6 @@ struct HomeChips: View {
 struct ChannelBubbles: View {
     let subscriptions: [Subscription]
     let videos: [VideoSummary]
-    let watched: Set<String>
     private let filters = FeedFilters.shared
 
     #if os(macOS)
@@ -134,12 +132,8 @@ struct ChannelBubbles: View {
 
     private func open(_ sub: Subscription) { DeepLinkRouter.shared.open(.channel(id: sub.channelId, name: sub.name)) }
 
-    /// Channels with an unwatched upload in the last 24 hours.
-    private var fresh: Set<String> {
-        let cutoff = Date.now.addingTimeInterval(-86_400)
-        return Set(videos.filter { ($0.publishedDate ?? .distantPast) > cutoff && !watched.contains($0.id) }.compactMap(\.channelId))
-    }
-
+    /// Channels with something new, by the same rule as everywhere else.
+    private var fresh: Set<String> { ChannelNews.fresh(in: videos, progress: WatchProgress.shared.byVideo) }
 }
 
 struct BubbleStyle: ButtonStyle {

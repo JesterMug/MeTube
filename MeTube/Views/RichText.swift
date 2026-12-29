@@ -52,6 +52,8 @@ enum RichText {
             if match.range(withName: "url").location != NSNotFound {
                 // Punctuation that ends the sentence, not the address.
                 while let last = piece.last, ".,;:!?)]}'\"".contains(last), piece.count > 10 {
+                    // (A bracket the address opened itself is its own: ".../Mercury_(planet)".)
+                    if let opening = ["]": "[", ")": "(", "}": "{"][last] as Character?, piece.count(where: { $0 == last }) <= piece.count(where: { $0 == opening }) { break }
                     piece.removeLast()
                     range.length -= 1
                 }
@@ -60,7 +62,9 @@ enum RichText {
             } else if match.range(withName: "mail").location != NSNotFound {
                 target = URL(string: "mailto:\(piece)")
             } else if match.range(withName: "handle").location != NSNotFound {
-                let name = piece.dropFirst().trimmingCharacters(in: CharacterSet(charactersIn: ".-"))
+                // (None begins with these: "@...what" is only a manner of speaking.)
+                guard let first = piece.dropFirst().first, first != ".", first != "-" else { continue }
+                let name = String(piece.dropFirst().reversed().drop { $0 == "." || $0 == "-" }.reversed())
                 range.length = name.count + 1
                 piece = "@" + name
                 shown = piece

@@ -44,9 +44,8 @@ final class PlaybackSession {
     /// The video played to its end and nothing followed it: play/pause is a Replay button until it's
     /// played again or moved back.
     private(set) var hasEnded = false
-    /// Where it began: it has played once it's some way past here.
+    /// Where it began.
     @ObservationIgnored private(set) var startedFrom: Double = 0
-    var hasPlayedSome: Bool { time - startedFrom >= 5 }
     /// Play this video again from the start when it ends.
     var loops = false
     /// `stop()` detached the player for good (SharePlay hand-off): a page coming back needs a new session.
@@ -129,6 +128,8 @@ final class PlaybackSession {
     @ObservationIgnored var onFinished: (() -> Void)?
     /// The stream itself failed (YouTube refused it): the page reloads the video on another route.
     @ObservationIgnored var onStreamFailed: ((StreamWatch.Trouble) -> Void)?
+    /// Play was asked of it once it had been stopped for another video.
+    @ObservationIgnored var onNeedsReload: (() -> Void)?
     @ObservationIgnored private var streamWatch: StreamWatch?
     @ObservationIgnored private var itemStatusObservation: NSKeyValueObservation?
     @ObservationIgnored var onStateChange: (() -> Void)?
@@ -355,6 +356,13 @@ final class PlaybackSession {
             self?.qualityOptions = options
             self?.refreshTVControls()
         }
+        #if os(iOS)
+        // Made with the app already in the background (the next one in a playlist, the phone locked).
+        if UIApplication.shared.applicationState == .background {
+            isAppInBackground = true
+            setBehindScreen(true)
+        }
+        #endif
         Task { await loadSkipSegments() }
         Task { await loadMediaOptions() }
         #if DEBUG
@@ -531,6 +539,8 @@ final class PlaybackSession {
         #if os(tvOS)
         if handingOver { return }
         #endif
+        // Another video took over (one opened in another window): this one's stream has gone, and its page fetches it again.
+        if isStopped { onNeedsReload?(); return }
         // At its end, "play" (the lock screen, headphones, a keyboard) means play it again.
         if hasEnded { replay(); return }
         isPausedByHand = false
@@ -547,6 +557,7 @@ final class PlaybackSession {
         takingUp = nil
         lastTime = 0
         dealtWith.startAgain()
+        isPausedByHand = false
         guard player.currentItem?.status == .readyToPlay else {
             player.seek(to: .zero)
             hasEnded = false
@@ -558,8 +569,10 @@ final class PlaybackSession {
         // its end has no frame to show, and uncovering it sooner would flash black.
         player.seek(to: .zero) { [weak self] _ in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, !self.isStopped else { return }
                 self.hasEnded = false
+                // (Paused, or left, before it got there.)
+                guard !self.isPausedByHand else { return }
                 self.activate()
                 self.player.play()
             }
@@ -807,8 +820,6 @@ final class PlaybackSession {
     @ObservationIgnored private var skipsForward = 0
     @ObservationIgnored private var placeNoted = false
 
-    /// The watch page went away (or was covered by another): pause and remember the position. The
-    /// player stays ready in case you come back. In SharePlay, detach instead so the group keeps going.
     /// The page is off screen (Apple TV): what it gave this to call is let go, so that the two don't hold
     /// each other for good once the page is closed. `WatchView` gives them again when it's back.
     func detachPage() {
@@ -834,6 +845,8 @@ final class PlaybackSession {
         streamWatch?.stop()
     }
 
+    /// The watch page went away (or was covered by another): pause and remember the position. The
+    /// player stays ready in case you come back. In SharePlay, detach instead so the group keeps going.
     func leave() {
         if SharePlayModel.shared.isWatching(details.id) { stop(); return }
         pause()
@@ -856,6 +869,17 @@ final class PlaybackSession {
             PlaybackSession.pictureInPicture = nil
         }
         if !active { unload() }
+    }
+
+    /// The video in the Picture in Picture window has been stopped for another one, opened on a page: that one goes on in
+    /// the window (`new`), or the window closes, as it would show the old one's last picture for good. (Nil: it plays in
+    /// YouTube's player, or can't play.)
+    static func followInPictureInPicture(_ new: PlaybackSession?) {
+        guard let window = pictureInPicture, window.0.isStopped, window.0 !== new else { return }
+        if let new { return new.takeOverPictureInPicture(from: window) }
+        #if !os(tvOS)
+        (window.1 as? PlayerLayerHost)?.endPictureInPicture()
+        #endif
     }
 
     /// The video playing in a Picture in Picture window has been followed by this one, which carries
@@ -1134,8 +1158,8 @@ final class PlaybackSession {
               force || abs(seconds - lastSaved) >= 30 || (lastSaved < Watched.startedSeconds && seconds >= Watched.startedSeconds) else { return }
         // Nothing new here, and another device has watched it since (or taken it out of History):
         // what's there stays. Only watching here, or moving it here, writes over that.
-        let gone = record.isDeleted || record.modelContext == nil
-        guard movedSinceSave || (!gone && record.lastWatched <= wroteAt) else { return }
+        let stored = context.stillStored(record)
+        guard movedSinceSave || (stored.map { $0.lastWatched <= wroteAt } ?? false) else { return }
         // Taken out of History with this still open: nothing is saved until more of it is watched,
         // and that's a viewing of its own.
         guard WatchLog.maySave(videoId, at: seconds) else { heldBack = true; return }
@@ -1148,14 +1172,12 @@ final class PlaybackSession {
         let tellsOthers = force || (lastSaved < Watched.startedSeconds && seconds >= Watched.startedSeconds)
         lastSaved = seconds
         // History can be cleared (or CloudKit can merge this record away) while the video plays.
-        if record.isDeleted || record.modelContext == nil {
-            record = context.watchRecord(for: details.id) ?? {
-                let new = WatchRecord(videoId: details.id, title: details.title, author: details.author,
-                                      channelId: details.channelId, lengthSeconds: details.lengthSeconds)
-                context.insert(new)
-                return new
-            }()
-        }
+        record = stored ?? {
+            let new = WatchRecord(videoId: details.id, title: details.title, author: details.author,
+                                  channelId: details.channelId, lengthSeconds: details.lengthSeconds)
+            context.insert(new)
+            return new
+        }()
         record.position = seconds
         record.lastWatched = .now
         wroteAt = record.lastWatched
@@ -1343,9 +1365,8 @@ final class PlaybackSession {
         }
     }
 
-    /// How far ahead is fetched: less while saving data, and what's fetched is what's watched.
-    /// How far ahead is fetched. Behind the screen, less: what's buffered there is the smallest picture,
-    /// and on return it would play out before the picture is sharp again.
+    /// How far ahead is fetched: less while saving data (what's fetched is what's watched). Behind the screen, less:
+    /// what's buffered there is the smallest picture, and on return it would play out before the picture is sharp again.
     private func applyBuffer() {
         player.currentItem?.preferredForwardBufferDuration = DataSaver.isActive ? 10 : isBehindScreen ? 12 : 30
     }
@@ -1388,8 +1409,6 @@ final class PlaybackSession {
         onStateChange?()
     }
 
-    /// A fresh player item from the source (audio only, or a picked quality, changed), picking up at
-    /// the same moment and playing on if it was.
     /// The same video's stream, fetched again: it carries on from the same moment, in the same player
     /// (full screen, Picture in Picture and the lock screen never notice).
     func refresh(with fresh: HLSSource) {
@@ -1481,6 +1500,10 @@ final class PlaybackSession {
         let item = source.makePlayerItem(audioOnly: isAudioOnly)
         item.preferredMaximumResolution = resolution(forCap: qualityCap)
         observe(item)
+        #if !os(macOS)
+        // (Its title and description, in the system's own player.)
+        item.externalMetadata = player.currentItem?.externalMetadata ?? []
+        #endif
         player.replaceCurrentItem(with: item)
         arriving = nil
         isMoving = false
@@ -1678,10 +1701,14 @@ final class PlaybackSession {
 
     func toggleMute() {
         endSoundBridge()
+        // (Turned all the way down is as silent as muted: either way there's sound after this.)
+        if isSilent, volume < 0.02 { return setVolume(0.5) }
         player.isMuted.toggle()
         isMuted = player.isMuted
-        if !isMuted && volume < 0.02 { setVolume(0.5) }
     }
+
+    /// No sound to be heard, muted or turned all the way down.
+    var isSilent: Bool { isMuted || volume < 0.02 }
 
     /// Dragging the volume slider also unmutes (and dragging to zero mutes).
     func setVolume(_ value: Float) {
@@ -1771,8 +1798,6 @@ final class PlaybackSession {
         refreshTVControls()
     }
 
-    // MARK: Chapters
-
     // MARK: Scrubbing
 
     /// Preview frames for the scrubber (nil when the video has none).
@@ -1785,9 +1810,6 @@ final class PlaybackSession {
         previewFrames = storyboard.map(StoryboardFrames.init)
     }
 
-    /// Dragging the bar: the picture follows your finger (while paused, so it doesn't run on under it),
-    /// and playback resumes where you let go. In SharePlay nothing is paused or moved until you let go,
-    /// so the group isn't pushed around by every step of the drag.
     /// Where it was before a scrub took it far away: for a few seconds it can be put back ("Back to 3:21"),
     /// so a slip of the finger costs nothing.
     private(set) var jumpedFrom: Double?
@@ -1796,6 +1818,9 @@ final class PlaybackSession {
     /// How far a scrub must go before it can be taken back.
     static let jumpWorthUndoing = 15.0
 
+    /// Dragging the bar: the picture follows your finger (while paused, so it doesn't run on under it),
+    /// and playback resumes where you let go. In SharePlay nothing is paused or moved until you let go,
+    /// so the group isn't pushed around by every step of the drag.
     func beginScrub() {
         guard !isScrubbing else { return }
         endSoundBridge()
@@ -2110,7 +2135,7 @@ final class PlaybackSession {
         let segments = await SponsorBlock.segments(for: details.id, categories: PlaybackPreferences.skippedCategories)
         skipSegments = segments
         // Starting inside a segment because of resume: treat it as already decided.
-        let resumedAt = recordedPosition
+        let resumedAt = startedFrom
         for segment in segments where resumedAt > segment.start && resumedAt < segment.end { dealtWith.add(segment.id) }
     }
 
@@ -2123,7 +2148,7 @@ final class PlaybackSession {
         else { return }
         dealtWith.add(segment.id)
         watchTime.skipped(segment.end - seconds)
-        seek(to: segment.end)
+        seek(to: segment.end, byHand: false)
         lastSkip = segment
         refreshTVControls()
         clearSkipTask?.cancel()
@@ -2192,7 +2217,7 @@ final class PlaybackSession {
         var items = [item(.commonIdentifierTitle, details.title)]
         #if os(tvOS)
         // By the title while the player's controls show: whose it is, and what people thought of it.
-        let counts = votes.map { ["\(compactCount($0.likes)) likes", "\(compactCount($0.dislikes)) dislikes"] } ?? []
+        let counts = votes.map { [compactCount($0.likes, of: "like"), compactCount($0.dislikes, of: "dislike")] } ?? []
         let line = ([details.author].compactMap { $0 }.filter { !$0.isEmpty } + counts).joined(separator: " · ")
         if !line.isEmpty { items.append(item(.iTunesMetadataTrackSubTitle, line)) }
         // (The Info tab has that line for its heading: the title comes first in what's under it.)

@@ -21,8 +21,11 @@ final class DeepLinkRouter {
     func open(_ link: DeepLink) {
         if case .video(let id, _, _) = link { FoundBy.linked(to: id) }
         pending = link
+        latest = link
         serial += 1
     }
+    /// The last one asked for, handled or not.
+    private(set) var latest: DeepLink?
 
     /// The root view has handled it.
     func take() -> DeepLink? {
@@ -204,10 +207,19 @@ enum WidgetShelfWriter {
     /// The profile showing was emptied: the shelves that come from its feed are emptied too (the
     /// library's own are rewritten by `update()` after the save).
     static func clearFeedShelves() {
+        recapFor = nil
         write { shelf in
             shelf.topPicks = []
             shelf.latest = []
+            shelf.recap = nil
         }
+    }
+
+    /// History cleared: what the Recap widget says of it goes at once, and is worked out again from what's left.
+    static func historyCleared() {
+        recapFor = nil
+        write { $0.recap = nil }
+        Task { await updateRecap() }
     }
 
     /// Home's Top Picks, with why each is there.

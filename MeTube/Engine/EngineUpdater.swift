@@ -323,7 +323,7 @@ enum EngineSelfTest {
             guard !uploads.videos.isEmpty else { throw URLError(.cannotParseResponse) }
         }
         await check("lengths", any: tried) { video in
-            guard let seconds = try await engine.duration(video.id), seconds > 0 else { throw URLError(.cannotParseResponse) }
+            guard let found = try await engine.several([video.id]).videos.first(where: { $0.id == video.id }), found.duration.flatMap(parseDuration) ?? 0 > 0 else { throw URLError(.cannotParseResponse) }
         }
         return failures
     }

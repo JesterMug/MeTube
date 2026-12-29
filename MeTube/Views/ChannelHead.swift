@@ -47,7 +47,8 @@ struct ChannelHead: View {
             }
         }
         .padding(.horizontal, Layout.sidePadding)
-        .padding(.top, bannerHeight - avatarSize - (isCompact ? 62 : 74))
+        // (No banner: no room kept for one, only the bar's.)
+        .padding(.top, page.banner == nil ? (isCompact ? 70 : 90) : bannerHeight - avatarSize - (isCompact ? 62 : 74))
         .background(alignment: .top) { ChannelBanner(address: page.banner, height: bannerHeight) }
     }
 

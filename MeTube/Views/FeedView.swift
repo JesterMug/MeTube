@@ -158,6 +158,17 @@ struct FeedView: View {
         return videos
     }
 
+    /// The first videos are still on their way.
+    private var isWaitingForVideos: Bool { feed.videos.isEmpty && feed.isLoading }
+    /// Something was started: it can be gone on with meanwhile. (Apple TV's page leads with the new videos.)
+    private var showsWhatIsHere: Bool {
+        #if os(tvOS)
+        false
+        #else
+        !inProgress.isEmpty
+        #endif
+    }
+
     var body: some View {
         #if DEBUG
         let _ = DemoLaunch.debugRedraws ? Self._printChanges() : ()
@@ -168,8 +179,8 @@ struct FeedView: View {
                 content
             } else if subscriptions.isEmpty {
                 plainlyLit(emptyState)
-            } else if feed.videos.isEmpty && feed.isLoading {
-                plainlyLit(ProgressView("Loading \(subscriptions.count) channels…").frame(maxWidth: .infinity, maxHeight: .infinity))
+            } else if isWaitingForVideos, !showsWhatIsHere {
+                plainlyLit(ProgressView("Loading \(RecapFormat.count(subscriptions.count, "channel"))…").frame(maxWidth: .infinity, maxHeight: .infinity))
             } else {
                 content
             }
@@ -256,6 +267,14 @@ struct FeedView: View {
             try? await Task.sleep(for: .seconds(2))
             guard !Task.isCancelled else { return }
             await TopPicksModel.shared.refresh(feed: feed.videos, subscribed: Set(subscriptions.map(\.channelId)), anew: true)
+        }
+        // Told what's liked or not, personalisation turned off, or a name taken out: the picks and mixes follow at once.
+        .onChange(of: TasteChanges.shared.serial) {
+            Task {
+                try? await Task.sleep(for: .milliseconds(600))
+                await TopPicksModel.shared.refresh(feed: feed.videos, subscribed: Set(subscriptions.map(\.channelId)), anew: true)
+                await MusicMixModel.shared.refresh()
+            }
         }
         // Once the launch has settled, and as the time of day changes. Only while the app is in
         // front: nothing wakes every ten minutes in the background.
@@ -405,11 +424,11 @@ struct FeedView: View {
         // What you started, then what the timeline shows and whose is new. What's picked for you and what you
         // were listening to come after the newest videos.
         if !inProgress.isEmpty { CardStack(records: inProgress, lamp: lamp) }
-        HomeBar(subscriptions: subscriptions, videos: feed.videos, watched: watchedIds) { editingGroups = true }
+        HomeBar(subscriptions: subscriptions, videos: feed.videos) { editingGroups = true }
         #else
         // What you started, whose is new, and what's picked for you. The chips are just over the timeline they change.
         if !inProgress.isEmpty { CardStack(records: inProgress, lamp: lamp) }
-        HomeBar(subscriptions: subscriptions, videos: feed.videos, watched: watchedIds) { editingGroups = true }
+        HomeBar(subscriptions: subscriptions, videos: feed.videos) { editingGroups = true }
             .padding(.vertical, -8)
         ownRows
         ScrollView(.horizontal) { HomeChips { editingGroups = true } }
@@ -419,7 +438,9 @@ struct FeedView: View {
         // A new device: the rest of the library still on its way from iCloud.
         CloudFillingLine()
         if let picked { PickedChannel(channel: picked, count: visibleVideos.count) }
-        if visibleVideos.isEmpty, !hideWatched, activeGroup == nil, !Connection.shared.isConnected {
+        if isWaitingForVideos {
+            ProgressView("Loading \(RecapFormat.count(subscriptions.count, "channel"))…").frame(maxWidth: .infinity, minHeight: 160)
+        } else if visibleVideos.isEmpty, !hideWatched, activeGroup == nil, !Connection.shared.isConnected {
             EmptyPage("No Connection", symbol: "wifi.slash", "New videos show up here when you're back online.")
         } else if feed.videos.isEmpty, !feed.failedChannels.isEmpty {
             // Not one channel answered: said, with a way on, rather than an empty page.

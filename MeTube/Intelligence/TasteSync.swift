@@ -153,7 +153,7 @@ extension LibraryMaintenance {
     /// enough to send while a video plays.
     func shareHeard(profile: String) {
         #if !os(tvOS)
-        syncHeard(profile: profile)
+        syncHeard(profile: profile, ids: readableIds(profile: profile))
         #endif
     }
 
@@ -194,14 +194,15 @@ extension LibraryMaintenance {
             put(data, period, profile)
         }
         #if !os(tvOS)
-        syncHeard(profile: profile)
+        syncHeard(profile: profile, ids: ids)
         #endif
     }
 
     #if !os(tvOS)
     /// Both ways, like the notes: what was heard on the other devices waits here too, and what was heard
     /// here is told to them. (Once read, a video drops out of it on the next pass.)
-    private func syncHeard(profile: String) {
+    /// `ids`: this profile's videos. (Another profile's here aren't its to know.)
+    private func syncHeard(profile: String, ids: Set<String>) {
         let row = tasteNote(TasteSync.heardPeriod, profile)
         var theirs: [String: VideoInside.Said] = [:]
         if let row {
@@ -213,8 +214,9 @@ extension LibraryMaintenance {
             }
             theirs = read
         }
-        VideoNotes.learnHeard(theirs)
-        let all = VideoNotes.waitingHeard()
+        VideoNotes.learnHeard(theirs.filter { ids.contains($0.key) })
+        // (One this device doesn't know the profile has yet is left for the devices that do.)
+        let all = VideoNotes.waitingHeard(among: ids).merging(theirs.filter { !ids.contains($0.key) }) { mine, _ in mine }
         guard all != theirs else { return }
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys

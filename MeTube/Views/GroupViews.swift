@@ -158,18 +158,12 @@ extension View {
     }
 }
 
-/// Type-erased wrapper so a ternary can pick between two glass styles.
-struct AnyPrimitiveButtonStyle: PrimitiveButtonStyle {
-    private let make: (Configuration) -> AnyView
-    init<S: PrimitiveButtonStyle>(_ style: S) { make = { AnyView(style.makeBody(configuration: $0)) } }
-    func makeBody(configuration: Configuration) -> some View { make(configuration) }
-}
-
 /// Create, rename, delete groups and pick their channels.
 struct GroupsEditor: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @Query(filter: ChannelGroup.inProfile, sort: \ChannelGroup.name) private var groups: [ChannelGroup]
+    @Query(filter: Subscription.inProfile) private var subscriptions: [Subscription]
     @State private var creating = false
     /// The one being asked about, and what's asked, in words of its own: it can be deleted elsewhere
     /// while the question is up.
@@ -189,7 +183,7 @@ struct GroupsEditor: View {
             #if os(tvOS)
             // Across the room: the whole screen, channels as large tiles to tick.
             if onlyNewGroup {
-                TVGroupForm(onCancel: { dismiss() }) { name, channels in
+                TVGroupForm(onCancel: { dismiss() }) { name, channels, _ in
                     insertGroup(name, channels)
                     dismiss()
                 }
@@ -224,13 +218,13 @@ struct GroupsEditor: View {
             Section {
                 ForEach(groups) { group in
                     NavigationLink {
-                        TVGroupForm(editing: group, onCancel: { creating = false }) { name, channels in
+                        TVGroupForm(editing: group, onCancel: { creating = false }) { name, channels, before in
                             group.name = name
-                            context.setChannels(channels, in: group, before: group.channelIds)
+                            context.setChannels(channels, in: group, before: before)
                             context.saveOrLog()
                         }
                     } label: {
-                        LabeledContent(group.name) { Text(RecapFormat.count(group.channelIds.count, "channel")) }
+                        LabeledContent(group.name) { Text(RecapFormat.count(followed(in: group), "channel")) }
                     }
                 }
                 Button("New Group", systemImage: "plus") { creating = true }
@@ -238,13 +232,19 @@ struct GroupsEditor: View {
         }
         .navigationTitle("Groups")
         .navigationDestination(isPresented: $creating) {
-            TVGroupForm(onCancel: { creating = false }) { name, channels in
+            TVGroupForm(onCancel: { creating = false }) { name, channels, _ in
                 insertGroup(name, channels)
                 creating = false
             }
         }
     }
     #endif
+
+    /// How many of its channels you follow: the ones its page lists. (One you've left stays in it, for if you follow it again.)
+    private func followed(in group: ChannelGroup) -> Int {
+        let here = Set(subscriptions.map(\.channelId))
+        return group.channelIds.count { here.contains($0) }
+    }
 
     private var list: some View {
         List {
@@ -257,7 +257,7 @@ struct GroupsEditor: View {
                 NavigationLink {
                     GroupEditor(group: group)
                 } label: {
-                    LabeledContent(group.name) { Text("\(group.channelIds.count)").monospacedDigit() }
+                    LabeledContent(group.name) { Text(followed(in: group).formatted()).monospacedDigit() }
                 }
                 // (No destructive role, nor `onDelete`: either takes the row away before it's been asked
                 // about, and the question, and this sheet, go with it.)
@@ -433,64 +433,32 @@ private struct GroupEditor: View {
     }
 }
 
-/// On a channel page: put the channel into groups.
-struct ChannelGroupsMenu: View {
-    let channelId: String
-    @Environment(\.modelContext) private var context
-    @Query(filter: ChannelGroup.inProfile, sort: \ChannelGroup.name) private var groups: [ChannelGroup]
-    @State private var editing = false
-
-    var body: some View {
-        Menu {
-            ForEach(groups) { group in
-                Toggle(group.name, isOn: Binding(
-                    get: { group.channelIds.contains(channelId) },
-                    set: { on in
-                        context.setChannel(channelId, in: group, to: on)
-                        context.saveOrLog()
-                    }))
-            }
-            if !groups.isEmpty { Divider() }
-            Button("New Group…", systemImage: "plus") {
-                context.makeGroup(name: "New Group", channelIds: [channelId])
-                context.saveOrLog()
-                editing = true
-            }
-        } label: {
-            Label("Groups", systemImage: "folder")
-        }
-        #if os(tvOS)
-        .fullScreenCover(isPresented: $editing) { GroupsEditor() }
-        #else
-        .sheet(isPresented: $editing) { GroupsEditor() }
-        #endif
-    }
-}
-
-
 #if os(tvOS)
 /// A group on Apple TV, new or existing: its name, Save and Cancel on the left; every channel on the
 /// right as a large tile, ticked when it's in the group.
 private struct TVGroupForm: View {
     var editing: ChannelGroup?
     let onCancel: () -> Void
-    let onSave: (_ name: String, _ channelIds: [String]) -> Void
+    /// `before`: its channels when the form opened, so that one another device puts in meanwhile stays.
+    let onSave: (_ name: String, _ channelIds: [String], _ before: [String]) -> Void
     @ScaledMetric(relativeTo: .caption) private var nameWidth: CGFloat = 210
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @Query(filter: Subscription.inProfile, sort: \Subscription.name) private var subscriptions: [Subscription]
     @State private var name: String
     @State private var chosen: Set<String>
+    @State private var before: [String]
 
     @State private var confirmDelete = false
 
     init(editing: ChannelGroup? = nil, onCancel: @escaping () -> Void,
-         onSave: @escaping (_ name: String, _ channelIds: [String]) -> Void) {
+         onSave: @escaping (_ name: String, _ channelIds: [String], _ before: [String]) -> Void) {
         self.editing = editing
         self.onCancel = onCancel
         self.onSave = onSave
         _name = State(initialValue: editing?.name ?? "")
         _chosen = State(initialValue: Set(editing?.channelIds ?? []))
+        _before = State(initialValue: editing?.channelIds ?? [])
     }
 
     private var trimmed: String { name.trimmingCharacters(in: .whitespaces) }
@@ -509,12 +477,14 @@ private struct TVGroupForm: View {
             VStack(alignment: .leading, spacing: 32) {
                 Text(editing == nil ? "New Group" : "Edit Group").font(.largeTitle.weight(.bold))
                 TextField("Group Name", text: $name)
-                Text(chosen.isEmpty ? "Choose its channels" : RecapFormat.count(chosen.count, "channel"))
+                let count = subscriptions.count { chosen.contains($0.channelId) }
+                Text(count == 0 ? "Choose its channels" : RecapFormat.count(count, "channel"))
                     .foregroundStyle(.secondary)
                     .contentTransition(.numericText())
-                    .animation(.soft, value: chosen.count)
+                    .animation(.soft, value: count)
                 Button(editing == nil ? "Create" : "Save") {
-                    onSave(trimmed, subscriptions.map(\.channelId).filter(chosen.contains))
+                    // (One with no tile here, which you no longer follow, stays as it was.)
+                    onSave(trimmed, Array(chosen), before)
                     if editing != nil { dismiss() }
                 }
                 .disabled(trimmed.isEmpty)

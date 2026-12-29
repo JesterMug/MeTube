@@ -195,6 +195,10 @@ struct YouTubePlaylistView: View {
                                 .frame(maxWidth: .infinity, minHeight: 240)
                         }
                         VideoGrid(videos: playlist.videos)
+                        if playlist.videos.count >= Self.shownAtMost, inLibrary == nil {
+                            Text("These are the first \(playlist.videos.count.formatted()). Add it to your library for the rest.")
+                                .font(.footnote).foregroundStyle(.muted).frame(maxWidth: .infinity)
+                        }
                     }
                     .padding(.horizontal, Layout.sidePadding).padding(.vertical, Layout.pagePadding)
                 }
@@ -228,7 +232,7 @@ struct YouTubePlaylistView: View {
             // Apple TV pages carry their own title (the bar is hidden); elsewhere it's the page's title.
             Text(playlist.title).font(.largeTitle.weight(.bold)).lineLimit(2)
             #endif
-            Text(([playlist.author, playlist.videoCount ?? "\(playlist.videos.count) videos"] as [String?]).compactMap { $0 }.joined(separator: " · "))
+            Text(([playlist.author, playlist.videoCount ?? videoCount(playlist.videos.count)] as [String?]).compactMap { $0 }.joined(separator: " · "))
                 .foregroundStyle(.muted)
             if let saved = inLibrary {
                 // Already yours: say so, and lead to it (Play All and the rest are there).
@@ -254,12 +258,15 @@ struct YouTubePlaylistView: View {
         .reachableRow()
     }
 
+    private static let shownAtMost = 100
+
     private func load() async {
         errorMessage = nil
         do {
-            playlist = try await YouTubeEngine.shared.playlist(playlistId, limit: 100)
+            playlist = try await YouTubeEngine.shared.playlist(playlistId, limit: Self.shownAtMost)
         } catch {
-            errorMessage = error.localizedDescription
+            guard !Task.isCancelled else { return }
+            if playlist == nil { errorMessage = error.localizedDescription } else { AppState.front?.announce("Couldn't Update", symbol: "wifi.exclamationmark") }
         }
     }
 

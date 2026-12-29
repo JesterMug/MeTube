@@ -46,6 +46,15 @@ enum SiriSearch {
         return words
     }
 
+    /// What was asked for, without "play" or "watch" in front of it or "please" after.
+    static func asSaid(_ text: String) -> String {
+        let asking: Set<String> = ["play", "watch", "start", "resume", "continue"]
+        var parts = text.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " ").map(String.init)
+        if parts.count > 1, let first = parts.first, asking.contains(first.lowercased()) { parts.removeFirst() }
+        if parts.count > 1, parts.last?.lowercased() == "please" { parts.removeLast() }
+        return parts.joined(separator: " ")
+    }
+
     static func request(_ text: String, channels: [(id: String, name: String)]) -> Request {
         let said = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let all = words(of: said)
@@ -144,8 +153,15 @@ enum SiriSearch {
             return Array(continuing().prefix(limit))
         case .channel(let id, _):
             return Array(await newest(from: id, online: online).prefix(limit))
-        case .words(let words):
-            var videos = await library(matching: words)
+        case .words(let core):
+            // As it was said first: "The Last of Us" is a name, not a way of asking for "us". Only when nothing of yours has
+            // that name is it looked for without the words that may only lead up to it, and never for a scrap of a word.
+            let said = asSaid(text)
+            var words = said, videos = await library(matching: said)
+            if videos.isEmpty, core != said, core.count >= 4 {
+                videos = await library(matching: core)
+                if !videos.isEmpty { words = core }
+            }
             if videos.count < 3, online, let results = try? await YouTubeEngine.shared.search(words) {
                 let more = Array(results.videos.filter { $0.isShort != true }.prefix(8))
                 remember(more)

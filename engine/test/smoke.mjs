@@ -154,6 +154,13 @@ await check('video kind', async () => {
   assert('category' in x && typeof x.isPodcast === 'boolean', 'watch extras carry no kind');
   return `song: ${song.category}; test video: ${x.category}`;
 });
+await check('several at once', async () => {
+  // One that never was among them: it's said to be gone, and the others are answered all the same.
+  const r = await engine.several({ ids: ['dQw4w9WgXcQ', 'zzzzzzzzzzz', 'jNQXAC9IVRw', videoId] });
+  assert(r.gone.join() === 'zzzzzzzzzzz', `gone: ${r.gone}`);
+  assert(r.videos.length === 3 && r.videos.every((v) => v.duration && v.title && v.author), JSON.stringify(r.videos).slice(0, 300));
+  return r.videos.map((v) => v.duration).join(', ');
+});
 await check('chapters', async () => {
   const e = await engine.watchExtras({ id: '-tbSCMbJA6o' });  // Blender tutorial with creator chapters
   assert(e.chapters.length > 3, `only ${e.chapters.length} chapters`);

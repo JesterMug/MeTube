@@ -326,6 +326,7 @@ struct LibraryMatchesSection: View {
     @State private var matches: [LibrarySearch.Match] = []
     @State private var understood = false
     @State private var showsAll = false
+    @State private var searched: String?
 
     var body: some View {
         // Always present (even empty), so the search runs.
@@ -358,10 +359,13 @@ struct LibraryMatchesSection: View {
             }
         }
         .animation(.soft, value: matches)
+        .onChange(of: query) { showsAll = false }
         .task(id: query) {
-            showsAll = false
+            // (Come back to from a video, the page is as it was left.)
+            guard searched != query else { return }
             let result = await LibrarySearch.search(query)
             guard !Task.isCancelled else { return }
+            searched = query
             matches = result.matches
             understood = result.filter.isWritten
         }

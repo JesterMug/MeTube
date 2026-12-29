@@ -28,6 +28,13 @@ enum VideoKinds {
         NotificationCenter.default.post(name: learnedKind, object: nil)
     }
 
+    /// What a video is, as far as anyone here knows: from the watch page, the log (this device's or another's), or a
+    /// channel whose videos have all been one thing. Nil when YouTube would have to be asked.
+    static func known(_ videoId: String, channelId: String?) async -> String? {
+        if let tag = tag(for: videoId) { return tag }
+        return await LibraryMaintenance.background().loggedKind(of: videoId, channelId: channelId, profile: Profiles.currentId)
+    }
+
     /// A Short is marked as one whatever else YouTube says of it (see `ShortVideos`).
     static func tag(for videoId: String) -> String? { ShortVideos.contains(videoId) ? WatchKind.short : learned[videoId] }
 
@@ -61,15 +68,18 @@ enum VideoKinds {
         ShortVideos.note(await LibraryMaintenance.background().shortVideoIds())
     }
 
+    /// Nothing to ask for now. (The category has a refusal of its own: see `EngineRest.asides`.)
+    private static var isResting: Bool { EngineRest.shared.isOn() || EngineRest.asides.isRefused() }
+
     private static func askKinds(_ maintenance: LibraryMaintenance, limit: Int) async -> Bool {
         var misses = UserDefaults.standard.dictionary(forKey: unansweredKey) as? [String: Int] ?? [:]
         let ids = await maintenance.videosWithoutKind(limit: limit, skipping: [])
         guard !ids.isEmpty else { return false }
 
-        guard !EngineRest.shared.isOn() else { return false }
+        guard !isResting else { return false }
         var (answered, silent, lengths, shaped) = await ask(ids)
         // (YouTube began refusing part way through: that says nothing of the rest.)
-        if EngineRest.shared.isOn() { silent = [] }
+        if isResting { silent = [] }
         // The engine said whether each was a Short: no need to ask YouTube's Shorts address too.
         if !shaped.isEmpty {
             UserDefaults.standard.set(Array(Set(UserDefaults.standard.stringArray(forKey: shortsCheckedKey) ?? []).union(shaped)), forKey: shortsCheckedKey)
@@ -102,14 +112,15 @@ enum VideoKinds {
 
     /// Short videos part-way through (a Short watched for a moment on another device leaves no log entry,
     /// only its place), then viewings of three minutes or less from before Shorts were told apart, oldest
-    /// last: each asked about once from this device, one after another, a couple of dozen at most every
-    /// ten minutes. Returns whether any turned out to be Shorts.
+    /// last: each asked about once from this device, one after another, a dozen at most every
+    /// ten minutes, and none while YouTube is refusing. Returns whether any turned out to be Shorts.
     private static func checkOlderShorts(_ maintenance: LibraryMaintenance) async -> Bool {
         let defaults = UserDefaults.standard
         if let last = defaults.object(forKey: shortsCheckedAtKey) as? Date, Date.now.timeIntervalSince(last) < 600 { return false }
+        guard !EngineRest.shared.isRefused() else { return false }
         var checked = Set(defaults.stringArray(forKey: shortsCheckedKey) ?? [])
         let before = defaults.object(forKey: shortsCheckedBeforeKey) as? Date ?? .distantFuture
-        let found = await maintenance.possibleShorts(limit: 24, skipping: checked, before: before)
+        let found = await maintenance.possibleShorts(limit: 12, skipping: checked, before: before)
         guard !found.ids.isEmpty || found.scannedTo != nil else { return false }
         defaults.set(Date.now, forKey: shortsCheckedAtKey)
         var shorts: [String] = []
@@ -119,7 +130,7 @@ enum VideoKinds {
             guard !Task.isCancelled, let isShort = await isShortOnYouTube(id) else { finished = false; break }
             checked.insert(id)
             if isShort { shorts.append(id) }
-            try? await Task.sleep(for: .milliseconds(400))
+            try? await Task.sleep(for: .seconds(2))
         }
         defaults.set(Array(checked), forKey: shortsCheckedKey)
         // The log looked through so far: the next pass starts from there, so a long history is gone
@@ -157,13 +168,6 @@ enum VideoKinds {
         return target.host()?.hasSuffix("youtube.com") == true && target.path() == "/watch" ? false : nil
     }
 
-    /// Doesn't follow redirects: where YouTube sends a request is the answer.
-    private final class StayPut: NSObject, URLSessionTaskDelegate, Sendable {
-        static let shared = StayPut()
-        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                        newRequest request: URLRequest) async -> URLRequest? { nil }
-    }
-
     /// Asks YouTube about each video: the answers as the log records them, and the videos it had
     /// no answer for. Unhurried: two at a time with a breath between, like someone browsing.
     /// `shaped`: the videos whose answer said whether they're a Short.
@@ -172,7 +176,7 @@ enum VideoKinds {
         var silent: [String] = []
         var lengths: [String: Int] = [:]
         var shaped = Set<String>()
-        await withTaskGroup(of: (String, String?, Int?, Bool).self) { group in
+        await withTaskGroup(of: (String, String?, Int?, Bool, Bool).self) { group in
             var next = 0
             func ask() {
                 guard next < ids.count else { return }
@@ -181,16 +185,16 @@ enum VideoKinds {
                 group.addTask {
                     try? await Task.sleep(for: .milliseconds(150))
                     let kind = try? await YouTubeEngine.shared.quietly({ try await $0.videoKind(id) })
-                    return (id, kind.flatMap(WatchKind.tag(for:)), kind?.lengthSeconds, kind?.isShort != nil)
+                    return (id, kind.flatMap(WatchKind.tag(for:)), kind?.lengthSeconds, kind?.isShort != nil, kind?.isWholeAnswer == true)
                 }
             }
             ask()
             ask()
-            for await (id, tag, length, saysShape) in group {
+            for await (id, tag, length, saysShape, isWhole) in group {
                 if let tag { tags[id] = tag } else { silent.append(id) }
                 if saysShape { shaped.insert(id) }
-                // (Answered, with no length given: 0, "asked", so it isn't asked about again for ever.)
-                if let length { lengths[id] = length } else if tag != nil { lengths[id] = 0 }
+                // (Answered in full, with no length given: 0, "asked", so it isn't asked about again for ever.)
+                if let length { lengths[id] = length } else if tag != nil, isWhole { lengths[id] = 0 }
                 if Task.isCancelled { group.cancelAll() } else { ask() }
             }
         }
@@ -199,14 +203,32 @@ enum VideoKinds {
 }
 
 extension LibraryMaintenance {
+    /// The kind the log has for a video, or for its channel's: when the last five of those whose kind is known are
+    /// all the same thing, so is this one.
+    func loggedKind(of videoId: String, channelId: String?, profile: String) -> String? {
+        let gaveUp = WatchKind.categoryPrefix, short = WatchKind.short
+        var own = FetchDescriptor<WatchSession>(predicate: #Predicate { $0.videoId == videoId && $0.kind != nil && $0.kind != gaveUp })
+        own.fetchLimit = 1
+        if let kind = (try? modelContext.fetch(own))?.first?.kind { return kind }
+        guard let channelId, !channelId.isEmpty else { return nil }
+        var others = FetchDescriptor<WatchSession>(
+            predicate: #Predicate { $0.channelId == channelId && $0.profileId == profile && $0.kind != nil && $0.kind != gaveUp && $0.kind != short },
+            sortBy: [SortDescriptor(\.startedAt, order: .reverse)])
+        others.fetchLimit = 60
+        others.propertiesToFetch = [\.videoId, \.kind]
+        var seen = Set<String>(), kinds: [String] = []
+        for session in (try? modelContext.fetch(others)) ?? [] where kinds.count < 5 && seen.insert(session.videoId).inserted {
+            if let kind = session.kind { kinds.append(kind) }
+        }
+        return kinds.count == 5 && Set(kinds).count == 1 ? kinds[0] : nil
+    }
+
     /// Logged videos nobody has asked YouTube about, most recently watched first; and imported viewings
     /// asked about before their length was kept (so Recap can time them), except videos given up on.
     func videosWithoutKind(limit: Int, skipping: Set<String>) -> [String] {
         let gaveUp = WatchKind.categoryPrefix
-        var descriptor = FetchDescriptor<WatchSession>(predicate: #Predicate {
-            $0.kind == nil || ($0.lengthSeconds == nil && $0.seconds <= 0 && $0.kind != gaveUp)
-        },
-                                                       sortBy: [SortDescriptor(\.startedAt, order: .reverse)])
+        let unasked = #Predicate<WatchSession> { $0.kind == nil || ($0.lengthSeconds == nil && $0.seconds <= 0 && $0.kind != gaveUp) }
+        var descriptor = FetchDescriptor(predicate: unasked, sortBy: [SortDescriptor(\.startedAt, order: .reverse)])
         descriptor.fetchLimit = 4000
         descriptor.propertiesToFetch = [\.videoId]
         var seen = skipping, ids: [String] = []

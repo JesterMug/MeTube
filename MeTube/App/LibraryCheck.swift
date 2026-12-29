@@ -1851,6 +1851,7 @@ extension EngineCheck {
                        [[2, 0, 1, 0, 0, 0, 0], [2_700, 300], [1_800, 0, 900, 0, 0, 0, 0]])
                 for each in try await namesKindsAndZips(in: root) { expect(each.name, each.found, each.wanted) }
                 for each in await playedLists(in: root) { expect(each.name, each.found, each.wanted) }
+                for each in try await keepsChecks(in: root) { expect(each.name, each.found, each.wanted) }
                 expect("covers: every picture is in the app, once in the chooser",
                        [CoverArt.allCases.filter { $0.file == nil }.map(\.rawValue), CoverArt.groups.flatMap(\.art).map(\.rawValue).sorted()],
                        [[], CoverArt.allCases.map(\.rawValue).sorted()])
@@ -2627,7 +2628,7 @@ extension EngineCheck {
                 expect("mac: Return on several plays the first as they're listed", PlaylistView.firstPicked(["C", "B", "D"], in: ["A", "B", "C", "D"]) ?? "-", "B")
                 #endif
                 let totals: [Int] = [3600, 60, 5400, 30]
-                let sharedLengths: [String] = totals.map { SharedPlaylistView.length($0) }
+                let sharedLengths: [String] = totals.map { playlistLength($0, more: false) }
                 expect("shared playlists: lengths read as other playlists' do", sharedLengths, ["1 hr", "1 min", "1 hr 30 min", "1 min"])
 
                 // Subtitles for Apple TV's player.

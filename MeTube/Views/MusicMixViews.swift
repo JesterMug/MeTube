@@ -128,7 +128,7 @@ struct MusicMixPage: View {
             }
         }
         .feels(.done, trigger: saves)
-        .sheet(isPresented: $showsWhy) { if let mix = model.mix(for: mixId) { MixWhySheet(mix: mix) } }
+        .sheet(isPresented: $showsWhy.clearOfVideo()) { if let mix = model.mix(for: mixId) { MixWhySheet(mix: mix) } }
         #if DEBUG
         // `--demo-mix-why`: with the mix's page open, why it was chosen.
         .task { if CommandLine.arguments.contains("--demo-mix-why") { try? await Task.sleep(for: .seconds(3)); showsWhy = true } }

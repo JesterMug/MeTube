@@ -211,11 +211,11 @@ struct RootView: View {
         }
         #endif
         #if os(iOS)
-        .modifier(AppQuestions(isInFront: !coverOpen, onCreate: createPlaylist))
+        // (Until the video page is all the way gone: see `clearOfVideo`.)
+        .modifier(AppQuestions(isInFront: !NowPlaying.shared.playerCoverShown, onCreate: createPlaylist))
         #else
         .modifier(AppQuestions(onCreate: createPlaylist))
         #endif
-        .sheet(item: $appState.whyThis) { WhyThisSheet(why: $0) }
         #if DEBUG
         // `--demo-why`: the sheet, for the first of Top Picks.
         .task {
@@ -597,6 +597,9 @@ struct RootView: View {
             if !loading, coverLoading { try? await Task.sleep(for: .milliseconds(400)) }
             if !Task.isCancelled { coverLoading = loading }
         }
+        #if DEBUG
+        .onReceive(NotificationCenter.default.publisher(for: HistoryStress.closeVideo)) { _ in minimizeVideo() }
+        #endif
         // A soft tap as a video opens or tucks into the mini player.
         .feels(.land, trigger: coverOpen)
         // Once the video is playing, closing the page zooms it into the mini player. (Zooming back into
@@ -1272,14 +1275,28 @@ private struct TabBarTapWatcher: UIViewRepresentable {
 /// The page under a video page can measure the space at its top part-way through the zoom back to it, and
 /// keep that: its title was left under the clock until something moved it. Measured again once it's back.
 @MainActor private enum TitleBarFix {
+    /// On the main thread's next turn, never at once: this is asked for while SwiftUI is still putting the video page
+    /// away, and laying a page out then goes back into SwiftUI before it's done. When that page had something new to
+    /// show (History, with the video just watched moving up to Today), the app stopped there and then.
     static func layOutAgain() {
-        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
-        for window in windows { if let root = window.rootViewController { look(at: root, in: window) } }
+        Task { @MainActor in
+            // (Another video opened meanwhile: done as that one closes.)
+            guard !NowPlaying.shared.playerCoverShown else { return }
+            let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+            for window in windows {
+                if let root = window.rootViewController { look(at: root, in: window) }
+            }
+        }
     }
 
     private static func look(at controller: UIViewController, in window: UIWindow) {
         guard let view = controller.viewIfLoaded, view.window === window else { return }
-        if view.convert(view.bounds, to: nil).minY == 0, view.safeAreaInsets.top < window.safeAreaInsets.top {
+        var isLow = view.safeAreaInsets.top < window.safeAreaInsets.top
+        #if DEBUG
+        // (`--demo-title-fix`: every time, to see what it does to a page in the middle of something.)
+        if CommandLine.arguments.contains("--demo-title-fix") { isLow = true }
+        #endif
+        if isLow, view.convert(view.bounds, to: nil).minY == 0 {
             let frame = view.frame
             UIView.performWithoutAnimation {
                 view.frame = frame.offsetBy(dx: 0, dy: 1)
@@ -1293,7 +1310,7 @@ private struct TabBarTapWatcher: UIViewRepresentable {
 }
 #endif
 
-/// What the app asks and tells from anywhere in it: a new playlist's name, and what went wrong. At its root, and over
+/// What the app asks and tells from anywhere in it: a new playlist's name, what went wrong, and why a video was picked. At its root, and over
 /// the video page on iPhone, which covers the root and what it would show.
 private struct AppQuestions: ViewModifier {
     /// Nothing covers this place: it's the one to ask.
@@ -1327,6 +1344,7 @@ private struct AppQuestions: ViewModifier {
             .alert(item: Binding(get: { isInFront ? appState.alert : nil }, set: { if isInFront { appState.alert = $0 } })) { alert in
                 Alert(title: Text(alert.title), message: Text(alert.message))
             }
+            .sheet(item: Binding(get: { isInFront ? appState.whyThis : nil }, set: { if isInFront { appState.whyThis = $0 } })) { WhyThisSheet(why: $0) }
     }
 
     private var prompt: String {

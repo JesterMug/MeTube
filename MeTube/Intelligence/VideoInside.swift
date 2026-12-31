@@ -128,16 +128,20 @@ enum VideoInside {
         /// One of today's, if any are left.
         static func take(now: Date = .now) -> Bool {
             let today = Int(now.timeIntervalSince1970 / 86_400)
-            return lock.withLock {
-                let kept = UserDefaults.standard.array(forKey: key) as? [Int] ?? []
-                let used = kept.first == today ? kept.last ?? 0 : 0
-                guard used < most else { return false }
-                UserDefaults.standard.set([today, used + 1], forKey: key)
-                return true
+            let used = taken.withLock { taken -> Int? in
+                let used = taken.first == today ? taken.last ?? 0 : 0
+                guard used < most else { return nil }
+                taken = [today, used + 1]
+                return used + 1
             }
+            guard let used else { return false }
+            // (With the lock let go of: see `ShortVideos.note`.)
+            UserDefaults.standard.set([today, used], forKey: key)
+            return true
         }
 
-        private static let lock = OSAllocatedUnfairLock()
+        /// The day, and how many that day.
+        private static let taken = OSAllocatedUnfairLock(initialState: UserDefaults.standard.array(forKey: key) as? [Int] ?? [])
     }
 
     /// The language it's spoken in, as near as can be told: the title's, then the device's, then English.

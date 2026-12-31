@@ -252,20 +252,20 @@ struct SharedPlaylistView: View {
         .namesItself(list != nil)
         #endif
         #endif
-        .alert("Couldn't Open Sharing", isPresented: $sharingFailed) {
+        .alert("Couldn't Open Sharing", isPresented: $sharingFailed.clearOfVideo()) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(store.problem ?? "iCloud couldn't be reached. Try again in a moment.")
         }
-        .alert("Rename Playlist", isPresented: $renaming) {
+        .alert("Rename Playlist", isPresented: $renaming.clearOfVideo()) {
             TextField("Name", text: $newName)
             Button("Rename") { store.rename(id, to: newName) }
             Button("Cancel", role: .cancel) {}
         }
         .environment(\.sharedPlaylistContext, list?.canEdit == true ? id : nil)
         #if !os(tvOS)
-        .sheet(isPresented: $editingAbout) { PlaylistAboutEditor(shared: id) }
-        .coverChoosing(isPresented: $pickingCover, videos: list?.videos ?? [], current: list?.cover) { setCover($0) }
+        .sheet(isPresented: $editingAbout.clearOfVideo()) { PlaylistAboutEditor(shared: id) }
+        .coverChoosing(isPresented: $pickingCover.clearOfVideo(), videos: list?.videos ?? [], current: list?.cover) { setCover($0) }
         #endif
         // Up to date on arrival, and kept so while the page is open: other people's changes show
         // within a few seconds, without anyone refreshing.
@@ -452,13 +452,13 @@ struct SharedPlaylistView: View {
                 Label("More", systemImage: "ellipsis")
             }
             .menuIndicator(.hidden)
-            .confirmationDialog("Remove the cover image?", isPresented: $confirmingRemoveCover, titleVisibility: .visible) {
+            .confirmationDialog("Remove the cover image?", isPresented: $confirmingRemoveCover.clearOfVideo(), titleVisibility: .visible) {
                 Button("Remove Cover Image", role: .destructive) { setCover(nil) }
             } message: {
                 Text("The cover goes back to the playlist's videos, for everyone on it.")
             }
             .confirmationDialog(list.isOwner ? "Delete “\(list.name)” for everyone?" : "Leave “\(list.name)”?",
-                                isPresented: $confirmingDelete, titleVisibility: .visible) {
+                                isPresented: $confirmingDelete.clearOfVideo(), titleVisibility: .visible) {
                 Button(list.isOwner ? "Delete for Everyone" : "Leave Playlist", role: .destructive) {
                     store.deleteOrLeave(id)
                     #if os(macOS)

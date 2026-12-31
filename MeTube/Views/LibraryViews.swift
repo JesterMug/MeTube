@@ -282,7 +282,7 @@ private struct ClearHistoryConfirmation: ViewModifier {
     let clear: () -> Void
 
     func body(content: Content) -> some View {
-        content.confirmationDialog("Clear all watch history?", isPresented: $isPresented, titleVisibility: .visible) {
+        content.confirmationDialog("Clear all watch history?", isPresented: $isPresented.clearOfVideo(), titleVisibility: .visible) {
             Button("Clear History", role: .destructive, action: clear)
         } message: {
             Text("Resume positions and watch time are cleared too. This can't be undone.")
@@ -390,6 +390,9 @@ struct HistoryView: View {
         // While selecting, the tab bar steps aside so the selection bar takes its place (like Photos).
         .toolbar(isSelecting ? .hidden : .visible, for: .tabBar)
         #endif
+        #endif
+        #if DEBUG && os(iOS)
+        .task { await stress() }
         #endif
         #if os(iOS)
         .feels(.tap, trigger: removals)
@@ -871,7 +874,7 @@ struct HistoryView: View {
                 // On the button that asked: attached to the page, the question appeared at the bottom
                 // of the screen, pointing at nothing.
                 .modifier(ClearHistoryConfirmation(isPresented: $confirmClear, clear: clearAll))
-                .confirmationDialog("Clear today's history?", isPresented: $confirmClearToday, titleVisibility: .visible) {
+                .confirmationDialog("Clear today's history?", isPresented: $confirmClearToday.clearOfVideo(), titleVisibility: .visible) {
                     Button("Clear Today", role: .destructive) {
                         remove(todayRecords)
                         appState.announce("Today's History Cleared")
@@ -923,6 +926,121 @@ struct HistoryView: View {
     #endif
 }
 
+#if DEBUG && os(iOS)
+extension HistoryView {
+    /// See `HistoryStress`.
+    fileprivate func stress() async {
+        guard let seconds = HistoryStress.seconds, let demo = DemoLaunch.value("--demo-tab"), demo == "history" else { return }
+        HistoryStress.fill(context)
+        let seed = DemoLaunch.value("--demo-stress-seed").flatMap(UInt64.init) ?? UInt64.random(in: 1...99_999)
+        var dice = HistoryStress.Dice(state: seed), steps = 0, added = 1_500
+        try? await Task.sleep(for: .seconds(3))
+        await history.whole()
+        print("stress: seed \(seed), \(history.list.videoCount) videos on \(history.list.days.count) days")
+        let names = ["day", "day", "day", "week", "week", "arrive", "arrive", "worker", "worker", "remove", "remove several", "select", "tick", "search", "fling", "fling", "counts", "counts", "kinds", "played", "video", "video", "refresh", "ask remove", "ask remove", "ask today", "ask all", "turn", "turn", "home", "home"]
+        let end = Date.now.addingTimeInterval(seconds)
+        while Date.now < end {
+            let step = names.filter { HistoryStress.only?.contains($0) ?? true }.randomElement(using: &dice) ?? "day"
+            steps += 1
+            print("stress: \(steps) \(step)"); fflush(stdout)
+            let groups = shown.days
+            switch step {
+            case "day":
+                guard let week = week(groups), let one = week.days.filter({ $0.count > 0 }).randomElement(using: &dice) else { break }
+                withAnimation(.click) { pickedDay = one.date }
+            case "week":
+                guard let week = week(groups) else { break }
+                weekStep(groups, from: week, back: Bool.random(using: &dice))?()
+            case "arrive":
+                added += 1
+                context.insert(WatchRecord(videoId: HistoryStress.name(added), title: "Arrived \(added)", author: "Channel", channelId: "UCstress1", lengthSeconds: 700,
+                                           position: 200, lastWatched: .now.addingTimeInterval(-Double.random(in: 0...500_000, using: &dice))))
+                context.saveOrLog()
+            case "worker":
+                await LibraryMaintenance.background().stir(Int.random(in: 0..<added, using: &dice))
+            case "remove":
+                if let one = groups.prefix(4).flatMap(\.entries).randomElement(using: &dice) { removeOne(one) }
+            case "remove several":
+                remove(Array(groups.prefix(3).flatMap(\.entries).shuffled(using: &dice).prefix(Int.random(in: 2...12, using: &dice))))
+            case "select":
+                withAnimation(.soft) { if isSelecting { endSelecting() } else { isSelecting = true } }
+            case "tick":
+                if isSelecting, let one = groups.first?.entries.randomElement(using: &dice) { toggle(one) }
+            case "search":
+                query = query.isEmpty ? ["Sample", "12", "Arrived", "zzz"].randomElement(using: &dice)! : ""
+            case "fling":
+                HistoryStress.fling(&dice)
+            case "video":
+                guard !isSelecting, let one = groups.first?.entries.randomElement(using: &dice) else { break }
+                DeepLinkRouter.shared.open(.video(id: one.videoId, title: one.title))
+                try? await Task.sleep(for: .seconds(Double.random(in: 0.1...2, using: &dice)))
+                NotificationCenter.default.post(name: HistoryStress.closeVideo, object: nil)
+            case "counts":
+                // (Fifty rows a line taller at once, as an answer brings them.)
+                for one in groups.prefix(8).flatMap(\.entries).shuffled(using: &dice).prefix(50) { ViewCountStore.shared.learned(one.videoId, views: Int.random(in: 1...9_000_000, using: &dice)) }
+            case "kinds":
+                ShortVideos.note(groups.prefix(8).flatMap(\.entries).shuffled(using: &dice).prefix(5).map(\.videoId))
+            case "played":
+                // (Another line, of the playlist it was last played in.)
+                let some = Array(groups.prefix(4).flatMap(\.entries).shuffled(using: &dice).prefix(8))
+                PlayedLists.shared.forget(some.suffix(4).map(\.videoId))
+                for one in some.prefix(4) { PlayedLists.shared.played(one.videoId, in: .init(playlistId: "downloads.stress", name: "Stress", videos: some.map(\.summary))) }
+            case "ask remove":
+                // (As a finger does it: Select, some ticked, Remove, and the answer.)
+                if !isSelecting { withAnimation(.soft) { isSelecting = true }; try? await Task.sleep(for: .milliseconds(500)) }
+                selection = Set((groups.first?.entries ?? []).shuffled(using: &dice).prefix(Int.random(in: 1...60, using: &dice)).map(\.id))
+                try? await Task.sleep(for: .milliseconds(60))
+                askToRemove(selectedRecords)
+                try? await Task.sleep(for: .milliseconds([60, 250, 700, 1_000].randomElement(using: &dice)!))
+                if Bool.random(using: &dice) { let items = doomed; doomed = []; selection = []; remove(items) } else { doomed = [] }
+                if Bool.random(using: &dice) { withAnimation(.soft) { endSelecting() } }
+            case "ask today":
+                if isSelecting { withAnimation(.soft) { endSelecting() }; try? await Task.sleep(for: .milliseconds(400)) }
+                confirmClearToday = true
+                try? await Task.sleep(for: .milliseconds([60, 250, 700, 1_000].randomElement(using: &dice)!))
+                confirmClearToday = false
+                if Bool.random(using: &dice) { remove(todayRecords) }
+                if Bool.random(using: &dice) { withAnimation(.soft) { isSelecting = true } }
+            case "ask all":
+                guard Int.random(in: 0..<4, using: &dice) == 0 else { break }
+                if isSelecting { withAnimation(.soft) { endSelecting() }; try? await Task.sleep(for: .milliseconds(400)) }
+                confirmClear = true
+                try? await Task.sleep(for: .milliseconds(700))
+                confirmClear = false
+                clearAll()
+                try? await Task.sleep(for: .milliseconds(300))
+                HistoryStress.fill(context)
+            case "turn":
+                // A video opened and filling the screen, on its side, then back: on the widest iPhones the page under it is
+                // another one meanwhile (the iPad's).
+                if isSelecting { withAnimation(.soft) { endSelecting() } }
+                query = ""
+                guard let one = shown.days.first?.entries.randomElement(using: &dice) else { break }
+                func wait(_ times: [Double]) async { try? await Task.sleep(for: .seconds(times.randomElement(using: &dice)!)) }
+                let withVideo = Int.random(in: 0..<4, using: &dice) > 0
+                if withVideo { DeepLinkRouter.shared.open(.video(id: one.videoId, title: one.title)); await wait([0.3, 1, 2]) }
+                Orientation.setFullScreen(true)
+                await wait([0.1, 0.5, 1.2])
+                print("stress:   regular width: \(sizeClass == .regular), \(HistoryStress.screen)"); fflush(stdout)
+                Orientation.setFullScreen(false)
+                await wait([0, 0.1, 0.5, 1])
+                if withVideo { NotificationCenter.default.post(name: HistoryStress.closeVideo, object: nil); await wait([0.05, 0.6, 1]) }
+            case "home":
+                // (Home's cards hold the same videos.)
+                appState.goTo(.feed)
+                try? await Task.sleep(for: .milliseconds([50, 400, 1_200].randomElement(using: &dice)!))
+                appState.goTo(.library)
+            case "refresh":
+                history.reread()
+            default: break
+            }
+            try? await Task.sleep(for: .milliseconds([0, 16, 60, 200, 450, 700].randomElement(using: &dice)!))
+        }
+        print("stress: done, \(steps) steps"); fflush(stdout)
+    }
+}
+#endif
+
 #if !os(tvOS)
 /// Videos picked to go from History.
 private struct RemoveQuestion: ViewModifier {
@@ -931,7 +1049,7 @@ private struct RemoveQuestion: ViewModifier {
     let remove: () -> Void
 
     func body(content: Content) -> some View {
-        content.confirmationDialog("Remove \(videoCount(count)) from History?", isPresented: $isPresented, titleVisibility: .visible) {
+        content.confirmationDialog("Remove \(videoCount(count)) from History?", isPresented: $isPresented.clearOfVideo(), titleVisibility: .visible) {
             Button("Remove \(count)", role: .destructive, action: remove)
         } message: {
             Text(count == 1 ? "It's removed from History on all your devices." : "They're removed from History on all your devices.")

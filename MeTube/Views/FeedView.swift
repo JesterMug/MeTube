@@ -198,9 +198,9 @@ struct FeedView: View {
         #endif
         #endif
         #if os(tvOS)
-        .fullScreenCover(isPresented: $editingGroups) { GroupsEditor(startsNewGroup: groupList.isEmpty) }
+        .fullScreenCover(isPresented: $editingGroups.clearOfVideo()) { GroupsEditor(startsNewGroup: groupList.isEmpty) }
         #else
-        .sheet(isPresented: $editingGroups) { GroupsEditor(startsNewGroup: groupList.isEmpty) }
+        .sheet(isPresented: $editingGroups.clearOfVideo()) { GroupsEditor(startsNewGroup: groupList.isEmpty) }
         #endif
         #if os(macOS)
         // The window's own title and subtitle, and the page's controls in its toolbar.

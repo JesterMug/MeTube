@@ -270,7 +270,7 @@ struct GroupsEditor: View {
                     Button("Delete Group…", systemImage: "trash", role: .destructive) { ask(about: group) }
                 }
                 // (On the row: the question points at it.)
-                .confirmationDialog(question, isPresented: Binding(get: { doomed == group }, set: { if !$0 { doomed = nil } }), titleVisibility: .visible) {
+                .confirmationDialog(question, isPresented: Binding(get: { doomed == group }, set: { if !$0 { doomed = nil } }).clearOfVideo(), titleVisibility: .visible) {
                     Button("Delete Group", role: .destructive) {
                         doomed = nil
                         guard !group.isDeleted, group.modelContext != nil else { return }
@@ -404,7 +404,7 @@ private struct GroupEditor: View {
             }
             Section {
                 Button("Delete Group…", role: .destructive) { confirmDelete = true }
-                    .confirmationDialog("Delete “\(group.name)”?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                    .confirmationDialog("Delete “\(group.name)”?", isPresented: $confirmDelete.clearOfVideo(), titleVisibility: .visible) {
                         Button("Delete Group", role: .destructive) {
                             // Closed first: the page mustn't be drawn again from a group that's gone.
                             let doomed = group
@@ -494,7 +494,7 @@ private struct TVGroupForm: View {
                 if let editing {
                     Button("Delete Group…", role: .destructive) { confirmDelete = true }
                         .actionButtonStyle()
-                        .confirmationDialog("Delete “\(editing.name)”?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                        .confirmationDialog("Delete “\(editing.name)”?", isPresented: $confirmDelete.clearOfVideo(), titleVisibility: .visible) {
                             Button("Delete Group", role: .destructive) {
                                 let doomed = editing
                                 dismiss()

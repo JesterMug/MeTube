@@ -118,7 +118,7 @@ struct RecapHubView: View {
             if showing, isStale { isStale = false; Task { await load() } }
         }
         #if !os(macOS)
-        .fullScreenCover(item: $presented) { period in
+        .fullScreenCover(item: $presented.clearOfVideo()) { period in
             RecapStoryView(period: period, owner: RecapOwner(currentProfile))
         }
         #endif

@@ -180,7 +180,7 @@ struct ProfileMenu: View {
         .accessibilityLabel("Profile")
         .accessibilityValue(current?.name ?? Profiles.mainDefaultName)
         .help("Switch profile")
-        .sheet(isPresented: $showingAll) { ProfilesPage() }
+        .sheet(isPresented: $showingAll.clearOfVideo()) { ProfilesPage() }
         .onAppear { if profiles.isEmpty { context.mainProfile() } }
     }
 
@@ -242,9 +242,9 @@ struct ProfilesSection: View {
             Button("Add Profile…", systemImage: "person.badge.plus") { editing = .new(color: context.unusedProfileColor()) }
                 .onAppear { context.mainProfile() }
                 #if os(tvOS)
-                .fullScreenCover(item: $editing) { target in ProfileEditor(target: target) }
+                .fullScreenCover(item: $editing.clearOfVideo()) { target in ProfileEditor(target: target) }
                 #else
-                .sheet(item: $editing) { target in ProfileEditor(target: target) }
+                .sheet(item: $editing.clearOfVideo()) { target in ProfileEditor(target: target) }
                 #endif
             if let current = profiles.profile(state.currentId) {
                 ResetProfileButton(profile: current, title: "Reset This Profile…", systemImage: "trash")
@@ -453,7 +453,7 @@ struct ProfileEditor: View {
                             if let existing { resetButton(existing) }
                             if let existing, existing.profileId != Profiles.mainId {
                                 Button("Delete Profile…", role: .destructive) { confirmingDelete = true }
-                                    .confirmationDialog("Delete “\(existing.name)”?", isPresented: $confirmingDelete, titleVisibility: .visible) {
+                                    .confirmationDialog("Delete “\(existing.name)”?", isPresented: $confirmingDelete.clearOfVideo(), titleVisibility: .visible) {
                                         Button("Delete Profile and Its Library", role: .destructive) { delete() }
                                     } message: {
                                         Text("Its subscriptions, history, Watch Later, likes and playlists are deleted on all your devices. This can't be undone.")
@@ -520,7 +520,7 @@ struct ProfileEditor: View {
                 if !isSetup, let existing, existing.profileId != Profiles.mainId {
                     Section {
                         Button("Delete Profile…", role: .destructive) { confirmingDelete = true }
-                            .confirmationDialog("Delete “\(existing.name)”?", isPresented: $confirmingDelete, titleVisibility: .visible) {
+                            .confirmationDialog("Delete “\(existing.name)”?", isPresented: $confirmingDelete.clearOfVideo(), titleVisibility: .visible) {
                                 Button("Delete Profile and Its Library", role: .destructive) { delete() }
                             } message: {
                                 Text("Its subscriptions, history, Watch Later, likes and playlists are deleted on all your devices. This can't be undone.")
@@ -569,7 +569,7 @@ struct ProfileEditor: View {
             }
         }
         .photoFailedAlert(isPresented: $photoFailed)
-        .sheet(item: $cropping) { picked in
+        .sheet(item: $cropping.clearOfVideo()) { picked in
             ProfilePhotoCropper(image: picked.image) { cropped in
                 if let cropped { withAnimation(.soft) { photo = cropped } }
             }
@@ -794,7 +794,7 @@ struct ResetProfileButton: View {
         }
         .contentTransition(.symbolEffect(.replace))
         .disabled(wasReset)
-        .confirmationDialog("Reset “\(profile.name)”?", isPresented: $confirming, titleVisibility: .visible) {
+        .confirmationDialog("Reset “\(profile.name)”?", isPresented: $confirming.clearOfVideo(), titleVisibility: .visible) {
             Button("Erase Everything in This Profile", role: .destructive) { reset() }
         } message: {
             Text("Its subscriptions, history, watch time, Watch Later, likes, playlists and Recap are deleted on all your devices. Its name and picture stay. This can't be undone.")
@@ -873,7 +873,7 @@ struct ProfileStrip: View {
             ScrollView(.horizontal) { strip }.scrollIndicators(.hidden).scrollClipDisabled()
         }
         .feels(.tick, trigger: state.currentId)
-        .sheet(item: $editing) { target in ProfileEditor(target: target) }
+        .sheet(item: $editing.clearOfVideo()) { target in ProfileEditor(target: target) }
         .onAppear { context.mainProfile() }
     }
 

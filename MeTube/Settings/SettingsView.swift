@@ -342,7 +342,7 @@ struct SettingsView: View {
                         .foregroundStyle(.muted)
                     if count > 0 {
                         Button("Reset") { confirmResetSpeeds = true }
-                            .confirmationDialog("Reset channel speeds?", isPresented: $confirmResetSpeeds, titleVisibility: .visible) {
+                            .confirmationDialog("Reset channel speeds?", isPresented: $confirmResetSpeeds.clearOfVideo(), titleVisibility: .visible) {
                                 Button("Reset Speeds", role: .destructive) { withAnimation(.soft) { context.resetChannelSpeeds() } }
                             } message: {
                                 Text("Every channel plays at your default speed again, on all your devices. Notifications stay as they are.")
@@ -458,7 +458,7 @@ struct SettingsView: View {
                 .contentTransition(.symbolEffect(.replace))
                 .disabled(recapWasReset)
                 .feels(.done, trigger: recapWasReset) { _, now in now }
-                .confirmationDialog("Reset your Recap?", isPresented: $confirmResetRecap, titleVisibility: .visible) {
+                .confirmationDialog("Reset your Recap?", isPresented: $confirmResetRecap.clearOfVideo(), titleVisibility: .visible) {
                     Button("Reset Recap") {
                         Task {
                             await RecapWriter.shared.reset(profile: Profiles.currentId)
@@ -476,7 +476,7 @@ struct SettingsView: View {
                 confirmClearSearches = true
             }
             .disabled(RecentSearches.shared.items.isEmpty)
-            .confirmationDialog("Clear search history?", isPresented: $confirmClearSearches, titleVisibility: .visible) {
+            .confirmationDialog("Clear search history?", isPresented: $confirmClearSearches.clearOfVideo(), titleVisibility: .visible) {
                 Button("Clear Search History", role: .destructive) { RecentSearches.shared.clear() }
             } message: {
                 Text("Your recent searches are removed from this device.")
@@ -531,14 +531,14 @@ struct SettingsView: View {
             #endif
             Button("Back Up Library…", systemImage: "externaldrive") { Task { await backUp() } }
                 .disabled(appState.libraryWork != nil)
-                .fileExporter(isPresented: $exporting, document: backup, contentType: .json,
+                .fileExporter(isPresented: $exporting.clearOfVideo(), document: backup, contentType: .json,
                               defaultFilename: LibraryBackup.fileName) { result in
                     if case .failure(let error) = result { appState.reportExportFailure(error) }
                     backup = nil
                 }
             Button("Restore from Backup…", systemImage: "clock.arrow.circlepath") { pick(.backup) }
                 .disabled(appState.libraryWork != nil)
-                .fileImporter(isPresented: $picking, allowedContentTypes: pickKind.types) { result in
+                .fileImporter(isPresented: $picking.clearOfVideo(), allowedContentTypes: pickKind.types) { result in
                     guard case .success(let url) = result else { return }
                     switch pickKind {
                     case .takeout: appState.importFromTakeout(at: url, into: context)
@@ -840,7 +840,7 @@ private struct DownloadsSettingsSection: View {
             if downloads.savedBytes > 0 { LabeledContent("Space Saved", value: formatBytes(downloads.savedBytes)) }
             Button("Delete All Downloads…", role: .destructive) { confirmDeleteAll = true }
                 .disabled(downloads.items.isEmpty)
-                .confirmationDialog("Delete all downloads?", isPresented: $confirmDeleteAll, titleVisibility: .visible) {
+                .confirmationDialog("Delete all downloads?", isPresented: $confirmDeleteAll.clearOfVideo(), titleVisibility: .visible) {
                     Button("Delete \(formatBytes(downloads.totalBytes))", role: .destructive) { downloads.remove(all: downloads.items.map(\.id)) }
                 } message: {
                     Text("They're removed from this device only.")
@@ -897,7 +897,7 @@ private struct NotificationsSection: View {
                     }
                 }
             }))
-                .alert("Notifications Are Off", isPresented: $deniedAlert) {
+                .alert("Notifications Are Off", isPresented: $deniedAlert.clearOfVideo()) {
                     Button("OK", role: .cancel) {}
                 } message: {
                     Text("Allow notifications for KoTube in \(AppleIntelligence.settingsName) to hear about new videos.")

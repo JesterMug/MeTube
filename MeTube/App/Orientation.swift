@@ -15,8 +15,14 @@ enum Orientation {
     static func setFullScreen(_ on: Bool, vertical: Bool = false) {
         guard UIDevice.current.userInterfaceIdiom == .phone else { return }
         mask = on ? (vertical ? .portrait : .landscape) : defaultMask
+        // (On the main thread's next turn: the full-screen player asks as it goes away too, and turning the screen lays
+        // everything out, which can't be done while SwiftUI is in the middle of closing something. See `TitleBarFix`.)
+        Task { @MainActor in turn() }
+    }
+
+    /// Every controller in the chain re-reads what it supports, then the scene turns.
+    private static func turn() {
         guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
-        // Every controller in the chain re-reads what it supports, then the scene turns.
         for window in scene.windows {
             var controller = window.rootViewController
             while let current = controller {

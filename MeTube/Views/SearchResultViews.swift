@@ -217,7 +217,7 @@ struct YouTubePlaylistView: View {
         .toolbar(.hidden, for: .navigationBar)
         #endif
         .feels(.done, trigger: added)
-        .alert("Couldn't Add Playlist", isPresented: Binding(get: { addFailed != nil }, set: { if !$0 { addFailed = nil } })) {
+        .alert("Couldn't Add Playlist", isPresented: Binding(get: { addFailed != nil }, set: { if !$0 { addFailed = nil } }).clearOfVideo()) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(addFailed ?? "")

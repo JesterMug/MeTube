@@ -931,15 +931,17 @@ enum OvernightWork {
 enum ReadingTrail {
     static let underWayKey = "taste.underWay"
     private static let key = "taste.trail"
-    private static let lock = OSAllocatedUnfairLock()
+    private static let lines = OSAllocatedUnfairLock(initialState: UserDefaults.standard.stringArray(forKey: key) ?? [])
 
     static func add(_ event: String) {
         Log.intelligence.notice("getting to know: \(event, privacy: .public)")
-        lock.withLock {
-            let lines = UserDefaults.standard.stringArray(forKey: key) ?? []
-            UserDefaults.standard.set(Array((lines + ["\(Date.now.formatted(.iso8601)) \(event)"]).suffix(80)), forKey: key)
+        let now = lines.withLock { lines in
+            lines = (lines + ["\(Date.now.formatted(.iso8601)) \(event)"]).suffix(80)
+            return lines
         }
+        // (With the lock let go of: see `ShortVideos.note`.)
+        UserDefaults.standard.set(now, forKey: key)
     }
 
-    static var text: String { (UserDefaults.standard.stringArray(forKey: key) ?? []).joined(separator: "\n") }
+    static var text: String { lines.withLock { $0 }.joined(separator: "\n") }
 }

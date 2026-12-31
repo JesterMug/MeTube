@@ -30,7 +30,7 @@ struct PersonalisationSection: View {
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
-                .sheet(isPresented: $showing) { TasteProfilePage() }
+                .sheet(isPresented: $showing.clearOfVideo()) { TasteProfilePage() }
                 #endif
                 if let progress = know.progress {
                     VStack(alignment: .leading, spacing: 10) {
@@ -72,7 +72,7 @@ struct PersonalisationSection: View {
             if enabled {
                 Toggle("Use Apple Music Library", isOn: Binding(get: { appleMusic }, set: { setAppleMusic($0) }))
                     .tint(.metubeRed)
-                    .alert("Apple Music Access Is Off", isPresented: $refused) {
+                    .alert("Apple Music Access Is Off", isPresented: $refused.clearOfVideo()) {
                         Button("OK", role: .cancel) {}
                     } message: {
                         Text("Allow KoTube to use Media & Apple Music in \(AppleIntelligence.settingsName).")
@@ -256,7 +256,7 @@ struct TasteProfilePage: View {
                         LabeledContent("Built From", value: counted(record.viewings, "viewing"))
                         LabeledContent("Updated", value: relativeDate(record.built))
                         Button("Erase…", role: .destructive) { confirmErase = true }
-                            .confirmationDialog("Erase what KoTube knows?", isPresented: $confirmErase, titleVisibility: .visible) {
+                            .confirmationDialog("Erase what KoTube knows?", isPresented: $confirmErase.clearOfVideo(), titleVisibility: .visible) {
                                 Button("Erase", role: .destructive) {
                                     VideoNotes.forgetAll()
                                     CloudChecks.forgetAll()

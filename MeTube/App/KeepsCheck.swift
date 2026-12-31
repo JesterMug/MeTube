@@ -1,6 +1,7 @@
 #if DEBUG && !os(tvOS)
 import Foundation
 import SwiftData
+import SwiftUI
 
 extension EngineCheck {
     /// Part of `--library-check`: places where something was lost, stuck or said wrongly.
@@ -37,6 +38,29 @@ extension EngineCheck {
         expect("playlist: one video on repeat follows itself", one.next(after: "a", related: [])?.id ?? "-", "a")
 
         // Questions nobody waits for are spread out, what's on the screen first.
+        // A new Short is saved to the settings, and pages that follow those draw themselves again before that returns, asking
+        // which are Shorts. (With the list locked meanwhile, the app stopped there.)
+        let asker = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: nil) { _ in _ = ShortVideos.contains("keepsShort01") }
+        ShortVideos.note(["keepsShort01", "keepsShort02"])
+        await Task.yield()
+        try? await Task.sleep(for: .milliseconds(50))
+        NotificationCenter.default.removeObserver(asker)
+        expect("shorts: a new one is known, and saved, with pages asking as it's saved",
+               said([ShortVideos.contains("keepsShort02"), UserDefaults.standard.stringArray(forKey: "shorts.known")?.contains("keepsShort02") == true]), "yes yes")
+        #if os(iOS)
+        // What a page asks waits for the video page over it to go, and isn't lost.
+        var asked = true
+        let question = Binding(get: { asked }, set: { asked = $0 }).clearOfVideo()
+        let wasShown = NowPlaying.shared.playerCoverShown
+        NowPlaying.shared.playerCoverShown = true
+        let under = question.wrappedValue
+        NowPlaying.shared.playerCoverShown = false
+        let clear = question.wrappedValue
+        question.wrappedValue = false
+        NowPlaying.shared.playerCoverShown = wasShown
+        expect("pages: a question waits for the video page to go, then is asked and answered", said([under, clear, asked]), "no yes no")
+        #endif
+
         let pace = EnginePace(), now = Date(timeIntervalSince1970: 1_700_000_000)
         var shown: [Int] = [], unseen: [Int] = []
         for _ in 0..<14 { shown.append(Int(pace.wait(shown: true, now: now))) }

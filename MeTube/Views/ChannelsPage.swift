@@ -51,7 +51,7 @@ struct ChannelWall: View {
             .padding(.horizontal, Layout.sidePadding).padding(.top, 14).padding(.bottom, Layout.pagePadding)
         }
         .houseLights(.picture(pointed.lit ?? new.first?.avatarURL ?? subscriptions.first?.avatarURL))
-        .sheet(isPresented: $editingGroups) { GroupsEditor(startsNewGroup: groups.isEmpty) }
+        .sheet(isPresented: $editingGroups.clearOfVideo()) { GroupsEditor(startsNewGroup: groups.isEmpty) }
         .feels(.tick, trigger: groupId)
     }
 

@@ -722,7 +722,7 @@ private struct ClearSearchesButton: View {
 
     var body: some View {
         Button("Clear") { asking = true }
-            .confirmationDialog("Clear recent searches?", isPresented: $asking, titleVisibility: .visible) {
+            .confirmationDialog("Clear recent searches?", isPresented: $asking.clearOfVideo(), titleVisibility: .visible) {
                 Button("Clear Recent Searches", role: .destructive) { withAnimation(.soft) { RecentSearches.shared.clear() } }
             } message: {
                 Text("They're removed from this device.")

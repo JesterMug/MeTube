@@ -2,6 +2,12 @@
 
 What each version of KoTube brought, as told in the app's What's New. Fixes and smaller changes are in the commit history.
 
+## 0.46.12
+
+- **Crashes in History fixed.** KoTube could stop when a video closed over History, or when it learned that a video is a Short.
+- **Questions wait for the video.** On iPhone, what a page asks shows once the video has closed. It could close the video you were watching, or stop the app.
+- **Why This? on a video's page.** On iPhone, it opens right away. It used to wait until you closed the video.
+
 ## 0.46.11
 
 - **YouTube is asked for much less.** Opening a video takes fewer requests, and the lengths of many videos are asked for together. That gives YouTube fewer reasons to turn KoTube away.

@@ -854,10 +854,10 @@ private struct FirstLaunchWelcome: ViewModifier {
                 settingUp = nil
             }
             #if os(tvOS)
-            .fullScreenCover(item: $showing, onDismiss: welcomed) { WelcomeView(kind: $0) }
-            .fullScreenCover(item: $settingUp, onDismiss: Profiles.markSetUp) { ProfileEditor(target: $0) }
+            .fullScreenCover(item: $showing.clearOfVideo(), onDismiss: welcomed) { WelcomeView(kind: $0) }
+            .fullScreenCover(item: $settingUp.clearOfVideo(), onDismiss: Profiles.markSetUp) { ProfileEditor(target: $0) }
             #else
-            .sheet(item: $showing, onDismiss: welcomed) { kind in
+            .sheet(item: $showing.clearOfVideo(), onDismiss: welcomed) { kind in
                 WelcomeView(kind: kind)
                     .interactiveDismissDisabled()
                     #if os(iOS)
@@ -866,7 +866,7 @@ private struct FirstLaunchWelcome: ViewModifier {
             }
             // Asked once on a device, however it's answered: closing it without filling it in is an
             // answer too (the profile can be edited any time), not a reason to ask at every launch.
-            .sheet(item: $settingUp, onDismiss: Profiles.markSetUp) { target in
+            .sheet(item: $settingUp.clearOfVideo(), onDismiss: Profiles.markSetUp) { target in
                 ProfileEditor(target: target)
                     #if os(iOS)
                     .presentationDetents([.large])

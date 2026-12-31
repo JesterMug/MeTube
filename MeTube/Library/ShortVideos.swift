@@ -29,16 +29,19 @@ enum ShortVideos {
     nonisolated static func note(_ videoIds: some Sequence<String>) {
         let fresh = Array(videoIds.filter { !$0.isEmpty })
         guard !fresh.isEmpty else { return }
-        // (Saved inside the lock, so two at once can't save in the wrong order.)
         let added = known.withLock { set in
             let before = set.count
             set.formUnion(fresh)
-            guard set.count != before else { return false }
-            UserDefaults.standard.set(Array(set), forKey: knownKey)
-            return true
+            return set.count != before
         }
         guard added else { return }
-        Task { @MainActor in Changes.shared.serial += 1 }
+        // Saved with the lock let go of. Saving a setting draws the pages that follow one again before it returns, and
+        // they ask `contains`: asked for a second time by the thread that holds it, the lock stops the app. (On the main
+        // thread, one after another and as things are then, so two at once can't save in the wrong order.)
+        Task { @MainActor in
+            UserDefaults.standard.set(Array(known.withLock { $0 }), forKey: knownKey)
+            Changes.shared.serial += 1
+        }
     }
 
     /// Changes whenever a video is newly known to be a Short: read by views that leave them out, so

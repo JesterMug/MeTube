@@ -585,7 +585,7 @@ struct PickForMeCard: View {
                                        startPoint: .leading, endPoint: .trailing),
                         in: .rect(cornerRadius: Corner.panel, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: Corner.panel, style: .continuous).strokeBorder(.primary.opacity(0.08)))
-            .sheet(item: $choice, onDismiss: playPicked) { option in
+            .sheet(item: $choice.clearOfVideo(), onDismiss: playPicked) { option in
                 PickForMeView(minutes: option.minutes, mood: option.mood) { picked = $0 }
             }
         }

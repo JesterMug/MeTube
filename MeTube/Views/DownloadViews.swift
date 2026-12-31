@@ -253,7 +253,7 @@ struct DownloadsView: View {
                 .menuIndicator(.hidden)
                 // On the button that asked, not the page.
                 .confirmationDialog(kind == true ? "Delete all downloaded music?" : kind == false ? "Delete all downloaded videos?" : "Delete all downloads?",
-                                    isPresented: $confirmDeleteAll, titleVisibility: .visible) {
+                                    isPresented: $confirmDeleteAll.clearOfVideo(), titleVisibility: .visible) {
                     // (Only what this page lists: Music leaves the videos alone, and the reverse.)
                     let bytes = pageItems.reduce(0) { $0 + $1.bytes }
                     Button(bytes > 0 ? "Delete \(formatBytes(bytes))" : "Delete All", role: .destructive) {

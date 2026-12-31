@@ -411,7 +411,7 @@ struct PlaylistView: View {
             // (With nothing saved, the page's own message says so instead.)
             if isShowing, isWatchLater, DeepLinkRouter.shared.takePickForMe(), !items.isEmpty { pickingForMe = true }
         }
-        .sheet(isPresented: $pickingForMe, onDismiss: playPicked) {
+        .sheet(isPresented: $pickingForMe.clearOfVideo(), onDismiss: playPicked) {
             PickForMeView { pickedVideo = $0 }
         }
         // Watch Later and Liked are sidebar pages on Apple TV (the pill names them); a playlist opened
@@ -432,7 +432,7 @@ struct PlaylistView: View {
             dismiss()
             #endif
         }
-        .alert("Couldn't Share the Playlist", isPresented: $sharingFailed) {
+        .alert("Couldn't Share the Playlist", isPresented: $sharingFailed.clearOfVideo()) {
             Button("OK", role: .cancel) {}
         } message: {
             Text("iCloud couldn't make the shared playlist. Your playlist is unchanged. Try again in a moment.")
@@ -467,7 +467,7 @@ struct PlaylistView: View {
         #endif
         #if os(tvOS)
         // Full screen, as the other editors on Apple TV: a sheet there is too narrow for its title.
-        .fullScreenCover(isPresented: $editingAbout) {
+        .fullScreenCover(isPresented: $editingAbout.clearOfVideo()) {
             if let playlist {
                 PlaylistAboutEditor(playlist: playlist)
                     .frame(maxWidth: 1100)
@@ -476,21 +476,21 @@ struct PlaylistView: View {
             }
         }
         #else
-        .sheet(isPresented: $editingAbout) {
+        .sheet(isPresented: $editingAbout.clearOfVideo()) {
             if let playlist { PlaylistAboutEditor(playlist: playlist) }
         }
         #endif
         #if os(tvOS)
-        .fullScreenCover(isPresented: $pickingCover) {
+        .fullScreenCover(isPresented: $pickingCover.clearOfVideo()) {
             TVCoverChooser(name: pageTitle, videos: items.prefix(4).map(\.summary), current: playlist?.cover) { setCover($0) }
         }
         #else
-        .coverChoosing(isPresented: $pickingCover, videos: items.map(\.summary), current: playlist?.cover) { setCover($0) }
+        .coverChoosing(isPresented: $pickingCover.clearOfVideo(), videos: items.map(\.summary), current: playlist?.cover) { setCover($0) }
         #endif
         #if DEBUG
         .task { if CommandLine.arguments.contains("--demo-edit-about"), playlist != nil { editingAbout = true } }
         #endif
-        .alert("Rename Playlist", isPresented: $renaming) {
+        .alert("Rename Playlist", isPresented: $renaming.clearOfVideo()) {
             TextField("Name", text: $newName)
             Button("Cancel", role: .cancel) {}
             Button("Rename") {
@@ -596,12 +596,12 @@ struct PlaylistView: View {
         .menuIndicator(.hidden)
         // Asked from the button that opened the menu, so each question appears beside it
         // rather than at the bottom of the page.
-        .confirmationDialog("Remove the cover image?", isPresented: $confirmRemoveCover, titleVisibility: .visible) {
+        .confirmationDialog("Remove the cover image?", isPresented: $confirmRemoveCover.clearOfVideo(), titleVisibility: .visible) {
             Button("Remove Cover Image", role: .destructive) { setCover(nil) }
         } message: {
             Text("The cover goes back to the playlist's videos, on all your devices.")
         }
-        .confirmationDialog("Delete “\(playlist?.name ?? "")”?", isPresented: $confirmDelete, titleVisibility: .visible) {
+        .confirmationDialog("Delete “\(playlist?.name ?? "")”?", isPresented: $confirmDelete.clearOfVideo(), titleVisibility: .visible) {
             Button("Delete Playlist", role: .destructive) {
                 guard let playlist else { return }
                 context.deletePlaylist(playlist)
@@ -611,14 +611,14 @@ struct PlaylistView: View {
             Text("Only this list is removed, on all your devices. The videos stay on YouTube.")
         }
         #if !os(tvOS)
-        .confirmationDialog("Share “\(playlist?.name ?? "")”?", isPresented: $confirmShare, titleVisibility: .visible) {
+        .confirmationDialog("Share “\(playlist?.name ?? "")”?", isPresented: $confirmShare.clearOfVideo(), titleVisibility: .visible) {
             Button("Share and Keep a Copy") { if let playlist { share(playlist, keepingCopy: true) } }
             Button("Share Without a Copy") { if let playlist { share(playlist, keepingCopy: false) } }
         } message: {
             Text("Everyone you share it with sees its videos, description and cover. Keep a copy to have your own as well, which only you change.")
         }
         #endif
-        .confirmationDialog("Clear Watch Later?", isPresented: $confirmClear, titleVisibility: .visible) {
+        .confirmationDialog("Clear Watch Later?", isPresented: $confirmClear.clearOfVideo(), titleVisibility: .visible) {
             Button(items.count == 1 ? "Remove the Video" : "Remove All \(items.count.formatted()) Videos", role: .destructive) {
                 remove(items)
                 appState.announce("Watch Later Cleared")
@@ -626,7 +626,7 @@ struct PlaylistView: View {
         } message: {
             Text("This removes them on all your devices.")
         }
-        .confirmationDialog("Remove videos you've finished?", isPresented: $confirmRemoveWatched, titleVisibility: .visible) {
+        .confirmationDialog("Remove videos you've finished?", isPresented: $confirmRemoveWatched.clearOfVideo(), titleVisibility: .visible) {
             Button("Remove Watched Videos", role: .destructive) {
                 removeWatched()
             }
@@ -744,7 +744,7 @@ struct PlaylistView: View {
             }
             .onDeleteCommand(perform: isLiked ? nil : { askToRemove(items.filter { tableSelection.contains($0.videoId) }) })
             .confirmationDialog("Remove \(videoCount(doomedCount)) from “\(pageTitle)”?",
-                                isPresented: Binding(get: { !doomed.isEmpty }, set: { if !$0 { doomed = [] } }), titleVisibility: .visible) {
+                                isPresented: Binding(get: { !doomed.isEmpty }, set: { if !$0 { doomed = [] } }).clearOfVideo(), titleVisibility: .visible) {
                 Button("Remove \(doomedCount)", role: .destructive) { removeDoomed() }
             } message: {
                 Text("They're removed from this playlist on all your devices.")
@@ -1675,7 +1675,7 @@ struct PlaylistAboutEditor: View {
                             .foregroundStyle(.red)
                             #endif
                             // Asked beside the button.
-                            .confirmationDialog("Remove the description?", isPresented: $confirmRemove, titleVisibility: .visible) {
+                            .confirmationDialog("Remove the description?", isPresented: $confirmRemove.clearOfVideo(), titleVisibility: .visible) {
                                 Button("Remove Description", role: .destructive) { save(nil) }
                             } message: {
                                 Text("It's removed \(reach).")
@@ -1691,7 +1691,7 @@ struct PlaylistAboutEditor: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", role: .cancel) { if changed { confirmDiscard = true } else { dismiss() } }
-                        .confirmationDialog("Discard your changes?", isPresented: $confirmDiscard, titleVisibility: .visible) {
+                        .confirmationDialog("Discard your changes?", isPresented: $confirmDiscard.clearOfVideo(), titleVisibility: .visible) {
                             Button("Discard Changes", role: .destructive) { dismiss() }
                             Button("Keep Editing", role: .cancel) {}
                         }

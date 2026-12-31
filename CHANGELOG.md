@@ -2,6 +2,12 @@
 
 What each version of KoTube brought, as told in the app's What's New. Fixes and smaller changes are in the commit history.
 
+## 0.46.13
+
+- **The right video leaves History.** On the Mac, right-clicking a picture in History opened the menu of the first one, so Remove from History could take out another video. Each picture now has its own menu.
+- **Each day shows once.** On the Mac, History listed the day in pictures a second time as rows.
+- **The right channel and profile.** On iPhone, holding a channel with new videos, or a profile in Settings, opened the menu of the first one. The channel's name is now in its menu.
+
 ## 0.46.12
 
 - **Crashes in History fixed.** KoTube could stop when a video closed over History, or when it learned that a video is a Short.

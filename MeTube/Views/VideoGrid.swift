@@ -494,7 +494,56 @@ extension View {
         }
         #endif
     }
+
+    /// The same for a card that shares its row of a `List` with others. A list on the Mac opens the menu of the first thing in
+    /// the row wherever in it was clicked, so there each card has an area of its own.
+    func cardMenu<Extra: View>(_ video: VideoSummary, @ViewBuilder extra: @escaping () -> Extra = { EmptyView() }) -> some View {
+        #if os(macOS)
+        overlay {
+            CardMenuArea(id: video.id) {
+                extra()
+                VideoContextMenu(video: video, isOnItsOwn: true)
+            }
+        }
+        #else
+        videoMenu(video, extra: extra)
+        #endif
+    }
 }
+
+#if os(macOS)
+/// Opens a menu over what it covers, with a right-click or a Control-click. Every other click goes to what's under it.
+struct CardMenuArea<Items: View>: NSViewRepresentable {
+    let id: String
+    @ViewBuilder let items: () -> Items
+
+    func makeNSView(context: Context) -> CardMenuView { CardMenuView() }
+
+    func updateNSView(_ view: CardMenuView, context: Context) {
+        let environment = context.environment, items = items
+        view.id = id
+        view.makeMenu = { NSHostingMenu(rootView: items().environment(\.self, environment)) }
+    }
+}
+
+final class CardMenuView: NSView {
+    var id = ""
+    var makeMenu: (() -> NSMenu)?
+    /// (Kept: what's chosen is done after the menu has closed.)
+    private var shown: NSMenu?
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let event = NSApp.currentEvent,
+              event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control)) else { return nil }
+        return super.hitTest(point)
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        shown = makeMenu?()
+        return shown
+    }
+}
+#endif
 
 #if os(iOS)
 /// What lifts off the page when a video is held down: its picture, and everything about it in full.
@@ -596,13 +645,16 @@ struct VideoContextMenu: View {
     let video: VideoSummary
     /// Why it was picked, for one that was.
     var note: String?
+    /// Outside the page's own navigation, where a link does nothing (see `CardMenuArea`).
+    var isOnItsOwn = false
     @Environment(AppState.self) private var appState
 
     var body: some View {
         let _ = SpeedLog.count("video menus built")
         // In a playlist or mix (its page on screen, or being played), opening a video plays the list from it: this
         // plays it by itself.
-        if PlayQueue.shared.opensWithList(video.id) || PlayQueue.shared.isInList(video.id) || (video.asPlayed == true && PlayQueue.shared.listNote(for: video.id) != nil) {
+        let plays = PlayQueue.shared.opensWithList(video.id) || PlayQueue.shared.isInList(video.id) || (video.asPlayed == true && PlayQueue.shared.listNote(for: video.id) != nil)
+        if plays {
             Button("Play Just This", systemImage: "play") {
                 PlayQueue.shared.openAlone(video.id, playing: NowPlaying.shared.model?.summary.id)
                 DeepLinkRouter.shared.open(.video(id: video.id, title: video.title))
@@ -617,7 +669,8 @@ struct VideoContextMenu: View {
             }
             .disabled(PlayQueue.shared.contains(video.id))
         }
-        Divider()
+        // (With nothing over it, it would double the line under what the page adds of its own.)
+        if plays || NowPlaying.shared.model != nil { Divider() }
         LikeMenuItem(video: video)
         SaveMenuItems(video: video)
         #if !os(tvOS)
@@ -636,8 +689,12 @@ struct VideoContextMenu: View {
         }
         Divider()
         if let channelId = video.channelId {
-            NavigationLink(value: Route.channel(id: channelId, name: video.author)) {
-                Label("Go to Channel", systemImage: "person.crop.square")
+            if isOnItsOwn {
+                Button("Go to Channel", systemImage: "person.crop.square") { DeepLinkRouter.shared.open(.channel(id: channelId, name: video.author)) }
+            } else {
+                NavigationLink(value: Route.channel(id: channelId, name: video.author)) {
+                    Label("Go to Channel", systemImage: "person.crop.square")
+                }
             }
         }
         #if !os(tvOS)

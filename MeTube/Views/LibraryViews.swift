@@ -393,6 +393,8 @@ struct HistoryView: View {
         #endif
         #if DEBUG && os(iOS)
         .task { await stress() }
+        #elseif DEBUG && os(macOS)
+        .task { HistoryMenuCheck.run(in: context) }
         #endif
         #if os(iOS)
         .feels(.tap, trigger: removals)
@@ -578,15 +580,18 @@ struct HistoryView: View {
     #endif
 
     #if os(macOS)
-    /// The day's pictures over its rows: as many as two lines of them hold.
+    /// How many of the day are pictures: as many as two lines of them hold. (The rest are rows under them.)
     private static let pictured = 8
 
-    /// The week, the day picked in it as pictures, and what was left unfinished. Then every day as rows (with the time
-    /// each was watched; click to select, double-click or Return to play, Delete to remove, right-click for the video's
-    /// menu or to remove several).
+    /// The week, the day picked in it as pictures (and rows, for more than those hold), and what was left unfinished. Then
+    /// the other days as rows (with the time each was watched; click to select, double-click or Return to play, Delete to
+    /// remove, right-click for the video's menu or to remove several). Searching or selecting, every day is rows.
     private func macPage(_ groups: [HistoryList.Day]) -> some View {
         let week = week(groups), day = week.map(day(in:))
         let picked = groups.first { $0.day == day }
+        // (What's in the pictures is on the page already.)
+        let above = week == nil ? [] : Set(picked?.entries.map(\.videoId) ?? [])
+        let allUnfinished = unfinishedThisWeek, unfinished = allUnfinished.filter { !above.contains($0.videoId) }
         return List(selection: $selection) {
                 if let week, let picked {
                     VStack(alignment: .leading, spacing: 28) {
@@ -601,43 +606,21 @@ struct HistoryView: View {
                     .padding(.horizontal, Layout.sidePadding - 16)
                     .listRowSeparator(.hidden)
                     .selectionDisabled()
+                    ForEach(picked.entries.dropFirst(Self.pictured)) { macRow($0) }
                 }
                 // (With no week too, when watch time isn't kept.)
-                if query.isEmpty, !isSelecting, !unfinishedThisWeek.isEmpty {
-                    HistoryUnfinishedShelf(records: unfinishedThisWeek)
+                if query.isEmpty, !isSelecting, !unfinished.isEmpty {
+                    HistoryUnfinishedShelf(records: unfinished, isRest: unfinished.count < allUnfinished.count)
+                        // (Clear of the day's own rows, when it has more than the pictures hold.)
+                        .padding(.top, week != nil && (picked?.entries.count ?? 0) > Self.pictured ? 22 : 0)
                         .padding(.bottom, 18)
                         .padding(.horizontal, Layout.sidePadding - 16)
                         .listRowSeparator(.hidden)
                         .selectionDisabled()
                 }
-                ForEach(groups, id: \.day) { group in
-                    // (The day in pictures is here too: a row is what's selected, and removed with Delete.)
+                ForEach(groups.filter { $0.day != picked?.day }, id: \.day) { group in
                     Section {
-                        ForEach(group.entries) { record in
-                            // Plain rows, so a click selects (a link in each took the click and opened the video).
-                            // In Select, each has a tick circle and a click adds or takes away that row.
-                            HStack(spacing: 10) {
-                                if isSelecting {
-                                    let picked = selection.contains(record.id)
-                                    Image(systemName: picked ? "checkmark.circle.fill" : "circle")
-                                        .font(.title3)
-                                        .foregroundStyle(picked ? AnyShapeStyle(Color.metubeRed) : AnyShapeStyle(.secondary))
-                                        .contentTransition(.symbolEffect(.replace))
-                                        .accessibilityHidden(true)
-                                }
-                                HistoryRow(entry: record, isSelecting: true) { removeOne(record) }
-                            }
-                            // (In line with the week and the pictures over them.)
-                            .padding(.horizontal, Layout.sidePadding - 16)
-                            .contentShape(Rectangle())
-                            // In Select, a click adds or takes away the row (the list's own selection would
-                            // replace the picks with each click, and highlight only the last).
-                            .gesture(TapGesture().onEnded { toggle(record) }, isEnabled: isSelecting)
-                            .selectionDisabled(isSelecting)
-                                .tag(record.id)
-                                .listRowSeparator(.hidden)
-                                .padding(.vertical, 3)
-                        }
+                        ForEach(group.entries) { macRow($0) }
                     } header: {
                         dayHeader(group)
                             .padding(.top, 8)
@@ -663,6 +646,31 @@ struct HistoryView: View {
                 PlayQueue.shared.openAsPlayed(record.videoId)
                 DeepLinkRouter.shared.open(.video(id: record.videoId, title: record.title))
             }
+    }
+
+    /// Plain, so a click selects (a link in each took the click and opened the video). In Select, each has a tick circle
+    /// and a click adds or takes away that row.
+    private func macRow(_ record: HistoryEntry) -> some View {
+        HStack(spacing: 10) {
+            if isSelecting {
+                let picked = selection.contains(record.id)
+                Image(systemName: picked ? "checkmark.circle.fill" : "circle")
+                    .font(.title3)
+                    .foregroundStyle(picked ? AnyShapeStyle(Color.metubeRed) : AnyShapeStyle(.secondary))
+                    .contentTransition(.symbolEffect(.replace))
+                    .accessibilityHidden(true)
+            }
+            HistoryRow(entry: record, isSelecting: true) { removeOne(record) }
+        }
+        // (In line with the week and the pictures over them.)
+        .padding(.horizontal, Layout.sidePadding - 16)
+        .contentShape(Rectangle())
+        // (In Select, the list's own selection would replace the picks with each click, and highlight only the last.)
+        .gesture(TapGesture().onEnded { toggle(record) }, isEnabled: isSelecting)
+        .selectionDisabled(isSelecting)
+        .tag(record.id)
+        .listRowSeparator(.hidden)
+        .padding(.vertical, 3)
     }
 
     /// Started this week and not finished, newest first (without Shorts, and songs, which start over).
@@ -1178,12 +1186,14 @@ private struct OpensVideo<Content: View>: View {
 /// In the Mac's History: the videos started this week and not finished, one click from picking up again.
 private struct HistoryUnfinishedShelf: View {
     let records: [HistoryEntry]
+    /// Others are on the page already, over it.
+    let isRest: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 Text("Left Unfinished").subsectionTitle()
-                Text("\(videoCount(records.count)) started this week").font(.subheadline).foregroundStyle(.muted)
+                Text(isRest ? "\(records.count) more started this week" : "\(videoCount(records.count)) started this week").font(.subheadline).foregroundStyle(.muted)
             }
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: 18) {
@@ -1200,7 +1210,7 @@ private struct HistoryUnfinishedShelf: View {
                             .frame(width: 190, alignment: .leading)
                             .contentShape(.rect)
                         }
-                        .videoMenu(record.asPlayed)
+                        .cardMenu(record.asPlayed)
                         .help("Resume")
                     }
                 }
@@ -1277,9 +1287,12 @@ private struct HistoryCard: View {
                             .contentShape(Rectangle())
                         }
                         .speaksMarks(of: video)
+                        #if os(macOS)
+                        .accessibilityAction(named: "Remove from History", remove)
+                        #endif
                     }
                 }
-                .videoMenu(video) {
+                .cardMenu(video) {
                     Button("Remove from History", systemImage: "minus.circle", role: .destructive, action: remove)
                     Divider()
                 }

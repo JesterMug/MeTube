@@ -881,18 +881,21 @@ struct ProfileStrip: View {
             HStack(alignment: .top, spacing: 18) {
                 ForEach(profiles.distinct, id: \.profileId) { profile in
                     let isCurrent = profile.profileId == state.currentId
-                    Button { state.switchTo(profile.profileId) } label: {
+                    // (A button's own menu: Settings is a list, which shows the context menu of the first in a row for all of them.)
+                    Menu {
+                        Button("Edit \(profile.name)", systemImage: "pencil") { editing = .existing(profile) }
+                    } label: {
                         tile(name: profile.name, isCurrent: isCurrent) {
                             ProfileAvatar(profile: profile, size: Self.size)
                         }
+                    } primaryAction: {
+                        state.switchTo(profile.profileId)
                     }
+                    .menuStyle(.button)
                     .buttonStyle(.plain)
                     .accessibilityLabel(profile.name)
                     .accessibilityAddTraits(isCurrent ? .isSelected : [])
                     .accessibilityHint(isCurrent ? "" : "Switches to this profile")
-                    .contextMenu {
-                        Button("Edit \(profile.name)", systemImage: "pencil") { editing = .existing(profile) }
-                    }
                 }
                 Button { editing = .new(color: context.unusedProfileColor()) } label: {
                     tile(name: "Add", isCurrent: false) {

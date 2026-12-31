@@ -1116,15 +1116,18 @@ struct ChannelListView: View {
                             ScrollView(.horizontal) {
                                 LazyHStack(alignment: .top, spacing: 8) {
                                     ForEach(new) { sub in
-                                        Button { DeepLinkRouter.shared.open(.channel(id: sub.channelId, name: sub.name)) } label: {
+                                        // (A button's own menu: held, a list shows the context menu of the first thing in a row for all of them.)
+                                        Menu { Section(sub.name) { UnsubscribeButton(sub) } } label: {
                                             VStack(spacing: 8) {
                                                 ChannelBubble(sub: sub, size: 82, isNew: true)
                                                 Text(sub.name).font(.footnote.weight(.semibold)).lineLimit(2, reservesSpace: true).multilineTextAlignment(.center)
                                             }
                                             .frame(width: 88)
+                                        } primaryAction: {
+                                            DeepLinkRouter.shared.open(.channel(id: sub.channelId, name: sub.name))
                                         }
+                                        .menuStyle(.button)
                                         .buttonStyle(BubbleStyle())
-                                        .contextMenu { UnsubscribeButton(sub) }
                                         .accessibilityLabel("\(sub.name), new videos")
                                     }
                                 }

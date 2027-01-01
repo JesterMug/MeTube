@@ -2,6 +2,11 @@
 
 What each version of KoTube brought, as told in the app's What's New. Fixes and smaller changes are in the commit history.
 
+## 0.46.14
+
+- **SharePlay in the player.** A button in the player's controls starts the video for everyone in a FaceTime call, or asks who to watch with. It turns green while you watch together. On Apple TV it's there during a call.
+- **SharePlay from Share.** It starts with the video you shared. It used to ask you to choose content.
+
 ## 0.46.13
 
 - **The right video leaves History.** On the Mac, right-clicking a picture in History opened the menu of the first one, so Remove from History could take out another video. Each picture now has its own menu.

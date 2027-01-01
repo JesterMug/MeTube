@@ -698,7 +698,7 @@ struct VideoContextMenu: View {
             }
         }
         #if !os(tvOS)
-        ShareLink(item: video.watchURL) { Label("Share…", systemImage: "square.and.arrow.up") }
+        VideoShareLink(video: video) { Label("Share…", systemImage: "square.and.arrow.up") }
         Button("Copy Link", systemImage: "link") { copyToPasteboard(video.watchURL.absoluteString) }
         Link(destination: video.watchURL) { Label("Open in Browser", systemImage: "safari") }
         #endif

@@ -1106,7 +1106,7 @@ struct WatchView: View {
                 GeometryReader { geo in
                     if let playback = model.playback {
                         GlassPlayer(session: playback, channelName: model.author, isFullScreen: true, title: model.title,
-                                    safeInsets: geo.safeAreaInsets,
+                                    safeInsets: geo.safeAreaInsets, video: model.shareSummary,
                                     onExitFullScreen: { setFullScreen(false) }, onToggleFullScreen: { setFullScreen(false) }, onNext: skipToNext,
                                     onBack: goBack, onForward: goForward)
                             .overlay { upNextOverlay }
@@ -1115,7 +1115,7 @@ struct WatchView: View {
                         ZStack {
                             Color.black
                             EmbeddedPlayerView(playback: embedded, rank: .fullScreen).accessibilityHidden(true)
-                            EmbeddedMacControls(playback: embedded, isFullScreen: true, title: model.title, channelName: model.author, safeInsets: geo.safeAreaInsets,
+                            EmbeddedMacControls(playback: embedded, video: model.shareSummary, isFullScreen: true, title: model.title, channelName: model.author, safeInsets: geo.safeAreaInsets,
                                                 onToggleFullScreen: { setFullScreen(false) }, onNext: skipToNext, onBack: goBack, onForward: goForward)
                         }
                         // (The page's own keys are under this, and don't hear of them.)
@@ -1250,7 +1250,7 @@ struct WatchView: View {
                 Color.black
                 if let playback = model.playback {
                     GlassPlayer(session: playback, channelName: model.author, isFullScreen: true, title: model.title,
-                                safeInsets: geo.safeAreaInsets,
+                                safeInsets: geo.safeAreaInsets, video: model.shareSummary,
                                 onExitFullScreen: { setPhoneFullScreen(false) }, onToggleFullScreen: { setPhoneFullScreen(false) }, onNext: skipToNext,
                                 onBack: goBack, onForward: goForward)
                         .overlay { upNextOverlay }
@@ -1261,7 +1261,7 @@ struct WatchView: View {
                         EmbeddedPlayerView(playback: embedded, rank: .fullScreen)
                             .padding(.leading, geo.safeAreaInsets.leading)
                             .padding(.trailing, geo.safeAreaInsets.trailing)
-                        EmbeddedControls(playback: embedded, isFullScreen: true, safeInsets: geo.safeAreaInsets, title: model.title,
+                        EmbeddedControls(playback: embedded, video: model.shareSummary, isFullScreen: true, safeInsets: geo.safeAreaInsets, title: model.title,
                                          onNext: skipToNext,
                                          onToggleFullScreen: { setPhoneFullScreen(false) })
                     }
@@ -1759,7 +1759,7 @@ struct WatchView: View {
                 // (Back and Forward are the window's own, in its toolbar: they step through the same videos.
                 // In full screen there's no toolbar, so the player has them there.)
                 GlassPlayer(session: playback, channelName: model.author, cornerRadius: isTheatre ? 0 : 26,
-                            isCovered: fillsWindow, isTheatre: isTheatre, onToggleTheatre: { toggleTheatre() }, onToggleFullScreen: { setFullScreen(true) }, onNext: skipToNext, onChapters: hasPanelBeside ? showChapters : nil)
+                            isCovered: fillsWindow, video: model.shareSummary, isTheatre: isTheatre, onToggleTheatre: { toggleTheatre() }, onToggleFullScreen: { setFullScreen(true) }, onNext: skipToNext, onChapters: hasPanelBeside ? showChapters : nil)
                 #else
                 GlassPlayer(session: playback, channelName: model.author, cornerRadius: isCompact ? 0 : 26, isCovered: phoneFullScreen,
                             video: model.shareSummary, onClose: isCompact ? { if let minimizeVideo { minimizeVideo() } else { dismiss() } } : nil,
@@ -1770,7 +1770,7 @@ struct WatchView: View {
                 ZStack {
                     embeddedArtwork
                     EmbeddedPlayerView(playback: embedded).accessibilityHidden(true)
-                    EmbeddedControls(playback: embedded, isCovered: phoneFullScreen,
+                    EmbeddedControls(playback: embedded, video: model.shareSummary, isCovered: phoneFullScreen,
                                      onClose: isCompact ? { if let minimizeVideo { minimizeVideo() } else { dismiss() } } : nil,
                                      onBack: goBack, onForward: goForward, onNext: skipToNext,
                                      onToggleFullScreen: { setPhoneFullScreen(true) })
@@ -1780,7 +1780,7 @@ struct WatchView: View {
                 ZStack {
                     embeddedArtwork
                     EmbeddedPlayerView(playback: embedded).accessibilityHidden(true)
-                    EmbeddedMacControls(playback: embedded, isCovered: fillsWindow, isTheatre: isTheatre,
+                    EmbeddedMacControls(playback: embedded, video: model.shareSummary, isCovered: fillsWindow, isTheatre: isTheatre,
                                         onToggleTheatre: { toggleTheatre() }, onToggleFullScreen: { setFullScreen(true) }, onNext: skipToNext)
                 }
                 .clipShape(.rect(cornerRadius: isTheatre ? 0 : 26, style: .continuous))
@@ -1880,7 +1880,7 @@ struct WatchView: View {
     }
 
     private func actions(fills: Bool = false) -> some View {
-        WatchActions(video: model.shareSummary, details: model.details, watchURL: model.summary.watchURL, fills: fills)
+        WatchActions(video: model.shareSummary, details: model.details, fills: fills)
     }
 
     private func subscribe(_ channelId: String) -> some View {

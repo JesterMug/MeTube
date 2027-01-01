@@ -17,8 +17,8 @@ struct GlassPlayer: View {
     var cornerRadius: CGFloat = 26
     /// The page's player, with the full-screen one over it.
     var isCovered = false
-    /// The video being played (iPhone).
-    var video: VideoSummary?
+    /// The video being played.
+    let video: VideoSummary
     /// Back out of the watch page from the player (iPhone, where the page has no navigation bar).
     var onClose: (() -> Void)?
     /// Leaves full screen (only when `isFullScreen`).
@@ -50,6 +50,8 @@ struct GlassPlayer: View {
     @State private var showingShortcuts = false
     /// Where the video is shown is being chosen (see `screenButton`).
     @State private var choosingScreen = false
+    /// Who's watching together is showing.
+    @State private var sharePlayOpen = false
     /// Mac: the side of the picture the pointer is on (-1 or 1; 0 in the middle, or by the bar).
     @State private var pointerSide = 0
     /// Every chapter, over the picture (opened from the chapter line).
@@ -130,7 +132,7 @@ struct GlassPlayer: View {
                         .overlay {
                             // YouTube's 16:9 picture first: the smaller sizes are 4:3 with black bars.
                             RemoteImage(url: URL(string: "https://i.ytimg.com/vi/\(session.videoId)/hq720.jpg"), maxPixels: isFullScreen ? 1280 : 720,
-                                        fallback: video?.thumbnail.flatMap(URL.init(string:)),
+                                        fallback: video.thumbnail.flatMap(URL.init(string:)),
                                         lastResort: URL(string: "https://i.ytimg.com/vi/\(session.videoId)/hqdefault.jpg")) { Color.black }
                         }
                         .clipped()
@@ -413,7 +415,7 @@ struct GlassPlayer: View {
         #endif
         // (Under the full-screen player, nothing here is seen: its clock and bar needn't follow the video.)
         if isCovered { return false }
-        return controlsVisible || showingSettings || choosingScreen || choicesOpen || voiceOver || switchControl
+        return controlsVisible || showingSettings || choosingScreen || sharePlayOpen || choicesOpen || voiceOver || switchControl
     }
 
     private var isCompact: Bool {
@@ -619,6 +621,7 @@ struct GlassPlayer: View {
                         }
                         .foregroundStyle(session.selectedCaption == nil ? Color.white : Color.metubeRed)
                     }
+                    sharePlayButton()
                     settingsButton(.symbol)
                     if isFullScreen {
                         if hasRoomForExtras {
@@ -700,6 +703,15 @@ struct GlassPlayer: View {
         .onChange(of: choosingScreen) { _, open in if !open { revealControls(again: true) } }
     }
 
+    /// Starts the video for everyone in a call, or shows who's watching.
+    private func sharePlayButton(size: CGFloat = 18) -> some View {
+        SharePlayButton(video: video, isOpen: $sharePlayOpen, size: size, say: { trouble in
+            // (Upright on iPhone the top of the picture is all buttons.)
+            if isCompact { AppState.front?.announce(trouble, symbol: "shareplay.slash") } else { show(note: trouble, for: 3) }
+        })
+            .onChange(of: sharePlayOpen) { _, open in if !open { revealControls(again: true) } }
+    }
+
     private func screenChoice(_ symbol: String, _ title: String, isOn: Bool = false, action: @escaping () -> Void) -> some View {
         Button {
             choosingScreen = false
@@ -758,6 +770,7 @@ struct GlassPlayer: View {
                             PlayerTimeLabel(session: session, compact: true, active: showControls)
                         }
                         Spacer()
+                        sharePlayButton(size: 15).padding(.vertical, -12)
                         if let onNext {
                             // Beside full screen, out of the way of the big transport: a skip is
                             // meant, never brushed on the way to pause.

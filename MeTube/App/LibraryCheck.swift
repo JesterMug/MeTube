@@ -335,6 +335,11 @@ extension EngineCheck {
 
         let checks = Task { @MainActor in
             do {
+                // Shared, a video is its link first, and has itself ready for SharePlay (which the system offers on every share sheet).
+                let sharedVideo = NSItemProvider()
+                sharedVideo.register(SharedVideo(video: VideoSummary(id: "vid1aaaaaaa", title: "One", author: nil, channelId: nil, duration: nil, thumbnail: nil, views: nil, published: nil)))
+                expect("a shared video is its link, and SharePlay's", sharedVideo.registeredTypeIdentifiers, ["public.url", "com.apple.group-activities.activity"])
+
                 let profile = Profiles.currentId
                 let day: TimeInterval = 86_400
                 let t1 = Date(timeIntervalSince1970: 1_700_000_000), t2 = t1 + day, t3 = t2 + day, t4 = t3 + day

@@ -161,7 +161,6 @@ struct ChapterRows: View {
 struct WatchActions: View {
     let video: VideoSummary
     let details: VideoDetails?
-    let watchURL: URL
     /// Across the page, each as wide as the next (iPhone).
     var fills = false
     @Environment(AppState.self) private var appState
@@ -172,11 +171,9 @@ struct WatchActions: View {
     private let downloads = DownloadManager.shared
     private var height: CGFloat { fills ? 52 : 44 }
     private var place: ActionPlace { ActionPlace(fills: fills, height: height, isTight: isTight) }
-    private var isShared: Bool { SharePlayModel.shared.isActive }
-    /// Its download is in the row. (iPhone has no room for that beside SharePlay: it stays under More.)
-    private var showsDownload: Bool { downloads.item(video.id) != nil && !(fills && isShared) }
-    /// A sixth button in iPhone's row.
-    private var isTight: Bool { showsDownload || isShared }
+    /// Its download is in the row: a sixth button.
+    private var showsDownload: Bool { downloads.item(video.id) != nil }
+    private var isTight: Bool { showsDownload }
     /// Likes and dislikes, side by side however wide the row is.
     private var counted: ActionPlace { ActionPlace(fills: fills, height: height, isNumber: true, isTight: isTight) }
 
@@ -205,13 +202,8 @@ struct WatchActions: View {
                 DownloadButton(video: video, details: details, known: sizes).menuStyle(.button).modifier(place)
                     .transition(.scale.combined(with: .opacity))
             }
-            // (Watching together: there to see, and to leave. Otherwise it's under More.)
-            if isShared {
-                SharePlayButton(video: video).menuStyle(.button).menuIndicator(.hidden).foregroundStyle(.green).modifier(place)
-                    .transition(.scale.combined(with: .opacity))
-            }
             // (Its box is the heavy part, and hangs low under the arrow: lifted, it's level with the others.)
-            ShareLink(item: watchURL) { Label { Text("Share") } icon: { Image(systemName: "square.and.arrow.up").offset(y: fills ? -2 : -1.5) } }
+            VideoShareLink(video: video) { Label { Text("Share") } icon: { Image(systemName: "square.and.arrow.up").offset(y: fills ? -2 : -1.5) } }
                 .simultaneousGesture(TapGesture().onEnded { TasteSignals.note(.shared, videoId: video.id, text: video.title) })
                 .modifier(place)
                 .help("Share")
@@ -219,7 +211,7 @@ struct WatchActions: View {
                 .menuStyle(.button)
                 .menuIndicator(.hidden)
                 .buttonStyle(.plain)
-                .help("Playlists, downloads, SharePlay and more")
+                .help("Playlists, downloads and more")
         }
         .barTextSize()
         .padding(.horizontal, 4)
@@ -249,7 +241,6 @@ struct WatchActions: View {
         SaveMenuItems(video: video)
         Divider()
         if !showsDownload { DownloadButton(video: video, details: details, known: sizes) }
-        if !isShared { SharePlayButton(video: video) }
         if TasteProfile.isEnabled {
             Divider()
             taste(more: true)

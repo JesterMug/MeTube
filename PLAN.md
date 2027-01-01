@@ -96,10 +96,12 @@ cd engine && npm i youtubei.js@latest && npm run build && npm test
    - `SharePlayModel` joins sessions, opens the group's video on every device, and attaches the
      watch page's player to `AVPlayerPlaybackCoordinator` (items identified by video ID), so play,
      pause and seek stay in step while each device streams on its own.
-   - Watch page toolbar: SharePlay button. In a FaceTime call it starts at once; otherwise the share
-     sheet offers SharePlay and starts the call. During a session it shows who's watching,
-     "Watch This Together" for a different video, and "Leave SharePlay". Apple TV has the button on
-     its detail page (it starts from a call or joins sessions).
+   - SharePlay is a button in the player. In a FaceTime call it starts at once; otherwise the system's
+     people sheet (`GroupActivitySharingController`) starts the call. During a session it shows who's
+     watching, "Watch This Together" for a different video, and "Leave SharePlay". Apple TV has it in the
+     player's bar during a call.
+   - Every Share sheet carries the video for SharePlay too (`SharedVideo`). The system offers SharePlay
+     there by itself, and with only a link it says "Choose Content to Use SharePlay".
    - Joining follows the group's position instead of your saved resume point; leaving the page detaches
      your player so it doesn't pause everyone.
    - Verified: builds on all three platforms; on the Mac the share sheet offers SharePlay.

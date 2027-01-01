@@ -434,6 +434,14 @@ struct WelcomeView: View {
         return Array(unseen.prefix(max(6, newest)))
     }
 
+    private static var together: String {
+        #if os(tvOS)
+        "Press SharePlay during a FaceTime call to watch in sync with friends."
+        #else
+        "Press SharePlay on a video to watch in sync with friends over FaceTime."
+        #endif
+    }
+
     private var features: [Feature] {
         if kind == .whatsNew { return whatsNew }
         var list = [
@@ -442,7 +450,7 @@ struct WelcomeView: View {
             Feature(symbol: "person.2.fill", color: Color(red: 0.25, green: 0.55, blue: 1), title: "Your subscriptions, no account needed",
                     detail: "Follow channels without a Google account. Your library syncs through iCloud."),
             Feature(symbol: "shareplay", color: .green, title: "Watch together",
-                    detail: "Start SharePlay in FaceTime to watch in sync with friends."),
+                    detail: Self.together),
         ]
         #if !os(tvOS)
         list.append(Feature(symbol: "arrow.down.circle.fill", color: .orange, title: "Offline and on the go",

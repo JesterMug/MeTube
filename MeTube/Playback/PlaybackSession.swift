@@ -2343,9 +2343,30 @@ final class PlaybackSession {
     @ObservationIgnored private(set) var choseInBarAt = Date.distantPast
     private func chose() { choseInBarAt = .now }
 
-    private func refreshTVControls() {
+    func refreshTVControls() {
         guard let controller else { return }
         var items: [UIMenuElement] = []
+        // Only during a call: there's no starting one from here.
+        let sharePlay = SharePlayModel.shared, offersSharePlay = sharePlay.isActive || sharePlay.isEligible
+        if offersSharePlay, let saved {
+            let symbol = UIImage(systemName: "shareplay")
+            let start = { (title: String) in
+                UIAction(title: title, subtitle: "Plays it for everyone", image: symbol) { [weak self] _ in
+                    self?.chose()
+                    Task { if let trouble = await sharePlay.start(saved) { AppState.front?.announce(trouble, symbol: "shareplay.slash") } }
+                }
+            }
+            if sharePlay.isActive {
+                let leave = UIAction(title: "Leave SharePlay", image: UIImage(systemName: "rectangle.portrait.and.arrow.right"), attributes: .destructive) { [weak self] _ in
+                    self?.chose()
+                    sharePlay.leave()
+                }
+                items.append(UIMenu(title: "SharePlay, \(sharePlay.company)", image: symbol,
+                                    children: (sharePlay.isWatching(saved.id) ? [] : [start("Watch This Together")]) + [leave]))
+            } else {
+                items.append(start("SharePlay"))
+            }
+        }
         if stepBack != nil || stepForward != nil {
             items.append(UIAction(title: "Back", subtitle: "The video before this one", image: UIImage(systemName: "chevron.backward"),
                                   attributes: stepBack == nil ? .disabled : []) { [weak self] _ in self?.stepBack?() })
@@ -2427,7 +2448,8 @@ final class PlaybackSession {
         } else {
             items.append(toggle("Plays the next video after this one"))
         }
-        if TasteProfile.isEnabled {
+        // (The bar is full: SharePlay has this one's place during a call.)
+        if TasteProfile.isEnabled, !offersSharePlay {
             items.append(UIMenu(title: "More or Less Like This", image: UIImage(systemName: "plus.forwardslash.minus"), children: [
                 UIAction(title: "More Like This", image: UIImage(systemName: "plus.circle")) { [weak self] _ in self?.answerTaste(more: true) },
                 UIAction(title: "Less Like This", image: UIImage(systemName: "minus.circle")) { [weak self] _ in self?.answerTaste(more: false) },

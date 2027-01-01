@@ -2,8 +2,16 @@ import AVFoundation
 import Combine
 import CoreTransferable
 import GroupActivities
+import ImageIO
 import OSLog
 import SwiftUI
+import UniformTypeIdentifiers
+// (GroupActivities has its sharing sheet only beside these.)
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 
 private let log = Logger(subsystem: "dev.metube.app", category: "shareplay")
 
@@ -41,10 +49,41 @@ struct WatchTogether: GroupActivity {
 }
 
 #if !os(tvOS)
-/// Lets the share sheet offer SharePlay (and start a FaceTime call) when no call is active.
-extension WatchTogether: Transferable {
+/// A video as the share sheet has it: its link, and what SharePlay starts from there. (The system puts SharePlay on
+/// every sheet of an app that has it. Given the link alone it began with nothing to watch, and asked for content.)
+struct SharedVideo: Transferable {
+    let video: VideoSummary
+
     static var transferRepresentation: some TransferRepresentation {
-        GroupActivityTransferRepresentation { $0 }
+        ProxyRepresentation(exporting: \.video.watchURL)
+        GroupActivityTransferRepresentation { WatchTogether($0.video) }
+    }
+}
+
+/// The video's picture, for the top of the share sheet.
+private struct SharedPicture: Transferable {
+    let video: VideoSummary
+
+    static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation(exportedContentType: .png) { shared in
+            guard let url = URL(string: shared.video.thumbnail ?? thumbnailURL(for: shared.video.id)),
+                  let image = await ImageCache.shared.image(for: url, maxPixels: 480) else { throw CocoaError(.fileNoSuchFile) }
+            let data = NSMutableData()
+            guard let file = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else { throw CocoaError(.fileWriteUnknown) }
+            CGImageDestinationAddImage(file, image, nil)
+            guard CGImageDestinationFinalize(file) else { throw CocoaError(.fileWriteUnknown) }
+            return data as Data
+        }
+    }
+}
+
+/// Share, for a video.
+struct VideoShareLink<Label: View>: View {
+    let video: VideoSummary
+    @ViewBuilder let label: Label
+
+    var body: some View {
+        ShareLink(item: SharedVideo(video: video), preview: SharePreview(video.title, image: SharedPicture(video: video))) { label }
     }
 }
 #endif
@@ -75,14 +114,35 @@ final class SharePlayModel {
     @ObservationIgnored private var joinTask: Task<Void, Never>?
     /// True from receiving a session until this device has joined it (its player is ready).
     private(set) var isJoining = false
+    /// The system is asking who to watch with, or starting the session.
+    private(set) var isStarting = false
 
-    var isActive: Bool { session != nil }
+    var isActive: Bool {
+        #if DEBUG
+        if pretends { return true }
+        #endif
+        return session != nil
+    }
+    #if DEBUG
+    /// `--demo-shareplay`: as if two people were watching, to see how it looks without a call.
+    private var pretends = CommandLine.arguments.contains("--demo-shareplay")
+    #endif
+    /// Who's there, in a few words.
+    var company: String {
+        isJoining ? "Joining…" : participantCount <= 1 ? "Just you so far" : "\(participantCount) people watching"
+    }
 
     private init() {
+        #if DEBUG
+        if pretends { participantCount = 2 }
+        #endif
         isEligible = groupState.isEligibleForGroupSession
         groupState.$isEligibleForGroupSession
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] eligible in self?.isEligible = eligible }
+            .sink { [weak self] eligible in
+                self?.isEligible = eligible
+                self?.refreshTVBar()
+            }
             .store(in: &subscriptions)
     }
 
@@ -93,29 +153,54 @@ final class SharePlayModel {
         }
     }
 
-    /// Start watching `video` together, or switch the running session to it.
-    func start(_ video: VideoSummary) async {
-        TasteSignals.note(.watchedTogether, videoId: video.id, text: video.title)
-        if let session {
-            session.activity = WatchTogether(video)
-            return
-        }
+    /// Starts watching `video` together, or switches the running session to it. In a call it starts at once. Otherwise
+    /// the system asks who to call, and starts it with them. Returns what to say if it couldn't.
+    func start(_ video: VideoSummary) async -> String? {
         let activity = WatchTogether(video)
-        switch await activity.prepareForActivation() {
-        case .activationPreferred:
-            do { _ = try await activity.activate() } catch {
-                Log.sharePlay.error("activate failed: \(error.logged, privacy: .public)")
-                AppState.front?.announce("SharePlay Couldn't Start", symbol: "shareplay.slash")
+        if let session {
+            session.activity = activity
+            return nil
+        }
+        #if !os(tvOS)
+        // (Asked already. Judged by the sheet itself: one that went without an answer mustn't leave the button dead.)
+        guard !SharePlayInvitation.isUp else { return nil }
+        #endif
+        isStarting = true
+        defer { isStarting = false }
+        do {
+            if groupState.isEligibleForGroupSession {
+                guard try await activity.activate() else { return nil }
+            } else {
+                #if os(tvOS)
+                return "Start a FaceTime call first"
+                #else
+                let asked = Date.now
+                guard try await SharePlayInvitation.present(activity) else {
+                    // (Gone before anyone could have closed it: the system has no FaceTime to start it with.)
+                    return Date.now.timeIntervalSince(asked) < 1 ? "SharePlay Isn't Available" : nil
+                }
+                #endif
             }
-        case .activationDisabled, .cancelled:
-            break
-        @unknown default:
-            break
+            TasteSignals.note(.watchedTogether, videoId: video.id, text: video.title)
+            return nil
+        } catch {
+            Log.sharePlay.error("start failed: \(error.logged, privacy: .public)")
+            return "SharePlay Couldn't Start"
         }
     }
 
     func leave() {
+        #if DEBUG
+        pretends = false
+        #endif
         session?.leave()
+    }
+
+    /// Apple TV: SharePlay is in the player's bar during a call, and while watching together.
+    private func refreshTVBar() {
+        #if os(tvOS)
+        PlaybackSession.current?.refreshTVControls()
+        #endif
     }
 
     /// Called by each PlaybackSession once its player exists.
@@ -158,13 +243,17 @@ final class SharePlayModel {
                     self.sharedVideo = nil
                     self.isJoining = false
                     self.coordinated = nil
+                    self.refreshTVBar()
                 }
             }
             .store(in: &sessionSubscriptions)
 
         session.$activeParticipants
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] participants in self?.participantCount = participants.count }
+            .sink { [weak self] participants in
+                self?.participantCount = participants.count
+                self?.refreshTVBar()
+            }
             .store(in: &sessionSubscriptions)
 
         session.$activity
@@ -176,6 +265,7 @@ final class SharePlayModel {
                     self.openRequests += 1
                 }
                 self.coordinateIfMatching()
+                self.refreshTVBar()
             }
             .store(in: &sessionSubscriptions)
 
@@ -191,7 +281,7 @@ final class SharePlayModel {
         joinTask = Task { [weak self] in
             let started = Date.now
             while let self, !Task.isCancelled, self.session === session {
-                if self.isPlayerReady(for: session) { break }
+                if self.isPlayerReady(for: session) || self.playsInYouTubesPlayer(session.activity.videoId) { break }
                 if Date.now.timeIntervalSince(started) > 20 { log.error("player not ready after 20 s; joining anyway"); break }
                 try? await Task.sleep(for: .milliseconds(200))
             }
@@ -200,12 +290,23 @@ final class SharePlayModel {
             log.info("joining after \(Date.now.timeIntervalSince(started), format: .fixed(precision: 1)) s")
             session.join()
             self.isJoining = false
+            self.refreshTVBar()
         }
     }
 
     private func isPlayerReady(for session: GroupSession<WatchTogether>) -> Bool {
         guard let player, playerVideoId == session.activity.videoId, let item = player.currentItem else { return false }
         return item.status == .readyToPlay
+    }
+
+    /// (Nothing to wait for: that player can't be kept in step.)
+    private func playsInYouTubesPlayer(_ videoId: String) -> Bool {
+        #if os(tvOS)
+        return false
+        #else
+        guard let model = NowPlaying.shared.model, model.summary.id == videoId else { return false }
+        return model.embedded != nil
+        #endif
     }
 
     private func coordinateIfMatching() {
@@ -231,41 +332,101 @@ private final class CoordinatorDelegate: NSObject, AVPlayerPlaybackCoordinatorDe
     }
 }
 
-/// Toolbar control on the watch page: start SharePlay, or show who's watching and leave.
-struct SharePlayButton: View {
-    let video: VideoSummary
-    @State private var sharePlay = SharePlayModel.shared
+#if !os(tvOS)
+/// The system's sheet for choosing who to watch with. It starts the FaceTime call, with the video ready in it.
+@MainActor
+private enum SharePlayInvitation {
+    private static weak var sheet: GroupActivitySharingController?
+    static var isUp: Bool { sheet?.presentingViewController != nil }
 
-    var body: some View {
-        if sharePlay.isActive {
-            Menu {
-                Text(sharePlay.isJoining ? "Joining…"
-                     : sharePlay.participantCount == 1 ? "Just you so far" : "\(sharePlay.participantCount) people watching")
-                if !sharePlay.isWatching(video.id) {
-                    Button("Watch This Together", systemImage: "play.rectangle.on.rectangle") {
-                        Task { await sharePlay.start(video) }
-                    }
-                }
-                Button("Leave SharePlay", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
-                    sharePlay.leave()
-                }
-            } label: {
-                Label("SharePlay", systemImage: "shareplay")
-            }
-            .tint(.green)
-        } else if sharePlay.isEligible {
-            Button { Task { await sharePlay.start(video) } } label: {
-                Label("SharePlay", systemImage: "shareplay")
-            }
-        } else {
-            #if os(tvOS)
-            EmptyView()
-            #else
-            // Not in a call: the share sheet offers SharePlay and starts the FaceTime call for you.
-            ShareLink(item: WatchTogether(video), preview: SharePreview("Watch “\(video.title)” together")) {
-                Label("SharePlay", systemImage: "shareplay")
-            }
-            #endif
-        }
+    /// False if it was closed without choosing anyone.
+    static func present(_ activity: WatchTogether) async throws -> Bool {
+        let controller = try GroupActivitySharingController(activity)
+        sheet = controller
+        #if os(iOS)
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
+        guard var top = scene?.keyWindow?.rootViewController else { throw CocoaError(.featureUnsupported) }
+        while let presented = top.presentedViewController, !presented.isBeingDismissed { top = presented }
+        top.present(controller, animated: true)
+        #else
+        guard let top = WindowControl.keyWindow?.contentViewController else { throw CocoaError(.featureUnsupported) }
+        top.presentAsSheet(controller)
+        #endif
+        return await controller.result == .success
     }
 }
+
+/// SharePlay among the player's controls. It starts the video playing for everyone. While watching together it's green,
+/// and opens who's there and the way out.
+struct SharePlayButton: View {
+    let video: VideoSummary
+    /// The panel is open: the controls stay up for it.
+    @Binding var isOpen: Bool
+    var size: CGFloat = 18
+    /// Says what couldn't be done.
+    var say: (String) -> Void = { AppState.front?.announce($0, symbol: "shareplay.slash") }
+    private let sharePlay = SharePlayModel.shared
+
+    var body: some View {
+        Button {
+            if sharePlay.isActive { isOpen.toggle() } else { start() }
+        } label: {
+            Image(systemName: "shareplay")
+                .font(.system(size: size, weight: .semibold))
+                .foregroundStyle(sharePlay.isActive ? Color.green : .white)
+                .symbolEffect(.pulse, isActive: sharePlay.isJoining || sharePlay.isStarting)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.bouncy)
+        .accessibilityLabel("SharePlay")
+        .accessibilityValue(sharePlay.isActive ? sharePlay.company : "")
+        .accessibilityHint(sharePlay.isActive ? "" : "Watch this video with others in FaceTime")
+        .help(sharePlay.isActive ? "SharePlay, \(sharePlay.company)" : "Watch together with SharePlay")
+        .popover(isPresented: $isOpen, arrowEdge: .bottom) { panel.presentationCompactAdaptation(.popover) }
+        // (Ended from FaceTime, or by the last one out.)
+        .onChange(of: sharePlay.isActive) { _, active in if !active { isOpen = false } }
+    }
+
+    private var panel: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 10) {
+                Image(systemName: "shareplay").foregroundStyle(.green).frame(width: 24)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("SharePlay").font(.headline)
+                    Text(sharePlay.company).font(.subheadline).foregroundStyle(.muted)
+                }
+            }
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            .accessibilityElement(children: .combine)
+            Divider().padding(.horizontal, 10)
+            if !sharePlay.isWatching(video.id) {
+                row("Watch This Together", "play.rectangle.on.rectangle") { start() }
+            }
+            row("Leave SharePlay", "rectangle.portrait.and.arrow.right", role: .destructive) { sharePlay.leave() }
+        }
+        .padding(8)
+        .frame(width: 250)
+    }
+
+    private func row(_ title: String, _ symbol: String, role: ButtonRole? = nil, action: @escaping () -> Void) -> some View {
+        Button(role: role) { isOpen = false; action() } label: {
+            HStack(spacing: 10) {
+                Image(systemName: symbol).frame(width: 24)
+                Text(title)
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(role == .destructive ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
+            .padding(.horizontal, 10)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.pressable)
+    }
+
+    private func start() {
+        Task { if let trouble = await sharePlay.start(video) { say(trouble) } }
+    }
+}
+#endif

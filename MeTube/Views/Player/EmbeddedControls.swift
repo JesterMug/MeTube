@@ -6,6 +6,7 @@ import SwiftUI
 /// Next, Picture in Picture and full screen. Tap to show or hide them, double tap a side to skip.
 struct EmbeddedControls: View {
     let playback: EmbeddedPlayback
+    let video: VideoSummary
     var isFullScreen = false
     /// The page's, while full screen is over it.
     var isCovered = false
@@ -28,6 +29,8 @@ struct EmbeddedControls: View {
     /// The languages are open: the controls stay for them.
     @State private var choosingCaptions = false
     @State private var choosingSettings = false
+    /// Who's watching together is showing.
+    @State private var sharePlayOpen = false
     /// YouTube's own title, logo and links have gone from the picture.
     @State private var isClear = false
 
@@ -35,7 +38,7 @@ struct EmbeddedControls: View {
     @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
 
     /// (Always there for VoiceOver and Switch Control, which can't reach controls that have gone.)
-    private var showControls: Bool { visible || choosingCaptions || choosingSettings || voiceOver || switchControl || !playback.isPlaying || dragTime != nil }
+    private var showControls: Bool { visible || choosingCaptions || choosingSettings || sharePlayOpen || voiceOver || switchControl || !playback.isPlaying || dragTime != nil }
 
     var body: some View {
         ZStack {
@@ -83,6 +86,7 @@ struct EmbeddedControls: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { playerWidth = $0 }
         .animation(.easeOut(duration: 0.2), value: showControls)
         .onAppear { hideSoon() }
+        .onChange(of: sharePlayOpen) { _, open in if !open { revealControls() } }
         .onChange(of: playback.isPlaying) { _, playing in if playing { hideSoon() } }
         .sheet(isPresented: $choosingSettings, onDismiss: { revealControls() }) {
             EmbeddedSettingsPanel(playback: playback, channelName: playback.author ?? "").panelSheet()
@@ -149,6 +153,7 @@ struct EmbeddedControls: View {
                     HStack {
                         EmbeddedTimeLabel(playback: playback, dragTime: dragTime)
                         Spacer()
+                        SharePlayButton(video: video, isOpen: $sharePlayOpen, size: 15).padding(.vertical, -12)
                         if let onNext {
                             smallButton("forward.fill", "Next Video", action: onNext)
                         }
@@ -271,6 +276,7 @@ import SwiftUI
 /// the pointer is on has its ten seconds back or forward.
 struct EmbeddedMacControls: View {
     let playback: EmbeddedPlayback
+    let video: VideoSummary
     var isFullScreen = false
     /// Full screen: the video's title along the top, and its channel's name.
     var title = ""
@@ -297,6 +303,8 @@ struct EmbeddedMacControls: View {
     @State private var volumeOpen = false
     @State private var choosingScreen = false
     @State private var choosingSettings = false
+    /// Who's watching together is showing.
+    @State private var sharePlayOpen = false
     /// YouTube's own title, logo and links have gone from the picture.
     @State private var isClear = false
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
@@ -304,7 +312,7 @@ struct EmbeddedMacControls: View {
 
     private var showControls: Bool {
         if isCovered { return false }
-        return visible || !playback.isPlaying || dragTime != nil || choosingScreen || choosingSettings || voiceOver || switchControl
+        return visible || !playback.isPlaying || dragTime != nil || choosingScreen || choosingSettings || sharePlayOpen || voiceOver || switchControl
     }
 
     var body: some View {
@@ -412,6 +420,7 @@ struct EmbeddedMacControls: View {
                 button(playback.caption == nil ? "captions.bubble" : "captions.bubble.fill", "Captions") { playback.toggleCaptions() }
                     .foregroundStyle(playback.caption == nil ? Color.white : Color.metubeRed)
             }
+            SharePlayButton(video: video, isOpen: $sharePlayOpen)
             button("slider.horizontal.3", "Speed, Sleep Timer and Captions") { choosingSettings.toggle() }
                 .popover(isPresented: $choosingSettings, arrowEdge: .bottom) {
                     EmbeddedSettingsPanel(playback: playback, channelName: channelName).frame(width: 320)
@@ -427,7 +436,7 @@ struct EmbeddedMacControls: View {
         // (The symbols' own margins reach past the bar's ends, so the two line up.)
         .padding(.horizontal, -10)
         .shadow(color: .black.opacity(0.35), radius: 6, y: 1)
-        .onChange(of: choosingScreen || choosingSettings) { _, open in if !open { reveal(again: true) } }
+        .onChange(of: choosingScreen || choosingSettings || sharePlayOpen) { _, open in if !open { reveal(again: true) } }
     }
 
     private var screens: some View {

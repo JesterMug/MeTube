@@ -1,5 +1,6 @@
 #if !os(tvOS)
 import Foundation
+import GroupActivities
 import SwiftData
 import SwiftUI
 import WebKit
@@ -70,6 +71,10 @@ final class EmbeddedPlayback {
     @ObservationIgnored let author: String?
     @ObservationIgnored private let channelId: String?
     @ObservationIgnored private let lengthSeconds: Int?
+    /// Where it was left, when its length isn't known yet: whether to go there is decided once the player says how long it is.
+    @ObservationIgnored private var leftAt: Double?
+    /// As the player says: a live stream's length is only how long it has been on.
+    @ObservationIgnored private var isLive = false
     #if os(iOS)
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     /// Playing as the app was left: picked up again as sound if the system pauses it.
@@ -84,8 +89,14 @@ final class EmbeddedPlayback {
         self.channelId = channelId
         self.lengthSeconds = lengthSeconds
         self.context = context
-        self.autoplay = autoplay
-        duration = lengthSeconds.map(Double.init)
+        // Watched together, it joins the others where they are (unless it was opened here, for them).
+        let isShared = SharePlayModel.shared.isWatching(videoId), joins = SharePlayModel.shared.joins(videoId)
+        #if DEBUG
+        let isHeld = DemoLaunch.value("--demo-together") == "paused"
+        #else
+        let isHeld = false
+        #endif
+        self.autoplay = autoplay && !joins && !isHeld
         watchTime = WatchTimeTracker(videoId: videoId, title: title, channelId: channelId, channelName: author,
                                      lengthSeconds: lengthSeconds)
         let record = context.watchRecord(for: videoId) ?? {
@@ -100,12 +111,15 @@ final class EmbeddedPlayback {
         record.channelId = channelId ?? record.channelId
         self.record = record
         context.saveOrLog()
-        // Picks up where you left off, by the same rule as KoTube's player (a song starts over).
-        start = PlaybackSession.startingPlace(id: videoId, title: record.title, channelId: record.channelId, author: record.author,
-                                              length: lengthSeconds, left: record.position, in: context)
+        // Picks up where you left off, by the same rule as KoTube's player (a song starts over). Refused its details,
+        // KoTube has the length only from the last time it played.
+        duration = (lengthSeconds ?? record.lengthSeconds).map(Double.init)
+        let place = Self.place(for: record, known: lengthSeconds, joins: joins, in: context)
+        start = place.start
+        leftAt = place.undecided
         position = start
         time = start
-        speed = min(max(channelId.flatMap { context.channelSettings(for: $0)?.speed } ?? PlaybackPreferences.defaultSpeed, 0.25), 2)
+        speed = isShared ? 1 : min(max(channelId.flatMap { context.channelSettings(for: $0)?.speed } ?? PlaybackPreferences.defaultSpeed, 0.25), 2)
         let messages = MessageProxy()
         webView = Self.makeWebView(messages: messages)
         messages.playback = self
@@ -123,6 +137,15 @@ final class EmbeddedPlayback {
         }
     }
 
+    /// Where it starts, and where it was left if only its length can say whether to go there (`undecided`).
+    static func place(for record: WatchRecord, known: Int?, joins: Bool, in context: ModelContext) -> (start: Double, undecided: Double?) {
+        guard !joins else { return (0, nil) }
+        let length = known ?? record.lengthSeconds
+        let start = PlaybackSession.startingPlace(id: record.videoId, title: record.title, channelId: record.channelId, author: record.author,
+                                                  length: length, left: record.position, in: context)
+        return (start, length == nil && start == 0 && record.position > 5 ? record.position : nil)
+    }
+
     // MARK: Messages from the page
 
     /// A message from the page's player script (or the player frame's, about its `<video>`).
@@ -133,30 +156,45 @@ final class EmbeddedPlayback {
             #if os(iOS)
             if !heard, playingWhenLeft, UIApplication.shared.applicationState == .background { carryOnInBackground() }
             #endif
-            if !heard { ready() }
-            heard = true
+            if !heard {
+                ready()
+                heard = true
+                SharePlayModel.shared.register(embedded: self)
+                #if DEBUG
+                if CommandLine.arguments.contains("--demo-together") { TogetherCheck.demo(self) }
+                #endif
+            }
             let state = message["state"] as? Int ?? -1
             let playing = state == 1
+            playerState = state
+            if message["live"] as? Bool == true { isLive = true }
             if let reported = message["time"] as? Double, reported.isFinite, reported >= 0 {
-                if reported > 0 { position = reported }
+                if reported > 0 {
+                    if reported != position { heardAt = .now }
+                    position = reported
+                }
                 // (Held still while a seek is on its way, so the bar doesn't jump back and forth.)
                 if seekTarget == nil || abs(reported - (seekTarget ?? 0)) < 1.5 {
                     seekTarget = nil
                     if abs(reported - time) >= 0.2 { time = reported }
                 }
             }
-            if let length = message["duration"] as? Double, length.isFinite, length > 0, duration != length { duration = length }
+            if let length = message["duration"] as? Double, length.isFinite, length > 0, duration != length {
+                duration = length
+                pickUp(length: length)
+            }
             // (Just changed here: what it says a moment later can still be from before.)
             if Date.now.timeIntervalSince(soundChanged) > 1 {
                 if let level = message["volume"] as? Double, level.isFinite, abs(Float(level / 100) - volume) > 0.005 { volume = Float(min(max(level / 100, 0), 1)) }
                 if let muted = message["muted"] as? Bool, muted != isMuted { isMuted = muted }
             }
             // (Not started, or held back from starting on its own: the play button, not a spinner.)
-            let buffering = state == 3
+            let buffering = state == 3 || waitsForOthers
             if buffering != isBuffering { isBuffering = buffering }
             if playing, hasEnded { hasEnded = false }
             if playing { hasSettled = true }
             if playing != isPlaying {
+                heardAt = .now
                 #if DEBUG
                 NSLog("[embed] %@ at %.1f", playing ? "playing" : "stopped", position)
                 #endif
@@ -212,6 +250,18 @@ final class EmbeddedPlayback {
         }
     }
 
+    /// Its length, come after it started: on to where it was left.
+    private func pickUp(length: Double) {
+        guard let left = leftAt else { return }
+        leftAt = nil
+        guard !isLive, position < 30 else { return }
+        let place = PlaybackSession.startingPlace(id: videoId, title: title, channelId: channelId, author: author, length: Int(length), left: left, in: context)
+        guard place > 0 else { return }
+        seek(to: place)
+        // (Waiting to be played, it starts by itself when it's sent somewhere.)
+        if together == nil, !autoplay, !isPlaying { run("player.pauseVideo()") }
+    }
+
     /// YouTube's player is there to be told things. What was asked of it before is asked now.
     private func ready() {
         if speed != 1 { run("player.setPlaybackRate(\(speed))") }
@@ -252,6 +302,14 @@ final class EmbeddedPlayback {
         guard !isClosed else { return }
         // One video at a time, whichever player it's in.
         PlaybackSession.current?.pause()
+        // (Left aside when its page was: back in with the others.)
+        if together == nil, isReady { SharePlayModel.shared.register(embedded: self) }
+        if let together { return together.play() }
+        playHere()
+    }
+
+    func playHere() {
+        guard !isClosed else { return }
         pausedEarly = false
         if hasEnded {
             hasEnded = false
@@ -266,6 +324,10 @@ final class EmbeddedPlayback {
 
     /// The page was left or covered, or the pause button: stopped, and where it was saved.
     func pause() {
+        if let together { together.pause() } else { pauseHere() }
+    }
+
+    func pauseHere() {
         run("player.pauseVideo()")
         if !heard { pausedEarly = true }
         hasSettled = true
@@ -279,19 +341,25 @@ final class EmbeddedPlayback {
     }
 
     func togglePlayPause() {
-        if isPlaying { pause() } else { play() }
+        if isPlaying || waitsForOthers { pause() } else { play() }
     }
 
     /// What the play/pause button shows and says.
-    var playSymbol: String { hasEnded ? "arrow.counterclockwise" : isPlaying ? "pause.fill" : "play.fill" }
-    var playLabel: String { hasEnded ? "Replay" : isPlaying ? "Pause" : "Play" }
+    var playSymbol: String { hasEnded ? "arrow.counterclockwise" : isPlaying || waitsForOthers ? "pause.fill" : "play.fill" }
+    var playLabel: String { hasEnded ? "Replay" : isPlaying || waitsForOthers ? "Pause" : "Play" }
 
     func seek(to seconds: Double) {
+        if let together { together.seek(to: max(0, min(seconds, (duration ?? seconds) - 1))) } else { seekHere(to: seconds) }
+    }
+
+    func seekHere(to seconds: Double) {
         let clamped = max(0, min(seconds, (duration ?? seconds) - 1))
         hasEnded = false
         seekTarget = clamped
         time = clamped
         position = clamped
+        heardAt = .now
+        leftAt = nil
         run("player.seekTo(\(clamped),true)")
         onStateChange?()
     }
@@ -305,10 +373,45 @@ final class EmbeddedPlayback {
     private(set) var speed = 1.0
 
     func setSpeed(_ speed: Double) {
-        self.speed = min(max(speed, 0.25), 2)
-        run("player.setPlaybackRate(\(self.speed))")
-        if let channelId { context.setSpeed(self.speed, forChannel: channelId) }
+        // (Chosen for the group, it says nothing of how you watch the channel.)
+        if let together { return together.setSpeed(min(max(speed, 0.25), 2)) }
+        takeSpeed(speed)
+        if let channelId, !SharePlayModel.shared.isWatching(videoId) { context.setSpeed(self.speed, forChannel: channelId) }
+    }
+
+    func takeSpeed(_ speed: Double) {
+        let speed = min(max(speed, 0.25), 2)
+        guard speed != self.speed else { return }
+        self.speed = speed
+        run("player.setPlaybackRate(\(speed))")
         onStateChange?()
+    }
+
+    // MARK: Watched together
+
+    /// Kept in step with the others in SharePlay by this, while there are any.
+    @ObservationIgnored private(set) var together: EmbeddedTogether?
+    /// Everyone starts together, once they all can.
+    var waitsForOthers = false { didSet { if waitsForOthers != oldValue { isBuffering = waitsForOthers || playerState == 3 } } }
+    /// What the player last said it was doing (YouTube's own numbers: 1 playing, 2 paused, 3 fetching).
+    @ObservationIgnored private var playerState = -1
+    /// When it last said where it is.
+    @ObservationIgnored private var heardAt = Date.distantPast
+
+    /// `asksAlone`: see `EmbeddedTogether`.
+    func join(_ session: GroupSession<WatchTogether>?, asksAlone: Bool = false) {
+        guard !isClosed else { return }
+        together?.end()
+        // (Opened here for everyone, and on its way: it's started for everyone, not by itself.)
+        let isStarting = autoplay && !hasSettled && !isMoving
+        let group = EmbeddedTogether(self, session: session, asksAlone: asksAlone)
+        together = group
+        if isStarting { group.begin() }
+    }
+
+    func leaveGroup() {
+        together?.end()
+        together = nil
     }
 
     @ObservationIgnored private var soundChanged = Date.distantPast
@@ -370,6 +473,9 @@ final class EmbeddedPlayback {
     /// it was, and its web view is let go.
     func close() {
         guard !isClosed else { return }
+        // (It goes from here, not for everyone.)
+        SharePlayModel.shared.unregister(embedded: self)
+        leaveGroup()
         if isPlaying || isInPictureInPicture { pause() } else { save(force: true) }
         isClosed = true
         isPlaying = false
@@ -423,7 +529,8 @@ final class EmbeddedPlayback {
     @ObservationIgnored private var heldBack = false
 
     private func save(force: Bool) {
-        guard position > 0, force || abs(position - lastSaved) >= 30, position != lastSaved else { return }
+        // (Not over the place it was left, before that's been gone to.)
+        guard leftAt == nil, position > 0, force || abs(position - lastSaved) >= 30, position != lastSaved else { return }
         guard WatchLog.maySave(videoId, at: position) else { heldBack = true; return }
         if heldBack {
             heldBack = false
@@ -437,6 +544,7 @@ final class EmbeddedPlayback {
             return new
         }()
         record.position = position
+        if record.lengthSeconds == nil, !isLive, let duration, duration > 0 { record.lengthSeconds = Incoming.length(duration.rounded()) }
         record.lastWatched = .now
         watchTime.write(into: context, now: force)
         context.saveOrLog()
@@ -586,6 +694,8 @@ final class EmbeddedPlayback {
         #if DEBUG
         muted = CommandLine.arguments.contains("--demo-silent")
         #endif
+        // Sent to where it starts once it's there. (Told to begin part way in, it sits for ten seconds or more far oftener.)
+        let goes = autoplay && start > 0 ? "player.seekTo(\(start),true);player.playVideo();" : ""
         let id = videoId.filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
         // (iPhone and iPad have the device's own volume.)
         #if os(macOS)
@@ -604,13 +714,14 @@ final class EmbeddedPlayback {
         </head><body><div id="player"></div><script>
         function post(m){window.webkit.messageHandlers.kotube.postMessage(m)}
         var tag=document.createElement('script');tag.src='https://www.youtube.com/iframe_api';document.head.appendChild(tag);
-        function report(){if(window.player&&player.getCurrentTime){post({type:'tick',time:player.getCurrentTime(),duration:player.getDuration(),state:player.getPlayerState(),volume:player.getVolume(),muted:player.isMuted()})}}
+        function report(){if(window.player&&player.getCurrentTime){post({type:'tick',time:player.getCurrentTime(),duration:player.getDuration(),state:player.getPlayerState(),volume:player.getVolume(),muted:player.isMuted(),live:isLive()})}}
+        function isLive(){try{return player.getVideoData().isLive===true}catch(e){return false}}
         function captions(){\(setsCaptions)}
         function tracks(){try{var l=player.getOption('captions','tracklist')||[];post({type:'captions',tracks:l.map(function(t){return {code:t.languageCode,name:t.displayName||t.languageName||''}})})}catch(e){}}
         function onYouTubeIframeAPIReady(){
           window.player=new YT.Player('player',{width:'100%',height:'100%',videoId:'\(id)',host:'https://www.youtube-nocookie.com',
-            playerVars:{autoplay:\(autoplay ? 1 : 0),playsinline:1,controls:0,disablekb:1,fs:0,iv_load_policy:3,start:\(Int(start)),rel:0,mute:\(muted ? 1 : 0),origin:'https://dev.metube.app'},
-            events:{onReady:function(){\(sound)report()},
+            playerVars:{autoplay:\(autoplay ? 1 : 0),playsinline:1,controls:0,disablekb:1,fs:0,iv_load_policy:3,start:\(autoplay ? 0 : Int(start)),rel:0,mute:\(muted ? 1 : 0),origin:'https://dev.metube.app'},
+            events:{onReady:function(){\(sound)\(goes)report()},
                     onApiChange:function(){tracks();captions()},
                     onStateChange:function(e){report();\(loadsCaptions)if(e.data===0){post({type:'ended'})}},
                     onError:function(e){post({type:'error',code:e.data})}}});
@@ -639,6 +750,16 @@ extension EmbeddedPlayback: VideoTransport {
     var isOver: Bool { isClosed }
     func resume() { play() }
     func move(to seconds: Double) { seek(to: seconds) }
+}
+
+extension EmbeddedPlayback: GroupPlayer {
+    var isReady: Bool { heard && !isClosed }
+    /// (It says where it is twice a second as it plays, less often out of sight: quiet for longer, it has stopped, or an
+    /// advert has its place.)
+    var isMoving: Bool { playerState == 1 && Date.now.timeIntervalSince(heardAt) < 2.5 }
+    var isHeldBack: Bool { playerState == 2 }
+    var isFetching: Bool { playerState == 3 }
+    var livePosition: Double { position + (isMoving ? min(Date.now.timeIntervalSince(heardAt), 2.5) * speed : 0) }
 }
 
 extension EmbeddedPlayback: PlayerVolume {

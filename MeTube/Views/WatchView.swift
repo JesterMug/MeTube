@@ -56,6 +56,12 @@ final class WatchModel {
             if PlaybackPreferences.keepsPlayingInMiniPlayer, NowPlaying.shared.model === self, !embedded.isClosed { return }
             // In its Picture in Picture window, it carries on there.
             if embedded.isInPictureInPicture { return }
+            // (Watched together, leaving is this device's alone: it isn't paused for everyone.)
+            if SharePlayModel.shared.isWatching(summary.id) {
+                SharePlayModel.shared.unregister(embedded: embedded)
+                embedded.leaveGroup()
+                SharePlayModel.shared.steppedAway(from: summary.id)
+            }
             embedded.pause()
             return
         }
@@ -103,6 +109,8 @@ final class WatchModel {
     }
 
     @ObservationIgnored private var announcedOpening = false
+    /// It has been the video of a page before.
+    var wasOpened: Bool { announcedOpening }
     /// Opened after a song playing as sound alone (see `AudioOnlyCarry`).
     @ObservationIgnored private var carriesAudioOnly = false
 
@@ -207,6 +215,8 @@ final class WatchModel {
 
     /// The video to follow this one: the queue, then (with Autoplay) the first of Up Next.
     var upNext: VideoSummary? {
+        // (Watched together, it's what the one whose videos these are has next.)
+        if let next = SharePlayModel.shared.nextInGroup(after: summary.id) { return next }
         // Autoplay plays Up Next from the top, asked for only when nothing is queued and no playlist
         // is playing.
         let list = upNextList
@@ -215,6 +225,8 @@ final class WatchModel {
 
     /// What starts by itself when this ends (see `PlayQueue.follows`). `upNext` is what Next goes to.
     var follows: VideoSummary? {
+        // (Watched together, one device moves everyone on.)
+        if SharePlayModel.shared.waitsForLead(after: summary.id) { return nil }
         let list = upNextList
         return PlayQueue.shared.follows(after: summary.id, related: list) { $0.first }
     }
@@ -294,12 +306,14 @@ final class WatchModel {
         #if !os(tvOS)
         if autoplay, isWanted { EmbeddedPlayback.current?.pause() }
         #endif
+        // Watched together: wherever this device goes, everyone goes.
+        if autoplay, isWanted { SharePlayModel.shared.opened(shareSummary) }
         playback = PlaybackSession(source: source, details: details, context: context, autoplay: autoplay && isWanted,
                                    audioOnly: carriesAudioOnly && failedRoutes.isEmpty && !details.isLive && isForListening)
         PlaybackSession.followInPictureInPicture(playback)
         playback?.onStreamFailed = { [weak self] trouble in self?.streamFailed(trouble) }
         playback?.onNeedsReload = { [weak self] in self?.wantsReload += 1 }
-        playback?.onNearEnd = { [weak self] in if let next = self?.follows {
+        playback?.onNearEnd = { [weak self] in if let self, let next = self.follows ?? SharePlayModel.shared.nextInGroup(after: self.summary.id) {
             NextVideo.shared.want(next.id)
             // What it is decides whether it's sound alone too.
             if AudioOnlyCarry.shared.current != nil { Task { _ = try? await YouTubeEngine.shared.watchExtras(next.id) } }
@@ -360,10 +374,12 @@ final class WatchModel {
             PlaybackSession.current?.pause()
         }
         PlaybackSession.followInPictureInPicture(nil)
+        // Watched together: wherever this device goes, everyone goes.
+        if autoplay, isWanted { SharePlayModel.shared.opened(shareSummary) }
         // (Come to by itself as the sleep timer stopped what was playing: it waits, as in KoTube's player.)
         let isHeld = SleepTimer.shared.holdsPlayback && PlaybackSession.comesInTurnNow(summary.id)
         let player = EmbeddedPlayback(videoId: summary.id, title: known?.title ?? summary.title, author: known?.author ?? summary.author,
-                                      channelId: known?.channelId ?? summary.channelId, lengthSeconds: known?.lengthSeconds,
+                                      channelId: known?.channelId ?? summary.channelId, lengthSeconds: known?.lengthSeconds ?? summary.duration.flatMap(parseDuration),
                                       context: context, autoplay: autoplay && isWanted && !isHeld)
         player.onFailed = { [weak self] code in self?.embeddedFailed(code: code) }
         embedded?.close()
@@ -692,6 +708,9 @@ final class WatchModel {
                 print("[downloads] playing offline copy at \(package.lastPathComponent)")
                 #endif
             } else {
+                #if DEBUG
+                if Self.demoEmbedded, DemoLaunch.value("--demo-embedded") == "bare" { throw RefusedForNow() }
+                #endif
                 // (What was fetched before the refusal still plays: see `NextVideo`.)
                 if EngineRest.skipsAsking(isRefused: EngineRest.videos.isRefused(), isAskedFor: asksAnyway || Self.forcedRoute != nil,
                                           hasTitle: !summary.title.isEmpty, hasPlayer: NextVideo.embeds), !NextVideo.shared.has(summary.id) {
@@ -885,6 +904,9 @@ struct WatchView: View {
                 // Shrunk into the corner: it keeps playing there while you browse.
                 NowPlaying.shared.keepForPictureInPicture(model)
                 NowPlaying.shared.follow(model, context: context)
+            } else if SharePlayModel.shared.isWatching(model.summary.id) {
+                // (Watched together, leaving is this device's alone: it isn't paused for everyone.)
+                model.playback?.leave()
             } else {
                 model.playback?.pause()
             }
@@ -938,6 +960,12 @@ struct WatchView: View {
         .onChange(of: model.passedOver) { _, count in if count > 0, let next = model.follows { playNext(next) } }
         // Something else was asked for from outside the app (the Top Shelf, Siri).
         .onChange(of: showPlayer, initial: true) { _, up in NowPlaying.shared.isPlayerUp = up }
+        // Someone watching together went to another video: in this same player.
+        .onChange(of: SharePlayModel.shared.openRequests) {
+            guard showPlayer, let video = SharePlayModel.shared.sharedVideo, video.id != model.summary.id else { return }
+            NowPlaying.shared.played(from: model.shareSummary, to: video)
+            step(to: video)
+        }
         .onChange(of: NowPlaying.shared.closeRequests) { withTransaction(Self.instant) { showPlayer = false } }
         // The video showing is what "this" means to Siri.
         .onScreenVideo(id: model.summary.id, title: model.title)
@@ -1382,9 +1410,14 @@ struct WatchView: View {
         #endif
         appState.immersiveScreens += 1
         NowPlaying.shared.pageAppeared()
+        // Come back to, and the group watching together has gone on to another video since: this page shows that one, rather than taking
+        // everyone back to its own.
+        if model.wasOpened, let playing = NowPlaying.shared.model, playing !== model, playing.hasPlayer, SharePlayModel.shared.isWatching(playing.summary.id) { model = playing }
         // Come back to: the video come back from stops, rather than playing on until this one has loaded.
         if model.hasPlayer, let other = NowPlaying.shared.model, other !== model { other.pausePlayer() }
         if model.show() { reloads += 1 }
+        // (Left aside while this page was: with the others again.)
+        if let embedded = model.embedded, embedded.isReady, embedded.together == nil { SharePlayModel.shared.register(embedded: embedded) }
         // Back on an older page: its video becomes the one playing again.
         if model.hasPlayer { NowPlaying.shared.adopt(model) }
     }
@@ -1668,7 +1701,7 @@ struct WatchView: View {
 
     /// That this video is in YouTube's player rather than KoTube's: a few words, with the rest in a pop-up.
     private var embeddedNotice: some View {
-        EmbeddedNotice(isRefusedForNow: model.isRefusedForNow, isShared: SharePlayModel.shared.isWatching(model.summary.id), onRetry: retryIfNotPlayingHere)
+        EmbeddedNotice(isRefusedForNow: model.isRefusedForNow, onRetry: retryIfNotPlayingHere)
             .transition(.opacity)
     }
 
@@ -2100,16 +2133,14 @@ struct WatchView: View {
 /// for children) comes back to it.
 private struct EmbeddedNotice: View {
     let isRefusedForNow: Bool
-    /// Watched with others in SharePlay, which YouTube's player can't be kept in step with.
-    let isShared: Bool
     let onRetry: () -> Void
     @State private var isOpen = false
 
     var body: some View {
         Button { isOpen = true } label: {
             HStack(spacing: 5) {
-                Text(isShared ? "Not in step with SharePlay" : "In YouTube's player")
-                Image(systemName: isShared ? "exclamationmark.circle" : "info.circle").imageScale(.small)
+                Text("In YouTube's player")
+                Image(systemName: "info.circle").imageScale(.small)
             }
             .font(.caption.weight(.semibold))
             .foregroundStyle(.muted)
@@ -2134,7 +2165,6 @@ private struct EmbeddedNotice: View {
                          ? "YouTube has had a lot of requests from your connection, so for now it only plays videos in its own player. This usually passes by itself."
                          : "YouTube only lets its own player show this video in full.")
                     Text("You can't skip sponsors or choose the quality here.")
-                    if isShared { Text("SharePlay can't keep it in step. Press play at the same time as everyone else.") }
                 }
                 .font(.subheadline)
                 .foregroundStyle(.muted)

@@ -102,6 +102,11 @@ cd engine && npm i youtubei.js@latest && npm run build && npm test
      player's bar during a call.
    - Every Share sheet carries the video for SharePlay too (`SharedVideo`). The system offers SharePlay
      there by itself, and with only a link it says "Choose Content to Use SharePlay".
+   - Whatever video anyone goes to, everyone goes to, until SharePlay ends: Next, a playlist moving on, one
+     opened by hand (`SharePlayModel.opened`). When a video ends, only the device whose videos these are
+     moves the group on (`GroupTurns`), and it tells the others what it has next, so Next goes there for them too.
+   - YouTube's player is kept in step as well (`EmbeddedTogether`, on `AVDelegatingPlaybackCoordinator`): it
+     carries out the group's orders, is moved when it drifts (`GroupPace`), and catches up after an advert.
    - Joining follows the group's position instead of your saved resume point; leaving the page detaches
      your player so it doesn't pause everyone.
    - Verified: builds on all three platforms; on the Mac the share sheet offers SharePlay.
@@ -200,7 +205,7 @@ uploading:** deploy the schema again (new record types `SharedPlaylist`, `Shared
 Known gaps: changes arrive by re-reading every 15 s while a shared playlist's page is open (no push
 subscription yet); an install updated over an older one may need the app quit and reopened once
 before invitations open it; Apple TV shows and plays shared playlists but can't share or join;
-SharePlay for whole lists is not started.
+SharePlay moves on through a playlist, but the list itself isn't shown to the others.
 
 **Where the list stands (2026-11-27, end of day):** built and pushed, not uploaded: the profile
 setup fixes and sharper photos (9), sharper widget artwork (part of 10), the fixes in 14, playlists

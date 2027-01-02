@@ -2,6 +2,12 @@
 
 What each version of KoTube brought, as told in the app's What's New. Fixes and smaller changes are in the commit history.
 
+## 0.46.15
+
+- **SharePlay goes from video to video.** When anyone opens another video, or a playlist moves on, everyone goes there together until SharePlay ends. Leaving a video's page no longer pauses it for the others.
+- **SharePlay in YouTube's player.** A video that plays there now stays in step with everyone, and catches up if it falls behind.
+- **YouTube's player picks up where you left off.** When YouTube turned KoTube away, a video started from the beginning and lost your place.
+
 ## 0.46.14
 
 - **SharePlay in the player.** A button in the player's controls starts the video for everyone in a FaceTime call, or asks who to watch with. It turns green while you watch together. On Apple TV it's there during a call.

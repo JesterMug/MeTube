@@ -268,8 +268,10 @@ final class PlaybackSession {
         }
 
         // Resume automatically, without asking (HIG: Playing video), unless it was nearly finished or it's a song.
-        let start = followsGroup ? 0 : Self.startingPlace(id: details.id, title: details.title, channelId: details.channelId, author: details.author,
-                                                          length: details.lengthSeconds, left: record.position, in: context)
+        // (Watched together, it joins the others where they are, unless it was opened here for them.)
+        let joinsGroup = SharePlayModel.shared.joins(details.id)
+        let start = joinsGroup ? 0 : Self.startingPlace(id: details.id, title: details.title, channelId: details.channelId, author: details.author,
+                                                        length: details.lengthSeconds ?? record.lengthSeconds, left: record.position, in: context)
         if start > 0 {
             player.seek(to: CMTime(seconds: start, preferredTimescale: 600))
             time = start
@@ -304,7 +306,7 @@ final class PlaybackSession {
             // (Not if the sleep timer has just stopped what was playing and this one came next by itself:
             // it was on its way in. One opened by hand plays.)
             let inTurn = Self.comesInTurnNow(details.id)
-            if !followsGroup, !(SleepTimer.shared.holdsPlayback && inTurn) { player.play() }
+            if !joinsGroup, !(SleepTimer.shared.holdsPlayback && inTurn) { player.play() }
             // Come to by itself in a sleep timer's last quarter hour: heard half asleep, if at all.
             if inTurn, let left = SleepTimer.shared.left(), left.seconds < 15 * 60 { noteAsleep() }
         }
@@ -352,6 +354,16 @@ final class PlaybackSession {
         watchDeviceHeat()
         updateAutoLimit()
         SharePlayModel.shared.register(player: player, videoId: details.id)
+        // Opened here for everyone: should the group have held it back as it joined, or taken it to the beginning (where one
+        // of the others was ready first), it's started for them all from its place.
+        if player.rate != 0, followsGroup, !joinsGroup {
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(3))
+                guard let self, !self.isStopped, SharePlayModel.shared.begins(self.videoId) else { return }
+                if self.startedFrom > 5, self.place < 4 { self.seek(to: self.startedFrom, byHand: false) }
+                if self.player.rate == 0, self.place <= self.startedFrom + 0.3 { self.player.play() }
+            }
+        }
         source.onQualitiesLoaded = { [weak self] options in
             self?.qualityOptions = options
             self?.refreshTVControls()
@@ -848,7 +860,10 @@ final class PlaybackSession {
     /// The watch page went away (or was covered by another): pause and remember the position. The
     /// player stays ready in case you come back. In SharePlay, detach instead so the group keeps going.
     func leave() {
-        if SharePlayModel.shared.isWatching(details.id) { stop(); return }
+        if SharePlayModel.shared.isWatching(details.id) {
+            if !isStopped { stop() }
+            return SharePlayModel.shared.steppedAway(from: details.id)
+        }
         pause()
         #if !os(tvOS)
         pauseDeviceCaptions()
@@ -924,9 +939,9 @@ final class PlaybackSession {
         if !isInPictureInPicture { pictureHostIfMade?.layer.player = nil }
         #endif
         savePosition(place, force: true)
-        SharePlayModel.shared.unregister(player: player)
+        let wasShared = SharePlayModel.shared.unregister(player: player, hasPlayed: place > startedFrom + 1)
         // Leaving the page shouldn't pause everyone in SharePlay: detach the item before stopping.
-        if SharePlayModel.shared.isWatching(details.id) { player.replaceCurrentItem(with: nil) }
+        if wasShared || SharePlayModel.shared.isWatching(details.id) { player.replaceCurrentItem(with: nil) }
         pausePlayer()
         if let timeObserver { player.removeTimeObserver(timeObserver) }
         timeObserver = nil
@@ -2251,7 +2266,7 @@ final class PlaybackSession {
     }
     @ObservationIgnored var upNext: UpNext? { didSet { refreshProposal() } }
     /// Everything that's up next, for the player's panel.
-    var nextVideos: [VideoSummary] = []
+    var nextVideos: [VideoSummary] = [] { didSet { SharePlayModel.shared.nextChanged() } }
     /// The video as the library keeps it, for Like and Watch Later in the player's bar.
     @ObservationIgnored var saved: VideoSummary? { didSet { if saved?.id != oldValue?.id || saved?.title != oldValue?.title { refreshTVControls() } } }
     /// The panel's tabs may be others now (its chapters have come).

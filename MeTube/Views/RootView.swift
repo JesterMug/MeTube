@@ -193,6 +193,10 @@ struct RootView: View {
         .onChange(of: SharePlayModel.shared.openRequests) {
             // Someone in the SharePlay session picked a video: open it here too.
             guard !isBehind, let video = SharePlayModel.shared.sharedVideo else { return }
+            #if os(tvOS)
+            // (The video on screen gives way to it there.)
+            if NowPlaying.shared.isPlayerUp { return }
+            #endif
             if case .video(let current) = frontRoute, current.id == video.id { return }
             #if os(iOS)
             if coverOpen, coverVideo?.id == video.id { return }
@@ -1010,6 +1014,24 @@ struct RootView: View {
         }
         // `--demo-sleep <minutes>`: the sleep timer already set (its ring in the player's controls).
         if let minutes = DemoLaunch.value("--demo-sleep").flatMap(Int.init) { SleepTimer.shared.set(.minutes(minutes)) }
+        if let moves = DemoLaunch.value("--demo-shareplay-moves") {
+            Task { @MainActor in
+                for id in moves.split(separator: ",") {
+                    try? await Task.sleep(for: .seconds(6))
+                    if id == "back" {
+                        #if os(macOS)
+                        feedPath.removeLast()
+                        #endif
+                    } else if id.hasPrefix("+") {
+                        show(.video(VideoSummary(id: String(id.dropFirst()), title: "", author: nil, channelId: nil, duration: nil, thumbnail: nil, views: nil, published: nil)))
+                    } else {
+                        SharePlayModel.shared.pretendMove(to: String(id))
+                    }
+                    try? await Task.sleep(for: .seconds(1.5))
+                    NSLog("[shareplay-demo] %@: playing %@, group at %@, pages %d", String(id), NowPlaying.shared.playing?.videoId ?? "-", SharePlayModel.shared.sharedVideo?.id ?? "-", NowPlaying.shared.visiblePages)
+                }
+            }
+        }
         if let id = DemoLaunch.value("--demo-video") {
             show(.video(VideoSummary(id: id, title: "", author: nil, channelId: nil, duration: nil,
                                      thumbnail: nil, views: nil, published: nil)))

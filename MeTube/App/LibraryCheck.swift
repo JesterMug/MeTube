@@ -2273,6 +2273,7 @@ extension EngineCheck {
                         "\(picture(bars: 0, barShade: 0).flatMap(ImageCache.inside) == nil)"], ["true", "true", "true"])
 
                 for each in startingPlaces(in: context) { expect(each.name, each.found, each.wanted) }
+                for each in await TogetherCheck.run(in: context) { expect(each.name, each.found, each.wanted) }
                 for each in await MainActor.run(body: { playlistsAndAutoplay() }) { expect(each.name, each.found, each.wanted) }
                 for each in await sharingPicture() { expect(each.name, each.found, each.wanted) }
                 // A song starts over however it's come to. A talk doesn't.

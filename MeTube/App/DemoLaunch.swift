@@ -44,6 +44,10 @@ import SwiftData
 ///                          the engine asks YouTube for nothing (pictures and channel feeds still load)
 ///   --demo-captions        …with captions to choose (none of their words arrive)
 ///   --demo-embedded        play every video in YouTube's embedded player (normally only ones KoTube can't finish)
+///   --demo-embedded bare   the same, knowing nothing of the video, as when YouTube refuses KoTube
+///   --demo-shareplay-moves <id,id>  every 6 seconds, as if someone watching together went to the next of these
+///                          ("+id": opened by hand on a page of its own, "back": Back)
+///   --demo-together        YouTube's player follows SharePlay's orders (play, a move, falling behind, pause), with nobody else there
 ///   --demo-avoid <routes>  skip these stream routes (comma-separated), as when YouTube refuses them
 ///   --demo-picture-outage <s> pictures fail for that many seconds after launch (placeholders, recovery)
 ///   --window-size <WxH>    Mac: the window at that size (with --window-shot)

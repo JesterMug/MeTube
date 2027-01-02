@@ -308,6 +308,7 @@ final class NowPlaying {
 
     /// The mini player's close: stop and forget.
     func stop() {
+        if let id = model?.summary.id { SharePlayModel.shared.steppedAway(from: id) }
         model?.retire()
         model = nil
         carriesOn = false

@@ -57,6 +57,7 @@ struct MacSplitView: View {
             panel.toggle = toggleFloatingSidebar
             #if DEBUG
             if CommandLine.arguments.contains("--demo-travel") { TravelCheck.run(appState: appState, sidebar: toggleFloatingSidebar) }
+            BesideCheck.run(appState: appState, panel: panel)
             #endif
         }
         .background { WithoutWindowPicture().accessibilityHidden(true) }
@@ -203,6 +204,7 @@ struct MacSplitView: View {
         withTransaction(instant) {
             panel.open = opening
             panel.settling = true
+            panel.isSliding = true
             if !opening { panel.laidOutOpen = false }
         }
         withAnimation(motion, completionCriteria: .logicallyComplete) {
@@ -210,7 +212,10 @@ struct MacSplitView: View {
         } completion: {
             // (A later click may have turned it back: that one finishes the job.)
             guard panel.open == opening else { return }
-            withTransaction(instant) { panel.laidOutOpen = opening }
+            withTransaction(instant) {
+                panel.laidOutOpen = opening
+                panel.isSliding = false
+            }
             withAnimation(.easeOut(duration: 0.2)) { panel.settling = false }
         }
     }
@@ -226,13 +231,13 @@ struct MacSplitView: View {
             guard panel.isFolded else { return }
             panel.isFolded = false
         }
-        // (Opening or closing when the page changed: that one's finish no longer comes.)
-        panel.settling = false
         let open = watching ? false : panel.wasOpen || panel.open
-        guard panel.open != open else { return }
         var instant = Transaction(animation: nil)
         instant.disablesAnimations = true
         withTransaction(instant) {
+            // (Opening or closing when the page changed: that one's finish no longer comes.)
+            panel.settling = false
+            panel.isSliding = false
             panel.open = open
             panel.laidOutOpen = open
         }
@@ -565,6 +570,9 @@ struct MacMiniPlayer: ViewModifier {
             // again each time, and the whole window's contents grew past its edges.)
             .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
             .animation(.soft, value: NowPlaying.shared.showsMiniPlayer)
+            #if DEBUG
+            .modifier(BesideCheck.Placed(route: route))
+            #endif
     }
 }
 
@@ -680,6 +688,8 @@ final class FloatingSidebar {
     /// Folded away for a video, and whether it was open before.
     @ObservationIgnored var isFolded = false
     @ObservationIgnored var wasOpen = true
+    /// The page is being pushed along by the glass. At rest it never is: it's where it's laid out.
+    var isSliding = false
     /// opening or closing (Up Next waits out of sight meanwhile).
     var settling = false
     /// Opens or closes it (set by its window).
@@ -713,26 +723,14 @@ private struct BesideFloatingSidebar: ViewModifier {
     func body(content: Content) -> some View {
         let room = panel?.pageRoom ?? 0
         let shown = !appState.hidesSidebar
-        let drawn = shown && panel?.drawnOpen == true ? room : 0
         let given = shown && panel?.laidOutOpen == true ? room : 0
+        // While the sidebar opens or closes, the page is drawn where the glass is: only the offset animates, so
+        // nothing is laid out again per frame. At rest there's none, whatever became of the animation: a page
+        // covered by another, or only just opened, isn't animated, and stayed wherever its offset was.
+        let slide = panel?.isSliding == true ? (shown && panel?.drawnOpen == true ? room : 0) - given : 0
         content
             .safeAreaPadding(.leading, given)
-            .modifier(SlideToRoom(drawn: drawn, given: given))
-    }
-}
-
-/// The page is drawn where the sidebar is (`drawn`, animated) while laid out for `given`: only the
-/// offset animates, so nothing is laid out again per frame.
-private struct SlideToRoom: ViewModifier, Animatable {
-    var drawn: CGFloat
-    let given: CGFloat
-    var animatableData: CGFloat {
-        get { drawn }
-        set { drawn = newValue }
-    }
-
-    func body(content: Content) -> some View {
-        content.offset(x: drawn - given)
+            .offset(x: slide)
     }
 }
 

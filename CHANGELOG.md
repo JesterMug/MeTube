@@ -2,6 +2,10 @@
 
 What each version of KoTube brought, as told in the app's What's New. Fixes and smaller changes are in the commit history.
 
+## 0.46.16
+
+- **Pages stay beside the sidebar.** On the Mac, a page could slip under the sidebar, or stay to the right after the sidebar closed.
+
 ## 0.46.15
 
 - **SharePlay goes from video to video.** When anyone opens another video, or a playlist moves on, everyone goes there together until SharePlay ends. Leaving a video's page no longer pauses it for the others.

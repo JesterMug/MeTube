@@ -48,6 +48,7 @@ import SwiftData
 ///   --demo-shareplay-moves <id,id>  every 6 seconds, as if someone watching together went to the next of these
 ///                          ("+id": opened by hand on a page of its own, "back": Back)
 ///   --demo-together        YouTube's player follows SharePlay's orders (play, a move, falling behind, pause), with nobody else there
+///   --demo-beside          Mac, with --demo-sample: pages opened, left and gone back to, each measured against the sidebar
 ///   --demo-avoid <routes>  skip these stream routes (comma-separated), as when YouTube refuses them
 ///   --demo-picture-outage <s> pictures fail for that many seconds after launch (placeholders, recovery)
 ///   --window-size <WxH>    Mac: the window at that size (with --window-shot)
